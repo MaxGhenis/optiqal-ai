@@ -38,6 +38,7 @@ from .intervention import (
 from .priors import load_priors
 from .profile import Profile
 from .protocol_overlap import OverlapMode, ProtocolInteractionEvaluator
+from .stack_interactions import DEFAULT_OVERLAP_ORDER, OverlapOrder
 from .provisional_params import (
     EIGHT_SLEEP_POD6_SANITY_RANGE,
     EIGHT_SLEEP_POD6_UPGRADE_ID,
@@ -185,6 +186,9 @@ class ProtocolContext:
     duration_construct: DurationConstruct = "calibrated_self_report"
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
+    # Benefit-cluster queue: "evidence_tier" ranks members by study-quality tier
+    # then claimed value; "claimed_value" restores the queue by claimed value.
+    overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER
     residual_mode: ResidualMode = "evidence_rule"
     # Who pays for each item. ``UNINSURED`` prices everything at the catalog's
     # cash retail sticker, which is what this path did before insurance was
@@ -3863,12 +3867,37 @@ def build_current_stack_drop_table(
     return rows
 
 
-def format_continue_cost_per_qaly_for_drop(row: dict[str, Any]) -> str:
+def format_standalone_cost_per_qaly_for_drop(row: dict[str, Any]) -> str:
+    """The item's own $/QALY, valued alone rather than inside the stack."""
     if row["continue_total_qaly"] <= 0:
         return "net negative" if row["modeled_total_cost"] > 0 else "flat"
     if row["modeled_total_cost"] <= 0:
         return "free/bundled"
-    cost_per = row["continue_cost_per_qaly"]
+    cost_per = row.get("standalone_cost_per_qaly", row.get("continue_cost_per_qaly"))
+    return "—" if cost_per is None else f"${cost_per:,}"
+
+
+# Backward-compatible name: the standalone-table rows from
+# ``build_current_stack_drop_table`` carry standalone $/QALY in this field.
+format_continue_cost_per_qaly_for_drop = format_standalone_cost_per_qaly_for_drop
+
+
+def format_in_stack_cost_per_qaly_for_drop(row: dict[str, Any]) -> str:
+    """$/QALY of keeping the item, given everything else in the stack.
+
+    The in-stack QALY is minus the full-state drop delta, so overlap with the
+    rest of the stack is already charged; the in-stack cost is what dropping
+    saves. Non-positive in-stack QALY gets a label instead of a ratio.
+    """
+    qaly = row["continue_in_stack_qaly"]
+    cost = row["continue_in_stack_cost"]
+    if qaly < 0:
+        return "net negative"
+    if qaly == 0:
+        return "cost, no gain" if cost > 0 else "flat"
+    if cost <= 0:
+        return "free/bundled"
+    cost_per = row.get("in_stack_cost_per_qaly")
     return "—" if cost_per is None else f"${cost_per:,}"
 
 
@@ -3884,15 +3913,32 @@ def format_drop_granularity(row: dict[str, Any]) -> str:
 def render_current_stack_drop_table(rows: list[dict[str, Any]]) -> list[str]:
     if not rows:
         return ["_None._"]
+    in_stack = all("continue_in_stack_qaly" in row for row in rows)
+    if not in_stack:
+        lines = [
+            "| Item | Status | Drop ΔQALY | Drop days | Drop helps | Continue $/QALY | Droppable | Lineage |",
+            "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
+        ]
+        for row in rows:
+            lines.append(
+                f"| {row['name']} | {row['status']} | {row['drop_qaly']:+.4f} | "
+                f"{row['drop_days']:+.1f} | {row['p_drop_benefit']:.1%} | "
+                f"{format_standalone_cost_per_qaly_for_drop(row)} | "
+                f"{format_drop_granularity(row)} | "
+                f"{row['reference_case_status']} |"
+            )
+        return lines
     lines = [
-        "| Item | Status | Drop ΔQALY | Drop days | Drop helps | Continue $/QALY | Droppable | Lineage |",
-        "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
+        "| Item | Status | Drop ΔQALY | Drop days | Drop helps | In-stack $/QALY | "
+        "Standalone $/QALY | Droppable | Lineage |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
     ]
     for row in rows:
         lines.append(
             f"| {row['name']} | {row['status']} | {row['drop_qaly']:+.4f} | "
             f"{row['drop_days']:+.1f} | {row['p_drop_benefit']:.1%} | "
-            f"{format_continue_cost_per_qaly_for_drop(row)} | "
+            f"{format_in_stack_cost_per_qaly_for_drop(row)} | "
+            f"{format_standalone_cost_per_qaly_for_drop(row)} | "
             f"{format_drop_granularity(row)} | "
             f"{row['reference_case_status']} |"
         )
@@ -4448,6 +4494,7 @@ def evaluate_protocol_state(
         context.profile,
         QALY_DISCOUNT_RATE,
         context.overlap_mode,
+        context.overlap_order,
     )
     draws = np.zeros(N_SIMULATIONS)
     total_cost = 0.0
@@ -4481,6 +4528,7 @@ def evaluate_protocol_state(
         "interaction_details": interaction_details,
         "draw_model": "paired_latent_rank_copula",
         "overlap_mode": context.overlap_mode,
+        "overlap_order": context.overlap_order,
         "_total_qaly_raw": total_qaly,
         "_modeled_total_cost_raw": total_cost,
         "_draws": state_draws,
@@ -4645,13 +4693,26 @@ def build_state_marginal_decision_table(
         }
         if action == "drop":
             siblings = co_packaged.get(item_id, [])
+            # Keeping the item buys -delta_qaly in the full state for the
+            # -delta_cost that dropping would save. That is its in-stack
+            # $/QALY; the standalone figure values the item outside the stack
+            # and sits next to it under its own name.
+            in_stack_qaly = -delta_qaly
+            in_stack_cost = -delta_cost
+            in_stack_cost_per_qaly = marginal_cost_per_qaly(
+                in_stack_cost, in_stack_qaly
+            )
             row.update(
                 {
                     "continue_total_qaly": estimate["total_qaly"],
                     "drop_qaly": row["delta_qaly"],
                     "drop_days": row["delta_days"],
                     "p_drop_benefit": row["p_positive"],
-                    "continue_cost_per_qaly": estimate.get("cost_per_qaly"),
+                    "continue_in_stack_qaly": round(in_stack_qaly, 4),
+                    "continue_in_stack_cost": round(in_stack_cost, 2),
+                    "in_stack_cost_per_qaly": in_stack_cost_per_qaly,
+                    "standalone_cost_per_qaly": estimate.get("cost_per_qaly"),
+                    "continue_cost_per_qaly": in_stack_cost_per_qaly,
                     "modeled_total_cost": estimate.get("modeled_total_cost"),
                     "sticker_annual_cost": estimate.get("sticker_annual_cost"),
                     "patient_annual_cost": estimate.get("patient_annual_cost"),
@@ -5140,6 +5201,11 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"- Additive standalone value: {current_state['additive_qaly']:.4f} QALY; "
         f"shared stack adjustment: {current_state['stack_interaction_qaly']:.4f} QALY"
     )
+    if current_state.get("overlap_order"):
+        lines.append(
+            f"- Benefit-overlap queue: {current_state['overlap_order']} "
+            "(who keeps the high-retention slots inside a benefit cluster)"
+        )
     if current_state["interaction_details"]:
         lines.append(
             "- Shared interaction adjustments: "
@@ -5180,7 +5246,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("")
     lines.append(
         "Positive Drop ΔQALY means stopping the item is expected to help; negative means stopping is expected to hurt. "
-        "These are full-state marginal drop values. The Droppable column reads from health.db product mappings: items "
+        "These are full-state marginal drop values. In-stack $/QALY is what dropping saves divided by the QALY "
+        "the stack loses without the item; Standalone $/QALY values the item on its own, outside the stack. "
+        "The Droppable column reads from health.db product mappings: items "
         "that share one capsule or powder with something else in the stack cannot be stopped individually, so their "
         "drop row is a modeling counterfactual rather than an action."
     )

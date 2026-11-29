@@ -215,6 +215,7 @@ class SleepStackEvaluator:
             context.profile,
             pgu.QALY_DISCOUNT_RATE,
             context.overlap_mode,
+            context.overlap_order,
         )
         self.draws = {
             item_id: pgu.latent_protocol_item_draws(

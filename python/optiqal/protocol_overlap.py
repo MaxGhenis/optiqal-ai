@@ -9,7 +9,12 @@ from .catalog import CATALOG
 from .profile import Profile
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 from .sleep_overlap import SleepOverlapEvaluator
-from .stack_interactions import expected_stack_interaction_qaly
+from .stack_interactions import (
+    DEFAULT_OVERLAP_ORDER,
+    OverlapOrder,
+    _validate_overlap_order,
+    expected_stack_interaction_qaly,
+)
 
 OverlapMode = Literal["component", "legacy_rank_retention"]
 
@@ -22,10 +27,13 @@ class ProtocolInteractionEvaluator:
         profile: Profile,
         discount_rate: float,
         overlap_mode: OverlapMode,
+        overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER,
     ) -> None:
         if overlap_mode not in ("component", "legacy_rank_retention"):
             raise ValueError(f"Unknown overlap mode: {overlap_mode}")
+        _validate_overlap_order(overlap_order)
         self.mode = overlap_mode
+        self.overlap_order = overlap_order
         self.profile = profile
         self.discount_rate = discount_rate
         self.active_years = item_active_years
@@ -93,6 +101,7 @@ class ProtocolInteractionEvaluator:
             qaly_discount_rate=self.discount_rate,
             item_active_years=self.active_years,
             item_qalys=self.item_qalys,
+            overlap_order=self.overlap_order,
         )
         if self.sleep is not None:
             if details:
