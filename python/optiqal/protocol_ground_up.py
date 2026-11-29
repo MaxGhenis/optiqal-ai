@@ -16,7 +16,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -38,7 +38,6 @@ from .intervention import (
 from .priors import load_priors
 from .profile import Profile
 from .protocol_overlap import OverlapMode, ProtocolInteractionEvaluator
-from .stack_interactions import DEFAULT_OVERLAP_ORDER, OverlapOrder
 from .provisional_params import (
     EIGHT_SLEEP_POD6_SANITY_RANGE,
     EIGHT_SLEEP_POD6_UPGRADE_ID,
@@ -81,6 +80,7 @@ from .sleep_baseline import (
 )
 from .sleep_overlap import mortality_exposure_weights
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
+from .stack_interactions import DEFAULT_OVERLAP_ORDER, OverlapOrder
 
 N_SIMULATIONS = 40_000
 SEED = 42
@@ -172,6 +172,15 @@ SEMAGLUTIDE_WEIGHT_INDICATED_PRIOR_KEY = "semaglutide:weight_indicated"
 SEMAGLUTIDE_NOT_WEIGHT_INDICATED_PRIOR_KEY = "semaglutide:not_weight_indicated"
 
 
+# How the ground-up path treats a hypertension status that health.db cannot
+# establish (no usable BP readings and no declared diagnosis):
+#   "prior": expectation over the NCHS age/sex prevalence prior, flagged as
+#            needing input;
+#   "assume_false": read it as normotensive (the behaviour before BP status
+#            was tri-state), kept for sensitivity runs.
+UnknownHypertensionMode = Literal["prior", "assume_false"]
+
+
 @dataclass(frozen=True)
 class ProtocolContext:
     """Container for personalized protocol inputs and filesystem locations."""
@@ -196,6 +205,7 @@ class ProtocolContext:
     # DME, specialist devices) at expected out-of-pocket cost through
     # ``InsuranceContext.patient_cost`` and the item's ``AccessProfile``.
     insurance: InsuranceContext = UNINSURED
+    unknown_hypertension: UnknownHypertensionMode = "prior"
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -716,7 +726,7 @@ def build_glp1_phenotype_model(
     cardiometabolic_signal = clamp(
         0.45 * cardio_need
         + 0.25 * prediabetes_signal
-        + 0.20 * float(profile.has_hypertension)
+        + 0.20 * profile.expected_hypertension
         + 0.20 * diabetes_signal
         + 0.10 * float(profile.smoking_status == "current")
         + 0.10 * clamp((profile.age - 45) / 20.0, 0.0, 1.0),
@@ -810,9 +820,15 @@ def build_semaglutide_spec(
         else SEMAGLUTIDE_NOT_WEIGHT_INDICATED_PRIOR_KEY
     )
     conf_alpha, conf_beta = _protocol_confounding_prior_values(prior_key)
+    no_signal = (
+        "No obesity, diabetes, or strong cardiometabolic signal is present and BP "
+        "status is unknown (no readings), "
+        if profile.hypertension_probability is not None and not profile.has_hypertension
+        else "No obesity, diabetes, hypertension, or strong cardiometabolic signal is present, "
+    )
     phenotype_note = (
-        "No obesity, diabetes, hypertension, or strong cardiometabolic signal is present, "
-        "so benefits are zeroed except for a small off-label lean-mass/appetite downside."
+        no_signal
+        + "so benefits are zeroed except for a small off-label lean-mass/appetite downside."
         if not is_weight_indicated
         else (
             f"Modeled durable weight loss of "
@@ -1776,6 +1792,284 @@ def _format_rei(sleep_study: dict[str, Any]) -> str:
     return "n/a" if value is None else f"{float(value):.1f}"
 
 
+# Hypertension prevalence, US adults, NHANES August 2021-August 2023.
+# Source: NCHS Data Brief No. 511, https://www.cdc.gov/nchs/products/databriefs/db511.htm
+# Hypertension = SBP >= 130 mm Hg or DBP >= 80 mm Hg or taking BP medication.
+# Men: 18-39 30.0% (26.2-34.1), 40-59 55.9% (50.6-61.1), 60+ 72.7% (68.8-76.4).
+# Women: 18-39 16.4% (12.6-21.0), 40-59 49.0% (45.8-52.3), 60+ 70.6% (67.2-73.8).
+# Rows are (min age, max age or None, prevalence). The brief covers adults; a
+# profile under 18 takes the 18-39 band.
+NCHS_DB511_HYPERTENSION_PREVALENCE: dict[
+    str, tuple[tuple[int, int | None, float], ...]
+] = {
+    "male": ((18, 39, 0.300), (40, 59, 0.559), (60, None, 0.727)),
+    "female": ((18, 39, 0.164), (40, 59, 0.490), (60, None, 0.706)),
+}
+NCHS_DB511_URL = "https://www.cdc.gov/nchs/products/databriefs/db511.htm"
+# Same definition as the prior, so a measured status and the prior agree.
+HYPERTENSION_SYSTOLIC_THRESHOLD = 130.0
+HYPERTENSION_DIASTOLIC_THRESHOLD = 80.0
+# health.db ``metrics`` keys accepted as blood pressure readings (mmHg).
+BP_SYSTOLIC_KEYS = (
+    "bp_systolic",
+    "blood_pressure_systolic",
+    "systolic_bp",
+    "systolic",
+)
+BP_DIASTOLIC_KEYS = (
+    "bp_diastolic",
+    "blood_pressure_diastolic",
+    "diastolic_bp",
+    "diastolic",
+)
+# Judgment: classify on the mean of the readings in the year ending at the
+# latest one, and only when they span at least two days; a single day's
+# readings leave the status unknown.
+BP_WINDOW_DAYS = 365
+BP_MIN_READING_DAYS = 2
+# Judgment: usual alcohol intake is the mean over logged days in the 90 days
+# ending at the latest logged day. Unlogged days are unknown, not zero.
+ALCOHOL_WINDOW_DAYS = 90
+
+
+def hypertension_prevalence_prior(age: int, sex: str) -> dict[str, Any]:
+    """NCHS Data Brief 511 hypertension prevalence for an age and sex."""
+    bands = NCHS_DB511_HYPERTENSION_PREVALENCE[sex]
+    chosen = bands[0]
+    for band in bands:
+        if age >= band[0]:
+            chosen = band
+    low, high, probability = chosen
+    return {
+        "probability": probability,
+        "sex": sex,
+        "age_band": f"{low}+" if high is None else f"{low}-{high}",
+        "definition": "SBP >= 130 or DBP >= 80 mm Hg, or taking BP medication",
+        "source": NCHS_DB511_URL,
+    }
+
+
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table,),
+        ).fetchone()
+        is not None
+    )
+
+
+def read_blood_pressure(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Mean BP over the latest year of ``metrics`` readings, if any."""
+    empty = {
+        "n_days": 0,
+        "mean_systolic": None,
+        "mean_diastolic": None,
+        "first_date": None,
+        "last_date": None,
+        "source": "metrics",
+    }
+    if not _table_exists(conn, "metrics"):
+        return {**empty, "source": "no metrics table"}
+    keys = BP_SYSTOLIC_KEYS + BP_DIASTOLIC_KEYS
+    placeholders = ", ".join("?" for _ in keys)
+    rows = conn.execute(
+        f"SELECT date, LOWER(key) AS key, value, unit FROM metrics "
+        f"WHERE LOWER(key) IN ({placeholders}) AND value IS NOT NULL",
+        keys,
+    ).fetchall()
+    rows = [
+        row
+        for row in rows
+        if row["unit"] is None or str(row["unit"]).strip().lower() in {"mmhg", "mm hg"}
+    ]
+    if not rows:
+        return empty
+    last = max(str(row["date"])[:10] for row in rows)
+    first_allowed = date.fromisoformat(last).toordinal() - BP_WINDOW_DAYS + 1
+    window = [
+        row
+        for row in rows
+        if date.fromisoformat(str(row["date"])[:10]).toordinal() >= first_allowed
+    ]
+    systolic = [float(row["value"]) for row in window if row["key"] in BP_SYSTOLIC_KEYS]
+    diastolic = [
+        float(row["value"]) for row in window if row["key"] in BP_DIASTOLIC_KEYS
+    ]
+    days = {str(row["date"])[:10] for row in window}
+    return {
+        "n_days": len(days),
+        "mean_systolic": None
+        if not systolic
+        else round(sum(systolic) / len(systolic), 1),
+        "mean_diastolic": (
+            None if not diastolic else round(sum(diastolic) / len(diastolic), 1)
+        ),
+        "first_date": min(days),
+        "last_date": last,
+        "source": "metrics",
+    }
+
+
+def read_alcohol_intake(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Usual drinks/week from ``nutrition.alcohol_drinks`` logged days, if any."""
+    empty = {"n_days": 0, "drinks_per_week": None, "source": "nutrition.alcohol_drinks"}
+    if not _table_exists(conn, "nutrition"):
+        return {**empty, "source": "no nutrition table"}
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(nutrition)")}
+    if "alcohol_drinks" not in columns:
+        return {**empty, "source": "no nutrition.alcohol_drinks column"}
+    rows = conn.execute(
+        "SELECT date, alcohol_drinks FROM nutrition WHERE alcohol_drinks IS NOT NULL"
+    ).fetchall()
+    if not rows:
+        return empty
+    last = max(str(row["date"])[:10] for row in rows)
+    first_allowed = date.fromisoformat(last).toordinal() - ALCOHOL_WINDOW_DAYS + 1
+    window = [
+        float(row["alcohol_drinks"])
+        for row in rows
+        if date.fromisoformat(str(row["date"])[:10]).toordinal() >= first_allowed
+    ]
+    return {
+        "n_days": len(window),
+        "drinks_per_week": sum(window) / len(window) * 7.0,
+        "last_date": last,
+        "source": "nutrition.alcohol_drinks",
+    }
+
+
+def resolve_hypertension_input(
+    profile: Profile,
+    blood_pressure: dict[str, Any],
+    mode: UnknownHypertensionMode,
+) -> dict[str, Any]:
+    """Hypertension status for the ground-up profile.
+
+    Precedence: a declared diagnosis (``profile.has_hypertension``) or an
+    explicit ``profile.hypertension_probability``; then BP readings; then
+    unknown. ``has_hypertension`` and ``probability`` are what the model uses
+    (``probability`` is set only for an unknown status under ``"prior"``).
+    """
+    if mode not in ("prior", "assume_false"):
+        raise ValueError(f"Unknown unknown_hypertension mode: {mode!r}")
+    prior = hypertension_prevalence_prior(profile.age, profile.sex)
+    readings = {
+        key: blood_pressure.get(key)
+        for key in (
+            "n_days",
+            "mean_systolic",
+            "mean_diastolic",
+            "first_date",
+            "last_date",
+            "source",
+        )
+    }
+    result = {
+        "mode": mode,
+        "prior": prior,
+        "readings": readings,
+    }
+    if profile.has_hypertension:
+        return {
+            **result,
+            "status": "declared_hypertensive",
+            "has_hypertension": True,
+            "probability": None,
+            "needs_input": False,
+        }
+    if profile.hypertension_probability is not None:
+        return {
+            **result,
+            "status": "declared_probability",
+            "has_hypertension": False,
+            "probability": float(profile.hypertension_probability),
+            "needs_input": True,
+        }
+    sbp = blood_pressure.get("mean_systolic")
+    dbp = blood_pressure.get("mean_diastolic")
+    if int(blood_pressure.get("n_days") or 0) >= BP_MIN_READING_DAYS and (
+        sbp is not None or dbp is not None
+    ):
+        hypertensive = (sbp is not None and sbp >= HYPERTENSION_SYSTOLIC_THRESHOLD) or (
+            dbp is not None and dbp >= HYPERTENSION_DIASTOLIC_THRESHOLD
+        )
+        return {
+            **result,
+            "status": "measured_hypertensive"
+            if hypertensive
+            else "measured_normotensive",
+            "has_hypertension": bool(hypertensive),
+            "probability": None,
+            "needs_input": False,
+        }
+    return {
+        **result,
+        "status": "unknown",
+        "has_hypertension": False,
+        "probability": prior["probability"] if mode == "prior" else None,
+        "needs_input": True,
+    }
+
+
+def resolve_alcohol_input(
+    profile: Profile,
+    intake: dict[str, Any],
+) -> dict[str, Any]:
+    """Alcohol intake for the ground-up profile; unknown is "needs_input"."""
+    if profile.alcohol_drinks_per_week is not None:
+        return {
+            **intake,
+            "status": "declared",
+            "drinks_per_week": float(profile.alcohol_drinks_per_week),
+            "needs_input": False,
+        }
+    if intake.get("drinks_per_week") is not None:
+        return {**intake, "status": "logged", "needs_input": False}
+    return {
+        **intake,
+        "status": "needs_input",
+        "drinks_per_week": None,
+        "needs_input": True,
+    }
+
+
+def apply_profile_inputs(
+    context: ProtocolContext,
+    baseline: dict[str, Any],
+) -> ProtocolContext:
+    """Return ``context`` with the profile inputs ``load_baseline`` resolved.
+
+    Without a ``profile_inputs`` block (a hand-built baseline) the context is
+    returned unchanged.
+    """
+    inputs = baseline.get("profile_inputs")
+    if not inputs:
+        return context
+    hypertension = inputs["hypertension"]
+    alcohol = inputs["alcohol"]
+    profile = replace(
+        context.profile,
+        has_hypertension=bool(hypertension["has_hypertension"]),
+        hypertension_probability=hypertension["probability"],
+        alcohol_drinks_per_week=alcohol["drinks_per_week"],
+    )
+    if profile == context.profile:
+        return context
+    return replace(context, profile=profile)
+
+
+def needs_input_flags(baseline: dict[str, Any]) -> list[str]:
+    """Profile inputs the model had to assume because health.db lacks them."""
+    inputs = baseline.get("profile_inputs") or {}
+    flags = []
+    if (inputs.get("hypertension") or {}).get("needs_input"):
+        flags.append("blood_pressure")
+    if (inputs.get("alcohol") or {}).get("needs_input"):
+        flags.append("alcohol_intake")
+    return flags
+
+
 def query_one(conn: sqlite3.Connection, sql: str) -> sqlite3.Row:
     row = conn.execute(sql).fetchone()
     if row is None:
@@ -1886,7 +2180,15 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         if has_product_mappings
         else {}
     )
+    blood_pressure = read_blood_pressure(conn)
+    alcohol_intake = read_alcohol_intake(conn)
     conn.close()
+    profile_inputs = {
+        "hypertension": resolve_hypertension_input(
+            context.profile, blood_pressure, context.unknown_hypertension
+        ),
+        "alcohol": resolve_alcohol_input(context.profile, alcohol_intake),
+    }
 
     measured_sleep = measured_duration_hours(sleep_90)
     calibrated_sleep = duration_for_construct(measured_sleep, "calibrated_self_report")
@@ -2044,6 +2346,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "Creatinine": labs.get("Creatinine"),
         },
         "supplying_products": supplying_products,
+        "profile_inputs": profile_inputs,
         "derived": {
             "duration_construct": context.duration_construct,
             "combined_sleep_h_90d": None
@@ -2107,6 +2410,24 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "kidney_caution": round(kidney_caution, 3),
         },
     }
+
+
+def garlic_personalization(profile: Profile) -> str:
+    """Garlic's personalization text; it states the BP status the model used."""
+    if profile.has_hypertension:
+        return (
+            "Garlic's BP signal is clearest in hypertensive adults, and you are "
+            "documented hypertensive."
+        )
+    if profile.hypertension_probability is not None:
+        return (
+            "Garlic's BP signal is clearest in hypertensive adults; your BP status "
+            "is unknown (no readings in health.db), so this needs a BP input."
+        )
+    return (
+        "Downweighted because garlic's BP signal is clearest in hypertensive adults "
+        "and you are not documented hypertensive."
+    )
 
 
 def build_specs(
@@ -2452,9 +2773,7 @@ def build_specs(
                 qol_years=15,
                 low_qaly=0.0,
                 high_qaly=0.03,
-                personalization=(
-                    "Downweighted because garlic's BP signal is clearest in hypertensive adults and you are not documented hypertensive."
-                ),
+                personalization=garlic_personalization(context.profile),
                 rationale=(
                     "Garlic is a plausible small cardiometabolic adjunct, not a major longevity mover for you."
                 ),
@@ -5112,6 +5431,46 @@ def render_protocol_optimizer_table(optimizers: dict[str, Any]) -> list[str]:
     return lines
 
 
+def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
+    """Markdown lines for the BP and alcohol inputs; flags what is unknown."""
+    if not inputs:
+        return []
+    lines = []
+    htn = inputs["hypertension"]
+    readings = htn["readings"]
+    if htn["status"] == "unknown":
+        if htn["probability"] is None:
+            treatment = "treated as normotensive (`unknown_hypertension=assume_false`)"
+        else:
+            prior = htn["prior"]
+            treatment = (
+                f"modeled as the expectation over a {htn['probability']:.1%} prevalence prior "
+                f"(NCHS Data Brief 511, {prior['sex']} {prior['age_band']})"
+            )
+        lines.append(
+            f"- Blood pressure: **needs input**; {readings['n_days']} reading days in "
+            f"health.db, so hypertension status is unknown and {treatment}"
+        )
+    elif htn["status"].startswith("measured"):
+        lines.append(
+            f"- Blood pressure: {htn['status'].replace('_', ' ')} from {readings['n_days']} "
+            f"reading days (mean {readings['mean_systolic']}/{readings['mean_diastolic']} mmHg)"
+        )
+    else:
+        lines.append(f"- Blood pressure: {htn['status'].replace('_', ' ')} (profile)")
+    alcohol = inputs["alcohol"]
+    if alcohol["needs_input"]:
+        lines.append(
+            "- Alcohol intake: **needs input**; no `nutrition.alcohol_drinks` rows, "
+            "so intake is unknown (not assumed zero)"
+        )
+    else:
+        lines.append(
+            f"- Alcohol intake: {alcohol['drinks_per_week']:.1f} drinks/week ({alcohol['status']})"
+        )
+    return lines
+
+
 def render_markdown(payload: dict[str, Any]) -> str:
     lines: list[str] = []
     lines.append("# Protocol Ground-Up Estimates")
@@ -5183,6 +5542,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"HbA1c {payload['baseline']['labs']['HbA1c']}, Vitamin D {payload['baseline']['labs']['Vitamin D']}, "
         f"eGFR {payload['baseline']['labs']['eGFR']}, creatinine {payload['baseline']['labs']['Creatinine']}"
     )
+    lines.extend(render_profile_input_lines(payload["baseline"].get("profile_inputs")))
     lines.append("")
     lines.append(
         f"- Reference-case audit: {payload['summary']['items_needing_utility_lineage']} "
@@ -5328,6 +5688,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
 def main(context: ProtocolContext | None = None) -> None:
     context = resolve_protocol_context(context)
     baseline = load_baseline(context)
+    # Blood-pressure and alcohol inputs come from health.db; an unknown status
+    # becomes a prior expectation (or needs-input flag), never a silent "no".
+    context = apply_profile_inputs(context, baseline)
     specs = build_specs(baseline, context)
     specs.update(build_additional_specs(baseline, context))
     protocol_items = load_protocol_items(context)
@@ -5426,6 +5789,7 @@ def main(context: ProtocolContext | None = None) -> None:
         },
         "baseline": baseline,
         "summary": {
+            "needs_input": needs_input_flags(baseline),
             "n_items": len(estimates),
             "total_stack_qaly": current_state["total_qaly"],
             "total_stack_days": current_state["total_days"],

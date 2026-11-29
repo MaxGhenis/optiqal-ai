@@ -1593,6 +1593,11 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
     for item in payload["items"]:
         assert item["sticker_annual_cost"] == item["patient_annual_cost"]
         assert item["annual_cost"] == item["sticker_annual_cost"]
+    # The synthetic DB has no BP or alcohol rows: both surface as needing input.
+    assert payload["summary"]["needs_input"] == ["blood_pressure", "alcohol_intake"]
+    assert payload["baseline"]["profile_inputs"]["hypertension"]["status"] == "unknown"
+    assert "- Blood pressure: **needs input**" in out_md.read_text()
+    assert "- Alcohol intake: **needs input**" in out_md.read_text()
     assert set(sleep_stack["net_benefit"]) == {"50000", "100000", "150000", "200000"}
     assert "## Sleep stack (exhaustive search)" in out_md.read_text()
     return payload
