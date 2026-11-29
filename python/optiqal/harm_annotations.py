@@ -37,6 +37,14 @@ probability, so ``max_events`` keeps its meaning and the expected loss scales
 exactly. It is deterministic and consumes no random draws: the simulator's
 harm draws become exactly ``m`` times the unguarded draws.
 
+``harm_guard="symmetric_floor"`` is ``symmetric`` with a floor: an unsourced
+harm never retains less than the mildest tier gives (x0.675 with the
+``authored_shaded`` anchor). Under plain ``symmetric`` the weaker an item's
+benefit evidence, the harder its harms are discounted (mouth tape, BPC-157
+and TB-500 harms keep x0.225); the floor stops harms on weak-evidence items
+from being discounted harder than harms on well-evidenced ones. It is an
+option for Max's ruling, not the default.
+
 ``harm_guard="benefits_only"`` reproduces the previous behaviour exactly:
 every harm input is returned unchanged.
 """
@@ -55,8 +63,12 @@ from .qol_evidence import (
     QolStudyQuality,
 )
 
-HarmGuardMode = Literal["symmetric", "benefits_only"]
-HARM_GUARD_MODES: Tuple[HarmGuardMode, ...] = ("symmetric", "benefits_only")
+HarmGuardMode = Literal["symmetric", "symmetric_floor", "benefits_only"]
+HARM_GUARD_MODES: Tuple[HarmGuardMode, ...] = (
+    "symmetric",
+    "symmetric_floor",
+    "benefits_only",
+)
 DEFAULT_HARM_GUARD: HarmGuardMode = "symmetric"
 
 HarmBasis = Literal[
@@ -338,15 +350,23 @@ def _item_tier(
     return None, None
 
 
+def _retention(study_quality: QolStudyQuality) -> float:
+    return 1.0 - QOL_STUDY_QUALITY_SHRINKAGE[study_quality]
+
+
 def harm_qol_evidence(
     item_id: Optional[str],
     evidence: Optional[HarmEvidence],
+    harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
 ) -> Optional[QolEvidence]:
     """The QoL evidence guard an unsourced harm takes, or None if sourced.
 
     ``item_id`` None means a stack-level rule: only the harm's own declared
     tier applies. Unclassified harms (``evidence`` None) also return None, so
     they pass through unshrunk; the completeness test keeps that set empty.
+    Under ``symmetric_floor`` a tier that retains less than the mildest tier
+    is replaced by the mildest tier. The guard returned does not depend on
+    ``benefits_only``; callers skip it in that mode.
     """
     if evidence is None or evidence.sourced:
         return None
@@ -354,6 +374,10 @@ def harm_qol_evidence(
     if study_quality is None:
         study_quality = evidence.fallback_study_quality or DEFAULT_HARM_STUDY_QUALITY
         category = evidence.fallback_category or DEFAULT_HARM_CATEGORY
+    if harm_guard == "symmetric_floor" and _retention(study_quality) < _retention(
+        DEFAULT_HARM_STUDY_QUALITY
+    ):
+        study_quality = DEFAULT_HARM_STUDY_QUALITY
     return QolEvidence(
         study_quality=study_quality,
         category=category,
@@ -372,7 +396,7 @@ def harm_guard_multiplier(
     validate_harm_guard(harm_guard)
     if harm_guard == "benefits_only":
         return 1.0
-    guard = harm_qol_evidence(item_id, evidence)
+    guard = harm_qol_evidence(item_id, evidence, harm_guard)
     return 1.0 if guard is None else float(guard.multiplier_mean)
 
 
@@ -474,7 +498,7 @@ def negative_qol_guard(
     evidence = negative_qol_evidence(item_id)
     if harm_guard == "benefits_only" or evidence is None:
         return False, None
-    return True, harm_qol_evidence(item_id, evidence)
+    return True, harm_qol_evidence(item_id, evidence, harm_guard)
 
 
 def catalog_negative_qol_guard(
@@ -511,7 +535,7 @@ def _payload_row(
     harm_guard: HarmGuardMode,
     legacy_multiplier: Optional[float] = None,
 ) -> Dict[str, Any]:
-    guard = harm_qol_evidence(item_id, evidence)
+    guard = harm_qol_evidence(item_id, evidence, harm_guard)
     multiplier = harm_guard_multiplier(item_id, evidence, harm_guard)
     row = {
         "id": harm_id,

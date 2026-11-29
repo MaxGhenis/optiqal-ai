@@ -457,12 +457,16 @@ def _rows_by_mode(entry, tags, seed):
 
 
 def _assert_modes_agree(entry, rows):
-    np.testing.assert_array_equal(rows["symmetric"][1], rows["benefits_only"][1])
-    for field in ("harm_qaly", "direct_harm_qaly", "interaction_harm_qaly", "qol_qaly"):
-        assert rows["symmetric"][0][field] == rows["benefits_only"][0][field], field
-    assert entry.effective_qol_annual(harm_guard="symmetric") == (
-        entry.effective_qol_annual(harm_guard="benefits_only")
-    )
+    old_row, old_draws = rows["benefits_only"]
+    fields = ("harm_qaly", "direct_harm_qaly", "interaction_harm_qaly", "qol_qaly")
+    for mode in HARM_GUARD_MODES:
+        row, draws = rows[mode]
+        np.testing.assert_array_equal(draws, old_draws)
+        for field in fields:
+            assert row[field] == old_row[field], (mode, field)
+        assert entry.effective_qol_annual(harm_guard=mode) == (
+            entry.effective_qol_annual(harm_guard="benefits_only")
+        )
 
 
 @settings(max_examples=40, deadline=None, derandomize=True, database=None)
@@ -528,21 +532,66 @@ def test_modes_agree_when_the_multiplier_is_one(data, item_id, tagged, seed):
     seed=st.integers(0, 2**31 - 1),
 )
 def test_symmetric_never_charges_more_than_benefits_only(data, item_id, tagged, seed):
+    """benefits_only <= symmetric_floor <= symmetric <= 0 on every harm term.
+
+    Harms are negative QALYs: the floor keeps at least as much of each harm
+    as plain symmetric does, and neither keeps more than benefits_only.
+    """
     entry = _with_generated_harms(data, CATALOG[item_id])
     rows = _rows_by_mode(entry, ALL_RULE_TAGS if tagged else [], seed)
-    symmetric, old = rows["symmetric"][0], rows["benefits_only"][0]
+    symmetric = rows["symmetric"][0]
+    floor = rows["symmetric_floor"][0]
+    old = rows["benefits_only"][0]
     tolerance = 1e-12
-    assert symmetric["direct_harm_qaly"] >= old["direct_harm_qaly"] - tolerance
-    assert (
-        symmetric["interaction_harm_qaly"] >= old["interaction_harm_qaly"] - tolerance
-    )
-    assert symmetric["direct_harm_qaly"] <= tolerance
+    for field in ("direct_harm_qaly", "interaction_harm_qaly"):
+        assert old[field] - tolerance <= floor[field], field
+        assert floor[field] <= symmetric[field] + tolerance, field
+        assert symmetric[field] <= tolerance, field
     if entry.qol_annual < 0:
         legacy = entry.evidence_effect_multiplier()
-        sym_qol = entry.effective_qol_annual(harm_guard="symmetric")
-        old_qol = entry.effective_qol_annual(harm_guard="benefits_only")
-        assert entry.raw_qol_annual() * legacy == old_qol
-        assert old_qol <= sym_qol <= 0
+        values = {
+            mode: entry.effective_qol_annual(harm_guard=mode)
+            for mode in HARM_GUARD_MODES
+        }
+        assert entry.raw_qol_annual() * legacy == values["benefits_only"]
+        assert (
+            values["benefits_only"]
+            <= values["symmetric_floor"]
+            <= values["symmetric"]
+            <= 0
+        )
+
+
+def test_floor_mode_never_retains_less_than_the_mildest_tier():
+    mildest = harm_guard_multiplier(
+        None,
+        HarmEvidence(
+            basis="authored_guess",
+            note="x",
+            fallback_study_quality="rct_objective_endpoint",
+        ),
+    )
+    rows = [
+        (item_id, evidence) for (item_id, _), evidence in DIRECT_HARM_EVIDENCE.items()
+    ] + [(item_id, evidence) for item_id, evidence in NEGATIVE_QOL_EVIDENCE.items()]
+    for item_id, evidence in rows:
+        symmetric = harm_guard_multiplier(item_id, evidence, "symmetric")
+        floor = harm_guard_multiplier(item_id, evidence, "symmetric_floor")
+        if evidence.sourced:
+            assert symmetric == floor == 1.0
+        else:
+            assert floor == pytest.approx(max(symmetric, mildest)), item_id
+    # The weak-evidence items' harms are no longer discounted hardest.
+    mouth_tape = DIRECT_HARM_EVIDENCE[
+        ("mouth_tape_nightly", "mouth_tape_irritation_or_fragmentation")
+    ]
+    assert harm_guard_multiplier("mouth_tape_nightly", mouth_tape) == pytest.approx(
+        0.225
+    )
+    assert harm_guard_multiplier(
+        "mouth_tape_nightly", mouth_tape, "symmetric_floor"
+    ) == pytest.approx(mildest)
+    assert mildest == pytest.approx(0.675)
 
 
 @pytest.mark.parametrize("item_id", UNHARMED_IDS[:12])

@@ -70,7 +70,8 @@ class AnalysisConfig:
     sleep_metrics: Optional[SleepMetrics] = None
     sleep_estimate: Optional[SleepBurdenEstimate] = None
     # "symmetric" shrinks unsourced harms like benefits of the same evidence
-    # tier; "benefits_only" reproduces the earlier one-sided guard.
+    # tier; "symmetric_floor" never below the mildest tier; "benefits_only"
+    # reproduces the earlier one-sided guard.
     harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD
 
     def __post_init__(self) -> None:

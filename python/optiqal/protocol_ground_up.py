@@ -190,8 +190,9 @@ class ProtocolContext:
     overlap_mode: OverlapMode = "component"
     residual_mode: ResidualMode = "evidence_rule"
     # "symmetric" (default) shrinks unsourced harms with the same evidence
-    # machinery benefits get; "benefits_only" reproduces the earlier
-    # one-sided guard exactly. See optiqal/harm_annotations.py.
+    # machinery benefits get; "symmetric_floor" does too but never below the
+    # mildest tier; "benefits_only" reproduces the earlier one-sided guard
+    # exactly. See optiqal/harm_annotations.py.
     harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD
 
 
@@ -5261,7 +5262,8 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append(
         f"† includes a harm with no primary source for its size (harm guard: "
         f"{harm_guard}; under 'symmetric' it is shrunk like a benefit of the "
-        "item's evidence tier). See Notes By Item."
+        "item's evidence tier, and under 'symmetric_floor' never below the "
+        "mildest tier). See Notes By Item."
     )
     lines.append("")
     lines.append("## Notes By Item")
