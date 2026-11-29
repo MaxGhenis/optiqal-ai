@@ -11,9 +11,11 @@ from hypothesis import strategies as st
 
 from optiqal.catalog import (
     AF_BASELINE_INCIDENCE_NORWAY_2014,
+    AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G,
     AF_CHRONIC_ANNUAL_QALY_LOSS,
     CATALOG,
     OMEGA3_AF_RR_OVER_1G,
+    OMEGA3_AF_RR_OVER_1G_VS_UP_TO_1G,
     OMEGA3_AF_RR_UP_TO_1G,
     simulate_catalog_entry,
 )
@@ -65,8 +67,52 @@ def _af_harm(item_id: str) -> HarmEffect:
 
 def test_every_omega3_item_carries_the_af_harm_at_its_dose_band():
     assert OMEGA3_IDS == ["omega3_clo", "omega3_epa_2g"]
-    assert _af_harm("omega3_clo").relative_risk is OMEGA3_AF_RR_UP_TO_1G
-    assert _af_harm("omega3_epa_2g").relative_risk is OMEGA3_AF_RR_OVER_1G
+    clo, epa = _af_harm("omega3_clo"), _af_harm("omega3_epa_2g")
+    assert clo.relative_risk is OMEGA3_AF_RR_UP_TO_1G
+    assert clo.baseline_incidence is AF_BASELINE_INCIDENCE_NORWAY_2014
+    # High-EPA is an increment over CLO, for its harm as for its benefit.
+    assert "Incremental over CLO" in CATALOG["omega3_epa_2g"].notes
+    assert epa.relative_risk is OMEGA3_AF_RR_OVER_1G_VS_UP_TO_1G
+    assert epa.baseline_incidence is AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G
+
+
+def test_high_epa_increment_is_the_step_between_the_dose_bands():
+    """RR 1.49 / 1.12 on the incidence on CLO; log-SDs add in quadrature."""
+    ratio = OMEGA3_AF_RR_OVER_1G_VS_UP_TO_1G.params
+    over = OMEGA3_AF_RR_OVER_1G.params
+    under = OMEGA3_AF_RR_UP_TO_1G.params
+    assert np.exp(ratio["log_mean"]) == pytest.approx(1.49 / 1.12)
+    assert ratio["log_sd"] == pytest.approx(np.hypot(over["log_sd"], under["log_sd"]))
+    ages = np.array([18, 45, 65, 85])
+    for sex in ("male", "female"):
+        np.testing.assert_allclose(
+            AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G.rates(ages, sex),
+            1.12 * AF_BASELINE_INCIDENCE_NORWAY_2014.rates(ages, sex),
+        )
+
+
+def test_clo_plus_high_epa_charge_the_over_1g_band_once():
+    """Taking both items is charged as the >1 g/d band, not 0.12 + 0.49."""
+    n = 60
+    ages = 40 + np.arange(n)
+    incidence = AF_BASELINE_INCIDENCE_NORWAY_2014.rates(ages, "male")
+    on_clo = AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G.rates(ages, "male")
+    survival = np.cumprod(np.full(n, 0.985))[None, :]
+    exposure = np.ones(n)
+    discount = 0.97 ** np.arange(n)
+    loss = np.array([0.0159])
+
+    def charge(rates, rr):
+        return expected_incident_condition_loss(
+            survival, exposure, discount, rates, np.array([rr]), loss
+        )[0]
+
+    clo = charge(incidence, 1.12)
+    epa_increment = charge(on_clo, 1.49 / 1.12)
+    band = charge(incidence, 1.49)
+    assert clo + epa_increment == pytest.approx(band, rel=1e-12)
+    # The old framing (each item from no omega-3) over-counted the band.
+    assert clo + charge(incidence, 1.49) > 1.2 * band
 
 
 def test_af_relative_risks_reproduce_gencer_2021():
@@ -223,12 +269,46 @@ def test_incident_condition_loss_closed_form():
     loss = expected_incident_condition_loss(
         survival, exposure, discount, incidence, np.array([1.5]), np.array([0.02])
     )
-    q = np.array([0.05, 0.10, 0.0])
-    ever = 1 - np.cumprod(1 - q)
-    expected = 0.02 * np.sum(discount * survival[0] * ever)
+    # Condition-free shares without and with the intervention (RR 1.5 on the
+    # yearly hazard while exposed; baseline onset continues in year 3).
+    free_without = np.array([0.9, 0.9 * 0.8, 0.9 * 0.8 * 0.6])
+    free_with = np.array([0.85, 0.85 * 0.7, 0.85 * 0.7 * 0.6])
+    excess = free_without - free_with
+    np.testing.assert_allclose(excess, [0.05, 0.125, 0.075])
+    expected = 0.02 * np.sum(discount * survival[0] * excess)
     assert loss[0] == pytest.approx(expected)
-    # Onset stops with exposure, but the condition keeps costing QALYs.
-    assert ever[2] == ever[1] > 0
+    # Onset stops with exposure; the excess cases keep costing QALYs, and
+    # shrink only as people who would have got the condition anyway do.
+    assert excess[2] == pytest.approx(excess[1] * 0.6)
+    # The pre-fix formula charged everyone, including people who get the
+    # condition anyway: 1 - prod(1 - q) with q = [0.05, 0.10, 0].
+    uncorrected = 0.02 * np.sum(
+        discount * survival[0] * (1 - np.cumprod(1 - np.array([0.05, 0.10, 0.0])))
+    )
+    assert loss[0] < uncorrected
+
+
+def test_incident_condition_loss_matches_a_microsimulation():
+    """People who develop the condition anyway gain no excess case."""
+    rng = np.random.default_rng(11)
+    n_people, n_years = 200_000, 30
+    incidence = np.linspace(0.005, 0.08, n_years)
+    rr = 1.8
+    exposure = (np.arange(n_years) < 20).astype(float)
+    u = rng.random((n_people, n_years))
+    hazard_with = incidence * (1 + exposure * (rr - 1))
+    onset_without = np.cumsum(u < incidence, axis=1) > 0
+    onset_with = np.cumsum(u < hazard_with, axis=1) > 0
+    simulated_excess = onset_with.mean(axis=0) - onset_without.mean(axis=0)
+    survival = np.ones((1, n_years))
+    discount = np.ones(n_years)
+    loss = expected_incident_condition_loss(
+        survival, exposure, discount, incidence, np.array([rr]), np.array([1.0])
+    )[0]
+    assert loss == pytest.approx(simulated_excess.sum(), rel=0.02)
+    # Charging the excess hazard to everyone would overstate it here.
+    q = incidence * (rr - 1) * exposure
+    assert np.sum(1 - np.cumprod(1 - q)) > 1.15 * loss
 
 
 positive_vectors = st.lists(st.floats(0.0, 0.2), min_size=1, max_size=12)
@@ -266,6 +346,61 @@ def test_incident_condition_loss_properties(
     if exposure_years == 0:
         assert low == 0.0
     assert value(rr_low, loss * scale) == pytest.approx(scale * low, abs=1e-15)
+    # The excess never exceeds the baseline condition-free share S0: only
+    # people who would stay free of the condition can gain an excess case.
+    free_without = np.cumprod(1 - incidence)
+    ceiling = loss * np.sum(discount * survival[0] * free_without)
+    assert high <= ceiling + 1e-15
+    # With an overwhelming relative risk everyone still free in the first
+    # exposed year with nonzero incidence gets the condition then: the excess
+    # is S0 from there on, never 1. (Incidence below 1e-4 is zeroed so a
+    # finite relative risk saturates the first such year.)
+    coarse = np.where(incidence < 1e-4, 0.0, incidence)
+    exposed_onset = np.flatnonzero((exposure > 0) & (coarse > 0))
+    if exposed_onset.size:
+        first = exposed_onset[0]
+        saturated = expected_incident_condition_loss(
+            survival,
+            exposure,
+            discount,
+            coarse,
+            np.array([2.0 / coarse[first]]),
+            np.array([loss]),
+        )[0]
+        coarse_free = np.cumprod(1 - coarse)
+        limit = loss * np.sum((discount * survival[0] * coarse_free)[first:])
+        assert saturated == pytest.approx(limit, rel=1e-9, abs=1e-15)
+
+
+@settings(max_examples=60, deadline=None, derandomize=True, database=None)
+@given(
+    incidence=st.lists(st.floats(0.0, 0.2), min_size=1, max_size=15),
+    rr_first=st.floats(1.0, 2.0),
+    rr_step=st.floats(1.0, 2.0),
+)
+def test_incident_condition_increments_telescope(incidence, rr_first, rr_step):
+    """RR a, then RR b/a on the incidence a*h, charges RR b on h exactly.
+
+    With lifelong exposure to the first intervention its background hazard
+    really is a*h in every year, so the two increments must add up to the
+    single step from h to b*h (the CLO plus high-EPA case).
+    """
+    n = len(incidence)
+    incidence = np.array(incidence)
+    survival = np.cumprod(np.full(n, 0.98))[None, :]
+    discount = 0.97 ** np.arange(n)
+    exposure = np.ones(n)
+
+    def charge(rates, rr):
+        return expected_incident_condition_loss(
+            survival, exposure, discount, rates, np.array([rr]), np.array([0.02])
+        )[0]
+
+    first = charge(incidence, rr_first)
+    second = charge(incidence * rr_first, rr_step)
+    assert first + second == pytest.approx(
+        charge(incidence, rr_first * rr_step), rel=1e-9, abs=1e-15
+    )
 
 
 def test_other_harms_keep_their_draws_when_an_incident_harm_is_added():

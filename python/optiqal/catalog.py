@@ -1924,6 +1924,34 @@ def _lognormal_ratio_from_ci(point: float, low: float, high: float) -> Distribut
 OMEGA3_AF_RR_UP_TO_1G = _lognormal_ratio_from_ci(1.12, 1.03, 1.22)
 OMEGA3_AF_RR_OVER_1G = _lognormal_ratio_from_ci(1.49, 1.04, 2.15)
 
+
+def _lognormal_quotient(numerator: Distribution, denominator: Distribution) -> Distribution:
+    """Lognormal for ``numerator / denominator`` of two independent lognormals."""
+    return Distribution(
+        type="lognormal",
+        params={
+            "log_mean": numerator.params["log_mean"] - denominator.params["log_mean"],
+            "log_sd": float(
+                np.hypot(numerator.params["log_sd"], denominator.params["log_sd"])
+            ),
+        },
+    )
+
+
+# omega3_epa_2g is modeled as an increment over omega3_clo: its benefit HR is
+# the increment over CLO's. Its AF harm is the increment too. On CLO the AF
+# hazard is already the <=1 g/d band's HR 1.12 times baseline; adding 2 g/d
+# moves the total into the >1 g/d band, HR 1.49. So the increment's relative
+# risk is the band ratio 1.49 / 1.12 (median 1.33), applied to the incidence
+# on CLO (1.12 times the registry rate). Each Gencer trial tested one dose, so
+# the two band estimates come from disjoint trials and their log-SDs add in
+# quadrature. Because the engine multiplies the hazard, the CLO harm plus this
+# increment charge exactly what the >1 g/d band charges from no omega-3.
+# Judgment: incremental framing, matching the item's benefit.
+OMEGA3_AF_RR_OVER_1G_VS_UP_TO_1G = _lognormal_quotient(
+    OMEGA3_AF_RR_OVER_1G, OMEGA3_AF_RR_UP_TO_1G
+)
+
 # Baseline incidence: Kjerpeseth et al. 2021, Heart 107:201 (PMID 32820014),
 # Table 1: age-standardised incidence of inpatient admission or death from AF
 # per 100,000 person-years, whole Norwegian population, 2014. Men 18-44: 35;
@@ -1934,6 +1962,10 @@ AF_BASELINE_INCIDENCE_NORWAY_2014 = AgeBandedIncidence(
     male=((18, 35e-5), (45, 291e-5), (65, 2125e-5), (85, 6195e-5)),
     female=((18, 9e-5), (45, 105e-5), (65, 1231e-5), (85, 4066e-5)),
     source="https://pubmed.ncbi.nlm.nih.gov/32820014/",
+)
+# The same rates on CLO: the <=1 g/d band's median HR (1.12) times baseline.
+AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G = AF_BASELINE_INCIDENCE_NORWAY_2014.scaled(
+    float(np.exp(OMEGA3_AF_RR_UP_TO_1G.params["log_mean"]))
 )
 
 # Utility loss with AF: Hvidberg & Hernandez Alava 2023, PharmacoEconomics
@@ -1954,7 +1986,10 @@ OMEGA3_AF_SOURCES = (
 )
 
 
-def omega3_atrial_fibrillation_harm(relative_risk: Distribution) -> HarmEffect:
+def omega3_atrial_fibrillation_harm(
+    relative_risk: Distribution,
+    baseline_incidence: AgeBandedIncidence = AF_BASELINE_INCIDENCE_NORWAY_2014,
+) -> HarmEffect:
     """Excess incident AF from omega-3 at the item's EPA+DHA dose band."""
     return HarmEffect(
         id="atrial_fibrillation",
@@ -1963,7 +1998,7 @@ def omega3_atrial_fibrillation_harm(relative_risk: Distribution) -> HarmEffect:
             "EQ-5D utility loss of AF for life."
         ),
         source="https://pubmed.ncbi.nlm.nih.gov/34612056/",
-        baseline_incidence=AF_BASELINE_INCIDENCE_NORWAY_2014,
+        baseline_incidence=baseline_incidence,
         relative_risk=relative_risk,
         chronic_annual_qaly_loss=AF_CHRONIC_ANNUAL_QALY_LOSS,
     )
@@ -2583,8 +2618,14 @@ _add(
         log_sd=0.10,
         annual_cost=227,  # $27.95 / 90 softgels * 2/day = 45 days, * 365/45
         qol_annual=0.002,
-        # +2 g/d (product label, not verified here): Gencer 2021's >1 g/d band.
-        harm_effects=[omega3_atrial_fibrillation_harm(OMEGA3_AF_RR_OVER_1G)],
+        # +2 g/d on top of CLO (product label, not verified here): the step
+        # from Gencer 2021's <=1 g/d band to its >1 g/d band.
+        harm_effects=[
+            omega3_atrial_fibrillation_harm(
+                OMEGA3_AF_RR_OVER_1G_VS_UP_TO_1G,
+                AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G,
+            )
+        ],
         interaction_tags=["bleeding_stack"],
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
@@ -2604,7 +2645,8 @@ _add(
         #   0.97 (0.93-1.01), 45 RCTs, high-certainty evidence of little or
         #   no effect.
         # - Gencer 2021 (PMID 34612056): atrial fibrillation HR 1.49
-        #   (1.04-2.15) at >1 g/d (the harm above).
+        #   (1.04-2.15) at >1 g/d and 1.12 (1.03-1.22) at <=1 g/d (the harm
+        #   above is the step between the two bands).
         # The benefit HR (0.955) is left as authored: only REDUCE-IT (4 g/d
         # pure EPA against a mineral-oil comparator) shows a large effect;
         # STRENGTH and VITAL are null and the Cochrane mortality estimate is

@@ -238,7 +238,10 @@ DIRECT_HARM_EVIDENCE: Dict[Tuple[str, str], HarmEvidence] = {
     ),
     ("omega3_epa_2g", "atrial_fibrillation"): HarmEvidence(
         basis="primary_source_figure",
-        note=_OMEGA3_AF_NOTE + " Dose band >1 g/d: HR 1.49 (1.04-2.15).",
+        note=_OMEGA3_AF_NOTE
+        + " Increment over omega3_clo: the step from the <=1 g/d band (HR 1.12,"
+        " 1.03-1.22) to the >1 g/d band (HR 1.49, 1.04-2.15), i.e. RR 1.49 / 1.12"
+        " on the incidence on CLO.",
         sources=_OMEGA3_AF_SOURCES,
     ),
 }

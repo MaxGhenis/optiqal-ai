@@ -708,8 +708,10 @@ def _sample_harm_parameters(
     """Draw each harm source's uncertain parameters once, in source order.
 
     Incident-condition parameters are drawn after a harm's other parameters
-    and only for harms that declare them, so every other harm keeps its
-    draws. They need the model-year ``ages`` and the profile ``sex``.
+    and only for harms that declare them, so harms before it in source order
+    keep their draws; later harms and interaction rules shift unless their
+    distributions consume no randomness (point values). They need the
+    model-year ``ages`` and the profile ``sex``.
     """
     sampled = []
     for harm in harm_sources:
@@ -777,29 +779,50 @@ def expected_incident_condition_loss(
 ) -> np.ndarray:
     """Expected discounted QALY loss from an intervention-caused chronic condition.
 
-    In model year ``t`` the excess chance of onset is
-    ``q[t] = exposure[t] * clip(baseline_incidence[t] * (relative_risk - 1), 0, 1)``,
-    independently across years. Once the condition starts it costs
-    ``chronic_annual_loss`` in its onset year and every later year alive,
-    whether or not exposure continues; onset does not change survival. So::
+    In model year ``t`` a person still free of the condition develops it
+    with chance ``h[t] = clip(baseline_incidence[t], 0, 1)`` without the
+    intervention and ``clip(h[t] + q[t], 0, 1)`` with it, where the excess
+    ``q[t] = exposure[t] * max(h[t] * (relative_risk - 1), 0)``: the relative
+    risk multiplies the yearly hazard while exposed. So the condition-free
+    shares are::
 
-        loss * sum_u discount[u] * survival[u] * (1 - prod_{t<=u} (1 - q[t]))
+        S0[u] = prod_{t<=u} (1 - h[t])                (every model year)
+        S1[u] = prod_{t<=u} (1 - clip(h[t] + q[t], 0, 1))
 
-    A relative risk at or below 1 gives no excess onset (never a benefit).
-    Returns the nonnegative expected loss per draw, shape ``(n_draws,)``.
+    and the excess prevalence is ``S0[u] - S1[u]``. Only people who would
+    still be free of the condition can gain an excess case: someone who
+    develops it anyway at the baseline rate is not charged again, so the
+    excess prevalence never exceeds ``S0[u]``. Once the condition starts it
+    costs ``chronic_annual_loss`` in its onset year and every later year
+    alive, whether or not exposure continues; onset does not change
+    survival. So the loss is::
+
+        loss * sum_u discount[u] * survival[u] * (S0[u] - S1[u])
+
+    Because the relative risk multiplies the hazard, increments telescope: a
+    harm at RR ``a`` plus a second harm at RR ``b / a`` on the baseline
+    incidence ``a * h`` charges exactly what one harm at RR ``b`` charges on
+    ``h``. A relative risk at or below 1 gives no excess onset (never a
+    benefit). Returns the nonnegative expected loss per draw, shape
+    ``(n_draws,)``.
     """
     survival = np.atleast_2d(np.asarray(survival, dtype=float))
     exposure = np.atleast_2d(np.asarray(exposure, dtype=float))
     discount = np.asarray(discount, dtype=float)[None, :]
-    incidence = np.asarray(baseline_incidence, dtype=float)[None, :]
+    incidence = np.clip(np.asarray(baseline_incidence, dtype=float), 0.0, 1.0)[None, :]
     risk = np.asarray(relative_risk, dtype=float).reshape(-1, 1)
     loss = np.clip(np.asarray(chronic_annual_loss, dtype=float), 0.0, None).reshape(-1)
-    excess = np.clip(incidence * (risk - 1.0), 0.0, 1.0)
-    onset = np.clip(exposure * excess, 0.0, 1.0)
-    ever = 1.0 - np.cumprod(1.0 - onset, axis=1)
-    n_draws = max(survival.shape[0], ever.shape[0], loss.shape[0])
-    ever = np.broadcast_to(ever, (n_draws, survival.shape[1]))
-    return loss * np.sum(discount * survival * ever, axis=1)
+    excess_hazard = np.clip(exposure, 0.0, 1.0) * np.clip(
+        incidence * (risk - 1.0), 0.0, None
+    )
+    free_without = np.cumprod(1.0 - incidence, axis=1)
+    free_with = np.cumprod(1.0 - np.clip(incidence + excess_hazard, 0.0, 1.0), axis=1)
+    excess_prevalence = np.clip(free_without - free_with, 0.0, None)
+    n_draws = max(survival.shape[0], excess_prevalence.shape[0], loss.shape[0])
+    excess_prevalence = np.broadcast_to(
+        excess_prevalence, (n_draws, survival.shape[1])
+    )
+    return loss * np.sum(discount * survival * excess_prevalence, axis=1)
 
 
 def _harm_draws_for_policy(

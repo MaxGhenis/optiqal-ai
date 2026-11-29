@@ -252,6 +252,21 @@ class AgeBandedIncidence:
             if any(not 0 <= float(rate) <= 1 for _, rate in bands):
                 raise ValueError(f"{sex} incidence rates must be in [0, 1]")
 
+    def scaled(self, factor: float, source: Optional[str] = None) -> "AgeBandedIncidence":
+        """The same bands with every rate multiplied by ``factor``.
+
+        Used for an intervention modeled as an increment over another one
+        that already multiplies the hazard by ``factor``.
+        """
+        factor = float(factor)
+        if not np.isfinite(factor) or factor < 0:
+            raise ValueError(f"Incidence scale factor must be nonnegative, got {factor}")
+        return AgeBandedIncidence(
+            male=tuple((lower, rate * factor) for lower, rate in self.male),
+            female=tuple((lower, rate * factor) for lower, rate in self.female),
+            source=self.source if source is None else source,
+        )
+
     def rates(self, ages: Any, sex: str) -> np.ndarray:
         """Baseline annual incidence at each age for ``sex``."""
         if sex not in ("male", "female"):
@@ -268,12 +283,15 @@ class HarmEffect:
     """Direct harm from an intervention while active.
 
     An incident-condition harm sets ``baseline_incidence``, ``relative_risk``
-    and ``chronic_annual_qaly_loss`` together: in each exposed year the
-    chance of onset is the baseline incidence at that age and sex times
-    ``relative_risk - 1`` (clipped to [0, 1]), and after onset the condition
-    costs ``chronic_annual_qaly_loss`` in every remaining year of life,
-    whether or not the intervention continues. Onset does not change
-    survival.
+    and ``chronic_annual_qaly_loss`` together: in each exposed year
+    ``relative_risk`` multiplies the yearly onset chance (the baseline
+    incidence at that age and sex) of a person still free of the condition,
+    so the excess is the baseline incidence times ``relative_risk - 1``;
+    people who develop it anyway at the baseline rate gain no excess case.
+    After onset the condition costs
+    ``chronic_annual_qaly_loss`` in every remaining year of life, whether or
+    not the intervention continues. Onset does not change survival. See
+    ``simulate.expected_incident_condition_loss``.
     """
 
     id: str
