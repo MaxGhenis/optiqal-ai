@@ -21,7 +21,13 @@ from typing import Any
 import numpy as np
 
 from .bundles import BUNDLES
-from .catalog import CATALOG, CatalogEntry, public_display_category
+from .catalog import (
+    CATALOG,
+    UNINSURED,
+    CatalogEntry,
+    InsuranceContext,
+    public_display_category,
+)
 from .confounding import ConfoundingPrior
 from .intervention import (
     Distribution,
@@ -180,6 +186,12 @@ class ProtocolContext:
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
     residual_mode: ResidualMode = "evidence_rule"
+    # Who pays for each item. ``UNINSURED`` prices everything at the catalog's
+    # cash retail sticker, which is what this path did before insurance was
+    # represented; any other context prices coverable items (prescriptions,
+    # DME, specialist devices) at expected out-of-pocket cost through
+    # ``InsuranceContext.patient_cost`` and the item's ``AccessProfile``.
+    insurance: InsuranceContext = UNINSURED
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -937,6 +949,57 @@ def cost_per_qaly(total_cost: float, total_qaly: float) -> float | None:
     return total_cost / total_qaly
 
 
+def is_sticker_perspective(insurance: InsuranceContext) -> bool:
+    """True when the context leaves every price at sticker (no payer share).
+
+    With ``cost_share >= 1`` a covered claim and a denied one both cost the
+    full sticker, so ``patient_cost`` returns the sticker for every item.
+    """
+    return float(insurance.cost_share) >= 1.0
+
+
+def item_annual_costs(
+    item_id: str,
+    sticker: float | None,
+    insurance: InsuranceContext,
+) -> tuple[float | None, float | None]:
+    """Return ``(sticker, patient)`` annual cost for one protocol item.
+
+    ``sticker`` is the catalog's cash retail price. ``patient`` is the expected
+    out-of-pocket price under ``insurance`` for the item's ``AccessProfile``.
+    When coverage changes nothing the authored sticker value is returned as
+    the patient cost unchanged, so the uninsured path stays byte-identical.
+    """
+    if sticker is None:
+        return None, None
+    patient = insurance.patient_cost(float(sticker), CATALOG[item_id].access_profile)
+    if patient == float(sticker):
+        return sticker, sticker
+    return sticker, patient
+
+
+def cost_perspective_payload(insurance: InsuranceContext) -> dict[str, Any]:
+    """Describe whose costs the $/QALY figures count."""
+    sticker = is_sticker_perspective(insurance)
+    return {
+        "insurance_context": insurance.name,
+        "perspective": "sticker" if sticker else "patient_out_of_pocket",
+        "cost_share": float(insurance.cost_share),
+        "denial_rate": dict(insurance.denial_rate),
+        "note": (
+            "Every item is priced at its cash retail sticker."
+            if sticker
+            else (
+                "Coverable items (generic/brand Rx, DME, specialist devices) are priced at "
+                "expected patient out-of-pocket cost under this insurance context; OTC "
+                "supplements and behavioral items stay at sticker. Insurance moves who pays, "
+                "not what the item costs: under a health-sector or societal perspective the "
+                "sticker price is still the cost."
+            )
+        ),
+    }
+
+
 def reference_case_payload() -> dict[str, Any]:
     """Reference-case assumptions and current-protocol compliance metadata."""
     discounting_matches_reference_case = (
@@ -1572,6 +1635,8 @@ def ranking_projection(item: dict[str, Any]) -> dict[str, Any]:
         "category",
         "display_category",
         "annual_cost",
+        "sticker_annual_cost",
+        "patient_annual_cost",
         "modeled_total_cost",
         "cost_per_qaly",
         "total_qaly",
@@ -4191,7 +4256,10 @@ def estimate_item(
     p_harm = float(np.mean(total_draws < 0))
     if p_benefit == 0.0 and p_harm == 0.0:
         p_benefit = p_harm = 0.5
-    total_cost = modeled_total_cost(item.get("annual_cost"), resolved.qol_years)
+    sticker_annual_cost, patient_annual_cost = item_annual_costs(
+        item["id"], item.get("annual_cost"), context.insurance
+    )
+    total_cost = modeled_total_cost(patient_annual_cost, resolved.qol_years)
     item_cost_per_qaly = cost_per_qaly(total_cost, total_qaly)
     qaly_lineage = qaly_lineage_payload(
         resolved=resolved,
@@ -4211,7 +4279,13 @@ def estimate_item(
         "status": item.get("status"),
         "category": item.get("category"),
         "display_category": item.get("display_category"),
-        "annual_cost": item.get("annual_cost"),
+        # ``annual_cost`` is what the model charges (patient cost under
+        # ``context.insurance``); the sticker stays alongside it so any
+        # insurance discount is auditable.
+        "annual_cost": patient_annual_cost,
+        "sticker_annual_cost": sticker_annual_cost,
+        "patient_annual_cost": patient_annual_cost,
+        "insurance_context": context.insurance.name,
         "modeled_total_cost": round(total_cost, 2),
         "cost_per_qaly": (
             None if item_cost_per_qaly is None else round(item_cost_per_qaly)
@@ -4579,6 +4653,8 @@ def build_state_marginal_decision_table(
                     "p_drop_benefit": row["p_positive"],
                     "continue_cost_per_qaly": estimate.get("cost_per_qaly"),
                     "modeled_total_cost": estimate.get("modeled_total_cost"),
+                    "sticker_annual_cost": estimate.get("sticker_annual_cost"),
+                    "patient_annual_cost": estimate.get("patient_annual_cost"),
                     "supplying_product": supplying_products.get(item_id),
                     "co_packaged_with": siblings,
                     # A drop is only executable on its own if nothing else in
@@ -5003,6 +5079,17 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"formal reference case: {'yes' if current_model['is_formal_reference_case'] else 'no'}"
     )
     lines.append(f"- Utility gap: {current_model['gap']}")
+    cost_perspective = payload.get("cost_perspective")
+    if cost_perspective:
+        perspective_label = (
+            "sticker (cash retail)"
+            if cost_perspective["perspective"] == "sticker"
+            else "patient out-of-pocket"
+        )
+        lines.append(
+            f"- Cost perspective: {perspective_label}; insurance context "
+            f"`{cost_perspective['insurance_context']}`. {cost_perspective['note']}"
+        )
     lines.append("")
     lines.append("## Baseline")
     lines.append("")
@@ -5234,6 +5321,7 @@ def main(context: ProtocolContext | None = None) -> None:
         "generated_at": date.today().isoformat(),
         "profile": profile_payload(context.profile),
         "reference_case": reference_case_payload(),
+        "cost_perspective": cost_perspective_payload(context.insurance),
         "assumptions": {
             "qaly_discount_rate": QALY_DISCOUNT_RATE,
             "cost_discount_rate": COST_DISCOUNT_RATE,
