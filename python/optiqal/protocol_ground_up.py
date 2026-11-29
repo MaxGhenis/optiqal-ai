@@ -3514,7 +3514,9 @@ def build_additional_specs(
                 "hiit_3x_week",
                 observed_hr=1.0,
                 log_sd=0.08,
-                qol_annual=0.0038 * hiit_headroom - 0.0008 * (1.0 - sleep_need),
+                # The recovery cost of a third session grows with sleep need
+                # (a burden: higher means worse sleep).
+                qol_annual=0.0038 * hiit_headroom - 0.0008 * sleep_need,
                 qol_years=12,
                 general_qol_utility_weight_ids=FUNCTION_QOL,
                 general_qol_lineage_note=(
