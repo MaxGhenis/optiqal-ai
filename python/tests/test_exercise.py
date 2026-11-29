@@ -14,14 +14,25 @@ import sqlite3
 from dataclasses import replace
 from datetime import date, timedelta
 
+import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import optiqal.analyzer as analyzer_module
 import optiqal.protocol_ground_up as pg
 from optiqal import exercise as ex
-from optiqal.catalog import CATALOG
-from optiqal.confounding import CATEGORY_PRIORS
+from optiqal.analyzer import AnalysisConfig, Decision
+from optiqal.catalog import (
+    CATALOG,
+    GENERIC_STRENGTH_HR,
+    STUDY_IDS_BY_ID,
+    legacy_exercise_catalog_entries,
+    simulate_catalog,
+)
+from optiqal.confounding import CATEGORY_PRIORS, INTERVENTION_PRIORS
+from optiqal.evidence import load_studies
+from optiqal.profile import Profile
 from optiqal.qol_annotations import GENERAL_QOL_EVIDENCE
 
 PROPERTY = settings(max_examples=150, deadline=None, derandomize=True, database=None)
@@ -592,3 +603,89 @@ def test_legacy_protocol_estimates_have_no_mortality_leg():
     for item_id in EXERCISE_IDS:
         estimate = pg.estimate_item(items[item_id], specs[item_id], baseline, context)
         assert estimate["mortality_qaly"] == 0.0, item_id
+
+
+# Pre-change catalog numbers: the base commit's simulate_catalog rows for these
+# entries (40-year-old man, 200 draws, seed 42), run on the synthetic profile.
+LEGACY_CATALOG_TOTAL_QALY = {
+    "hiit_1x_week": 0.009660618878898176,
+    "hiit_2x_week": 0.015055886547133706,
+    "hiit_3x_week": 0.012913041722474872,
+    "zone2_cardio_2x_week": 0.00686133276046221,
+    "tempo_run_1x_week": 0.010835967653011647,
+    "strength_maintenance": 0.0020745605204465843,
+}
+
+
+def test_legacy_catalog_entries_reproduce_the_pre_change_numbers():
+    entries = legacy_exercise_catalog_entries()
+    assert set(entries) == set(EXERCISE_IDS)
+    for item_id, entry in entries.items():
+        assert entry.hr_observed == 1.0
+        assert entry.has_direct_mortality_effect is False
+        prior = INTERVENTION_PRIORS[item_id]
+        assert (entry.conf_alpha, entry.conf_beta) == (prior.alpha, prior.beta)
+        assert entry.study_quality == "rct_standard"
+        assert entry.to_intervention(pub_bias_shrinkage=0.30).mortality is None
+    rows = simulate_catalog(
+        catalog_entries=entries,
+        profile=Profile(40, "male", "normal", "never", False),
+        n_simulations=200,
+        random_state=42,
+    )
+    by_id = {row["id"]: row for row in rows}
+    for item_id, total in LEGACY_CATALOG_TOTAL_QALY.items():
+        assert by_id[item_id]["mort_qaly"] == 0.0
+        assert by_id[item_id]["total_qaly"] == pytest.approx(total, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Generic catalog entries
+# ---------------------------------------------------------------------------
+def test_generic_catalog_entries_carry_sourced_mortality_legs():
+    for item_id in CARDIO_IDS:
+        entry = CATALOG[item_id]
+        assert entry.has_direct_mortality_effect
+        assert entry.hr_observed == pytest.approx(
+            ex.crf_observed_hr(ex.cardio_item_vo2_gain(item_id, None))
+        )
+        assert entry.hr_observed < 1.0
+    strength = CATALOG["strength_maintenance"]
+    assert strength.has_direct_mortality_effect
+    assert strength.hr_observed == GENERIC_STRENGTH_HR
+    row_ids = STUDY_IDS_BY_ID["strength_maintenance"]
+    rows = {row.id: row for row in load_studies()}
+    assert [rows[row_id].estimate.value for row_id in row_ids] == [GENERIC_STRENGTH_HR]
+    for item_id in (*CARDIO_IDS, "strength_maintenance"):
+        entry = CATALOG[item_id]
+        assert (entry.conf_alpha, entry.conf_beta) == (
+            CATEGORY_PRIORS["exercise"].alpha,
+            CATEGORY_PRIORS["exercise"].beta,
+        )
+        assert entry.to_intervention(pub_bias_shrinkage=0.30).mortality is not None
+    zone2 = CATALOG["zone2_cardio_2x_week"]
+    assert zone2.hr_observed == 1.0
+    assert zone2.to_intervention(pub_bias_shrinkage=0.30).mortality is None
+    # Lang 2024's per-MET HR prices the CRF legs; items without one drop it.
+    for item_id in EXERCISE_IDS:
+        cites_lang = any("38599681" in source for source in CATALOG[item_id].sources)
+        assert cites_lang == (item_id in CARDIO_IDS), item_id
+
+
+@pytest.mark.parametrize("item_id", ["strength_maintenance", "hiit_2x_week"])
+def test_drop_is_negated_add_for_exercise_mortality_legs(item_id):
+    config = AnalysisConfig(
+        profile=Profile(40, "male", "normal", "never", False),
+        n_simulations=64,
+        random_state=7,
+    )
+    add, add_draws = analyzer_module._evaluate_decision(
+        Decision("add", item_id, "x"), config
+    )
+    drop, drop_draws = analyzer_module._evaluate_decision(
+        Decision("drop", item_id, "x"), config
+    )
+    assert add["mort_qaly"] > 0.0
+    assert drop["mort_qaly"] == -add["mort_qaly"]
+    assert drop["total_qaly"] == -add["total_qaly"]
+    np.testing.assert_array_equal(drop_draws, -add_draws)

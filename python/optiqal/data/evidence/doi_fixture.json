@@ -529,6 +529,18 @@
     "title": "Effect of cocoa flavanol supplementation for the prevention of cardiovascular disease events: the COcoa Supplement and Multivitamin Outcomes Study (COSMOS) randomized clinical trial.",
     "year": 2022
   },
+  "35599175": {
+    "abstract_sha256": "0cfea122e51e6523c80895699136c678a32349f3e77d463d2e3afed0170863e8",
+    "doi": "10.1016/j.amepre.2022.03.020",
+    "journal": "American journal of preventive medicine",
+    "pmid": "35599175",
+    "quotes": {
+      "shailendra2022_resistance_training_mortality": "b7832df721f3a47e5ed2a93807883badd70e9e320e14609c7b89981cbc74691e"
+    },
+    "resolved_at": "2026-11-29",
+    "title": "Resistance Training and Mortality Risk: A Systematic Review and Meta-Analysis.",
+    "year": 2022
+  },
   "36029480": {
     "abstract_sha256": "da2fac4008108cf0ea7b344c5b70f35bd2eecf50225183720b02f521a4aaa2a3",
     "doi": "10.1002/pds.5535",

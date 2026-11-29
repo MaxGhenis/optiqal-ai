@@ -16,7 +16,9 @@ from typing import Any, Dict, List, Literal, Mapping, Optional
 
 import numpy as np
 
+from . import exercise as _exercise
 from .confounding import (
+    CATEGORY_PRIORS,
     INTERVENTION_PRIORS,
     ConfoundingPrior,
     publication_bias_correct,
@@ -1562,21 +1564,42 @@ _add(
         evidence_quality="high",
     )
 )
+# Exercise items. The generic entries describe someone who does not already
+# do the item (the web API takes the person's current stack separately), at
+# the Milanovic trials' average fitness. Interval and tempo work carry a
+# cardiorespiratory-fitness mortality leg and strength the resistance-training
+# leg; zone 2 replaces easy work at the same volume and intensity, so the
+# generic entry has none. The personalized protocol path re-derives every leg
+# from the person's workout log (optiqal/exercise.py).
+# legacy_exercise_catalog_entries() returns the earlier QoL-only entries.
+
+
+def _generic_cardio_hr(item_id: str) -> float:
+    return _exercise.crf_observed_hr(_exercise.cardio_item_vo2_gain(item_id, None))
+
+
+# Shailendra 2022 Am J Prev Med (PMID 35599175): any resistance training vs
+# none, all-cause mortality RR 0.85 (95% CI 0.77-0.93), 6 studies. Momma 2022
+# (PMID 35228201) reports the same 0.85 for any muscle-strengthening activity.
+GENERIC_STRENGTH_HR = 0.85
+
+
 _add(
     _catalog_entry(
         "hiit_1x_week",
         "HIIT 1x/week",
         "supplement_candidate",
-        hr_observed=1.0,
+        hr_observed=_generic_cardio_hr("hiit_1x_week"),
         log_sd=0.06,
         annual_cost=0,
         qol_annual=0.0014,
         qol_years=12,
-        has_direct_mortality_effect=False,
+        has_direct_mortality_effect=True,
         exclusive_group="cardio_mode",
         notes=(
             "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. "
-            "Modeled through modest CRF/VO2max utility, not a direct mortality claim."
+            "Modeled through modest CRF/VO2max utility plus a mortality leg: the expected VO2max gain over endurance work "
+            "priced through the per-MET fitness-mortality association, then shrunk by the exercise confounding prior."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/26243014/",
@@ -1589,16 +1612,17 @@ _add(
         "hiit_2x_week",
         "HIIT 2x/week",
         "supplement_candidate",
-        hr_observed=1.0,
+        hr_observed=_generic_cardio_hr("hiit_2x_week"),
         log_sd=0.07,
         annual_cost=0,
         qol_annual=0.0022,
         qol_years=12,
-        has_direct_mortality_effect=False,
+        has_direct_mortality_effect=True,
         exclusive_group="cardio_mode",
         notes=(
             "Structured interval training twice weekly, assumed to replace easier cardio. "
-            "Modeled as a somewhat larger CRF stimulus with diminishing marginal return."
+            "Modeled as a somewhat larger CRF stimulus with diminishing marginal return, with a "
+            "CRF-mediated mortality leg shrunk by the exercise confounding prior."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/26243014/",
@@ -1612,12 +1636,12 @@ _add(
         "hiit_3x_week",
         "HIIT 3x/week",
         "supplement_candidate",
-        hr_observed=1.0,
+        hr_observed=_generic_cardio_hr("hiit_3x_week"),
         log_sd=0.08,
         annual_cost=0,
         qol_annual=0.0019,
         qol_years=12,
-        has_direct_mortality_effect=False,
+        has_direct_mortality_effect=True,
         exclusive_group="cardio_mode",
         notes=(
             "Three structured interval sessions weekly, assumed to replace easier cardio. "
@@ -1644,11 +1668,11 @@ _add(
         exclusive_group="cardio_mode",
         notes=(
             "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace unstructured easier running. "
-            "Modeled as a small CRF and recovery-positive intervention."
+            "Modeled as a small CRF and recovery-positive intervention. It replaces easy work at the same volume and "
+            "intensity, so the generic entry has no mortality leg; the personalized model adds a volume leg only for "
+            "someone below the aerobic guideline."
         ),
-        sources=[
-            "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-        ],
+        sources=[],
     )
 )
 _add(
@@ -1656,16 +1680,16 @@ _add(
         "tempo_run_1x_week",
         "Tempo run 1x/week",
         "supplement_candidate",
-        hr_observed=1.0,
+        hr_observed=_generic_cardio_hr("tempo_run_1x_week"),
         log_sd=0.06,
         annual_cost=0,
         qol_annual=0.0016,
         qol_years=12,
-        has_direct_mortality_effect=False,
+        has_direct_mortality_effect=True,
         exclusive_group="cardio_mode",
         notes=(
             "One threshold/tempo-style run weekly, assumed to replace easier cardio. "
-            "Modeled as intermediate between easy cardio and HIIT for CRF benefit."
+            "Modeled as intermediate between easy cardio and HIIT for CRF benefit, including the CRF-mediated mortality leg."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/26243014/",
@@ -1678,18 +1702,20 @@ _add(
         "strength_maintenance",
         "Strength maintenance",
         "supplement_candidate",
-        hr_observed=1.0,
+        hr_observed=GENERIC_STRENGTH_HR,
         log_sd=0.04,
         annual_cost=0,
         qol_annual=0.0003,
         qol_years=12,
-        has_direct_mortality_effect=False,
+        has_direct_mortality_effect=True,
         exclusive_group="strength_mode",
         notes=(
-            "Structured resistance training intended to preserve strength. Modeled conservatively because its marginal value depends heavily on the training already in your routine."
+            "Structured resistance training intended to preserve strength. The QoL claim is modeled conservatively because its "
+            "marginal value depends heavily on the training already in your routine. The mortality leg is the cohort "
+            "association of any resistance training vs none, shrunk by the exercise confounding prior."
         ),
         sources=[
-            "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+            "https://pubmed.ncbi.nlm.nih.gov/35599175/",
         ],
     )
 )
@@ -3249,16 +3275,16 @@ STUDY_QUALITY_BY_ID: Dict[str, str] = {
     "sulforaphane_20_extra": "animal_or_mechanistic",
     "ginger_400": "animal_or_mechanistic",
     "rapamycin_5mg_wk": "animal_or_mechanistic",
-    # Exercise interventions use RCT-plus-cohort evidence but the causal
-    # fraction is weak (Ballin 2021, Finnish Twin Cohort). Treat as standard
-    # RCTs — the centrally loaded confounding prior handles most of the
-    # shrinkage already.
-    "hiit_1x_week": "rct_standard",
-    "hiit_2x_week": "rct_standard",
-    "hiit_3x_week": "rct_standard",
-    "tempo_run_1x_week": "rct_standard",
-    "zone2_cardio_2x_week": "rct_standard",
-    "strength_maintenance": "rct_standard",
+    # Exercise mortality legs come from cohort meta-analyses (CRF per MET,
+    # resistance training vs none), so those items take the cohort tier; the
+    # causal fraction is weak (Ballin 2021, Finnish Twin Cohort) and the
+    # exercise confounding prior carries that shrinkage. Zone 2 has no generic
+    # mortality leg, so no hazard-ratio tier applies to it.
+    "hiit_1x_week": "cohort_meta_analysis",
+    "hiit_2x_week": "cohort_meta_analysis",
+    "hiit_3x_week": "cohort_meta_analysis",
+    "tempo_run_1x_week": "cohort_meta_analysis",
+    "strength_maintenance": "cohort_meta_analysis",
     # Behavioral / environmental sleep interventions.
     "head_elevation_nightly": "observational_speculative",
     "nasacort_nightly": "rct_standard",
@@ -3283,6 +3309,7 @@ STUDY_IDS_BY_ID: Dict[str, List[str]] = {
     ],
     "magnesium_citrate_150": ["fang2016_magnesium_mortality"],
     "traditional_sauna_4x_week": ["laukkanen2015_sauna_scd"],
+    "strength_maintenance": ["shailendra2022_resistance_training_mortality"],
 }
 
 # Bundle cost allocation. Each tuple is (bundle_id, annual_dollar_share).
@@ -3496,6 +3523,73 @@ def _apply_annotations() -> None:
 
 
 _apply_annotations()
+
+
+# Exercise entries with a generic mortality leg take the calibrated exercise
+# category prior (Ballin 2021 RCT review, Finnish Twin Cohort, Mendelian
+# randomization) rather than their unsourced item-level rows, which stay in
+# priors.yaml for legacy_exercise_catalog_entries().
+EXERCISE_MORTALITY_LEG_IDS = (
+    "hiit_1x_week",
+    "hiit_2x_week",
+    "hiit_3x_week",
+    "tempo_run_1x_week",
+    "strength_maintenance",
+)
+for _item_id in EXERCISE_MORTALITY_LEG_IDS:
+    _replace_entry(
+        _item_id,
+        conf_alpha=CATEGORY_PRIORS["exercise"].alpha,
+        conf_beta=CATEGORY_PRIORS["exercise"].beta,
+    )
+
+# The exercise entries before they carried mortality legs, field for field
+# where a field reaches the numbers: observed HR 1.0 with no mortality arm,
+# the item-level confounding priors, the RCT tier and the old citations.
+_LEGACY_EXERCISE_SOURCES: Dict[str, List[str]] = {
+    "hiit_1x_week": [
+        "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+        "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+    ],
+    "hiit_2x_week": [
+        "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+        "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+        "https://pubmed.ncbi.nlm.nih.gov/40976973/",
+    ],
+    "hiit_3x_week": [
+        "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+        "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+        "https://pubmed.ncbi.nlm.nih.gov/40976973/",
+    ],
+    "zone2_cardio_2x_week": ["https://pubmed.ncbi.nlm.nih.gov/38599681/"],
+    "tempo_run_1x_week": [
+        "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+        "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+    ],
+    "strength_maintenance": ["https://pubmed.ncbi.nlm.nih.gov/38599681/"],
+}
+
+
+def legacy_exercise_catalog_entries() -> Dict[str, CatalogEntry]:
+    """The QoL-only exercise entries, for reproducing pre-mortality-leg numbers.
+
+    Pass them as ``catalog_entries`` (or patch them into ``CATALOG``) to run
+    the old exercise model; every other entry is unchanged.
+    """
+    entries: Dict[str, CatalogEntry] = {}
+    for item_id, sources in _LEGACY_EXERCISE_SOURCES.items():
+        prior = INTERVENTION_PRIORS[item_id]
+        entries[item_id] = replace(
+            CATALOG[item_id],
+            hr_observed=1.0,
+            has_direct_mortality_effect=False,
+            conf_alpha=prior.alpha,
+            conf_beta=prior.beta,
+            study_quality="rct_standard",
+            study_ids=[],
+            sources=list(sources),
+        )
+    return entries
 
 
 # =============================================================================

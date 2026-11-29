@@ -214,9 +214,6 @@
 - id: catalog:rapamycin_5mg_wk:citation
   reason: catalog author-year citation has no linked abstract-supported study row
   since: '2026-09-04'
-- id: catalog:strength_maintenance:pmid:38599681
-  reason: 'catalog citation has no abstract-supported study row: 38599681'
-  since: '2026-09-04'
 - id: catalog:suvorexant_10mg:pmid:26194728
   reason: 'catalog citation has no abstract-supported study row: 26194728'
   since: '2026-09-04'
@@ -243,9 +240,6 @@
   since: '2026-09-04'
 - id: catalog:vitamin_c_500_extra:target-tier
   reason: target-tier catalog claim has no identifiable abstract-supported study row
-  since: '2026-09-04'
-- id: catalog:zone2_cardio_2x_week:pmid:38599681
-  reason: 'catalog citation has no abstract-supported study row: 38599681'
   since: '2026-09-04'
 - id: reference:angrist2010credibility
   reason: 'reference is not an extractable study estimate: Mostly harmless econometrics: An empiricist''s
