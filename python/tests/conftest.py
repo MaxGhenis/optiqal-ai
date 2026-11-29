@@ -48,9 +48,9 @@ SYNTHETIC_WORKOUT_ONE_OFFS = (
     (24, "spin", 45.0),
     (31, "elliptical", 30.0),
     (38, "hiking-rucking", 90.0),
-    (45, "commuting", 20.0),
-    (52, "mountain-biking", 60.0),
-    (59, "pickleball", 60.0),
+    (45, "swimming", 40.0),
+    (52, "tennis", 60.0),
+    (59, "basketball", 45.0),
     # Outside the 90-day window: must not count.
     (95, "weightlifting", 60.0),
     (120, "running", 60.0),
@@ -214,7 +214,12 @@ def pytest_configure(config):
     process *before* any test — including in each pytest-xdist worker, which a
     session-scoped autouse fixture races with. Respects an existing
     OPTIQAL_HEALTH_DB (e.g. a developer pointing at real data).
+
+    A developer's declared routine (OPTIQAL_SELF_REPORT) is always cleared, so
+    the default context declares nothing and tests that need a routine build
+    a synthetic one.
     """
+    os.environ.pop("OPTIQAL_SELF_REPORT", None)
     if os.environ.get("OPTIQAL_HEALTH_DB"):
         return
 

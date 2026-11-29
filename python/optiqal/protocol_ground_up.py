@@ -50,6 +50,12 @@ from .reference_case import (
     get_public_health_utility_weight,
     utility_reference_case_status,
 )
+from .self_report import (
+    SELF_REPORT_ENV,
+    SelfReportedRoutine,
+    self_reported_routine_from_env,
+    self_reported_routine_from_payload,
+)
 from .simulate import simulate_qaly_profile_vectorized
 from .sleep import (
     AirwayContributorEstimate,
@@ -182,10 +188,14 @@ class ProtocolContext:
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
     residual_mode: ResidualMode = "evidence_rule"
-    # "measured" reads the routine from the workouts table and gives exercise
-    # items sourced mortality legs; "legacy" reproduces the strain-only,
-    # QoL-only exercise model (see build_exercise_specs).
+    # "measured" gives exercise items sourced mortality legs, with strength
+    # and interval doses from the declared routine and aerobic volume from
+    # the workouts table; "legacy" reproduces the strain-only, QoL-only
+    # exercise model (see build_exercise_specs).
     exercise_model: ExerciseModel = "measured"
+    # The declared routine (strength, intervals, alcohol; source
+    # "self_report"). None = nothing declared, so every habit is unknown.
+    self_reported_routine: SelfReportedRoutine | None = None
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -317,6 +327,10 @@ DEFAULT_PROTOCOL_CONTEXT = ProtocolContext(
         activity_level="active",
     ),
     home_sleep_study=pooled_home_sleep_study(),
+    # The repository is public, so the person's declared routine is read from
+    # OPTIQAL_SELF_REPORT (a private JSON file path or inline JSON), like the
+    # birth date; unset means nothing is declared.
+    self_reported_routine=self_reported_routine_from_env(),
 )
 
 # Backward-compatible aliases while callers migrate to ProtocolContext.
@@ -1834,7 +1848,9 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         if has_product_mappings
         else {}
     )
-    exercise_baseline = ex.load_exercise_baseline(conn, anchor_date)
+    exercise_baseline = ex.load_exercise_baseline(
+        conn, anchor_date, context.self_reported_routine
+    )
     conn.close()
 
     measured_sleep = measured_duration_hours(sleep_90)
@@ -1910,8 +1926,11 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     hiit_headroom = clamp(
         structured_intensity_headroom * (1.0 - 0.35 * fitness_signal), 0.15, 1.0
     )
-    vo2max_estimate = ex.estimated_vo2max(
-        training_180["avg_rhr"], float(context.profile.age)
+    strength_dose = ex.resolve_strength_dose(
+        context.self_reported_routine, exercise_baseline
+    )
+    interval_dose = ex.resolve_interval_dose(
+        context.self_reported_routine, exercise_baseline
     )
     vitamin_d_need = clamp((30.0 - float(labs.get("Vitamin D", 51.5))) / 20.0, 0.0, 1.0)
     kidney_caution = clamp(
@@ -1955,6 +1974,17 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             else round(very_high_strain_share, 3),
         },
         "exercise_90d": exercise_baseline.payload(),
+        "self_reported_routine": None
+        if context.self_reported_routine is None
+        else context.self_reported_routine.payload(),
+        "exercise_doses": {
+            "strength": strength_dose.payload(),
+            "intervals": interval_dose.payload(),
+            "needs_input": [
+                dose.habit for dose in (strength_dose, interval_dose) if not dose.known
+            ],
+            "declared_input_env": SELF_REPORT_ENV,
+        },
         "latest_lab_date": latest_lab_date,
         "body_comp_latest": (
             None
@@ -2057,10 +2087,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "fitness_signal": round(fitness_signal, 3),
             "hiit_headroom": round(hiit_headroom, 3),
             "exercise_baseline_known": exercise_baseline.known,
-            "vo2max_estimate_ml_kg_min": None
-            if vo2max_estimate is None
-            else round(vo2max_estimate, 1),
-            "strength_headroom": round(ex.strength_headroom(exercise_baseline), 3),
+            "strength_headroom": round(ex.strength_headroom(strength_dose), 3),
             "zone2_headroom": round(ex.zone2_headroom(exercise_baseline), 3),
             "vitamin_d_need": round(vitamin_d_need, 3),
             "kidney_caution": round(kidney_caution, 3),
@@ -2924,13 +2951,77 @@ HIIT_QOL_PER_HEADROOM = {
 ZONE2_QOL_PER_HEADROOM = 0.0018
 # Recovery cost of a third weekly interval session. It grows with sleep need
 # (a burden: higher means worse sleep).
+# Judgment: the authored 0.0008/yr is kept as the cost at the worst sleep
+# (sleep_need = 1). The old code multiplied it by (1 - sleep_need), which
+# charged good sleepers almost the full cost and poor sleepers none; after the
+# sign fix a good sleeper (sleep_need near 0.05) pays about 1/20 of it. The
+# size of the cost is unsourced and needs a ruling.
 HIIT_3X_RECOVERY_PENALTY_PER_SLEEP_NEED = 0.0008
 
 
-def hiit_3x_qol_annual(hiit_headroom: float, sleep_need: float) -> float:
+def hiit_3x_qol_annual(
+    hiit_headroom: float, sleep_need: float, unmet_share: float = 1.0
+) -> float:
     return (
-        HIIT_QOL_PER_HEADROOM["hiit_3x_week"] * hiit_headroom
+        HIIT_QOL_PER_HEADROOM["hiit_3x_week"] * hiit_headroom * unmet_share
         - HIIT_3X_RECOVERY_PENALTY_PER_SLEEP_NEED * sleep_need
+    )
+
+
+# The exercise items' rationale and citations before they carried mortality
+# legs, restored under exercise_model="legacy".
+LEGACY_EXERCISE_TEXT: dict[str, tuple[str, tuple[str, ...]]] = {
+    "hiit_1x_week": (
+        "One weekly HIIT session looks like a plausible way to improve VO2max/cardiorespiratory fitness a bit without assuming sedentary-person returns.",
+        (
+            "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+            "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+        ),
+    ),
+    "hiit_2x_week": (
+        "Two HIIT sessions per week is still plausible as a small positive, but only if it replaces easier cardio rather than stacking on top of everything.",
+        (
+            "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+            "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+            "https://pubmed.ncbi.nlm.nih.gov/40976973/",
+        ),
+    ),
+    "hiit_3x_week": (
+        "Three HIIT sessions per week could be fine for some people, but for you I model it as roughly flat to slightly worse than 2x/week unless the extra stimulus clearly outperforms the recovery cost.",
+        (
+            "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+            "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+            "https://pubmed.ncbi.nlm.nih.gov/40976973/",
+        ),
+    ),
+    "zone2_cardio_2x_week": (
+        "Structured zone-2 work is still plausible as a small positive, but less likely than HIIT to create a meaningful new stimulus in your current routine.",
+        ("https://pubmed.ncbi.nlm.nih.gov/38599681/",),
+    ),
+    "tempo_run_1x_week": (
+        "A weekly tempo run is a credible middle-ground training intervention with modest expected upside.",
+        (
+            "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+            "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+        ),
+    ),
+    "strength_maintenance": (
+        "Strength is important in general, but your marginal gain from formalizing it further appears small.",
+        ("https://pubmed.ncbi.nlm.nih.gov/38599681/",),
+    ),
+}
+
+
+def exercise_inputs_from_baseline(
+    baseline: dict[str, Any],
+) -> tuple[ex.ExerciseBaseline, ex.ResolvedDose, ex.ResolvedDose]:
+    """The workout log and the declared strength and interval doses."""
+    log = ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
+    routine = self_reported_routine_from_payload(baseline.get("self_reported_routine"))
+    return (
+        log,
+        ex.resolve_strength_dose(routine, log),
+        ex.resolve_interval_dose(routine, log),
     )
 
 
@@ -2938,28 +3029,30 @@ def build_exercise_specs(
     baseline: dict[str, Any],
     context: ProtocolContext | None = None,
 ) -> dict[str, StackSpec]:
-    """Exercise items, from the measured workout baseline.
+    """Exercise items, from the declared routine and the workout log.
 
-    ``exercise_model="measured"`` (default) reads the routine from the
-    workouts table, gives strength a muscle-strengthening dose-response leg,
-    interval and tempo work a cardiorespiratory-fitness leg and zone 2 an
-    aerobic-volume leg, and sets strength and zone-2 QoL headroom from the
-    log. ``"legacy"`` reproduces the earlier strain-only, QoL-only numbers:
-    observed HR 1.0, a constant strength claim and zone-2 headroom from the
-    strain proxy. The HIIT 3x recovery-penalty sign fix applies to both.
+    ``exercise_model="measured"`` (default) gives strength a
+    muscle-strengthening dose-response leg and interval and tempo work a
+    cardiorespiratory-fitness leg, both from the declared routine only (the
+    workout labels cannot show either), and zone 2 an aerobic-volume leg from
+    the log. Strength and interval QoL headroom come from the declared doses,
+    zone-2 headroom from logged easy minutes. ``"legacy"`` reproduces the
+    earlier strain-only, QoL-only numbers, text and citations: observed HR
+    1.0, a constant strength claim and zone-2 headroom from the strain proxy.
+    The HIIT 3x recovery-penalty sign fix applies to both.
     """
     context = resolve_protocol_context(context)
     derived = baseline["derived"]
     sleep_need = float(derived["sleep_need"])
     hiit_headroom = float(derived["hiit_headroom"])
     training_180 = baseline.get("training_180d", {})
-    routine = ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
+    log, strength_dose, interval_dose = exercise_inputs_from_baseline(baseline)
     legacy = context.exercise_model == "legacy"
-    vo2max = derived.get("vo2max_estimate_ml_kg_min")
+    current_intervals = ex.interval_current_sessions(interval_dose)
     strain_sentence = (
         f"Your 180-day Whoop pattern shows avg strain {training_180.get('avg_strain', 0)} with "
         f"{round(100 * float(training_180.get('high_strain_share') or 0.0), 1)}% of days at >=14 strain, "
-        "which sets the interval-work QoL headroom."
+        "which scales the interval-work QoL headroom."
     )
 
     def leg(
@@ -2975,20 +3068,25 @@ def build_exercise_specs(
             "has_direct_mortality_effect": True,
         }
 
-    def text(measured: str) -> str:
+    def words(item_id: str, measured: str, rationale: str, sources: tuple[str, ...]):
         if legacy:
-            return (
-                "Legacy exercise model (no mortality leg, constant strength claim, "
-                "strain-based zone-2 headroom). " + ex.exercise_routine_summary(routine)
-            )
-        return measured
+            old_rationale, old_sources = LEGACY_EXERCISE_TEXT[item_id]
+            return {
+                "personalization": (
+                    "Legacy exercise model (no mortality leg, constant strength "
+                    "claim, strain-based zone-2 headroom). "
+                    + ex.exercise_routine_summary(log, strength_dose, interval_dose)
+                ),
+                "rationale": old_rationale,
+                "sources": old_sources,
+            }
+        return {"personalization": measured, "rationale": rationale, "sources": sources}
 
     cardio_sources = (
         "https://pubmed.ncbi.nlm.nih.gov/26243014/",
         "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+        "https://pubmed.ncbi.nlm.nih.gov/2204507/",
         "https://pubmed.ncbi.nlm.nih.gov/40976973/",
-        "https://pubmed.ncbi.nlm.nih.gov/14624296/",
-        "https://pubmed.ncbi.nlm.nih.gov/11153730/",
     )
     function_lineage = "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
     specs: dict[str, StackSpec] = {}
@@ -3019,39 +3117,44 @@ def build_exercise_specs(
         ),
     }
     for item_id, (base_log_sd, low_qaly, high_qaly, rationale) in cardio_meta.items():
-        gain = ex.cardio_item_vo2_gain(item_id, vo2max)
+        gain = ex.interval_item_vo2_gain(item_id, current_intervals)
         observed_hr = ex.crf_observed_hr(gain)
+        # The strain proxy still scales the QoL claim (high training load
+        # leaves less fitness-function upside); the declared dose sets how
+        # much of the item the person already does.
+        unmet = (
+            1.0 if legacy else ex.interval_item_unmet_share(item_id, current_intervals)
+        )
         qol_annual = (
-            hiit_3x_qol_annual(hiit_headroom, sleep_need)
+            hiit_3x_qol_annual(hiit_headroom, sleep_need, unmet)
             if item_id == "hiit_3x_week"
-            else HIIT_QOL_PER_HEADROOM[item_id] * hiit_headroom
+            else HIIT_QOL_PER_HEADROOM[item_id] * hiit_headroom * unmet
         )
         specs[item_id] = make_spec(
             item_id,
-            **leg(item_id, observed_hr, base_log_sd),
+            **leg(item_id, observed_hr, base_log_sd, ex.crf_log_sd_extra(gain)),
             qol_annual=qol_annual,
             qol_years=12,
             general_qol_utility_weight_ids=FUNCTION_QOL,
             general_qol_lineage_note=function_lineage,
             low_qaly=low_qaly,
             high_qaly=high_qaly,
-            personalization=text(
+            **words(
+                item_id,
                 strain_sentence
                 + " "
-                + ex.cardio_personalization(item_id, routine, vo2max, gain, observed_hr)
+                + ex.cardio_personalization(
+                    item_id, log, interval_dose, gain, observed_hr
+                ),
+                rationale,
+                cardio_sources
+                if item_id != "tempo_run_1x_week"
+                else tuple(s for s in cardio_sources if "40976973" not in s),
             ),
-            rationale=rationale,
-            sources=cardio_sources
-            if item_id != "tempo_run_1x_week"
-            else tuple(s for s in cardio_sources if "40976973" not in s),
         )
 
-    zone2_headroom = (
-        hiit_headroom
-        if legacy
-        else float(derived.get("zone2_headroom", ex.zone2_headroom(routine)))
-    )
-    zone2_hr, zone2_sd = ex.zone2_observed_hr(routine)
+    zone2_headroom = hiit_headroom if legacy else ex.zone2_headroom(log)
+    zone2_hr, zone2_sd = ex.zone2_observed_hr(log)
     specs["zone2_cardio_2x_week"] = make_spec(
         "zone2_cardio_2x_week",
         **leg("zone2_cardio_2x_week", zone2_hr, 0.05, zone2_sd),
@@ -3061,23 +3164,20 @@ def build_exercise_specs(
         general_qol_lineage_note=function_lineage,
         low_qaly=0.0,
         high_qaly=0.025,
-        personalization=text(
-            ex.zone2_personalization(routine, zone2_headroom, zone2_hr)
-        ),
-        rationale=(
-            "Structured zone-2 work helps most below the aerobic guideline; at or above it the volume sits on the flat part of the dose-response curve."
-        ),
-        sources=(
-            "https://pubmed.ncbi.nlm.nih.gov/25844730/",
-            "https://pubmed.ncbi.nlm.nih.gov/35876019/",
-            "https://www.cdc.gov/nchs/products/databriefs/db443.htm",
+        **words(
+            "zone2_cardio_2x_week",
+            ex.zone2_personalization(log, zone2_headroom, zone2_hr),
+            "Structured zone-2 work helps most below the aerobic guideline; at or above it the volume sits on the flat part of the dose-response curve.",
+            (
+                "https://pubmed.ncbi.nlm.nih.gov/25844730/",
+                "https://pubmed.ncbi.nlm.nih.gov/35876019/",
+                "https://www.cdc.gov/nchs/products/databriefs/db443.htm",
+            ),
         ),
     )
 
-    strength_hr, strength_sd = ex.strength_observed_hr(routine)
-    strength_headroom = float(
-        derived.get("strength_headroom", ex.strength_headroom(routine))
-    )
+    strength_hr, strength_sd = ex.strength_observed_hr(strength_dose)
+    strength_headroom = ex.strength_headroom(strength_dose)
     specs["strength_maintenance"] = make_spec(
         "strength_maintenance",
         **leg("strength_maintenance", strength_hr, 0.04, strength_sd),
@@ -3095,15 +3195,16 @@ def build_exercise_specs(
         # v1); a measured estimate above it is reported, not hidden.
         low_qaly=0.0,
         high_qaly=0.01,
-        personalization=text(ex.strength_personalization(routine, strength_hr)),
-        rationale=(
-            "Two weekly strength sessions are worth most to someone who does little muscle-strengthening work now; past ~40 min/week the cohort dose-response gives no further mortality gain."
-        ),
-        sources=(
-            "https://pubmed.ncbi.nlm.nih.gov/35228201/",
-            "https://pubmed.ncbi.nlm.nih.gov/35599175/",
-            "https://odphp.health.gov/sites/default/files/2019-10/PAG_ExecutiveSummary.pdf",
-            "https://www.cdc.gov/nchs/products/databriefs/db443.htm",
+        **words(
+            "strength_maintenance",
+            ex.strength_personalization(log, strength_dose, strength_hr),
+            "Two weekly strength sessions are worth most to someone who does little muscle-strengthening work now; past ~40 min/week the cohort dose-response gives no further mortality gain.",
+            (
+                "https://pubmed.ncbi.nlm.nih.gov/35228201/",
+                "https://pubmed.ncbi.nlm.nih.gov/35599175/",
+                "https://odphp.health.gov/sites/default/files/2019-10/PAG_ExecutiveSummary.pdf",
+                "https://www.cdc.gov/nchs/products/databriefs/db443.htm",
+            ),
         ),
     )
     return specs
@@ -3711,7 +3812,7 @@ def build_additional_specs(
                 high_qaly=0.03,
                 personalization=(
                     ex.exercise_routine_summary(
-                        ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
+                        *exercise_inputs_from_baseline(baseline)
                     )
                     + " I treat sauna as a modest relaxation/recovery and BP-surrogate intervention rather than as a real direct-longevity claim."
                 ),

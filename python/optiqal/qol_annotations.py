@@ -90,7 +90,7 @@ GENERAL_QOL_EVIDENCE: Dict[str, QolEvidence] = {
     "strength_maintenance": QolEvidence(
         "rct_objective_endpoint",
         "fitness_function",
-        note="Strength gains are objective; the personalized claim scales with the share of the twice-weekly guideline the workout log shows unmet.",
+        note="Strength gains are objective; the personalized claim scales with the share of the twice-weekly guideline the declared routine leaves unmet.",
     ),
     "magnesium_200": QolEvidence(
         "supplement_industry_rct",

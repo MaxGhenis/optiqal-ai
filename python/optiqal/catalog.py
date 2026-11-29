@@ -1565,17 +1565,28 @@ _add(
     )
 )
 # Exercise items. The generic entries describe someone who does not already
-# do the item (the web API takes the person's current stack separately), at
-# the Milanovic trials' average fitness. Interval and tempo work carry a
+# do the item (the web API takes the person's current stack separately), so
+# the interval items take their full Milanovic gain. Interval and tempo work carry a
 # cardiorespiratory-fitness mortality leg and strength the resistance-training
 # leg; zone 2 replaces easy work at the same volume and intensity, so the
 # generic entry has none. The personalized protocol path re-derives every leg
-# from the person's workout log (optiqal/exercise.py).
+# from the person's declared routine and workout log (optiqal/exercise.py).
 # legacy_exercise_catalog_entries() returns the earlier QoL-only entries.
 
 
+def _generic_cardio_gain(item_id: str) -> float:
+    return _exercise.interval_item_vo2_gain(item_id, 0.0)
+
+
 def _generic_cardio_hr(item_id: str) -> float:
-    return _exercise.crf_observed_hr(_exercise.cardio_item_vo2_gain(item_id, None))
+    return _exercise.crf_observed_hr(_generic_cardio_gain(item_id))
+
+
+def _generic_cardio_log_sd(item_id: str, authored_log_sd: float) -> float:
+    """The authored log SD widened by the Milanovic gain uncertainty."""
+    return _exercise.combine_log_sd(
+        authored_log_sd, _exercise.crf_log_sd_extra(_generic_cardio_gain(item_id))
+    )
 
 
 # Shailendra 2022 Am J Prev Med (PMID 35599175): any resistance training vs
@@ -1590,7 +1601,7 @@ _add(
         "HIIT 1x/week",
         "supplement_candidate",
         hr_observed=_generic_cardio_hr("hiit_1x_week"),
-        log_sd=0.06,
+        log_sd=_generic_cardio_log_sd("hiit_1x_week", 0.06),
         annual_cost=0,
         qol_annual=0.0014,
         qol_years=12,
@@ -1613,7 +1624,7 @@ _add(
         "HIIT 2x/week",
         "supplement_candidate",
         hr_observed=_generic_cardio_hr("hiit_2x_week"),
-        log_sd=0.07,
+        log_sd=_generic_cardio_log_sd("hiit_2x_week", 0.07),
         annual_cost=0,
         qol_annual=0.0022,
         qol_years=12,
@@ -1637,7 +1648,7 @@ _add(
         "HIIT 3x/week",
         "supplement_candidate",
         hr_observed=_generic_cardio_hr("hiit_3x_week"),
-        log_sd=0.08,
+        log_sd=_generic_cardio_log_sd("hiit_3x_week", 0.08),
         annual_cost=0,
         qol_annual=0.0019,
         qol_years=12,
@@ -1681,7 +1692,7 @@ _add(
         "Tempo run 1x/week",
         "supplement_candidate",
         hr_observed=_generic_cardio_hr("tempo_run_1x_week"),
-        log_sd=0.06,
+        log_sd=_generic_cardio_log_sd("tempo_run_1x_week", 0.06),
         annual_cost=0,
         qol_annual=0.0016,
         qol_years=12,
@@ -1705,7 +1716,9 @@ _add(
         hr_observed=GENERIC_STRENGTH_HR,
         log_sd=0.04,
         annual_cost=0,
-        qol_annual=0.0003,
+        # The same full-headroom claim the protocol path scales by the
+        # declared strength headroom (optiqal.exercise).
+        qol_annual=_exercise.STRENGTH_QOL_FULL_HEADROOM,
         qol_years=12,
         has_direct_mortality_effect=True,
         exclusive_group="strength_mode",
@@ -3570,6 +3583,16 @@ _LEGACY_EXERCISE_SOURCES: Dict[str, List[str]] = {
 }
 
 
+_LEGACY_EXERCISE_LOG_SD: Dict[str, float] = {
+    "hiit_1x_week": 0.06,
+    "hiit_2x_week": 0.07,
+    "hiit_3x_week": 0.08,
+    "zone2_cardio_2x_week": 0.05,
+    "tempo_run_1x_week": 0.06,
+    "strength_maintenance": 0.04,
+}
+
+
 def legacy_exercise_catalog_entries() -> Dict[str, CatalogEntry]:
     """The QoL-only exercise entries, for reproducing pre-mortality-leg numbers.
 
@@ -3582,6 +3605,7 @@ def legacy_exercise_catalog_entries() -> Dict[str, CatalogEntry]:
         entries[item_id] = replace(
             CATALOG[item_id],
             hr_observed=1.0,
+            log_sd=_LEGACY_EXERCISE_LOG_SD[item_id],
             has_direct_mortality_effect=False,
             conf_alpha=prior.alpha,
             conf_beta=prior.beta,
