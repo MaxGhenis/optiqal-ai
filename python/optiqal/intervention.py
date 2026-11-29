@@ -228,9 +228,53 @@ def validate_effect_timing(name: str, value: Any) -> float:
     return number
 
 
+@dataclass(frozen=True)
+class AgeBandedIncidence:
+    """Annual baseline incidence (events per person-year) by sex and age band.
+
+    ``male`` and ``female`` are ``((lower_age, rate), ...)`` with ascending
+    lower ages; a band runs from its lower age up to the next band's. Ages
+    below the first band take the first band's rate.
+    """
+
+    male: tuple
+    female: tuple
+    source: str
+
+    def __post_init__(self) -> None:
+        for sex in ("male", "female"):
+            bands = getattr(self, sex)
+            if not bands:
+                raise ValueError(f"{sex} incidence bands must be nonempty")
+            lowers = [float(lower) for lower, _ in bands]
+            if lowers != sorted(lowers) or len(set(lowers)) != len(lowers):
+                raise ValueError(f"{sex} incidence bands must ascend by age")
+            if any(not 0 <= float(rate) <= 1 for _, rate in bands):
+                raise ValueError(f"{sex} incidence rates must be in [0, 1]")
+
+    def rates(self, ages: Any, sex: str) -> np.ndarray:
+        """Baseline annual incidence at each age for ``sex``."""
+        if sex not in ("male", "female"):
+            raise ValueError(f"Unknown sex {sex!r}")
+        bands = getattr(self, sex)
+        lowers = np.array([float(lower) for lower, _ in bands])
+        values = np.array([float(rate) for _, rate in bands])
+        index = np.searchsorted(lowers, np.asarray(ages, dtype=float), side="right")
+        return values[np.clip(index - 1, 0, len(values) - 1)]
+
+
 @dataclass
 class HarmEffect:
-    """Direct harm from an intervention while active."""
+    """Direct harm from an intervention while active.
+
+    An incident-condition harm sets ``baseline_incidence``, ``relative_risk``
+    and ``chronic_annual_qaly_loss`` together: in each exposed year the
+    chance of onset is the baseline incidence at that age and sex times
+    ``relative_risk - 1`` (clipped to [0, 1]), and after onset the condition
+    costs ``chronic_annual_qaly_loss`` in every remaining year of life,
+    whether or not the intervention continues. Onset does not change
+    survival.
+    """
 
     id: str
     description: Optional[str] = None
@@ -239,6 +283,23 @@ class HarmEffect:
     event_qaly_loss: Optional[Distribution] = None
     max_events: int = 1
     source: Optional[str] = None
+    baseline_incidence: Optional[AgeBandedIncidence] = None
+    relative_risk: Optional[Distribution] = None
+    chronic_annual_qaly_loss: Optional[Distribution] = None
+
+    def __post_init__(self) -> None:
+        incident_fields = (
+            self.baseline_incidence,
+            self.relative_risk,
+            self.chronic_annual_qaly_loss,
+        )
+        if any(value is not None for value in incident_fields) and any(
+            value is None for value in incident_fields
+        ):
+            raise ValueError(
+                f"Harm {self.id}: baseline_incidence, relative_risk and "
+                "chronic_annual_qaly_loss must be set together"
+            )
 
 
 @dataclass

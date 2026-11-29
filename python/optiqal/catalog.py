@@ -29,6 +29,7 @@ from .defaults import (
 )
 from .harm_annotations import DEFAULT_HARM_GUARD, HarmGuardMode
 from .intervention import (
+    AgeBandedIncidence,
     Distribution,
     HarmEffect,
     InteractionRule,
@@ -1877,6 +1878,76 @@ _add(
 )
 
 # ---------------------------------------------------------------------------
+# Omega-3 and incident atrial fibrillation (a sourced harm)
+# ---------------------------------------------------------------------------
+# Relative risk: Gencer et al. 2021, Circulation 144:1981 (PMID 34612056),
+# meta-analysis of 7 cardiovascular-outcome RCTs, 81,210 patients (mean age
+# 65, 39% women, weighted follow-up 4.9 y). Omega-3 vs control raised incident
+# AF: HR 1.25 (95% CI 1.07-1.46) overall; HR 1.12 (1.03-1.22) at <=1 g/d;
+# HR 1.49 (1.04-2.15) at >1 g/d (meta-regression HR 1.11 per +1 g/d).
+_Z_95 = 1.959963984540054
+
+
+def _lognormal_ratio_from_ci(point: float, low: float, high: float) -> Distribution:
+    """Lognormal with median ``point`` and the reported 95% CI on the log scale."""
+    return Distribution(
+        type="lognormal",
+        params={
+            "log_mean": float(np.log(point)),
+            "log_sd": float((np.log(high) - np.log(low)) / (2 * _Z_95)),
+        },
+    )
+
+
+OMEGA3_AF_RR_UP_TO_1G = _lognormal_ratio_from_ci(1.12, 1.03, 1.22)
+OMEGA3_AF_RR_OVER_1G = _lognormal_ratio_from_ci(1.49, 1.04, 2.15)
+
+# Baseline incidence: Kjerpeseth et al. 2021, Heart 107:201 (PMID 32820014),
+# Table 1: age-standardised incidence of inpatient admission or death from AF
+# per 100,000 person-years, whole Norwegian population, 2014. Men 18-44: 35;
+# 45-64: 291; 65-84: 2125; >=85: 6195. Women 18-44: 9; 45-64: 105; 65-84:
+# 1231; >=85: 4066. It counts hospital-diagnosed AF only, so it undercounts
+# all incident AF. Judgment: the rate steps at each band edge, as tabulated.
+AF_BASELINE_INCIDENCE_NORWAY_2014 = AgeBandedIncidence(
+    male=((18, 35e-5), (45, 291e-5), (65, 2125e-5), (85, 6195e-5)),
+    female=((18, 9e-5), (45, 105e-5), (65, 1231e-5), (85, 4066e-5)),
+    source="https://pubmed.ncbi.nlm.nih.gov/32820014/",
+)
+
+# Utility loss with AF: Hvidberg & Hernandez Alava 2023, PharmacoEconomics
+# 41:1287 (PMID 37330973), Table 6, US EQ-5D-3L value set, base ALDVMM
+# (chronic conditions and age), "Atrial fibrillation and flutter" (ICD-10
+# I48), marginal effect for a representative 50-year-old man -0.0159 (SE
+# 0.0036); woman -0.0147 (SE 0.0035). Judgment: the harm's loss distribution
+# is sex-agnostic and uses the male value; the female value lies within one
+# SE of it. Registered as reference_case weight
+# atrial_fibrillation_eq5d_us_base_hvidberg_2023.
+AF_CHRONIC_ANNUAL_QALY_LOSS = Distribution(
+    type="normal", params={"mean": 0.0159, "sd": 0.0036}
+)
+OMEGA3_AF_SOURCES = (
+    "https://pubmed.ncbi.nlm.nih.gov/34612056/",
+    "https://pubmed.ncbi.nlm.nih.gov/32820014/",
+    "https://pubmed.ncbi.nlm.nih.gov/37330973/",
+)
+
+
+def omega3_atrial_fibrillation_harm(relative_risk: Distribution) -> HarmEffect:
+    """Excess incident AF from omega-3 at the item's EPA+DHA dose band."""
+    return HarmEffect(
+        id="atrial_fibrillation",
+        description=(
+            "Excess incident atrial fibrillation while taking omega-3, then the "
+            "EQ-5D utility loss of AF for life."
+        ),
+        source="https://pubmed.ncbi.nlm.nih.gov/34612056/",
+        baseline_incidence=AF_BASELINE_INCIDENCE_NORWAY_2014,
+        relative_risk=relative_risk,
+        chronic_annual_qaly_loss=AF_CHRONIC_ANNUAL_QALY_LOSS,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Supplements — current stack
 # ---------------------------------------------------------------------------
 _add(
@@ -1888,6 +1959,8 @@ _add(
         log_sd=0.10,
         annual_cost=180,
         qol_annual=0.001,
+        # ~500 mg/d EPA+DHA: Gencer 2021's <=1 g/d band.
+        harm_effects=[omega3_atrial_fibrillation_harm(OMEGA3_AF_RR_UP_TO_1G)],
         interaction_tags=["bleeding_stack"],
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
@@ -2488,6 +2561,8 @@ _add(
         log_sd=0.10,
         annual_cost=227,  # $27.95 / 90 softgels * 2/day = 45 days, * 365/45
         qol_annual=0.002,
+        # +2 g/d (product label, not verified here): Gencer 2021's >1 g/d band.
+        harm_effects=[omega3_atrial_fibrillation_harm(OMEGA3_AF_RR_OVER_1G)],
         interaction_tags=["bleeding_stack"],
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],

@@ -132,6 +132,18 @@ def _cited(note: str, *sources: str) -> HarmEvidence:
     return HarmEvidence(basis="cited_not_quantified", note=note, sources=tuple(sources))
 
 
+_OMEGA3_AF_NOTE = (
+    "Every magnitude is a primary-source figure: AF hazard ratio by dose band "
+    "from the Gencer 2021 RCT meta-analysis, baseline AF incidence by age and "
+    "sex from the Kjerpeseth 2021 Norwegian registry, and the AF EQ-5D-3L "
+    "decrement from the Hvidberg 2023 US catalogue."
+)
+_OMEGA3_AF_SOURCES = (
+    "https://pubmed.ncbi.nlm.nih.gov/34612056/",
+    "https://pubmed.ncbi.nlm.nih.gov/32820014/",
+    "https://pubmed.ncbi.nlm.nih.gov/37330973/",
+)
+
 _NEXT_DAY_SOMNOLENCE_NOTE = (
     "Authored annual loss for next-day somnolence; no cited source gives the "
     "modeled magnitude. Utility lineage anchors it to a fallback function weight."
@@ -218,6 +230,16 @@ DIRECT_HARM_EVIDENCE: Dict[Tuple[str, str], HarmEvidence] = {
     ),
     ("tb500_cycle", "gray_market_tb500_quality_risk"): _authored(
         "Authored annual loss for gray-market product quality; no cited source."
+    ),
+    ("omega3_clo", "atrial_fibrillation"): HarmEvidence(
+        basis="primary_source_figure",
+        note=_OMEGA3_AF_NOTE + " Dose band <=1 g/d: HR 1.12 (1.03-1.22).",
+        sources=_OMEGA3_AF_SOURCES,
+    ),
+    ("omega3_epa_2g", "atrial_fibrillation"): HarmEvidence(
+        basis="primary_source_figure",
+        note=_OMEGA3_AF_NOTE + " Dose band >1 g/d: HR 1.49 (1.04-2.15).",
+        sources=_OMEGA3_AF_SOURCES,
     ),
 }
 

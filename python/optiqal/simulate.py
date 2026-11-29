@@ -691,14 +691,26 @@ class _SampledHarm:
     event_probability: Optional[np.ndarray]
     event_qaly_loss: Optional[np.ndarray]
     max_events: Optional[int]
+    # Incident-condition harms: per-draw relative risk and post-onset annual
+    # loss, and the baseline incidence at each model year's age.
+    relative_risk: Optional[np.ndarray] = None
+    chronic_annual_qaly_loss: Optional[np.ndarray] = None
+    baseline_incidence: Optional[np.ndarray] = None
 
 
 def _sample_harm_parameters(
     harm_sources: list[Union[HarmEffect, InteractionRule]],
     rng: np.random.Generator,
     n_simulations: int,
+    ages: Optional[np.ndarray] = None,
+    sex: Optional[str] = None,
 ) -> list[_SampledHarm]:
-    """Draw each harm source's uncertain parameters once, in source order."""
+    """Draw each harm source's uncertain parameters once, in source order.
+
+    Incident-condition parameters are drawn after a harm's other parameters
+    and only for harms that declare them, so every other harm keeps its
+    draws. They need the model-year ``ages`` and the profile ``sex``.
+    """
     sampled = []
     for harm in harm_sources:
         annual_qaly_loss = None
@@ -723,15 +735,71 @@ def _sample_harm_parameters(
                 0,
                 None,
             )
+        relative_risk = chronic_loss = incidence = None
+        if getattr(harm, "baseline_incidence", None) is not None:
+            if ages is None or sex is None:
+                raise ValueError(
+                    f"Harm {harm.id} needs model-year ages and sex for its "
+                    "baseline incidence"
+                )
+            relative_risk = np.clip(
+                _sample_distribution(harm.relative_risk, n_simulations, rng),
+                0,
+                None,
+            )
+            chronic_loss = np.clip(
+                _sample_distribution(harm.chronic_annual_qaly_loss, n_simulations, rng),
+                0,
+                None,
+            )
+            incidence = harm.baseline_incidence.rates(ages, sex)
         sampled.append(
             _SampledHarm(
                 annual_qaly_loss=annual_qaly_loss,
                 event_probability=event_probability,
                 event_qaly_loss=event_qaly_loss,
                 max_events=getattr(harm, "max_events", 1),
+                relative_risk=relative_risk,
+                chronic_annual_qaly_loss=chronic_loss,
+                baseline_incidence=incidence,
             )
         )
     return sampled
+
+
+def expected_incident_condition_loss(
+    survival: np.ndarray,
+    exposure: np.ndarray,
+    discount: np.ndarray,
+    baseline_incidence: np.ndarray,
+    relative_risk: Union[float, np.ndarray],
+    chronic_annual_loss: Union[float, np.ndarray],
+) -> np.ndarray:
+    """Expected discounted QALY loss from an intervention-caused chronic condition.
+
+    In model year ``t`` the excess chance of onset is
+    ``q[t] = exposure[t] * clip(baseline_incidence[t] * (relative_risk - 1), 0, 1)``,
+    independently across years. Once the condition starts it costs
+    ``chronic_annual_loss`` in its onset year and every later year alive,
+    whether or not exposure continues; onset does not change survival. So::
+
+        loss * sum_u discount[u] * survival[u] * (1 - prod_{t<=u} (1 - q[t]))
+
+    A relative risk at or below 1 gives no excess onset (never a benefit).
+    Returns the nonnegative expected loss per draw, shape ``(n_draws,)``.
+    """
+    survival = np.atleast_2d(np.asarray(survival, dtype=float))
+    exposure = np.atleast_2d(np.asarray(exposure, dtype=float))
+    discount = np.asarray(discount, dtype=float)[None, :]
+    incidence = np.asarray(baseline_incidence, dtype=float)[None, :]
+    risk = np.asarray(relative_risk, dtype=float).reshape(-1, 1)
+    loss = np.clip(np.asarray(chronic_annual_loss, dtype=float), 0.0, None).reshape(-1)
+    excess = np.clip(incidence * (risk - 1.0), 0.0, 1.0)
+    onset = np.clip(exposure * excess, 0.0, 1.0)
+    ever = 1.0 - np.cumprod(1.0 - onset, axis=1)
+    n_draws = max(survival.shape[0], ever.shape[0], loss.shape[0])
+    ever = np.broadcast_to(ever, (n_draws, survival.shape[1]))
+    return loss * np.sum(discount * survival * ever, axis=1)
 
 
 def _harm_draws_for_policy(
@@ -770,6 +838,15 @@ def _harm_draws_for_policy(
                 harm.event_probability,
                 harm.event_qaly_loss,
                 harm.max_events,
+            )
+        if harm.relative_risk is not None:
+            harm_draws -= expected_incident_condition_loss(
+                policy_survival,
+                exposure_curve,
+                qaly_discount,
+                harm.baseline_incidence,
+                harm.relative_risk,
+                harm.chronic_annual_qaly_loss,
             )
     return harm_draws
 
@@ -1009,12 +1086,14 @@ def simulate_qaly_profile_vectorized(
 
     # Common random numbers: one set of harm-parameter draws serves every view.
     direct_harms = _sample_harm_parameters(
-        intervention.harm_model, harm_rng, n_simulations
+        intervention.harm_model, harm_rng, n_simulations, ages, profile.sex
     )
     interaction_harms = _sample_harm_parameters(
         _triggered_interaction_rules(intervention, active_interaction_tags),
         harm_rng,
         n_simulations,
+        ages,
+        profile.sex,
     )
 
     def _view_harms(

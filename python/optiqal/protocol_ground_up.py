@@ -143,6 +143,7 @@ HARM_UTILITY_WEIGHT_IDS: dict[str, tuple[str, ...]] = {
     "barotrauma_or_oxygen_toxicity": ACUTE_MODERATE_QOL,
     "gray_market_peptide_quality_risk": ACUTE_MILD_QOL,
     "gray_market_tb500_quality_risk": ACUTE_MILD_QOL,
+    "atrial_fibrillation": ("atrial_fibrillation_eq5d_us_base_hvidberg_2023",),
 }
 QOL_UNCERTAINTY_RELATIVE_SD_BY_EVIDENCE = {
     "high": 0.35,
@@ -1127,6 +1128,13 @@ def harm_utility_lineage_payload(
             "event_probability": distribution_payload(harm.event_probability),
             "event_qaly_loss": distribution_payload(harm.event_qaly_loss),
             "max_events": harm.max_events,
+            "relative_risk": distribution_payload(getattr(harm, "relative_risk", None)),
+            "chronic_annual_qaly_loss": distribution_payload(
+                getattr(harm, "chronic_annual_qaly_loss", None)
+            ),
+            "baseline_incidence_source": getattr(
+                getattr(harm, "baseline_incidence", None), "source", None
+            ),
             "utility_lineage": utility_weight_lineage_payload(weight_ids, note=note),
         }
     return lineage
