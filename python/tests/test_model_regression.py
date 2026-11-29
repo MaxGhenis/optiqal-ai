@@ -97,13 +97,14 @@ def subset_entries():
     return {item_id: CATALOG[item_id] for item_id in SUBSET_IDS}
 
 
-def run_subset_analysis(sleep_estimate):
+def run_subset_analysis(sleep_estimate, **config_overrides):
     return analyze(
         AnalysisConfig(
             profile=canonical_profile(),
             sleep_estimate=sleep_estimate,
             n_simulations=2000,
             random_state=42,
+            **config_overrides,
         ),
         catalog_entries=subset_entries(),
     )
@@ -169,6 +170,29 @@ def test_canonical_sleep_subset_matches_golden_ranges():
         expected_prefix = fixture["ordered_ids_prefix"]
         assert ordered_ids[: len(expected_prefix)] == expected_prefix
 
+        for item_id, field_ranges in fixture["items"].items():
+            row = result.item_results_by_id[item_id]
+            for field, bounds in field_ranges.items():
+                assert_between(row[field], bounds, f"{scenario_name}.{item_id}.{field}")
+
+
+def test_benefits_only_harm_guard_reproduces_the_golden_subset():
+    """The one-sided harm guard reproduces the fixture recorded before it."""
+    scenarios = {
+        "wearable_only_subset": canonical_wearable_sleep_estimate(),
+        "confirmed_mild_osa_subset": canonical_confirmed_mild_osa_estimate(),
+    }
+    for scenario_name, sleep_estimate in scenarios.items():
+        fixture = FIXTURES[scenario_name]
+        result = run_subset_analysis(sleep_estimate, harm_guard="benefits_only")
+        ordered_ids = [
+            row["id"]
+            for row in sorted(
+                result.item_results, key=lambda row: row["total_qaly"], reverse=True
+            )
+        ]
+        expected_prefix = fixture["ordered_ids_prefix"]
+        assert ordered_ids[: len(expected_prefix)] == expected_prefix
         for item_id, field_ranges in fixture["items"].items():
             row = result.item_results_by_id[item_id]
             for field, bounds in field_ranges.items():

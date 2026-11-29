@@ -25,6 +25,12 @@ from .defaults import (
     DEFAULT_QALY_DISCOUNT_RATE,
     validate_qaly_discount_rate,
 )
+from .harm_annotations import (
+    DEFAULT_HARM_GUARD,
+    HarmGuardMode,
+    guard_catalog_entries,
+    validate_harm_guard,
+)
 from .intervention import Distribution, Intervention, MortalityEffect
 from .product_composition import ProductChange, UnsupportedProductChangeError
 from .profile import Profile
@@ -64,9 +70,13 @@ class AnalysisConfig:
     active_interaction_tags: Optional[List[str]] = None
     sleep_metrics: Optional[SleepMetrics] = None
     sleep_estimate: Optional[SleepBurdenEstimate] = None
+    # "symmetric" shrinks unsourced harms like benefits of the same evidence
+    # tier; "benefits_only" reproduces the earlier one-sided guard.
+    harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD
 
     def __post_init__(self) -> None:
         self.qaly_discount_rate = validate_qaly_discount_rate(self.qaly_discount_rate)
+        validate_harm_guard(self.harm_guard)
         if self.sleep_estimate is None and self.sleep_metrics is not None:
             self.sleep_estimate = estimate_sleep_burden(self.sleep_metrics)
 
@@ -173,7 +183,9 @@ def _decision_intervention(
     keeps the entry's ``log_sd`` and confounding prior.
     """
     intervention = entry.to_intervention(
-        config.pub_bias_shrinkage, profile=config.profile
+        config.pub_bias_shrinkage,
+        profile=config.profile,
+        harm_guard=config.harm_guard,
     )
     if decision.override_hr is None or not _decision_has_mortality_arm(entry, decision):
         return intervention
@@ -334,6 +346,7 @@ def _evaluate_decision(
         intervention=_decision_intervention(entry, decision, config),
         annual_qol_override=qol_override,
         annual_cost_override=cost_override,
+        harm_guard=config.harm_guard,
     )
     row = _decision_row(decision.label, catalog_row)
     if decision.type == "drop":
@@ -483,6 +496,7 @@ def analyze(
         catalog_entries=entries,
         active_interaction_tags=config.active_interaction_tags,
         sleep_estimate=config.sleep_estimate,
+        harm_guard=config.harm_guard,
     )
 
     # Key by ID for lookups
@@ -517,7 +531,7 @@ def analyze(
         )
 
     penalty_fn = stack_interaction_penalty_fn or build_stack_interaction_penalty_fn(
-        catalog_entries=entries,
+        catalog_entries=guard_catalog_entries(entries, config.harm_guard),
         profile=config.profile,
         qaly_discount_rate=config.qaly_discount_rate,
         item_qalys=single_qalys,

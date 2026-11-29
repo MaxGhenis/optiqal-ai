@@ -23,6 +23,14 @@ import numpy as np
 from .bundles import BUNDLES
 from .catalog import CATALOG, CatalogEntry, public_display_category
 from .confounding import ConfoundingPrior
+from .harm_annotations import (
+    DEFAULT_HARM_GUARD,
+    HarmGuardMode,
+    guarded_harm_effects,
+    guarded_interaction_rules,
+    item_harm_evidence_payload,
+    negative_qol_guard,
+)
 from .intervention import (
     Distribution,
     Intervention,
@@ -180,6 +188,10 @@ class ProtocolContext:
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
     residual_mode: ResidualMode = "evidence_rule"
+    # "symmetric" (default) shrinks unsourced harms with the same evidence
+    # machinery benefits get; "benefits_only" reproduces the earlier
+    # one-sided guard exactly. See optiqal/harm_annotations.py.
+    harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -3842,6 +3854,7 @@ def simulate_structured_qaly(
     active_interaction_tags: tuple[str, ...] = (),
     *,
     include_sleep_relief: bool = True,
+    harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
 ) -> dict[str, Any]:
     catalog_entry = CATALOG[item_id]
     resolved = resolve_stack_spec(spec, catalog_entry)
@@ -3870,9 +3883,13 @@ def simulate_structured_qaly(
         name=resolved.item_id,
         category="medical",
         mortality=MortalityEffect(hazard_ratio=hazard_ratio),
-        harm_model=list(catalog_entry.harm_effects),
+        harm_model=guarded_harm_effects(
+            item_id, catalog_entry.harm_effects, harm_guard
+        ),
         interaction_tags=list(catalog_entry.interaction_tags),
-        interaction_rules=list(catalog_entry.interaction_rules),
+        interaction_rules=guarded_interaction_rules(
+            catalog_entry.interaction_rules, harm_guard
+        ),
         confounding_prior=ConfoundingPrior(
             alpha=resolved.conf_alpha, beta=resolved.conf_beta
         ),
@@ -4003,6 +4020,39 @@ def qol_evidence_guard_summary(estimates: list[dict[str, Any]]) -> dict[str, Any
     }
 
 
+def unsourced_harm_summary(estimates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every harm term that is not sourced, with the multiplier it took."""
+    rows: list[dict[str, Any]] = []
+    for item in estimates:
+        for harm in item.get("harm_evidence") or []:
+            if harm["classification"] == "sourced":
+                continue
+            rows.append(
+                {
+                    "item_id": item["id"],
+                    "harm_id": harm["id"],
+                    "kind": harm["kind"],
+                    "classification": harm["classification"],
+                    "basis": harm["basis"],
+                    "study_quality": harm["study_quality"],
+                    "multiplier": harm["multiplier"],
+                }
+            )
+    return rows
+
+
+def _unsourced_harm_marks(item: dict[str, Any]) -> tuple[str, str]:
+    """Dagger marks for the Direct Harm and QOL columns of the ranking table."""
+    unsourced = [
+        harm
+        for harm in item.get("harm_evidence") or []
+        if harm["classification"] != "sourced"
+    ]
+    harm_mark = "†" if any(h["kind"] != "negative_qol" for h in unsourced) else ""
+    qol_mark = "†" if any(h["kind"] == "negative_qol" for h in unsourced) else ""
+    return harm_mark, qol_mark
+
+
 def protocol_sleep_estimate_from_baseline_dict(
     baseline: dict[str, Any],
 ) -> SleepBurdenEstimate:
@@ -4083,12 +4133,16 @@ def estimate_item(
         sleep_estimate=sleep_estimate,
         profile=context.profile,
         active_interaction_tags=active_interaction_tags,
+        harm_guard=context.harm_guard,
     )
     mortality_qaly = simulated["mortality_qaly"]
     direct_harm_qaly = simulated["direct_harm_qaly"]
 
-    # General-QoL evidence guard. Positive claims only: shrinking an authored
-    # harm (negative qol_annual) would flatter the intervention.
+    # General-QoL evidence guard. Positive claims take the benefit guard.
+    # Negative claims (authored harms) take the harm guard under
+    # harm_guard="symmetric": an unsourced harm is shrunk like a benefit of
+    # the item's tier, a sourced one is not. "benefits_only" leaves negative
+    # claims unshrunk, as before.
     general_evidence = general_qol_evidence_for(
         item["id"],
         residual_mode=context.residual_mode,
@@ -4096,11 +4150,20 @@ def estimate_item(
     )
     general_qol_claimed_qaly = resolved.qol_annual * discount_factor(resolved.qol_years)
     apply_general_guard = general_evidence is not None and general_qol_claimed_qaly > 0
-    general_qol_qaly = (
-        general_qol_claimed_qaly * general_evidence.multiplier_mean
-        if apply_general_guard
-        else general_qol_claimed_qaly
+    negative_guard_applies, negative_qol_harm_evidence = (
+        negative_qol_guard(item["id"], context.harm_guard)
+        if general_qol_claimed_qaly < 0
+        else (False, None)
     )
+    apply_negative_guard = negative_qol_harm_evidence is not None
+    if apply_general_guard:
+        general_qol_qaly = general_qol_claimed_qaly * general_evidence.multiplier_mean
+    elif apply_negative_guard:
+        general_qol_qaly = (
+            general_qol_claimed_qaly * negative_qol_harm_evidence.multiplier_mean
+        )
+    else:
+        general_qol_qaly = general_qol_claimed_qaly
 
     # Sleep-relief evidence guard: relief fractions are pure evidence claims
     # (personal severity is measured upstream), so they take the full
@@ -4144,6 +4207,7 @@ def estimate_item(
             profile=context.profile,
             active_interaction_tags=active_interaction_tags,
             include_sleep_relief=False,
+            harm_guard=context.harm_guard,
         )["mortality_qaly"]
     sleep_mortality_qaly = mortality_qaly - direct_mortality_qaly
     sleep_qol_qaly = sleep_qol_annual * discount_factor(resolved.qol_years)
@@ -4175,7 +4239,13 @@ def estimate_item(
         item_id=item["id"],
         component="general_qol",
         evidence_quality=CATALOG[item["id"]].evidence_quality,
-        evidence=general_evidence if apply_general_guard else None,
+        evidence=(
+            general_evidence
+            if apply_general_guard
+            else negative_qol_harm_evidence
+            if apply_negative_guard
+            else None
+        ),
     )
     sleep_qol_draws = _evidence_scaled_draws(
         sleep_qol_qaly,
@@ -4205,6 +4275,13 @@ def estimate_item(
         sleep_lineage=sleep_utility_lineage(sleep_estimate, scaled_sleep_relief),
     )
 
+    harm_evidence = item_harm_evidence_payload(
+        item["id"],
+        CATALOG[item["id"]].harm_effects,
+        triggered_interaction_rules(item["id"], active_interaction_tags),
+        negative_qol_claimed=general_qol_claimed_qaly < 0,
+        harm_guard=context.harm_guard,
+    )
     estimate = {
         "id": item["id"],
         "name": item["name"],
@@ -4253,7 +4330,14 @@ def estimate_item(
             "sleep_qol_claimed_qaly": round(
                 sleep_qol_claimed_annual * discount_factor(resolved.qol_years), 4
             ),
+            "negative_general_qol": (
+                negative_qol_harm_evidence.lineage(general_qol_claimed_qaly)
+                if apply_negative_guard
+                else None
+            ),
         },
+        "harm_guard": context.harm_guard,
+        "harm_evidence": harm_evidence,
         "assumptions": {
             "observed_hr": resolved.observed_hr,
             "profile_effect_multiplier": round(
@@ -4272,6 +4356,7 @@ def estimate_item(
             },
             "qol_annual": round(resolved.qol_annual, 6),
             "residual_mode": context.residual_mode,
+            "harm_guard": context.harm_guard,
             "sleep_qol_annual": round(sleep_qol_annual, 6),
             "sleep_baseline_hazard_multiplier": round(
                 sleep_baseline_hazard_multiplier, 6
@@ -4374,6 +4459,7 @@ def evaluate_protocol_state(
         context.profile,
         QALY_DISCOUNT_RATE,
         context.overlap_mode,
+        context.harm_guard,
     )
     draws = np.zeros(N_SIMULATIONS)
     total_cost = 0.0
@@ -5137,12 +5223,21 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for item in payload["items"]:
         cpq = "—" if item["cost_per_qaly"] is None else f"${item['cost_per_qaly']:,}"
+        harm_mark, qol_mark = _unsourced_harm_marks(item)
         lines.append(
             f"| {item['name']} | {item['status']} | {item['display_category']} | "
             f"{item['total_qaly']:.4f} | {item['days']:.1f} | "
             f"${item['modeled_total_cost']:,.0f} | {cpq} | "
-            f"{item['mortality_qaly']:.4f} | {item['direct_harm_qaly']:.4f} | {item['qol_qaly']:.4f} |"
+            f"{item['mortality_qaly']:.4f} | {item['direct_harm_qaly']:.4f}{harm_mark} | "
+            f"{item['qol_qaly']:.4f}{qol_mark} |"
         )
+    lines.append("")
+    harm_guard = payload.get("summary", {}).get("harm_guard", DEFAULT_HARM_GUARD)
+    lines.append(
+        f"† includes a harm with no primary source for its size (harm guard: "
+        f"{harm_guard}; under 'symmetric' it is shrunk like a benefit of the "
+        "item's evidence tier). See Notes By Item."
+    )
     lines.append("")
     lines.append("## Notes By Item")
     lines.append("")
@@ -5157,6 +5252,19 @@ def render_markdown(payload: dict[str, Any]) -> str:
         if item["qaly_lineage"]["issues"]:
             lines.append(
                 "- Utility-lineage gaps: " + ", ".join(item["qaly_lineage"]["issues"])
+            )
+        unsourced = [
+            harm
+            for harm in item.get("harm_evidence") or []
+            if harm["classification"] != "sourced"
+        ]
+        if unsourced:
+            lines.append(
+                f"- Unsourced harms (harm guard {harm_guard}): "
+                + ", ".join(
+                    f"{harm['id']} x{harm['multiplier']:.3f} ({harm['basis']})"
+                    for harm in unsourced
+                )
             )
         lines.append(f"- Why: {item['rationale']}")
         lines.append(f"- Personalization: {item['personalization']}")
@@ -5292,6 +5400,8 @@ def main(context: ProtocolContext | None = None) -> None:
                 )
             ),
             "qol_evidence_guard": qol_evidence_guard_summary(estimates),
+            "harm_guard": context.harm_guard,
+            "unsourced_harms": unsourced_harm_summary(estimates),
             "predeclared_range_drift": predeclared_range_drift(estimates),
         },
         "current_state": public_state_payload(current_state),
@@ -5327,6 +5437,11 @@ def main(context: ProtocolContext | None = None) -> None:
         f"({guard['n_general_claims_guarded']} claims); sleep "
         f"{guard['sleep_qol_claimed_qaly']:+.4f} -> {guard['sleep_qol_effective_qaly']:+.4f} QALY "
         f"({guard['n_sleep_claims_guarded']} claims)"
+    )
+    print(
+        f"Harm guard: {payload['summary']['harm_guard']}; "
+        f"{len(payload['summary']['unsourced_harms'])} unsourced harm terms "
+        "across protocol items"
     )
     headline_wtp = str(PROTOCOL_OPTIMIZER_WTP)
     for label, block in (

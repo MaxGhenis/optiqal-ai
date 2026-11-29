@@ -192,11 +192,27 @@ def test_estimate_item_guards_positive_claims_only():
         "supplement_industry_rct"
     )
 
-    negative = estimate_item(items["semaglutide"], specs["semaglutide"], baseline)
+    # The benefit guard never touches a negative claim. Under the old
+    # one-sided rule (harm_guard="benefits_only") the negative claim stays at
+    # face value; the default symmetric harm guard shrinks the unsourced
+    # negative claim by the harm guard instead (tests/test_harm_guard.py).
+    context = resolve_protocol_context(None)
+    negative = estimate_item(
+        items["semaglutide"],
+        specs["semaglutide"],
+        baseline,
+        replace(context, harm_guard="benefits_only"),
+    )
     neg_claimed = negative["qol_evidence"]["general_qol_claimed_qaly"]
     assert neg_claimed < 0
     assert negative["general_qol_qaly"] == pytest.approx(neg_claimed, abs=1e-4)
     assert negative["qol_evidence"]["general_qol"] is None
+    symmetric = estimate_item(items["semaglutide"], specs["semaglutide"], baseline)
+    assert symmetric["qol_evidence"]["general_qol"] is None
+    harm_lineage = symmetric["qol_evidence"]["negative_general_qol"]
+    assert symmetric["general_qol_qaly"] == pytest.approx(
+        neg_claimed * harm_lineage["multiplier_mean"], abs=1e-4
+    )
 
 
 def test_evidence_scaled_draws_preserve_the_guarded_mean():

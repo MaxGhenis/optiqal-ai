@@ -1,0 +1,115 @@
+- id: harm:ashwagandha_600:gi_intolerance
+  reason: 'cited_not_quantified: LiverTox is cited; it gives no GI-intolerance incidence or QALY loss,
+    so the event probability and loss are authored.'
+  since: '2026-11-29'
+- id: harm:ashwagandha_600:rare_liver_injury
+  reason: 'cited_not_quantified: LiverTox is cited for case reports; it gives no incidence, so the event
+    probability and loss are authored.'
+  since: '2026-11-29'
+- id: harm:ashwagandha_600:sedation_or_emotional_blunting
+  reason: 'cited_not_quantified: NCCIH safety summary is cited; it gives no incidence or QALY loss, so
+    the annual loss is authored.'
+  since: '2026-11-29'
+- id: harm:ashwagandha_600:thyroid_overactivation
+  reason: 'cited_not_quantified: The cited RCT (PMID 28829155, 50 subclinical-hypothyroid patients, 8
+    weeks) shows thyroid indices normalizing, not a thyrotoxicosis incidence; the event probability and
+    loss are authored.'
+  since: '2026-11-29'
+- id: harm:aspirin_81mg:bleeding
+  reason: 'authored_guess: Calibrated event probability has no cited source in the code and the per-event
+    QALY loss is authored.'
+  since: '2026-11-29'
+- id: harm:bpc157_cycle:gray_market_peptide_quality_risk
+  reason: 'authored_guess: Authored annual loss for gray-market product quality; no cited source.'
+  since: '2026-11-29'
+- id: harm:creatine_5g:gi_water_weight_lab_noise
+  reason: 'cited_not_quantified: The cited meta-analysis (PMID 41199218) reports a serum-creatinine mean
+    difference, not a QALY loss; the annual loss is authored.'
+  since: '2026-11-29'
+- id: harm:curcumin_250:rare_liver_injury
+  reason: 'authored_guess: Authored event probability and per-event loss; no cited source.'
+  since: '2026-11-29'
+- id: harm:daridorexant_25mg:next_day_somnolence
+  reason: 'authored_guess: Authored annual loss for next-day somnolence; no cited source gives the modeled
+    magnitude. Utility lineage anchors it to a fallback function weight.'
+  since: '2026-11-29'
+- id: harm:doxepin_3mg:antihistamine_hangover
+  reason: 'authored_guess: Authored annual loss for low-dose doxepin hangover; no cited source.'
+  since: '2026-11-29'
+- id: harm:egcg_400:liver_injury
+  reason: 'authored_guess: Authored event probability and per-event loss; no cited source.'
+  since: '2026-11-29'
+- id: harm:finasteride_1.25mg:sexual_or_mood_side_effects
+  reason: 'authored_guess: Authored annual loss charged every active year; no source gives the modeled
+    magnitude. Utility lineage maps it to fallback sexual-function and stress weights.'
+  since: '2026-11-29'
+- id: harm:hbot_60sessions:barotrauma_or_oxygen_toxicity
+  reason: 'authored_guess: Authored event probability and per-event loss; no cited source.'
+  since: '2026-11-29'
+- id: harm:lemborexant_5mg:next_day_somnolence
+  reason: 'authored_guess: Authored annual loss for next-day somnolence; no cited source gives the modeled
+    magnitude. Utility lineage anchors it to a fallback function weight.'
+  since: '2026-11-29'
+- id: harm:melatonin_300mcg:residual_sedation
+  reason: 'authored_guess: Authored annual loss for residual sedation; no cited source.'
+  since: '2026-11-29'
+- id: harm:mouth_tape_nightly:mouth_tape_irritation_or_fragmentation
+  reason: 'authored_guess: Authored annual loss for skin irritation or sleep fragmentation; no cited source.'
+  since: '2026-11-29'
+- id: harm:semaglutide:gallbladder_or_pancreatitis
+  reason: 'authored_guess: Authored event probability and per-event loss; no cited source.'
+  since: '2026-11-29'
+- id: harm:semaglutide:ongoing_gi_side_effects
+  reason: 'authored_guess: Authored annual GI loss charged for every active year; no cited source gives
+    the modeled magnitude.'
+  since: '2026-11-29'
+- id: harm:suvorexant_10mg:next_day_somnolence
+  reason: 'authored_guess: Authored annual loss for next-day somnolence; no cited source gives the modeled
+    magnitude. Utility lineage anchors it to a fallback function weight.'
+  since: '2026-11-29'
+- id: harm:tadalafil_2.5mg:headache_or_hypotension
+  reason: 'authored_guess: Authored event probability and per-event loss; no cited source.'
+  since: '2026-11-29'
+- id: harm:tb500_cycle:gray_market_tb500_quality_risk
+  reason: 'authored_guess: Authored annual loss for gray-market product quality; no cited source.'
+  since: '2026-11-29'
+- id: harm:trazodone_50mg:daytime_sedation
+  reason: 'authored_guess: Authored annual loss (no source); utility lineage anchors it to a fallback
+    function weight.'
+  since: '2026-11-29'
+- id: negative_qol:17a_estradiol
+  reason: 'authored_guess: Authored annual disutility; the catalog notes there are no human data.'
+  since: '2026-11-29'
+- id: negative_qol:acarbose_50mg
+  reason: 'fallback_disability_weight: Negative utility is an authored fraction of an IBS fallback disability
+    weight for GI burden.'
+  since: '2026-11-29'
+- id: negative_qol:aspirin_81mg
+  reason: 'authored_guess: Authored annual disutility; no cited source gives the magnitude.'
+  since: '2026-11-29'
+- id: negative_qol:berberine_500
+  reason: 'fallback_disability_weight: Negative utility is an authored fraction of an IBS fallback disability
+    weight for GI burden.'
+  since: '2026-11-29'
+- id: negative_qol:rapamycin_5mg_wk
+  reason: 'authored_guess: Authored annual disutility for immunosuppression and side effects; no cited
+    source gives the magnitude.'
+  since: '2026-11-29'
+- id: negative_qol:semaglutide
+  reason: 'authored_guess: Ground-up net QoL subtracts authored lean-mass and off-label penalty rates
+    from the weight-loss gain; it is negative only in some phenotypes.'
+  since: '2026-11-29'
+- id: negative_qol:statin_5mg
+  reason: 'authored_guess: Authored annual disutility for statin side effects; no cited source gives the
+    magnitude.'
+  since: '2026-11-29'
+- id: rule:bleeding_stack
+  reason: 'authored_guess: Authored event probability and loss for stacked antiplatelet items; no cited
+    source.'
+  since: '2026-11-29'
+- id: rule:duplicate_vitamin_d
+  reason: 'authored_guess: Authored annual loss for duplicated vitamin D sources; no cited source.'
+  since: '2026-11-29'
+- id: rule:sedation_stack
+  reason: 'authored_guess: Unsourced judgment of additive next-day sedation across stacked sedatives.'
+  since: '2026-11-29'
