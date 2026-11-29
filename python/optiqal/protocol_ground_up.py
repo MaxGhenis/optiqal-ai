@@ -5139,9 +5139,12 @@ def render_markdown(payload: dict[str, Any]) -> str:
     )
     duration_sigma = payload["baseline"]["derived"].get("sleep_duration_uncertainty")
     if duration_sigma:
+        pairing = duration_sigma["device_pairing_mode"]
+        if duration_sigma["pairing_status"] != pairing:
+            pairing += f", {duration_sigma['pairing_status']}"
         lines.append(
             f"- Duration construct: measured {payload['baseline']['derived']['measured_sleep_h_90d']} h "
-            f"({duration_sigma['device_pairing_mode']}, {duration_sigma['pairing_status']}; "
+            f"({pairing}; "
             f"{duration_sigma['paired_nights']} of {duration_sigma['nights']} nights paired), "
             f"offset {duration_sigma['offset_mode']}, burden {duration_sigma['duration_burden_mode']} "
             f"({duration_sigma['duration_threshold_prior']} 7 h threshold prior); "

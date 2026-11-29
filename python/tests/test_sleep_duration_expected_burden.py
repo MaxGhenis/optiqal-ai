@@ -213,13 +213,12 @@ def test_baseline_expected_burden_uses_every_sigma_component(
     assert measured["derived"]["sleep_duration_uncertainty"][
         "construct_sd_h"
     ] == pytest.approx(measured_sd, abs=1e-4)
-    # Each switch alone is reachable.
-    for field, value in (
-        ("device_pairing_mode", "unpaired"),
-        ("offset_mode", "flat"),
-        ("duration_burden_mode", "point"),
+    # Each switch alone is reachable and moves the output it governs.
+    for field, value, moved in (
+        ("device_pairing_mode", "unpaired", "measured_sleep_h_90d"),
+        ("offset_mode", "flat", "calibrated_self_report_sleep_h_90d"),
+        ("duration_burden_mode", "point", "calibrated_self_report_duration_burden"),
     ):
-        sigma_one = load_baseline(replace(context, **{field: value}))["derived"][
-            "sleep_duration_uncertainty"
-        ]
-        assert sigma_one[field] == value
+        one = load_baseline(replace(context, **{field: value}))["derived"]
+        assert one["sleep_duration_uncertainty"][field] == value
+        assert one[moved] != new[moved]

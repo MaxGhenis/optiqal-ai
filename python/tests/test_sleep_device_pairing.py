@@ -122,6 +122,7 @@ def test_a_device_needs_the_minimum_nights():
     sparse = combine_device_nights([(6.0, None)] * (MIN_DEVICE_NIGHTS - 1))
     assert sparse.hours is None
     assert sparse.status == "no_device_with_enough_nights"
+    assert sparse.nights == MIN_DEVICE_NIGHTS - 1
 
 
 def test_unknown_pairing_mode_and_missing_window_raise():

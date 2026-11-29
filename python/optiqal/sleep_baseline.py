@@ -277,7 +277,7 @@ def combine_device_nights(
             hours=None,
             pairing_mode="paired",
             status="no_device_with_enough_nights",
-            nights=0,
+            nights=sum(1 for w, e in nights if w is not None or e is not None),
             paired_nights=len(both),
             devices=(),
             device_disagreement_sd_h=0.0,

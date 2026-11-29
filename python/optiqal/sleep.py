@@ -419,17 +419,18 @@ LONG_SLEEP_RAMP_H = 2.0
 # bracket the evidence; the default stays symmetric pending a ruling.
 DURATION_THRESHOLD_SD_H = 1.0 / math.sqrt(12.0)
 # Lower end of the one-sided short-sleep threshold prior: the consensus that
-# 6 h or less is inappropriate (PMC4513271, above).
+# 6 h or less is inappropriate (PMC4513271, above). Judgment: the panel gives
+# no shape inside [6, 7], so the one-sided prior is uniform there.
 SHORT_SLEEP_THRESHOLD_ONE_SIDED_LOW_H = 6.0
 
 
 def _duration_burden(duration_hours: Optional[float]) -> float:
     if duration_hours is None:
         return 0.0
-    if duration_hours < 7.0:
-        return _clamp((7.0 - duration_hours) / 1.5)
-    if duration_hours > 9.0:
-        return _clamp((duration_hours - 9.0) / 2.0)
+    if duration_hours < SHORT_SLEEP_THRESHOLD_H:
+        return _clamp((SHORT_SLEEP_THRESHOLD_H - duration_hours) / SHORT_SLEEP_RAMP_H)
+    if duration_hours > LONG_SLEEP_THRESHOLD_H:
+        return _clamp((duration_hours - LONG_SLEEP_THRESHOLD_H) / LONG_SLEEP_RAMP_H)
     return 0.0
 
 
