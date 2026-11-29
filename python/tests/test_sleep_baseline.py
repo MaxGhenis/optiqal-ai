@@ -38,9 +38,9 @@ def snapshot(tmp_path):
 
 
 def _old_construct(context):
-    # The pre-2026-11-29 construct: unpaired device means. It must reproduce
-    # the old numbers exactly.
-    return replace(context, device_pairing_mode="unpaired")
+    # The pre-2026-11-29 construct: unpaired device means, flat 0.8 h offset.
+    # It must reproduce the old numbers exactly.
+    return replace(context, device_pairing_mode="unpaired", offset_mode="flat")
 
 
 def test_duration_uses_asleep_columns_and_explicit_construct(snapshot):

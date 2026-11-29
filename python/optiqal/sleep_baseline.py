@@ -14,6 +14,9 @@ DurationConstruct = Literal["calibrated_self_report", "measured"]
 # "unpaired" (pre-2026-11-29) averages each device's own window mean.
 DevicePairingMode = Literal["paired", "unpaired"]
 DEVICE_PAIRING_MODES: Tuple[str, ...] = ("paired", "unpaired")
+# How measured duration maps to the self-report scale of the 7 h threshold.
+OffsetMode = Literal["duration_dependent", "flat"]
+OFFSET_MODES: Tuple[str, ...] = ("duration_dependent", "flat")
 
 # Lauderdale et al. (2008), PMID 18854708, abstract fetched 2026-09-23:
 # CARDIA mean actigraphy sleep was 6.0 h versus 6.8 h self-reported.
@@ -21,7 +24,34 @@ DEVICE_PAIRING_MODES: Tuple[str, ...] = ("paired", "unpaired")
 # Judgment: transport the mean 0.8 h difference to both wearables so their
 # duration is comparable with the self-report construct of the 7 h threshold.
 # This population offset is not an individual calibration of either device.
+# Used only by offset_mode="flat".
 MEASURED_TO_SELF_REPORT_OFFSET_H = 0.8
+
+# Lauderdale et al. (2008), full text PMC2785092, Table 2, full sample
+# (n=647, wave 1 habitual sleep; modified errors-in-variables regression of
+# reported on actigraph-measured sleep), read 2026-11-29:
+#   bias (intercept at 6 h measured) 0.80 h, 95% CI 0.71-0.88;
+#   calibration beta 0.51, 95% CI 0.35-0.67;
+#   predicted report 6.29 h at 5 h measured and 7.31 h at 7 h measured.
+# Results text: "for each additional hour of mean sleep recorded, report of
+# habitual sleep increased, on average, by 31 minutes".
+# https://pmc.ncbi.nlm.nih.gov/articles/PMC2785092/
+# The abstract instead says 34 min per hour and over-reports of 1.2 h at 5 h
+# and 0.4 h at 7 h; Table 2 gives the coefficients with their CIs, so the
+# model uses Table 2. The offset is report minus measured:
+#   offset(m) = bias + (beta - 1) (m - 6), clamped at zero.
+LAUDERDALE_CENTER_MEASURED_H = 6.0
+LAUDERDALE_BIAS_AT_CENTER_H = 0.80
+LAUDERDALE_BIAS_95CI_H = (0.71, 0.88)
+LAUDERDALE_CALIBRATION_BETA = 0.51
+LAUDERDALE_CALIBRATION_BETA_95CI = (0.35, 0.67)
+_Z_95 = 1.959963984540054
+LAUDERDALE_BIAS_SE_H = (LAUDERDALE_BIAS_95CI_H[1] - LAUDERDALE_BIAS_95CI_H[0]) / (
+    2.0 * _Z_95
+)
+LAUDERDALE_CALIBRATION_BETA_SE = (
+    LAUDERDALE_CALIBRATION_BETA_95CI[1] - LAUDERDALE_CALIBRATION_BETA_95CI[0]
+) / (2.0 * _Z_95)
 
 # Judgment: require ten observed nights for each Eight metric in a window;
 # fewer observations are too sparse to personalize that component reliably.
@@ -299,15 +329,68 @@ def combine_device_nights(
     )
 
 
+def _validate_offset_mode(offset_mode: str) -> None:
+    if offset_mode not in OFFSET_MODES:
+        raise ValueError(f"Unknown offset mode: {offset_mode}")
+
+
+def _offset_linear_predictor(measured: float) -> float:
+    return LAUDERDALE_BIAS_AT_CENTER_H + (LAUDERDALE_CALIBRATION_BETA - 1.0) * (
+        measured - LAUDERDALE_CENTER_MEASURED_H
+    )
+
+
+def self_report_offset_hours(
+    measured: float, offset_mode: OffsetMode = "duration_dependent"
+) -> float:
+    """Self-report minus measured duration at measured habitual hours.
+
+    Duration-dependent: Lauderdale Table 2, never negative. It falls 0.49 h
+    per measured hour and reaches zero at 6 + 0.80 / 0.49 = 7.63 h.
+    """
+    _validate_offset_mode(offset_mode)
+    if offset_mode == "flat":
+        return MEASURED_TO_SELF_REPORT_OFFSET_H
+    return max(0.0, _offset_linear_predictor(float(measured)))
+
+
+def self_report_offset_sd_hours(
+    measured: float, offset_mode: OffsetMode = "duration_dependent"
+) -> float:
+    """Standard error of the population offset at ``measured`` hours.
+
+    Delta method on Lauderdale's intercept (at the centred 6 h mean, so taken
+    as uncorrelated with the slope) and slope 95% CIs. Flat: the intercept SE.
+    """
+    _validate_offset_mode(offset_mode)
+    if offset_mode == "flat":
+        return LAUDERDALE_BIAS_SE_H
+    distance = float(measured) - LAUDERDALE_CENTER_MEASURED_H
+    return math.hypot(LAUDERDALE_BIAS_SE_H, distance * LAUDERDALE_CALIBRATION_BETA_SE)
+
+
+def self_report_scale_slope(
+    measured: float, offset_mode: OffsetMode = "duration_dependent"
+) -> float:
+    """d(self-report-scale hours) / d(measured hours) at ``measured``."""
+    _validate_offset_mode(offset_mode)
+    if offset_mode == "flat" or _offset_linear_predictor(float(measured)) <= 0.0:
+        return 1.0
+    return LAUDERDALE_CALIBRATION_BETA
+
+
 def duration_for_construct(
-    measured: float | None, construct: DurationConstruct
+    measured: float | None,
+    construct: DurationConstruct,
+    offset_mode: OffsetMode = "duration_dependent",
 ) -> float | None:
     if construct not in ("measured", "calibrated_self_report"):
         raise ValueError(f"Unknown duration construct: {construct}")
+    _validate_offset_mode(offset_mode)
     if measured is None:
         return None
     return measured + (
-        MEASURED_TO_SELF_REPORT_OFFSET_H
+        self_report_offset_hours(measured, offset_mode)
         if construct == "calibrated_self_report"
         else 0.0
     )

@@ -68,9 +68,13 @@ from .sleep_baseline import (
     WHOOP_ASLEEP_HOURS_SQL,
     DevicePairingMode,
     DurationConstruct,
+    OffsetMode,
     combine_device_nights,
     duration_for_construct,
     rounded_window,
+    self_report_offset_hours,
+    self_report_offset_sd_hours,
+    self_report_scale_slope,
     sleep_duration_nights,
     sleep_window,
 )
@@ -180,8 +184,9 @@ class ProtocolContext:
     home_sleep_study: SleepStudyResult
     duration_construct: DurationConstruct = "calibrated_self_report"
     # Sleep-duration methodology switches (2026-11-29). The old construct is
-    # device_pairing_mode="unpaired".
+    # device_pairing_mode="unpaired", offset_mode="flat".
     device_pairing_mode: DevicePairingMode = "paired"
+    offset_mode: OffsetMode = "duration_dependent"
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
     residual_mode: ResidualMode = "evidence_rule"
@@ -1727,9 +1732,11 @@ def sleep_duration_uncertainty_payload(
     context: ProtocolContext,
     measured_duration: Any,
 ) -> dict[str, Any]:
-    """Device pairing of the measured duration and its named spread, at runtime."""
+    """Device pairing and the self-report offset of the duration, at runtime."""
+    measured = measured_duration.hours
     return {
         "device_pairing_mode": context.device_pairing_mode,
+        "offset_mode": context.offset_mode,
         "pairing_status": measured_duration.status,
         "devices": list(measured_duration.devices),
         "nights": measured_duration.nights,
@@ -1747,6 +1754,15 @@ def sleep_duration_uncertainty_payload(
             measured_duration.device_disagreement_sd_h, 4
         ),
         "sampling_sd_h": round(measured_duration.sampling_sd_h, 4),
+        "self_report_offset_h": None
+        if measured is None
+        else round(self_report_offset_hours(measured, context.offset_mode), 4),
+        "self_report_offset_sd_h": None
+        if measured is None
+        else round(self_report_offset_sd_hours(measured, context.offset_mode), 4),
+        "self_report_scale_slope": None
+        if measured is None
+        else self_report_scale_slope(measured, context.offset_mode),
     }
 
 
@@ -1860,8 +1876,12 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         sleep_90_nights, pairing_mode=context.device_pairing_mode, window=sleep_90
     )
     measured_sleep = measured_duration.hours
-    calibrated_sleep = duration_for_construct(measured_sleep, "calibrated_self_report")
-    combined_sleep = duration_for_construct(measured_sleep, context.duration_construct)
+    calibrated_sleep = duration_for_construct(
+        measured_sleep, "calibrated_self_report", context.offset_mode
+    )
+    combined_sleep = duration_for_construct(
+        measured_sleep, context.duration_construct, context.offset_mode
+    )
     # No dated airway intervention is modeled. Rolling pre/post windows cannot
     # identify a treatment effect; keep this zero until a dated analysis exists.
     airway_response_signal = 0.0
@@ -5059,7 +5079,8 @@ def render_markdown(payload: dict[str, Any]) -> str:
         lines.append(
             f"- Duration construct: measured {payload['baseline']['derived']['measured_sleep_h_90d']} h "
             f"({duration_sigma['device_pairing_mode']}, {duration_sigma['pairing_status']}; "
-            f"{duration_sigma['paired_nights']} of {duration_sigma['nights']} nights paired)"
+            f"{duration_sigma['paired_nights']} of {duration_sigma['nights']} nights paired), "
+            f"offset {duration_sigma['offset_mode']}"
         )
     lines.append(
         f"- 90-day Whoop recovery: {payload['baseline']['sleep_90d']['whoop_recovery']}; "
