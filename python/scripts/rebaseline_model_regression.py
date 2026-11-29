@@ -88,6 +88,7 @@ def decision_states_fixture() -> dict:
         analysis.config.qaly_discount_rate,
         item_qalys=single_qalys,
         benefit_tag_multipliers=analysis.config.sleep_overlap_multipliers,
+        harm_guard=analysis.config.harm_guard,
     )
     serialized = serialize_decision_state_evaluations(
         evaluate_decision_states(

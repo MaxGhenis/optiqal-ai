@@ -28,7 +28,6 @@ from .defaults import (
 from .harm_annotations import (
     DEFAULT_HARM_GUARD,
     HarmGuardMode,
-    guard_catalog_entries,
     validate_harm_guard,
 )
 from .intervention import Distribution, Intervention, MortalityEffect
@@ -531,11 +530,12 @@ def analyze(
         )
 
     penalty_fn = stack_interaction_penalty_fn or build_stack_interaction_penalty_fn(
-        catalog_entries=guard_catalog_entries(entries, config.harm_guard),
+        catalog_entries=entries,
         profile=config.profile,
         qaly_discount_rate=config.qaly_discount_rate,
         item_qalys=single_qalys,
         benefit_tag_multipliers=config.sleep_overlap_multipliers,
+        harm_guard=config.harm_guard,
     )
 
     baseline_combined_hr = 1.0

@@ -29,7 +29,6 @@ from optiqal.decision_states import (
     evaluate_decision_states,
 )
 from optiqal.defaults import DEFAULT_QALY_DISCOUNT_RATE
-from optiqal.harm_annotations import guard_catalog_entries
 from optiqal.lifecycle import (
     CONDITION_DECREMENTS,
     get_mortality_rate,
@@ -756,11 +755,12 @@ def build_frontier_response_with_policy(
         )
 
     stack_penalty_fn = build_stack_interaction_penalty_fn(
-        catalog_entries=guard_catalog_entries(entries, config.harm_guard),
+        catalog_entries=entries,
         profile=config.profile,
         qaly_discount_rate=config.qaly_discount_rate,
         item_qalys=single_qalys,
         benefit_tag_multipliers=config.sleep_overlap_multipliers,
+        harm_guard=config.harm_guard,
     )
     frontier = rank_interventions_by_marginal_cost_per_qaly(
         single_qalys=single_qalys,
