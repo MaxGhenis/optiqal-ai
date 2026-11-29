@@ -200,8 +200,9 @@ class ProtocolContext:
     duration_construct: DurationConstruct = "calibrated_self_report"
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
-    # Benefit-cluster queue: "evidence_tier" ranks members by study-quality tier
-    # then claimed value; "claimed_value" restores the queue by claimed value.
+    # Benefit-cluster queue: "claimed_value" (default) ranks members by claimed
+    # value, the minimum-penalty order; "evidence_tier" ranks by study-quality
+    # tier first (see stack_interactions.OverlapOrder).
     overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER
     residual_mode: ResidualMode = "evidence_rule"
     # Who pays for each item. ``UNINSURED`` prices everything at the catalog's

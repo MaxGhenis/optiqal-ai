@@ -4,8 +4,12 @@ Members of a benefit cluster (``cardiometabolic_support`` and the rest) keep
 100%, 70%, 50%, ... of their value by rank. Ranking by claimed size alone put
 the statin, the cluster's only member with large hard-endpoint RCTs, behind
 cohort-tier garlic and cocoa, so the stack discarded most of its benefit.
-``overlap_order="evidence_tier"`` (the default) ranks by study-quality tier
-first and claimed value second; ``"claimed_value"`` keeps the old queue.
+``overlap_order="evidence_tier"`` ranks by study-quality tier first and
+claimed value second; ``"claimed_value"`` keeps the old queue. Claimed-value
+order is the minimum-penalty order, so the tier order can only raise the
+cluster penalty; until Max rules on it, ``"claimed_value"`` is the default on
+every path (ground-up, analyzer, public frontier) and changes no published
+number.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from hypothesis import strategies as st
 
 import optiqal.protocol_ground_up as pgu
 from optiqal import CATALOG, Profile
+from optiqal.analyzer import AnalysisConfig
 from optiqal.catalog import CatalogEntry
 from optiqal.confounding import STUDY_QUALITY_SHRINKAGE
 from optiqal.protocol_ground_up import (
@@ -30,9 +35,11 @@ from optiqal.protocol_ground_up import (
 )
 from optiqal.stack_interactions import (
     BENEFIT_OVERLAP_RETENTION,
+    DEFAULT_OVERLAP_ORDER,
     evidence_tier,
     expected_stack_interaction_qaly,
 )
+from optiqal.web_api import build_frontier_response, build_frontier_response_with_policy
 
 TAG = "cardiometabolic_support"
 SCHEDULE = BENEFIT_OVERLAP_RETENTION[TAG]
@@ -106,7 +113,9 @@ members_strategy = st.dictionaries(
 
 
 def _unpack(members):
-    catalog = {item_id: _entry(item_id, tier) for item_id, (tier, _, _) in members.items()}
+    catalog = {
+        item_id: _entry(item_id, tier) for item_id, (tier, _, _) in members.items()
+    }
     qalys = {item_id: q for item_id, (_, q, _) in members.items()}
     years = {item_id: y for item_id, (_, _, y) in members.items()}
     return catalog, qalys, years
@@ -128,7 +137,9 @@ def test_evidence_tier_reads_the_engine_shrinkage_tiers():
 
 
 def test_unknown_overlap_order_is_rejected():
-    catalog, qalys, _ = _unpack({"a": ("rct_standard", 0.01, 10), "b": (None, 0.02, 10)})
+    catalog, qalys, _ = _unpack(
+        {"a": ("rct_standard", 0.01, 10), "b": (None, 0.02, 10)}
+    )
     with pytest.raises(ValueError):
         _penalty(["a", "b"], catalog, qalys, order="largest_first")
 
@@ -163,13 +174,19 @@ def test_statin_keeps_the_full_slot_ahead_of_bigger_cohort_claims(timed):
 
 
 @settings(max_examples=150, deadline=None)
-@given(members=members_strategy, timed=st.booleans(), order=st.sampled_from(["evidence_tier", "claimed_value"]))
+@given(
+    members=members_strategy,
+    timed=st.booleans(),
+    order=st.sampled_from(["evidence_tier", "claimed_value"]),
+)
 def test_total_penalty_does_not_depend_on_input_order(members, timed, order):
     catalog, qalys, years = _unpack(members)
     ids = list(members)
     reference = _penalty(ids, catalog, qalys, years if timed else None, order)
     for perm in list(permutations(ids))[:24]:
-        assert _penalty(perm, catalog, qalys, years if timed else None, order) == reference
+        assert (
+            _penalty(perm, catalog, qalys, years if timed else None, order) == reference
+        )
 
 
 @settings(max_examples=150, deadline=None)
@@ -201,7 +218,9 @@ def test_highest_tier_member_keeps_the_full_slot(members, timed):
 
 
 @settings(max_examples=150, deadline=None)
-@given(members=members_strategy, order=st.sampled_from(["evidence_tier", "claimed_value"]))
+@given(
+    members=members_strategy, order=st.sampled_from(["evidence_tier", "claimed_value"])
+)
 def test_untimed_queue_matches_the_reference_arithmetic(members, order):
     """claimed_value is the pre-fix queue; evidence_tier only reorders it."""
     catalog, qalys, _ = _unpack(members)
@@ -293,7 +312,9 @@ def test_drop_equals_minus_add_in_full_state(qalys, current, order):
     ]
     drop = next(
         row
-        for row in build_state_marginal_decision_table(with_x, estimates, specs, context)
+        for row in build_state_marginal_decision_table(
+            with_x, estimates, specs, context
+        )
         if row["id"] == target
     )
     add = next(
@@ -307,7 +328,9 @@ def test_drop_equals_minus_add_in_full_state(qalys, current, order):
     assert drop["delta_qaly"] == pytest.approx(-add["delta_qaly"], abs=1.0001e-4)
     assert drop["delta_cost"] == pytest.approx(-add["delta_cost"], abs=1e-9)
 
-    rest = [item_id for item_id in CARDIO_IDS if item_id in current and item_id != target]
+    rest = [
+        item_id for item_id in CARDIO_IDS if item_id in current and item_id != target
+    ]
     full = evaluate_protocol_state(sorted(current), estimates, specs, context)
     added = evaluate_protocol_state(rest + [target], estimates, specs, context)
     without = evaluate_protocol_state(rest, estimates, specs, context)
@@ -396,5 +419,61 @@ def test_drop_table_labels_in_stack_and_standalone_columns():
     assert "| net negative | $133,333 |" in lines[3]
 
 
-def test_protocol_context_defaults_to_evidence_tier():
-    assert pgu.DEFAULT_PROTOCOL_CONTEXT.overlap_order == "evidence_tier"
+def test_every_path_defaults_to_the_claimed_value_queue():
+    assert DEFAULT_OVERLAP_ORDER == "claimed_value"
+    assert pgu.DEFAULT_PROTOCOL_CONTEXT.overlap_order == "claimed_value"
+    assert AnalysisConfig(profile=_web_profile()).overlap_order == "claimed_value"
+
+
+def test_analysis_config_rejects_an_unknown_order():
+    with pytest.raises(ValueError):
+        AnalysisConfig(profile=_web_profile(), overlap_order="by_name")
+
+
+def _web_profile() -> Profile:
+    return Profile(
+        age=75,
+        sex="male",
+        bmi_category="obese",
+        smoking_status="current",
+        has_diabetes=True,
+        has_hypertension=True,
+        activity_level="sedentary",
+    )
+
+
+# Synthetic request, the shape of the web contract fixture's current-stack case.
+WEB_REQUEST = {
+    "n_simulations": 32,
+    "profile": {
+        "age": 75,
+        "sex": "male",
+        "weight_kg": 130,
+        "height_cm": 175,
+        "smoker": True,
+        "has_diabetes": True,
+        "has_hypertension": True,
+        "activity_level": "sedentary",
+        "sleep_hours_per_night": 4,
+    },
+    "sleep_metrics": {
+        "duration_hours": 4,
+        "spo2": 85,
+        "snore_pct": 70,
+        "breathing_score": 0.2,
+    },
+    "current_stack_ids": ["statin_5mg", "hiit_2x_week"],
+}
+
+
+def test_public_frontier_reaches_both_orders():
+    """The web path takes the switch; the default is the claimed-value queue."""
+    default = build_frontier_response(WEB_REQUEST)
+    claimed = build_frontier_response_with_policy(
+        WEB_REQUEST, overlap_order="claimed_value"
+    )
+    tiered = build_frontier_response_with_policy(
+        WEB_REQUEST, overlap_order="evidence_tier"
+    )
+    assert default == claimed
+    assert tiered != claimed

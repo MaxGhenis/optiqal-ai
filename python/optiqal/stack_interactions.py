@@ -53,15 +53,22 @@ DEFAULT_UNNAMED_CLUSTER_RETENTION: tuple[float, ...] = (1.0, 0.70, 0.50, 0.35, 0
 
 # Who takes the high-retention slots in a benefit cluster.
 #
-# "evidence_tier" (default): members are ranked by study-quality tier first and
-# claimed value second, so a hard-endpoint RCT member (the statin, via CTT)
-# keeps the full slot ahead of larger cohort-tier claims (garlic, cocoa).
-# "claimed_value": rank by claimed annual QALY rate alone, the queue this model
-# used before the evidence tier was considered. It is the minimum-penalty
-# order (largest claims keep the most), and is kept for sensitivity runs.
+# "claimed_value" (default): rank by claimed annual QALY rate alone. With a
+# fixed retention schedule this is the minimum-penalty order (the largest
+# claims keep the most; rearrangement inequality), so any other order can only
+# raise the cluster penalty.
+# "evidence_tier": rank by study-quality tier first and claimed value second,
+# so a hard-endpoint RCT member (the statin, via CTT) keeps the full slot ahead
+# of larger cohort-tier claims (garlic, cocoa). Because the order is the only
+# thing it changes, it lowers the stack total, and it can lower the top-tier
+# member's own marginal value too: putting a small high-tier item first pushes
+# every larger member down one slot. Evidence quality already enters each item
+# once through publication-bias shrinkage, so ranking by it here uses the same
+# input twice. Kept for sensitivity runs; which order is the default is Max's
+# ruling (pending), and "claimed_value" changes no published number meanwhile.
 OverlapOrder = Literal["evidence_tier", "claimed_value"]
 OVERLAP_ORDERS: tuple[str, ...] = ("evidence_tier", "claimed_value")
-DEFAULT_OVERLAP_ORDER: OverlapOrder = "evidence_tier"
+DEFAULT_OVERLAP_ORDER: OverlapOrder = "claimed_value"
 
 
 def evidence_tier(entry: Optional[CatalogEntry]) -> float:
@@ -215,8 +222,7 @@ def _expected_benefit_overlap_qaly(
         return 0.0, []
 
     tiers = {
-        item_id: evidence_tier(catalog_entries.get(item_id))
-        for item_id in item_ids
+        item_id: evidence_tier(catalog_entries.get(item_id)) for item_id in item_ids
     }
 
     def queue_key(item_id: str, value: float) -> tuple:
@@ -355,8 +361,8 @@ def expected_stack_interaction_qaly(
 
     The penalty is evaluated once per triggered rule for the whole stack,
     avoiding per-item double counting. ``overlap_order`` ranks members of a
-    benefit cluster by evidence tier then claimed value (default) or by
-    claimed value alone (the earlier queue).
+    benefit cluster by claimed value alone (default, the minimum-penalty
+    queue) or by evidence tier then claimed value.
     """
     _validate_overlap_order(overlap_order)
     qaly_discount_rate = validate_qaly_discount_rate(qaly_discount_rate)

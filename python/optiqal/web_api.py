@@ -51,7 +51,11 @@ from optiqal.sleep import (
     estimate_sleep_burden,
     sleep_baseline_mortality_multiplier,
 )
-from optiqal.stack_interactions import build_stack_interaction_penalty_fn
+from optiqal.stack_interactions import (
+    DEFAULT_OVERLAP_ORDER,
+    OverlapOrder,
+    build_stack_interaction_penalty_fn,
+)
 
 Sex = Literal["male", "female"]
 
@@ -607,6 +611,7 @@ def build_frontier_response_with_policy(
     payload: Dict[str, Any],
     *,
     public_policy: Optional[PublicPolicy] = None,
+    overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER,
 ) -> dict[str, Any]:
     profile_payload = payload.get("profile") or {}
     sleep_payload = payload.get("sleep_metrics") or {}
@@ -654,6 +659,7 @@ def build_frontier_response_with_policy(
         random_state=42,
         categories=categories,
         sleep_metrics=sleep_metrics,
+        overlap_order=overlap_order,
     )
 
     entries = get_catalog(categories)
@@ -760,6 +766,7 @@ def build_frontier_response_with_policy(
         qaly_discount_rate=config.qaly_discount_rate,
         item_qalys=single_qalys,
         benefit_tag_multipliers=config.sleep_overlap_multipliers,
+        overlap_order=config.overlap_order,
     )
     frontier = rank_interventions_by_marginal_cost_per_qaly(
         single_qalys=single_qalys,
