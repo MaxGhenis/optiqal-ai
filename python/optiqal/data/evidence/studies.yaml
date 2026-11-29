@@ -499,7 +499,7 @@
   role: direct
   extracted_by: claude-opus-5.5 exercise lane 2026-11-29
   verified: 2026-11-29
-  verified_by: claude-opus-5.5 exercise lane 2026-11-29; pubmed efetch and europepmc lookup 2026-11-29
+  verified_by: claude-opus-5.5 review lane 2026-11-29; pubmed efetch and europepmc refetch 2026-11-29
   notes: Compared with undertaking no resistance training, undertaking any amount of resistance training reduced the risk of all-cause mortality by 15% (RR of 6 studies=0.85; 95% CI=0.77, 0.93), cardiovascular disease mortality by 19% (RR of 4 studies=0.81; 95% CI=0.66, 1.00), and cancer mortality by 14% (RR of 5 studies=0.86; 95% CI=0.78, 0.95).
 
 - id: wen2011_low_volume_activity_mortality

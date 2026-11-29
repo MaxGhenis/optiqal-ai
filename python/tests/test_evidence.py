@@ -460,12 +460,25 @@ def test_canonical_text_keeps_bare_comparison_operators():
     assert canonical == "Results HR 0.68 (0.59 to 0.78, p<0.001)."
 
 
+# Each committed batch: (extractor, independent verifier). The 2026-11-29
+# batch (one row) was re-fetched and checked by the unit's review lane, not
+# by the lane that extracted it.
+VERIFIED_BATCHES = {
+    "gpt-5.6-sol lane 2026-09-04": (
+        "claude-opus-5 review lane 2026-09-04; europepmc refresh 2026-09-04"
+    ),
+    "claude-opus-5.5 exercise lane 2026-11-29": (
+        "claude-opus-5.5 review lane 2026-11-29; "
+        "pubmed efetch and europepmc refetch 2026-11-29"
+    ),
+}
+
+
 def test_every_committed_row_carries_its_verifier():
     for row in load_studies():
-        assert row.extracted_by == "gpt-5.6-sol lane 2026-09-04"
-        assert row.verified_by == (
-            "claude-opus-5 review lane 2026-09-04; europepmc refresh 2026-09-04"
-        )
+        assert row.extracted_by in VERIFIED_BATCHES, row.id
+        assert row.verified_by == VERIFIED_BATCHES[row.extracted_by], row.id
+        assert row.verified_by.split(";")[0] != row.extracted_by, row.id
 
 
 def test_committed_evidence_fixture_passes_cli_check():
