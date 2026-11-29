@@ -5,17 +5,17 @@
    "oral_appliance_custom",
    "nasacort_nightly",
    "nasal_strips_nightly",
-   "head_elevation_nightly"
+   "daridorexant_25mg"
   ],
   "items": {
    "daridorexant_25mg": {
     "total_qaly": [
-     -0.003,
-     -0.0
+     -0.0009,
+     0.0021
     ],
     "p_harm": [
-     0.5971,
-     0.8079
+     0.2954,
+     0.3996
     ]
    },
    "apap_nightly": {
@@ -32,8 +32,8 @@
    },
    "mouth_tape_nightly": {
     "total_qaly": [
-     -0.0053,
-     -0.0023
+     -0.002,
+     0.001
     ]
    }
   }
@@ -71,8 +71,8 @@
    },
    "mouth_tape_nightly": {
     "total_qaly": [
-     -0.003,
-     -0.0
+     0.0002,
+     0.0032
     ]
    }
   }
@@ -91,13 +91,13 @@
     "status_quo"
    ],
    "rx_after_apap_if_needed": [
-    "no_insomnia_rx",
     "daridorexant_25mg",
+    "no_insomnia_rx",
     "lemborexant_5mg"
    ],
    "rx_after_oral_appliance_if_needed": [
-    "no_insomnia_rx",
     "daridorexant_25mg",
+    "no_insomnia_rx",
     "lemborexant_5mg"
    ]
   },
@@ -127,20 +127,20 @@
    "rx_after_apap_if_needed": {
     "daridorexant_25mg": {
      "marginal_qaly": [
-      -0.003,
-      0.0
+      -0.0012,
+      0.0018
      ]
     },
     "trazodone_50mg": {
      "marginal_qaly": [
-      -0.0258,
-      -0.019
+      -0.0129,
+      -0.0095
      ]
     },
     "doxepin_3mg": {
      "marginal_qaly": [
-      -0.0073,
-      -0.0043
+      -0.0039,
+      -0.0009
      ]
     }
    }

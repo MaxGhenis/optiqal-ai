@@ -26,6 +26,13 @@ from optiqal.web_api import build_baseline_response, build_frontier_response
 FIXTURES = json.loads(
     (Path(__file__).parent / "fixtures" / "model_regression.json").read_text()
 )
+# The fixture recorded before the symmetric harm guard (2026-11-29). The
+# benefits_only mode must keep reproducing it.
+BENEFITS_ONLY_FIXTURES = json.loads(
+    (
+        Path(__file__).parent / "fixtures" / "model_regression_benefits_only.json"
+    ).read_text()
+)
 SUBSET_IDS = [
     "apap_nightly",
     "oral_appliance_custom",
@@ -183,7 +190,7 @@ def test_benefits_only_harm_guard_reproduces_the_golden_subset():
         "confirmed_mild_osa_subset": canonical_confirmed_mild_osa_estimate(),
     }
     for scenario_name, sleep_estimate in scenarios.items():
-        fixture = FIXTURES[scenario_name]
+        fixture = BENEFITS_ONLY_FIXTURES[scenario_name]
         result = run_subset_analysis(sleep_estimate, harm_guard="benefits_only")
         ordered_ids = [
             row["id"]
@@ -210,7 +217,8 @@ def test_benefits_only_harm_guard_reproduces_the_golden_decision_states():
     _assert_decision_states_match_golden_ranges(
         run_subset_analysis(
             canonical_confirmed_mild_osa_estimate(), harm_guard="benefits_only"
-        )
+        ),
+        fixtures=BENEFITS_ONLY_FIXTURES,
     )
 
 
@@ -246,8 +254,8 @@ def test_decision_state_stack_penalty_takes_the_analysis_harm_guard():
     assert default == penalties[analysis.config.harm_guard]
 
 
-def _assert_decision_states_match_golden_ranges(analysis):
-    fixture = FIXTURES["public_sleep_decision_states_confirmed_mild_osa"]
+def _assert_decision_states_match_golden_ranges(analysis, fixtures=FIXTURES):
+    fixture = fixtures["public_sleep_decision_states_confirmed_mild_osa"]
     single_qalys = {
         item_id: row["total_qaly"]
         for item_id, row in analysis.item_results_by_id.items()

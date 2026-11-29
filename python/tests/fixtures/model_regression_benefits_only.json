@@ -1,0 +1,149 @@
+{
+ "wearable_only_subset": {
+  "ordered_ids_prefix": [
+   "apap_nightly",
+   "oral_appliance_custom",
+   "nasacort_nightly",
+   "nasal_strips_nightly",
+   "head_elevation_nightly"
+  ],
+  "items": {
+   "daridorexant_25mg": {
+    "total_qaly": [
+     -0.003,
+     -0.0
+    ],
+    "p_harm": [
+     0.5971,
+     0.8079
+    ]
+   },
+   "apap_nightly": {
+    "total_qaly": [
+     0.0025,
+     0.0055
+    ]
+   },
+   "oral_appliance_custom": {
+    "total_qaly": [
+     0.0017,
+     0.0047
+    ]
+   },
+   "mouth_tape_nightly": {
+    "total_qaly": [
+     -0.0053,
+     -0.0023
+    ]
+   }
+  }
+ },
+ "confirmed_mild_osa_subset": {
+  "ordered_ids_prefix": [
+   "apap_nightly",
+   "oral_appliance_custom",
+   "nasacort_nightly",
+   "nasal_strips_nightly",
+   "head_elevation_nightly"
+  ],
+  "items": {
+   "apap_nightly": {
+    "total_qaly": [
+     0.0314,
+     0.0425
+    ],
+    "sleep_qol_qaly": [
+     0.029,
+     0.0392
+    ]
+   },
+   "oral_appliance_custom": {
+    "total_qaly": [
+     0.0218,
+     0.0295
+    ]
+   },
+   "nasacort_nightly": {
+    "total_qaly": [
+     0.01,
+     0.0135
+    ]
+   },
+   "mouth_tape_nightly": {
+    "total_qaly": [
+     -0.003,
+     -0.0
+    ]
+   }
+  }
+ },
+ "public_sleep_decision_states_confirmed_mild_osa": {
+  "ordered_option_prefix_by_state": {
+   "conservative_airway_support": [
+    "combined_airway_support",
+    "nasacort_nightly",
+    "nasal_strips_nightly",
+    "head_elevation_nightly"
+   ],
+   "primary_osa_therapy_choice": [
+    "apap_nightly",
+    "oral_appliance_custom",
+    "status_quo"
+   ],
+   "rx_after_apap_if_needed": [
+    "no_insomnia_rx",
+    "daridorexant_25mg",
+    "lemborexant_5mg"
+   ],
+   "rx_after_oral_appliance_if_needed": [
+    "no_insomnia_rx",
+    "daridorexant_25mg",
+    "lemborexant_5mg"
+   ]
+  },
+  "ranges": {
+   "conservative_airway_support": {
+    "combined_airway_support": {
+     "marginal_qaly": [
+      0.0162,
+      0.0218
+     ]
+    }
+   },
+   "primary_osa_therapy_choice": {
+    "apap_nightly": {
+     "marginal_qaly": [
+      0.0314,
+      0.0425
+     ]
+    },
+    "oral_appliance_custom": {
+     "marginal_qaly": [
+      0.0218,
+      0.0294
+     ]
+    }
+   },
+   "rx_after_apap_if_needed": {
+    "daridorexant_25mg": {
+     "marginal_qaly": [
+      -0.003,
+      0.0
+     ]
+    },
+    "trazodone_50mg": {
+     "marginal_qaly": [
+      -0.0258,
+      -0.019
+     ]
+    },
+    "doxepin_3mg": {
+     "marginal_qaly": [
+      -0.0073,
+      -0.0043
+     ]
+    }
+   }
+  }
+ }
+}
