@@ -14,10 +14,11 @@ and ``expected_stack_interaction_qaly`` on the full id list, so the only
 per-state work is the interaction call. ``tests/test_sleep_stack.py`` checks the
 fast path against ``evaluate_protocol_state`` to 1e-9.
 
-Costs are the pipeline's ``modeled_total_cost`` (cash price over the item's
-active years) unless the caller passes ``cost_overrides``, which replaces an
-item's modeled total cost. That is how a caller runs an out-of-pocket
-perspective; this module does not decide which items any insurer covers.
+Costs are the pipeline's ``modeled_total_cost`` (the item's price under
+``context.insurance`` over its active years; cash retail when uninsured) unless
+the caller passes ``cost_overrides``, which replaces an item's modeled total
+cost. This module does not decide which items any insurer covers: coverage
+comes from the catalog's ``AccessProfile`` through ``context.insurance``.
 """
 
 from __future__ import annotations
@@ -214,7 +215,8 @@ class SleepStackEvaluator:
             context.profile,
             pgu.QALY_DISCOUNT_RATE,
             context.overlap_mode,
-            context.harm_guard,
+            harm_guard=context.harm_guard,
+            overlap_order=context.overlap_order,
         )
         self.draws = {
             item_id: pgu.latent_protocol_item_draws(
@@ -344,6 +346,17 @@ def _ci80(delta_draws: np.ndarray) -> list[float]:
     ]
 
 
+def _default_perspective(
+    context: pgu.ProtocolContext,
+    cost_overrides: Mapping[str, float] | None,
+) -> str:
+    if cost_overrides:
+        return "custom_costs"
+    if pgu.is_sticker_perspective(context.insurance):
+        return "cash"
+    return f"patient_out_of_pocket:{context.insurance.name}"
+
+
 def optimize_sleep_stack(
     protocol_items: Sequence[Mapping[str, Any]],
     estimates_by_id: Mapping[str, dict[str, Any]],
@@ -363,8 +376,9 @@ def optimize_sleep_stack(
     ``baseline`` supplies health.db's item-to-product mapping for the
     separability check (``resolve_supplying_products``); without it the check
     falls back to catalog bundle ids alone. ``perspective`` only labels the
-    payload; it defaults to ``"cash"`` without overrides and ``"custom_costs"``
-    with them.
+    payload; it defaults to ``"cash"`` without overrides under a sticker-price
+    insurance context, ``"patient_out_of_pocket:<context name>"`` under one
+    that covers anything, and ``"custom_costs"`` with overrides.
     """
     if top_n < 1 or p_best_top_k < 1:
         raise ValueError("top_n and p_best_top_k must be positive")
@@ -578,8 +592,7 @@ def optimize_sleep_stack(
             "latent draws of all items + expected_stack_interaction_qaly on the "
             "full id list, identical to evaluate_protocol_state."
         ),
-        "perspective": perspective
-        or ("cash" if not cost_overrides else "custom_costs"),
+        "perspective": perspective or _default_perspective(context, cost_overrides),
         "cost_overrides": {
             item_id: _round(value, 2)
             for item_id, value in sorted((cost_overrides or {}).items())

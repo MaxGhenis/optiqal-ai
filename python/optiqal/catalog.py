@@ -625,6 +625,20 @@ class CatalogEntry:
         """
         if profile is None:
             return 1.0
+        p_hypertension = getattr(profile, "hypertension_probability", None)
+        if p_hypertension is not None and any(
+            rule.has_hypertension is not None for rule in self.profile_effect_rules
+        ):
+            # Hypertension status unknown: take the expectation over the two
+            # statuses instead of reading an unrecorded BP as normotensive.
+            p = float(p_hypertension)
+            with_htn = self.profile_effect_multiplier(
+                replace(profile, has_hypertension=True, hypertension_probability=None)
+            )
+            without_htn = self.profile_effect_multiplier(
+                replace(profile, has_hypertension=False, hypertension_probability=None)
+            )
+            return p * with_htn + (1.0 - p) * without_htn
         multiplier = 1.0
         for rule in self.profile_effect_rules:
             if rule.matches(profile):

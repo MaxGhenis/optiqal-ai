@@ -56,7 +56,11 @@ from optiqal.sleep import (
     estimate_sleep_burden,
     sleep_baseline_mortality_multiplier,
 )
-from optiqal.stack_interactions import build_stack_interaction_penalty_fn
+from optiqal.stack_interactions import (
+    DEFAULT_OVERLAP_ORDER,
+    OverlapOrder,
+    build_stack_interaction_penalty_fn,
+)
 
 Sex = Literal["male", "female"]
 
@@ -655,6 +659,7 @@ def build_frontier_response_with_policy(
         DEFAULT_DURATION_THRESHOLD_PRIOR
     ),
     exercise_model: Optional[str] = None,
+    overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER,
 ) -> dict[str, Any]:
     """Public frontier for one request.
 
@@ -719,6 +724,7 @@ def build_frontier_response_with_policy(
         sleep_metrics=sleep_metrics,
         duration_burden_mode=duration_burden_mode,
         duration_threshold_prior=duration_threshold_prior,
+        overlap_order=overlap_order,
     )
 
     entries = get_catalog(categories, exercise_model=resolved_exercise_model)
@@ -826,6 +832,7 @@ def build_frontier_response_with_policy(
         item_qalys=single_qalys,
         benefit_tag_multipliers=config.sleep_overlap_multipliers,
         harm_guard=config.harm_guard,
+        overlap_order=config.overlap_order,
     )
     frontier = rank_interventions_by_marginal_cost_per_qaly(
         single_qalys=single_qalys,

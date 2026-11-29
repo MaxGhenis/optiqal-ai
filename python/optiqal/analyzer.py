@@ -48,7 +48,12 @@ from .sleep import (
     sleep_baseline_mortality_multiplier,
     sleep_component_overlap_multipliers,
 )
-from .stack_interactions import build_stack_interaction_penalty_fn
+from .stack_interactions import (
+    DEFAULT_OVERLAP_ORDER,
+    OverlapOrder,
+    _validate_overlap_order,
+    build_stack_interaction_penalty_fn,
+)
 
 
 @dataclass
@@ -82,10 +87,15 @@ class AnalysisConfig:
     # tier; "symmetric_floor" never below the mildest tier; "benefits_only"
     # reproduces the earlier one-sided guard.
     harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD
+    # Who keeps the high-retention slots in a benefit-overlap cluster; see
+    # ``stack_interactions.OverlapOrder``. "claimed_value" is the queue the
+    # public frontier used before the evidence-tier order existed.
+    overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER
 
     def __post_init__(self) -> None:
         self.qaly_discount_rate = validate_qaly_discount_rate(self.qaly_discount_rate)
         validate_harm_guard(self.harm_guard)
+        _validate_overlap_order(self.overlap_order)
         if self.sleep_estimate is None and self.sleep_metrics is not None:
             self.sleep_estimate = estimate_sleep_burden(
                 self.sleep_metrics,
@@ -550,6 +560,7 @@ def analyze(
         item_qalys=single_qalys,
         benefit_tag_multipliers=config.sleep_overlap_multipliers,
         harm_guard=config.harm_guard,
+        overlap_order=config.overlap_order,
     )
 
     baseline_combined_hr = 1.0

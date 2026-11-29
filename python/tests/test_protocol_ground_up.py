@@ -1584,6 +1584,8 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
         load_protocol_context(),
         output_json=out_json,
         output_md=out_md,
+        # Nothing declared, whatever the developer's OPTIQAL_SELF_REPORT holds.
+        self_reported_routine=None,
     )
 
     protocol_ground_up.main(context)
@@ -1600,6 +1602,17 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
     sleep_stack = payload["sleep_stack"]
     assert sleep_stack["state_count"] == sleep_stack["expected_state_count"] > 1
     assert sleep_stack["perspective"] == "cash"
+    assert payload["cost_perspective"]["insurance_context"] == "uninsured"
+    assert payload["cost_perspective"]["perspective"] == "sticker"
+    assert "- Cost perspective: sticker (cash retail)" in out_md.read_text()
+    for item in payload["items"]:
+        assert item["sticker_annual_cost"] == item["patient_annual_cost"]
+        assert item["annual_cost"] == item["sticker_annual_cost"]
+    # The synthetic DB has no BP or alcohol rows: both surface as needing input.
+    assert payload["summary"]["needs_input"] == ["blood_pressure", "alcohol_intake"]
+    assert payload["baseline"]["profile_inputs"]["hypertension"]["status"] == "unknown"
+    assert "- Blood pressure: **needs input**" in out_md.read_text()
+    assert "- Alcohol intake: **needs input**" in out_md.read_text()
     assert set(sleep_stack["net_benefit"]) == {"50000", "100000", "150000", "200000"}
     assert "## Sleep stack (exhaustive search)" in out_md.read_text()
     return payload

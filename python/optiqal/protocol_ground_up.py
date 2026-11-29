@@ -16,13 +16,19 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
 from . import exercise as ex
 from .bundles import BUNDLES
-from .catalog import CATALOG, CatalogEntry, public_display_category
+from .catalog import (
+    CATALOG,
+    UNINSURED,
+    CatalogEntry,
+    InsuranceContext,
+    public_display_category,
+)
 from .confounding import CATEGORY_PRIORS, ConfoundingPrior
 from .exercise import ExerciseModel
 from .harm_annotations import (
@@ -102,6 +108,7 @@ from .sleep_baseline import (
 )
 from .sleep_overlap import mortality_exposure_weights
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
+from .stack_interactions import DEFAULT_OVERLAP_ORDER, OverlapOrder
 
 N_SIMULATIONS = 40_000
 SEED = 42
@@ -194,6 +201,15 @@ SEMAGLUTIDE_WEIGHT_INDICATED_PRIOR_KEY = "semaglutide:weight_indicated"
 SEMAGLUTIDE_NOT_WEIGHT_INDICATED_PRIOR_KEY = "semaglutide:not_weight_indicated"
 
 
+# How the ground-up path treats a hypertension status that health.db cannot
+# establish (no usable BP readings and no declared diagnosis):
+#   "prior": expectation over the NCHS age/sex prevalence prior, flagged as
+#            needing input;
+#   "assume_false": read it as normotensive (the behaviour before BP status
+#            was tri-state), kept for sensitivity runs.
+UnknownHypertensionMode = Literal["prior", "assume_false"]
+
+
 @dataclass(frozen=True)
 class ProtocolContext:
     """Container for personalized protocol inputs and filesystem locations."""
@@ -216,6 +232,10 @@ class ProtocolContext:
     duration_threshold_prior: DurationThresholdPrior = "symmetric"
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
+    # Benefit-cluster queue: "claimed_value" (default) ranks members by claimed
+    # value, the minimum-penalty order; "evidence_tier" ranks by study-quality
+    # tier first (see stack_interactions.OverlapOrder).
+    overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER
     residual_mode: ResidualMode = "evidence_rule"
     # "symmetric" (default) shrinks unsourced harms with the same evidence
     # machinery benefits get; "symmetric_floor" does too but never below the
@@ -227,8 +247,22 @@ class ProtocolContext:
     # the workouts table; "legacy" reproduces the strain-only, QoL-only
     # exercise model (see build_exercise_specs).
     exercise_model: ExerciseModel = "measured"
-    # The declared routine (strength, intervals, alcohol; source
-    # "self_report"). None = nothing declared, so every habit is unknown.
+    # Who pays for each item. ``UNINSURED`` prices everything at the catalog's
+    # cash retail sticker, which is what this path did before insurance was
+    # represented; any other context prices coverable items (prescriptions,
+    # DME, specialist devices) at expected out-of-pocket cost through
+    # ``InsuranceContext.patient_cost`` and the item's ``AccessProfile``.
+    insurance: InsuranceContext = UNINSURED
+    unknown_hypertension: UnknownHypertensionMode = "prior"
+    # The default output is the public site's data folder. Blood-pressure
+    # means and reading dates are a health-data class the payload did not
+    # carry before, so they stay out of it (status and day counts only)
+    # unless this is set; whether to publish them is Max's call.
+    publish_bp_readings: bool = False
+    # The person's declared routine and inputs (strength, intervals, alcohol;
+    # source "self_report"). The alcohol input reads ``alcohol_drinks_per_week``
+    # from it ahead of the nutrition log. None = nothing declared, so every
+    # habit is unknown.
     self_reported_routine: SelfReportedRoutine | None = None
 
 
@@ -361,7 +395,7 @@ DEFAULT_PROTOCOL_CONTEXT = ProtocolContext(
         activity_level="active",
     ),
     home_sleep_study=pooled_home_sleep_study(),
-    # The repository is public, so the person's declared routine is read from
+    # The repository is public, so the person's declared inputs are read from
     # OPTIQAL_SELF_REPORT (a private JSON file path or inline JSON), like the
     # birth date; unset means nothing is declared.
     self_reported_routine=self_reported_routine_from_env(),
@@ -765,7 +799,7 @@ def build_glp1_phenotype_model(
     cardiometabolic_signal = clamp(
         0.45 * cardio_need
         + 0.25 * prediabetes_signal
-        + 0.20 * float(profile.has_hypertension)
+        + 0.20 * profile.expected_hypertension
         + 0.20 * diabetes_signal
         + 0.10 * float(profile.smoking_status == "current")
         + 0.10 * clamp((profile.age - 45) / 20.0, 0.0, 1.0),
@@ -859,9 +893,15 @@ def build_semaglutide_spec(
         else SEMAGLUTIDE_NOT_WEIGHT_INDICATED_PRIOR_KEY
     )
     conf_alpha, conf_beta = _protocol_confounding_prior_values(prior_key)
+    no_signal = (
+        "No obesity, diabetes, or strong cardiometabolic signal is present and BP "
+        "status is unknown (no readings), "
+        if profile.hypertension_probability is not None and not profile.has_hypertension
+        else "No obesity, diabetes, hypertension, or strong cardiometabolic signal is present, "
+    )
     phenotype_note = (
-        "No obesity, diabetes, hypertension, or strong cardiometabolic signal is present, "
-        "so benefits are zeroed except for a small off-label lean-mass/appetite downside."
+        no_signal
+        + "so benefits are zeroed except for a small off-label lean-mass/appetite downside."
         if not is_weight_indicated
         else (
             f"Modeled durable weight loss of "
@@ -1000,6 +1040,57 @@ def cost_per_qaly(total_cost: float, total_qaly: float) -> float | None:
     if total_cost <= 0 or total_qaly <= 0:
         return None
     return total_cost / total_qaly
+
+
+def is_sticker_perspective(insurance: InsuranceContext) -> bool:
+    """True when the context leaves every price at sticker (no payer share).
+
+    With ``cost_share >= 1`` a covered claim and a denied one both cost the
+    full sticker, so ``patient_cost`` returns the sticker for every item.
+    """
+    return float(insurance.cost_share) >= 1.0
+
+
+def item_annual_costs(
+    item_id: str,
+    sticker: float | None,
+    insurance: InsuranceContext,
+) -> tuple[float | None, float | None]:
+    """Return ``(sticker, patient)`` annual cost for one protocol item.
+
+    ``sticker`` is the catalog's cash retail price. ``patient`` is the expected
+    out-of-pocket price under ``insurance`` for the item's ``AccessProfile``.
+    When coverage changes nothing the authored sticker value is returned as
+    the patient cost unchanged, so the uninsured path stays byte-identical.
+    """
+    if sticker is None:
+        return None, None
+    patient = insurance.patient_cost(float(sticker), CATALOG[item_id].access_profile)
+    if patient == float(sticker):
+        return sticker, sticker
+    return sticker, patient
+
+
+def cost_perspective_payload(insurance: InsuranceContext) -> dict[str, Any]:
+    """Describe whose costs the $/QALY figures count."""
+    sticker = is_sticker_perspective(insurance)
+    return {
+        "insurance_context": insurance.name,
+        "perspective": "sticker" if sticker else "patient_out_of_pocket",
+        "cost_share": float(insurance.cost_share),
+        "denial_rate": dict(insurance.denial_rate),
+        "note": (
+            "Every item is priced at its cash retail sticker."
+            if sticker
+            else (
+                "Coverable items (generic/brand Rx, DME, specialist devices) are priced at "
+                "expected patient out-of-pocket cost under this insurance context; OTC "
+                "supplements and behavioral items stay at sticker. Insurance moves who pays, "
+                "not what the item costs: under a health-sector or societal perspective the "
+                "sticker price is still the cost."
+            )
+        ),
+    }
 
 
 def reference_case_payload() -> dict[str, Any]:
@@ -1644,6 +1735,8 @@ def ranking_projection(item: dict[str, Any]) -> dict[str, Any]:
         "category",
         "display_category",
         "annual_cost",
+        "sticker_annual_cost",
+        "patient_annual_cost",
         "modeled_total_cost",
         "cost_per_qaly",
         "total_qaly",
@@ -1777,6 +1870,408 @@ def sleep_study_subject(sleep_study: dict[str, Any], *, dated: bool) -> str:
 def _format_rei(sleep_study: dict[str, Any]) -> str:
     value = sleep_study.get("rei")
     return "n/a" if value is None else f"{float(value):.1f}"
+
+
+# Hypertension prevalence, US adults, NHANES August 2021-August 2023.
+# Source: NCHS Data Brief No. 511, https://www.cdc.gov/nchs/products/databriefs/db511.htm
+# Hypertension = SBP >= 130 mm Hg or DBP >= 80 mm Hg or taking BP medication.
+# Men: 18-39 30.0% (26.2-34.1), 40-59 55.9% (50.6-61.1), 60+ 72.7% (68.8-76.4).
+# Women: 18-39 16.4% (12.6-21.0), 40-59 49.0% (45.8-52.3), 60+ 70.6% (67.2-73.8).
+# Rows are (min age, max age or None, prevalence). The brief covers adults; a
+# profile under 18 takes the 18-39 band.
+NCHS_DB511_HYPERTENSION_PREVALENCE: dict[
+    str, tuple[tuple[int, int | None, float], ...]
+] = {
+    "male": ((18, 39, 0.300), (40, 59, 0.559), (60, None, 0.727)),
+    "female": ((18, 39, 0.164), (40, 59, 0.490), (60, None, 0.706)),
+}
+# Hypertension treatment: share of adults WITH hypertension taking prescribed
+# BP medication, same brief and survey ("Data table for Figure 3").
+# Men: 18-39 10.1% (5.1-17.4), 40-59 46.3% (40.9-51.8), 60+ 67.4% (61.9-72.6).
+# Women: 18-39 21.4% (15.2-28.7), 40-59 48.0% (41.7-54.4), 60+ 70.5% (66.7-74.1).
+# Medication use is part of the brief's hypertension definition, so a person
+# known to take none has P(HTN | untreated) = p (1 - t) / (1 - p t).
+NCHS_DB511_HYPERTENSION_TREATMENT: dict[
+    str, tuple[tuple[int, int | None, float], ...]
+] = {
+    "male": ((18, 39, 0.101), (40, 59, 0.463), (60, None, 0.674)),
+    "female": ((18, 39, 0.214), (40, 59, 0.480), (60, None, 0.705)),
+}
+NCHS_DB511_URL = "https://www.cdc.gov/nchs/products/databriefs/db511.htm"
+# Same definition as the prior, so a measured status and the prior agree.
+HYPERTENSION_SYSTOLIC_THRESHOLD = 130.0
+HYPERTENSION_DIASTOLIC_THRESHOLD = 80.0
+# health.db ``metrics`` keys accepted as blood pressure readings (mmHg).
+BP_SYSTOLIC_KEYS = (
+    "bp_systolic",
+    "blood_pressure_systolic",
+    "systolic_bp",
+    "systolic",
+)
+BP_DIASTOLIC_KEYS = (
+    "bp_diastolic",
+    "blood_pressure_diastolic",
+    "diastolic_bp",
+    "diastolic",
+)
+# Judgment: classify on readings in the year ending at the latest one. Each
+# day's readings are averaged first, then the days, so a day with many cuff
+# readings counts once. A component (systolic or diastolic) is usable only
+# with readings on at least two days. Either usable component at or above its
+# threshold is hypertensive; normotensive needs both usable and below; anything
+# else leaves the status unknown.
+BP_WINDOW_DAYS = 365
+BP_MIN_READING_DAYS = 2
+# Judgment: usual alcohol intake is the mean over logged days in the 90 days
+# ending at the latest logged day. Unlogged days are unknown, not zero.
+ALCOHOL_WINDOW_DAYS = 90
+
+
+def _age_band(
+    bands: tuple[tuple[int, int | None, float], ...], age: int
+) -> tuple[int, int | None, float]:
+    chosen = bands[0]
+    for band in bands:
+        if age >= band[0]:
+            chosen = band
+    return chosen
+
+
+def hypertension_prevalence_prior(
+    age: int, sex: str, *, untreated: bool = False
+) -> dict[str, Any]:
+    """NCHS Data Brief 511 hypertension prevalence for an age and sex.
+
+    With ``untreated=True`` (the person is known to take no BP medication)
+    the prior is conditioned on that: the brief counts everyone on BP
+    medication as hypertensive, so P(HTN | untreated) = p (1 - t) / (1 - p t)
+    with t the treated share among hypertensive adults of that age and sex.
+    """
+    low, high, prevalence = _age_band(NCHS_DB511_HYPERTENSION_PREVALENCE[sex], age)
+    prior = {
+        "probability": prevalence,
+        "sex": sex,
+        "age_band": f"{low}+" if high is None else f"{low}-{high}",
+        "definition": "SBP >= 130 or DBP >= 80 mm Hg, or taking BP medication",
+        "conditioned_on": None,
+        "source": NCHS_DB511_URL,
+    }
+    if not untreated:
+        return prior
+    treated = _age_band(NCHS_DB511_HYPERTENSION_TREATMENT[sex], age)[2]
+    return {
+        **prior,
+        "probability": prevalence * (1.0 - treated) / (1.0 - prevalence * treated),
+        "population_probability": prevalence,
+        "treated_share": treated,
+        "conditioned_on": "taking no BP medication",
+    }
+
+
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table,),
+        ).fetchone()
+        is not None
+    )
+
+
+def read_blood_pressure(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Mean BP over the latest year of ``metrics`` readings, if any.
+
+    Means are of daily means and are not rounded (classification uses them
+    as is). Rows in a unit other than mmHg (or blank) are ignored.
+    """
+    empty = {
+        "n_days": 0,
+        "n_systolic_days": 0,
+        "n_diastolic_days": 0,
+        "mean_systolic": None,
+        "mean_diastolic": None,
+        "first_date": None,
+        "last_date": None,
+        "source": "metrics",
+    }
+    if not _table_exists(conn, "metrics"):
+        return {**empty, "source": "no metrics table"}
+    keys = BP_SYSTOLIC_KEYS + BP_DIASTOLIC_KEYS
+    placeholders = ", ".join("?" for _ in keys)
+    rows = conn.execute(
+        f"SELECT date, LOWER(key) AS key, value, unit FROM metrics "
+        f"WHERE LOWER(key) IN ({placeholders}) AND value IS NOT NULL",
+        keys,
+    ).fetchall()
+    rows = [
+        row
+        for row in rows
+        if row["unit"] is None or str(row["unit"]).strip().lower() in {"mmhg", "mm hg"}
+    ]
+    if not rows:
+        return empty
+    last = max(str(row["date"])[:10] for row in rows)
+    first_allowed = date.fromisoformat(last).toordinal() - BP_WINDOW_DAYS + 1
+    window = [
+        row
+        for row in rows
+        if date.fromisoformat(str(row["date"])[:10]).toordinal() >= first_allowed
+    ]
+
+    def daily_means(keys: tuple[str, ...]) -> list[float]:
+        by_day: dict[str, list[float]] = {}
+        for row in window:
+            if row["key"] in keys:
+                by_day.setdefault(str(row["date"])[:10], []).append(float(row["value"]))
+        return [sum(values) / len(values) for values in by_day.values()]
+
+    systolic = daily_means(BP_SYSTOLIC_KEYS)
+    diastolic = daily_means(BP_DIASTOLIC_KEYS)
+    days = {str(row["date"])[:10] for row in window}
+    return {
+        "n_days": len(days),
+        "n_systolic_days": len(systolic),
+        "n_diastolic_days": len(diastolic),
+        "mean_systolic": None if not systolic else sum(systolic) / len(systolic),
+        "mean_diastolic": None if not diastolic else sum(diastolic) / len(diastolic),
+        "first_date": min(days),
+        "last_date": last,
+        "source": "metrics",
+    }
+
+
+def read_alcohol_intake(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Usual drinks/week from ``nutrition.alcohol_drinks`` logged days, if any."""
+    empty = {"n_days": 0, "drinks_per_week": None, "source": "nutrition.alcohol_drinks"}
+    if not _table_exists(conn, "nutrition"):
+        return {**empty, "source": "no nutrition table"}
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(nutrition)")}
+    if "alcohol_drinks" not in columns:
+        return {**empty, "source": "no nutrition.alcohol_drinks column"}
+    rows = conn.execute(
+        "SELECT date, alcohol_drinks FROM nutrition WHERE alcohol_drinks IS NOT NULL"
+    ).fetchall()
+    if not rows:
+        return empty
+    last = max(str(row["date"])[:10] for row in rows)
+    first_allowed = date.fromisoformat(last).toordinal() - ALCOHOL_WINDOW_DAYS + 1
+    window = [
+        float(row["alcohol_drinks"])
+        for row in rows
+        if date.fromisoformat(str(row["date"])[:10]).toordinal() >= first_allowed
+    ]
+    return {
+        "n_days": len(window),
+        "drinks_per_week": sum(window) / len(window) * 7.0,
+        "last_date": last,
+        "source": "nutrition.alcohol_drinks",
+    }
+
+
+def _published_bp_readings(
+    blood_pressure: dict[str, Any], publish_readings: bool
+) -> dict[str, Any]:
+    """The readings block for the payload: counts always; means and dates
+    only when ``publish_readings`` is set."""
+    block = {
+        "n_days": int(blood_pressure.get("n_days") or 0),
+        "n_systolic_days": int(blood_pressure.get("n_systolic_days") or 0),
+        "n_diastolic_days": int(blood_pressure.get("n_diastolic_days") or 0),
+        "window_days": BP_WINDOW_DAYS,
+        "source": blood_pressure.get("source"),
+        "published": bool(publish_readings),
+    }
+    if publish_readings:
+        for key in ("mean_systolic", "mean_diastolic"):
+            value = blood_pressure.get(key)
+            block[key] = None if value is None else round(float(value), 1)
+        block["first_date"] = blood_pressure.get("first_date")
+        block["last_date"] = blood_pressure.get("last_date")
+    return block
+
+
+def classify_blood_pressure(blood_pressure: dict[str, Any]) -> bool | None:
+    """Hypertensive (True), normotensive (False) or unknown (None) from readings.
+
+    A component counts only with readings on ``BP_MIN_READING_DAYS`` days.
+    Either usable component at or above its threshold is hypertensive (the
+    NCHS 511 / ACC-AHA 130/80 definition); normotensive needs both usable and
+    below threshold.
+    """
+
+    def usable(days_key: str, mean_key: str) -> float | None:
+        mean = blood_pressure.get(mean_key)
+        if mean is None or int(blood_pressure.get(days_key) or 0) < BP_MIN_READING_DAYS:
+            return None
+        return float(mean)
+
+    sbp = usable("n_systolic_days", "mean_systolic")
+    dbp = usable("n_diastolic_days", "mean_diastolic")
+    if (sbp is not None and sbp >= HYPERTENSION_SYSTOLIC_THRESHOLD) or (
+        dbp is not None and dbp >= HYPERTENSION_DIASTOLIC_THRESHOLD
+    ):
+        return True
+    if sbp is not None and dbp is not None:
+        return False
+    return None
+
+
+def resolve_hypertension_input(
+    profile: Profile,
+    blood_pressure: dict[str, Any],
+    mode: UnknownHypertensionMode,
+    *,
+    publish_readings: bool = False,
+) -> dict[str, Any]:
+    """Hypertension status for the ground-up profile.
+
+    Precedence: a declared diagnosis (``profile.has_hypertension``); declared
+    BP medication (``profile.taking_bp_medication=True``: treated, so
+    hypertensive whatever the readings say); an explicit
+    ``profile.hypertension_probability``; then BP readings; then unknown.
+    An unknown status under ``"prior"`` takes the NCHS 511 prevalence, and
+    when the profile declares no BP medication, the prevalence conditioned on
+    being untreated. ``has_hypertension`` and ``probability`` are what the
+    model uses (``probability`` is set only when the status is not known).
+    """
+    if mode not in ("prior", "assume_false"):
+        raise ValueError(f"Unknown unknown_hypertension mode: {mode!r}")
+    prior = hypertension_prevalence_prior(
+        profile.age, profile.sex, untreated=profile.taking_bp_medication is False
+    )
+    result = {
+        "mode": mode,
+        "prior": prior,
+        "taking_bp_medication": profile.taking_bp_medication,
+        "readings": _published_bp_readings(blood_pressure, publish_readings),
+    }
+    if profile.has_hypertension:
+        return {
+            **result,
+            "status": "declared_hypertensive",
+            "has_hypertension": True,
+            "probability": None,
+            "needs_input": False,
+        }
+    if profile.taking_bp_medication:
+        return {
+            **result,
+            "status": "treated_hypertensive",
+            "has_hypertension": True,
+            "probability": None,
+            "needs_input": False,
+        }
+    if profile.hypertension_probability is not None:
+        return {
+            **result,
+            "status": "declared_probability",
+            "has_hypertension": False,
+            "probability": float(profile.hypertension_probability),
+            "needs_input": True,
+        }
+    measured = classify_blood_pressure(blood_pressure)
+    if measured is not None:
+        return {
+            **result,
+            "status": "measured_hypertensive" if measured else "measured_normotensive",
+            "has_hypertension": measured,
+            "probability": None,
+            "needs_input": False,
+        }
+    return {
+        **result,
+        "status": "unknown",
+        "has_hypertension": False,
+        "probability": prior["probability"] if mode == "prior" else None,
+        "needs_input": True,
+    }
+
+
+def resolve_alcohol_input(
+    profile: Profile,
+    intake: dict[str, Any],
+    routine: SelfReportedRoutine | None = None,
+) -> dict[str, Any]:
+    """Alcohol intake for the ground-up profile; unknown is "needs_input".
+
+    Precedence: the declared self-report (``routine``, source
+    ``"self_report"``); then a value a caller set on the profile itself; then
+    logged ``nutrition.alcohol_drinks`` rows; then unknown. A declared 0 is
+    no drinking: no modifier and no needs-input flag.
+    """
+    logged = {
+        "logged_n_days": int(intake.get("n_days") or 0),
+        "logged_drinks_per_week": intake.get("drinks_per_week"),
+        "logged_source": intake.get("source"),
+    }
+    if routine is not None and routine.alcohol_drinks_per_week is not None:
+        return {
+            **logged,
+            "status": "self_report",
+            "source": routine.source,
+            "drinks_per_week": float(routine.alcohol_drinks_per_week),
+            "needs_input": False,
+        }
+    if profile.alcohol_drinks_per_week is not None:
+        return {
+            **logged,
+            "status": "profile",
+            "source": "profile.alcohol_drinks_per_week",
+            "drinks_per_week": float(profile.alcohol_drinks_per_week),
+            "needs_input": False,
+        }
+    if intake.get("drinks_per_week") is not None:
+        return {
+            **logged,
+            "status": "logged",
+            "source": intake.get("source"),
+            "drinks_per_week": float(intake["drinks_per_week"]),
+            "needs_input": False,
+        }
+    return {
+        **logged,
+        "status": "needs_input",
+        "source": intake.get("source"),
+        "drinks_per_week": None,
+        "needs_input": True,
+        "declared_input_env": SELF_REPORT_ENV,
+    }
+
+
+def apply_profile_inputs(
+    context: ProtocolContext,
+    baseline: dict[str, Any],
+) -> ProtocolContext:
+    """Return ``context`` with the profile inputs ``load_baseline`` resolved.
+
+    Without a ``profile_inputs`` block (a hand-built baseline) the context is
+    returned unchanged.
+    """
+    inputs = baseline.get("profile_inputs")
+    if not inputs:
+        return context
+    hypertension = inputs["hypertension"]
+    alcohol = inputs["alcohol"]
+    profile = replace(
+        context.profile,
+        has_hypertension=bool(hypertension["has_hypertension"]),
+        hypertension_probability=hypertension["probability"],
+        alcohol_drinks_per_week=alcohol["drinks_per_week"],
+    )
+    if profile == context.profile:
+        return context
+    return replace(context, profile=profile)
+
+
+def needs_input_flags(baseline: dict[str, Any]) -> list[str]:
+    """Profile inputs the model had to assume because health.db lacks them."""
+    inputs = baseline.get("profile_inputs") or {}
+    flags = []
+    if (inputs.get("hypertension") or {}).get("needs_input"):
+        flags.append("blood_pressure")
+    if (inputs.get("alcohol") or {}).get("needs_input"):
+        flags.append("alcohol_intake")
+    return flags
 
 
 def query_one(conn: sqlite3.Connection, sql: str) -> sqlite3.Row:
@@ -1961,7 +2456,20 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     exercise_baseline = ex.load_exercise_baseline(
         conn, anchor_date, context.self_reported_routine
     )
+    blood_pressure = read_blood_pressure(conn)
+    alcohol_intake = read_alcohol_intake(conn)
     conn.close()
+    profile_inputs = {
+        "hypertension": resolve_hypertension_input(
+            context.profile,
+            blood_pressure,
+            context.unknown_hypertension,
+            publish_readings=context.publish_bp_readings,
+        ),
+        "alcohol": resolve_alcohol_input(
+            context.profile, alcohol_intake, context.self_reported_routine
+        ),
+    }
 
     measured_duration = combine_device_nights(
         sleep_90_nights, pairing_mode=context.device_pairing_mode, window=sleep_90
@@ -2167,6 +2675,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "Creatinine": labs.get("Creatinine"),
         },
         "supplying_products": supplying_products,
+        "profile_inputs": profile_inputs,
         "derived": {
             "duration_construct": context.duration_construct,
             "combined_sleep_h_90d": None
@@ -2240,6 +2749,40 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "kidney_caution": round(kidney_caution, 3),
         },
     }
+
+
+GARLIC_BP_STATUS_TEXT = {
+    "declared_hypertensive": "declared hypertensive",
+    "treated_hypertensive": "hypertensive, on BP medication",
+    "measured_hypertensive": "measured hypertensive from health.db readings",
+    "measured_normotensive": "measured normotensive from health.db readings",
+    "declared_probability": "not known (a declared probability)",
+    "unknown": "not known (no usable readings in health.db)",
+}
+
+
+def garlic_personalization(
+    profile: Profile, hypertension_status: str | None = None
+) -> str:
+    """Garlic's personalization text.
+
+    The modeled hazard ratio scales with lipid need (LDL/TG) only; no BP term
+    enters it. The text says so and states the BP status the profile carries,
+    rather than implying the status changes the estimate.
+    """
+    if hypertension_status in GARLIC_BP_STATUS_TEXT:
+        status = GARLIC_BP_STATUS_TEXT[hypertension_status]
+    elif profile.has_hypertension:
+        status = "hypertensive (profile)"
+    elif profile.hypertension_probability is not None:
+        status = "not known"
+    else:
+        status = "not recorded as hypertensive"
+    return (
+        "Scaled by your lipid need (LDL/TG) only. Garlic's BP signal is clearest "
+        "in hypertensive adults, but BP is not a term in this estimate; your BP "
+        f"status: {status}."
+    )
 
 
 def build_specs(
@@ -2590,8 +3133,11 @@ def build_specs(
                 qol_years=15,
                 low_qaly=0.0,
                 high_qaly=0.03,
-                personalization=(
-                    "Downweighted because garlic's BP signal is clearest in hypertensive adults and you are not documented hypertensive."
+                personalization=garlic_personalization(
+                    context.profile,
+                    (baseline.get("profile_inputs") or {})
+                    .get("hypertension", {})
+                    .get("status"),
                 ),
                 rationale=(
                     "Garlic is a plausible small cardiometabolic adjunct, not a major longevity mover for you."
@@ -4165,12 +4711,37 @@ def build_current_stack_drop_table(
     return rows
 
 
-def format_continue_cost_per_qaly_for_drop(row: dict[str, Any]) -> str:
+def format_standalone_cost_per_qaly_for_drop(row: dict[str, Any]) -> str:
+    """The item's own $/QALY, valued alone rather than inside the stack."""
     if row["continue_total_qaly"] <= 0:
         return "net negative" if row["modeled_total_cost"] > 0 else "flat"
     if row["modeled_total_cost"] <= 0:
         return "free/bundled"
-    cost_per = row["continue_cost_per_qaly"]
+    cost_per = row.get("standalone_cost_per_qaly", row.get("continue_cost_per_qaly"))
+    return "—" if cost_per is None else f"${cost_per:,}"
+
+
+# Backward-compatible name: the standalone-table rows from
+# ``build_current_stack_drop_table`` carry standalone $/QALY in this field.
+format_continue_cost_per_qaly_for_drop = format_standalone_cost_per_qaly_for_drop
+
+
+def format_in_stack_cost_per_qaly_for_drop(row: dict[str, Any]) -> str:
+    """$/QALY of keeping the item, given everything else in the stack.
+
+    The in-stack QALY is minus the full-state drop delta, so overlap with the
+    rest of the stack is already charged; the in-stack cost is what dropping
+    saves. Non-positive in-stack QALY gets a label instead of a ratio.
+    """
+    qaly = row["continue_in_stack_qaly"]
+    cost = row["continue_in_stack_cost"]
+    if qaly < 0:
+        return "net negative"
+    if qaly == 0:
+        return "cost, no gain" if cost > 0 else "flat"
+    if cost <= 0:
+        return "free/bundled"
+    cost_per = row.get("in_stack_cost_per_qaly")
     return "—" if cost_per is None else f"${cost_per:,}"
 
 
@@ -4186,15 +4757,32 @@ def format_drop_granularity(row: dict[str, Any]) -> str:
 def render_current_stack_drop_table(rows: list[dict[str, Any]]) -> list[str]:
     if not rows:
         return ["_None._"]
+    in_stack = all("continue_in_stack_qaly" in row for row in rows)
+    if not in_stack:
+        lines = [
+            "| Item | Status | Drop ΔQALY | Drop days | Drop helps | Continue $/QALY | Droppable | Lineage |",
+            "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
+        ]
+        for row in rows:
+            lines.append(
+                f"| {row['name']} | {row['status']} | {row['drop_qaly']:+.4f} | "
+                f"{row['drop_days']:+.1f} | {row['p_drop_benefit']:.1%} | "
+                f"{format_standalone_cost_per_qaly_for_drop(row)} | "
+                f"{format_drop_granularity(row)} | "
+                f"{row['reference_case_status']} |"
+            )
+        return lines
     lines = [
-        "| Item | Status | Drop ΔQALY | Drop days | Drop helps | Continue $/QALY | Droppable | Lineage |",
-        "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
+        "| Item | Status | Drop ΔQALY | Drop days | Drop helps | In-stack $/QALY | "
+        "Standalone $/QALY | Droppable | Lineage |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
     ]
     for row in rows:
         lines.append(
             f"| {row['name']} | {row['status']} | {row['drop_qaly']:+.4f} | "
             f"{row['drop_days']:+.1f} | {row['p_drop_benefit']:.1%} | "
-            f"{format_continue_cost_per_qaly_for_drop(row)} | "
+            f"{format_in_stack_cost_per_qaly_for_drop(row)} | "
+            f"{format_standalone_cost_per_qaly_for_drop(row)} | "
             f"{format_drop_granularity(row)} | "
             f"{row['reference_case_status']} |"
         )
@@ -4616,7 +5204,10 @@ def estimate_item(
     p_harm = float(np.mean(total_draws < 0))
     if p_benefit == 0.0 and p_harm == 0.0:
         p_benefit = p_harm = 0.5
-    total_cost = modeled_total_cost(item.get("annual_cost"), resolved.qol_years)
+    sticker_annual_cost, patient_annual_cost = item_annual_costs(
+        item["id"], item.get("annual_cost"), context.insurance
+    )
+    total_cost = modeled_total_cost(patient_annual_cost, resolved.qol_years)
     item_cost_per_qaly = cost_per_qaly(total_cost, total_qaly)
     qaly_lineage = qaly_lineage_payload(
         resolved=resolved,
@@ -4643,7 +5234,13 @@ def estimate_item(
         "status": item.get("status"),
         "category": item.get("category"),
         "display_category": item.get("display_category"),
-        "annual_cost": item.get("annual_cost"),
+        # ``annual_cost`` is what the model charges (patient cost under
+        # ``context.insurance``); the sticker stays alongside it so any
+        # insurance discount is auditable.
+        "annual_cost": patient_annual_cost,
+        "sticker_annual_cost": sticker_annual_cost,
+        "patient_annual_cost": patient_annual_cost,
+        "insurance_context": context.insurance.name,
         "modeled_total_cost": round(total_cost, 2),
         "cost_per_qaly": (
             None if item_cost_per_qaly is None else round(item_cost_per_qaly)
@@ -4814,7 +5411,8 @@ def evaluate_protocol_state(
         context.profile,
         QALY_DISCOUNT_RATE,
         context.overlap_mode,
-        context.harm_guard,
+        harm_guard=context.harm_guard,
+        overlap_order=context.overlap_order,
     )
     draws = np.zeros(N_SIMULATIONS)
     total_cost = 0.0
@@ -4848,6 +5446,7 @@ def evaluate_protocol_state(
         "interaction_details": interaction_details,
         "draw_model": "paired_latent_rank_copula",
         "overlap_mode": context.overlap_mode,
+        "overlap_order": context.overlap_order,
         "_total_qaly_raw": total_qaly,
         "_modeled_total_cost_raw": total_cost,
         "_draws": state_draws,
@@ -5012,14 +5611,29 @@ def build_state_marginal_decision_table(
         }
         if action == "drop":
             siblings = co_packaged.get(item_id, [])
+            # Keeping the item buys -delta_qaly in the full state for the
+            # -delta_cost that dropping would save. That is its in-stack
+            # $/QALY; the standalone figure values the item outside the stack
+            # and sits next to it under its own name.
+            in_stack_qaly = -delta_qaly
+            in_stack_cost = -delta_cost
+            in_stack_cost_per_qaly = marginal_cost_per_qaly(
+                in_stack_cost, in_stack_qaly
+            )
             row.update(
                 {
                     "continue_total_qaly": estimate["total_qaly"],
                     "drop_qaly": row["delta_qaly"],
                     "drop_days": row["delta_days"],
                     "p_drop_benefit": row["p_positive"],
-                    "continue_cost_per_qaly": estimate.get("cost_per_qaly"),
+                    "continue_in_stack_qaly": round(in_stack_qaly, 4),
+                    "continue_in_stack_cost": round(in_stack_cost, 2),
+                    "in_stack_cost_per_qaly": in_stack_cost_per_qaly,
+                    "standalone_cost_per_qaly": estimate.get("cost_per_qaly"),
+                    "continue_cost_per_qaly": in_stack_cost_per_qaly,
                     "modeled_total_cost": estimate.get("modeled_total_cost"),
+                    "sticker_annual_cost": estimate.get("sticker_annual_cost"),
+                    "patient_annual_cost": estimate.get("patient_annual_cost"),
                     "supplying_product": supplying_products.get(item_id),
                     "co_packaged_with": siblings,
                     # A drop is only executable on its own if nothing else in
@@ -5416,6 +6030,59 @@ def render_protocol_optimizer_table(optimizers: dict[str, Any]) -> list[str]:
     return lines
 
 
+def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
+    """Markdown lines for the BP and alcohol inputs; flags what is unknown."""
+    if not inputs:
+        return []
+    lines = []
+    htn = inputs["hypertension"]
+    readings = htn["readings"]
+    if htn["status"] == "unknown":
+        if htn["probability"] is None:
+            treatment = "treated as normotensive (`unknown_hypertension=assume_false`)"
+        else:
+            prior = htn["prior"]
+            conditioned = (
+                f", {prior['conditioned_on']}" if prior.get("conditioned_on") else ""
+            )
+            treatment = (
+                f"modeled as the expectation over a {htn['probability']:.1%} prevalence prior "
+                f"(NCHS Data Brief 511, {prior['sex']} {prior['age_band']}{conditioned})"
+            )
+        lines.append(
+            f"- Blood pressure: **needs input**; {readings['n_days']} reading days in "
+            f"health.db, so hypertension status is unknown and {treatment}"
+        )
+    elif htn["status"].startswith("measured"):
+        means = (
+            f"mean {readings['mean_systolic']}/{readings['mean_diastolic']} mmHg"
+            if readings.get("published")
+            else "means not published (`publish_bp_readings=False`)"
+        )
+        lines.append(
+            f"- Blood pressure: {htn['status'].replace('_', ' ')} from {readings['n_days']} "
+            f"reading days ({means})"
+        )
+    elif htn["status"] == "treated_hypertensive":
+        lines.append("- Blood pressure: hypertensive, on BP medication (profile)")
+    else:
+        lines.append(f"- Blood pressure: {htn['status'].replace('_', ' ')} (profile)")
+    alcohol = inputs["alcohol"]
+    if alcohol["needs_input"]:
+        lines.append(
+            "- Alcohol intake: **needs input**; no self-report and no logged intake "
+            f"({alcohol.get('source') or 'nutrition.alcohol_drinks'}: "
+            f"{alcohol.get('logged_n_days', 0)} logged days), so intake is unknown "
+            "(not assumed zero)"
+        )
+    else:
+        lines.append(
+            f"- Alcohol intake: {alcohol['drinks_per_week']:.1f} drinks/week "
+            f"({alcohol['status'].replace('_', ' ')})"
+        )
+    return lines
+
+
 def render_markdown(payload: dict[str, Any]) -> str:
     lines: list[str] = []
     lines.append("# Protocol Ground-Up Estimates")
@@ -5444,6 +6111,17 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"formal reference case: {'yes' if current_model['is_formal_reference_case'] else 'no'}"
     )
     lines.append(f"- Utility gap: {current_model['gap']}")
+    cost_perspective = payload.get("cost_perspective")
+    if cost_perspective:
+        perspective_label = (
+            "sticker (cash retail)"
+            if cost_perspective["perspective"] == "sticker"
+            else "patient out-of-pocket"
+        )
+        lines.append(
+            f"- Cost perspective: {perspective_label}; insurance context "
+            f"`{cost_perspective['insurance_context']}`. {cost_perspective['note']}"
+        )
     lines.append("")
     lines.append("## Baseline")
     lines.append("")
@@ -5489,6 +6167,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"HbA1c {payload['baseline']['labs']['HbA1c']}, Vitamin D {payload['baseline']['labs']['Vitamin D']}, "
         f"eGFR {payload['baseline']['labs']['eGFR']}, creatinine {payload['baseline']['labs']['Creatinine']}"
     )
+    lines.extend(render_profile_input_lines(payload["baseline"].get("profile_inputs")))
     lines.append("")
     lines.append(
         f"- Reference-case audit: {payload['summary']['items_needing_utility_lineage']} "
@@ -5507,6 +6186,11 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"- Additive standalone value: {current_state['additive_qaly']:.4f} QALY; "
         f"shared stack adjustment: {current_state['stack_interaction_qaly']:.4f} QALY"
     )
+    if current_state.get("overlap_order"):
+        lines.append(
+            f"- Benefit-overlap queue: {current_state['overlap_order']} "
+            "(who keeps the high-retention slots inside a benefit cluster)"
+        )
     if current_state["interaction_details"]:
         lines.append(
             "- Shared interaction adjustments: "
@@ -5547,7 +6231,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("")
     lines.append(
         "Positive Drop ΔQALY means stopping the item is expected to help; negative means stopping is expected to hurt. "
-        "These are full-state marginal drop values. The Droppable column reads from health.db product mappings: items "
+        "These are full-state marginal drop values. In-stack $/QALY is what dropping saves divided by the QALY "
+        "the stack loses without the item; Standalone $/QALY values the item on its own, outside the stack. "
+        "The Droppable column reads from health.db product mappings: items "
         "that share one capsule or powder with something else in the stack cannot be stopped individually, so their "
         "drop row is a modeling counterfactual rather than an action."
     )
@@ -5650,6 +6336,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
 def main(context: ProtocolContext | None = None) -> None:
     context = resolve_protocol_context(context)
     baseline = load_baseline(context)
+    # Blood-pressure and alcohol inputs come from health.db; an unknown status
+    # becomes a prior expectation (or needs-input flag), never a silent "no".
+    context = apply_profile_inputs(context, baseline)
     specs = build_specs(baseline, context)
     specs.update(build_additional_specs(baseline, context))
     protocol_items = load_protocol_items(context)
@@ -5711,6 +6400,7 @@ def main(context: ProtocolContext | None = None) -> None:
         "generated_at": date.today().isoformat(),
         "profile": profile_payload(context.profile),
         "reference_case": reference_case_payload(),
+        "cost_perspective": cost_perspective_payload(context.insurance),
         "assumptions": {
             "qaly_discount_rate": QALY_DISCOUNT_RATE,
             "cost_discount_rate": COST_DISCOUNT_RATE,
@@ -5747,6 +6437,7 @@ def main(context: ProtocolContext | None = None) -> None:
         },
         "baseline": baseline,
         "summary": {
+            "needs_input": needs_input_flags(baseline),
             "n_items": len(estimates),
             "total_stack_qaly": current_state["total_qaly"],
             "total_stack_days": current_state["total_days"],

@@ -4,6 +4,7 @@ Profile Module
 Defines demographic profiles for precomputation with relative mortality adjustments.
 """
 
+import math
 from dataclasses import dataclass
 from typing import Any, Iterator, Literal, Optional
 
@@ -32,6 +33,45 @@ class Profile:
     # module entirely. Use ``from optiqal.genetics import GeneticProfile``
     # at call sites.
     genetic_profile: Optional[Any] = None
+    # Probability of hypertension when the status is not known. ``None`` means
+    # ``has_hypertension`` is the status. When set, every hypertension-
+    # dependent branch (intervention modifiers, catalog transport rules, the
+    # GLP-1 need score) takes the expectation over the two statuses instead of
+    # reading an unrecorded blood pressure as normotensive. The public/web
+    # profile never sets it, so its default stays ``has_hypertension=False``.
+    hypertension_probability: Optional[float] = None
+    # Usual alcohol intake in US standard drinks per week. ``None`` is unknown
+    # ("needs input"), never zero drinking.
+    alcohol_drinks_per_week: Optional[float] = None
+    # Whether the person takes prescribed blood-pressure medication. ``None``
+    # is unknown. On the ground-up path ``True`` means hypertensive (treated)
+    # whatever the readings say, and ``False`` conditions the prevalence prior
+    # on being untreated.
+    taking_bp_medication: Optional[bool] = None
+
+    def __post_init__(self) -> None:
+        p = self.hypertension_probability
+        if p is not None and not (0.0 <= float(p) <= 1.0):
+            raise ValueError(f"hypertension_probability must be in [0, 1], got {p}")
+        if self.taking_bp_medication not in (None, True, False):
+            raise ValueError(
+                "taking_bp_medication must be True, False or None, "
+                f"got {self.taking_bp_medication!r}"
+            )
+        drinks = self.alcohol_drinks_per_week
+        if drinks is not None and not (float(drinks) >= 0.0):
+            raise ValueError(f"alcohol_drinks_per_week must be >= 0, got {drinks}")
+
+    @property
+    def expected_hypertension(self) -> float:
+        """P(hypertension): the declared status, or the prior when unknown."""
+        if self.hypertension_probability is not None:
+            return float(self.hypertension_probability)
+        return 1.0 if self.has_hypertension else 0.0
+
+    @property
+    def alcohol_intake_status(self) -> Literal["provided", "needs_input"]:
+        return "needs_input" if self.alcohol_drinks_per_week is None else "provided"
 
     @property
     def bmi_midpoint(self) -> float:
@@ -143,6 +183,73 @@ def get_baseline_mortality_multiplier(profile: Profile) -> float:
     return bmi_rr * smoking_rr * activity_rr
 
 
+# Alcohol and all-cause mortality, by mean daily intake vs lifetime nondrinkers.
+# Source: Zhao J et al. JAMA Netw Open 2023;6(3):e236185, PMID 37000449
+# (107 cohorts, 4.84M participants; fully adjusted for former-drinker bias and
+# study quality): occasional >0-<1.3 g/day RR 0.96 (0.86-1.06); low-volume
+# 1.3-24.0 g/day RR 0.93 (P=.07); 25-44 g/day RR 1.05 (P=.28); 45-64 g/day
+# RR 1.19 and >=65 g/day RR 1.35 (both P<.001). Each tuple is (lower bound in
+# g/day, RR); intake between the published bands' edges (e.g. 24.0-25 g/day)
+# takes the lower band.
+ALCOHOL_ALL_CAUSE_MORTALITY_RR: tuple[tuple[float, float], ...] = (
+    (0.0, 0.96),
+    (1.3, 0.93),
+    (25.0, 1.05),
+    (45.0, 1.19),
+    (65.0, 1.35),
+)
+# NIAAA: "one standard drink contains about 14 grams ... of pure alcohol".
+# https://www.niaaa.nih.gov/alcohols-effects-health/what-standard-drink
+STANDARD_DRINK_GRAMS_ETHANOL = 14.0
+# Judgment: the reference intake for an alcohol-reduction effect is the 45-64
+# g/day band (RR 1.19), the lowest band with a significant excess and the
+# "heavy (>3 drinks/day)" drinker the existing moderate_alcohol intervention
+# describes. A drinker in that band gets modifier 1.0.
+ALCOHOL_MODIFIER_REFERENCE_RR = 1.19
+
+
+def alcohol_grams_per_day(drinks_per_week: float) -> float:
+    """Mean daily ethanol (g) from US standard drinks per week."""
+    return float(drinks_per_week) * STANDARD_DRINK_GRAMS_ETHANOL / 7.0
+
+
+def alcohol_mortality_rr(grams_per_day: float) -> float:
+    """Zhao 2023 all-cause mortality RR at a mean daily intake (1.0 at zero)."""
+    grams = float(grams_per_day)
+    if grams <= 0.0:
+        return 1.0
+    rr = ALCOHOL_ALL_CAUSE_MORTALITY_RR[0][1]
+    for lower, band_rr in ALCOHOL_ALL_CAUSE_MORTALITY_RR:
+        if grams >= lower:
+            rr = band_rr
+    return rr
+
+
+def alcohol_intake_modifier(drinks_per_week: Optional[float]) -> Optional[float]:
+    """Effect modifier for an alcohol-reduction intervention at this intake.
+
+    Scales with the avoidable excess log-risk at the person's intake relative
+    to the reference band: ``max(log RR(intake), 0) / log RR_ref``. Zero
+    drinking has nothing to avoid (0.0). Judgment: bands whose point estimate
+    is below 1 (occasional and low-volume, both non-significant, and the
+    authors found no protective association) are floored at no excess rather
+    than turning a reduction into a harm. Returns ``None`` when intake is
+    unknown, so callers can report "needs input" instead of assuming zero.
+    """
+    if drinks_per_week is None:
+        return None
+    rr = alcohol_mortality_rr(alcohol_grams_per_day(drinks_per_week))
+    return max(math.log(rr), 0.0) / math.log(ALCOHOL_MODIFIER_REFERENCE_RR)
+
+
+def _expected_hypertension_factor(profile: Profile, factor: float) -> float:
+    """Multiplier ``factor`` if hypertensive, as an expectation when unknown."""
+    if profile.hypertension_probability is None:
+        return factor if profile.has_hypertension else 1.0
+    p = float(profile.hypertension_probability)
+    return (1.0 - p) * 1.0 + p * factor
+
+
 # =============================================================================
 # INTERVENTION EFFECT MODIFIERS
 # =============================================================================
@@ -195,9 +302,13 @@ def get_intervention_modifier(profile: Profile, intervention_category: str) -> f
         if profile.age > 70:
             modifier *= 0.90  # ~10% smaller mortality effect
 
-        # Hypertensive individuals see larger BP reduction from exercise
-        if profile.has_hypertension:
-            modifier *= 1.10
+        # Hypertensive individuals see larger BP reduction from exercise.
+        # Unknown status takes the expectation over hypertension_probability.
+        if profile.hypertension_probability is None:
+            if profile.has_hypertension:
+                modifier *= 1.10
+        else:
+            modifier *= _expected_hypertension_factor(profile, 1.10)
 
     elif intervention_category == "diet":
         # Diet interventions more effective for those with poor metabolic health
@@ -209,8 +320,11 @@ def get_intervention_modifier(profile: Profile, intervention_category: str) -> f
             modifier *= 1.15
 
         # Hypertensives benefit more from DASH/Mediterranean patterns
-        if profile.has_hypertension:
-            modifier *= 1.10
+        if profile.hypertension_probability is None:
+            if profile.has_hypertension:
+                modifier *= 1.10
+        else:
+            modifier *= _expected_hypertension_factor(profile, 1.10)
 
     elif intervention_category == "smoking":
         # Smoking cessation: younger quitters benefit more
@@ -227,8 +341,14 @@ def get_intervention_modifier(profile: Profile, intervention_category: str) -> f
             modifier *= 0.70  # Still beneficial but reduced
 
     elif intervention_category == "alcohol":
-        # Heavy baseline drinkers (not modeled) would benefit more
-        pass
+        # Heavier baseline drinkers have more excess risk to remove (Zhao
+        # 2023 bands; see alcohol_intake_modifier). Unknown intake leaves the
+        # item's own effect unmodified; callers must surface
+        # ``profile.alcohol_intake_status == "needs_input"`` rather than read
+        # this as zero drinking.
+        alcohol_modifier = alcohol_intake_modifier(profile.alcohol_drinks_per_week)
+        if alcohol_modifier is not None:
+            modifier *= alcohol_modifier
 
     elif intervention_category == "stress":
         # Meditation/stress interventions more effective for high-stress individuals
@@ -285,9 +405,14 @@ def get_intervention_modifier_breakdown(
             components["age_over_70"] = 0.90
             modifier *= 0.90
 
-        if profile.has_hypertension:
-            components["hypertension"] = 1.10
-            modifier *= 1.10
+        if profile.hypertension_probability is None:
+            if profile.has_hypertension:
+                components["hypertension"] = 1.10
+                modifier *= 1.10
+        else:
+            factor = _expected_hypertension_factor(profile, 1.10)
+            components["hypertension_expected"] = factor
+            modifier *= factor
 
     elif intervention_category == "diet":
         if profile.bmi_category in ("obese", "severely_obese"):
@@ -298,9 +423,23 @@ def get_intervention_modifier_breakdown(
             components["diabetes"] = 1.15
             modifier *= 1.15
 
-        if profile.has_hypertension:
-            components["hypertension"] = 1.10
-            modifier *= 1.10
+        if profile.hypertension_probability is None:
+            if profile.has_hypertension:
+                components["hypertension"] = 1.10
+                modifier *= 1.10
+        else:
+            factor = _expected_hypertension_factor(profile, 1.10)
+            components["hypertension_expected"] = factor
+            modifier *= factor
+
+    elif intervention_category == "alcohol":
+        alcohol_modifier = alcohol_intake_modifier(profile.alcohol_drinks_per_week)
+        if alcohol_modifier is None:
+            # Intake unknown ("needs input"): no modification, flagged here.
+            components["alcohol_intake_unknown"] = 1.0
+        else:
+            components["alcohol_intake"] = alcohol_modifier
+            modifier *= alcohol_modifier
 
     elif intervention_category == "smoking":
         age_mods = [(35, 1.30), (45, 1.15), (55, 1.00), (65, 0.85), (999, 0.70)]

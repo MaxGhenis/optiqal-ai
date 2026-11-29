@@ -1,0 +1,263 @@
+"""Declared alcohol intake: self-report, then the nutrition log, then unknown.
+
+An empty ``nutrition.alcohol_drinks`` log says nothing about drinking, so a
+person's own statement has to be an input. It comes from the declared
+self-report structure (``optiqal.self_report``, source ``"self_report"``),
+which beats logged rows; with neither, intake is unknown and flagged. A
+declared 0 is no drinking: no modifier and no needs-input flag.
+
+All data here is synthetic.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import FrozenInstanceError, replace
+from datetime import date, timedelta
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import optiqal.protocol_ground_up as pgu
+from optiqal.profile import Profile, alcohol_intake_modifier, get_intervention_modifier
+from optiqal.protocol_ground_up import (
+    apply_profile_inputs,
+    load_baseline,
+    needs_input_flags,
+    render_profile_input_lines,
+    resolve_alcohol_input,
+    resolve_protocol_context,
+)
+from optiqal.self_report import (
+    SELF_REPORT_ENV,
+    DeclaredDose,
+    SelfReportedRoutine,
+    parse_self_report,
+    self_reported_routine_from_env,
+    self_reported_routine_from_payload,
+)
+
+
+def _profile(**changes) -> Profile:
+    base = Profile(
+        age=40,
+        sex="male",
+        bmi_category="normal",
+        smoking_status="never",
+        has_diabetes=False,
+        has_hypertension=False,
+        activity_level="active",
+    )
+    return replace(base, **changes)
+
+
+@pytest.fixture
+def db_with(tmp_path):
+    """Copy the synthetic session DB with synthetic nutrition rows."""
+
+    def build(alcohol_rows=(), routine=None):
+        path = tmp_path / "health.sqlite"
+        with (
+            sqlite3.connect(resolve_protocol_context(None).health_db) as source,
+            sqlite3.connect(path) as target,
+        ):
+            source.backup(target)
+        with sqlite3.connect(path) as conn:
+            conn.execute("DROP TABLE IF EXISTS nutrition")
+            conn.execute(
+                "CREATE TABLE nutrition (date TEXT PRIMARY KEY, "
+                "calories REAL, alcohol_drinks REAL)"
+            )
+            conn.executemany(
+                "INSERT INTO nutrition (date, alcohol_drinks) VALUES (?, ?)",
+                alcohol_rows,
+            )
+        return replace(
+            resolve_protocol_context(None),
+            health_db=path,
+            self_reported_routine=routine,
+        )
+
+    return build
+
+
+def _daily(values, start=date(2026, 3, 1)):
+    return [
+        ((start + timedelta(days=offset)).isoformat(), value)
+        for offset, value in enumerate(values)
+    ]
+
+
+# --- precedence: self-report > logged > unknown -----------------------------
+
+
+def test_declared_zero_gives_no_flag_and_no_modifier(db_with):
+    context = db_with(routine=SelfReportedRoutine(alcohol_drinks_per_week=0))
+    baseline = load_baseline(context)
+    alcohol = baseline["profile_inputs"]["alcohol"]
+    assert alcohol["status"] == "self_report"
+    assert alcohol["source"] == "self_report"
+    assert alcohol["drinks_per_week"] == 0.0
+    assert alcohol["needs_input"] is False
+    assert "alcohol_intake" not in needs_input_flags(baseline)
+
+    profile = apply_profile_inputs(context, baseline).profile
+    assert profile.alcohol_drinks_per_week == 0.0
+    assert profile.alcohol_intake_status == "provided"
+    assert alcohol_intake_modifier(0.0) == 0.0
+    assert get_intervention_modifier(profile, "alcohol") == 0.0
+
+
+def test_self_report_beats_logged_rows(db_with):
+    context = db_with(
+        alcohol_rows=_daily([2, 2, 2, 2, 2, 2, 2]),
+        routine=SelfReportedRoutine(alcohol_drinks_per_week=0),
+    )
+    alcohol = load_baseline(context)["profile_inputs"]["alcohol"]
+    assert alcohol["status"] == "self_report"
+    assert alcohol["drinks_per_week"] == 0.0
+    # The log is still reported, so a disagreement is visible.
+    assert alcohol["logged_n_days"] == 7
+    assert alcohol["logged_drinks_per_week"] == pytest.approx(14.0)
+
+
+def test_logged_rows_beat_unknown_and_unknown_is_flagged(db_with):
+    logged = load_baseline(db_with(alcohol_rows=_daily([1, 0, 0, 0, 0, 0, 0])))
+    assert logged["profile_inputs"]["alcohol"]["status"] == "logged"
+    assert logged["profile_inputs"]["alcohol"]["drinks_per_week"] == pytest.approx(1.0)
+    assert "alcohol_intake" not in needs_input_flags(logged)
+
+    unknown = load_baseline(db_with())
+    alcohol = unknown["profile_inputs"]["alcohol"]
+    assert alcohol["status"] == "needs_input"
+    assert alcohol["drinks_per_week"] is None
+    assert alcohol["declared_input_env"] == SELF_REPORT_ENV
+    assert "alcohol_intake" in needs_input_flags(unknown)
+
+
+def test_a_routine_without_alcohol_leaves_alcohol_unknown(db_with):
+    context = db_with(
+        routine=SelfReportedRoutine(strength=DeclaredDose(sessions_per_week=3))
+    )
+    alcohol = load_baseline(context)["profile_inputs"]["alcohol"]
+    assert alcohol["status"] == "needs_input"
+    assert alcohol["needs_input"] is True
+
+
+def test_profile_value_sits_between_self_report_and_log():
+    intake = {
+        "n_days": 7,
+        "drinks_per_week": 14.0,
+        "source": "nutrition.alcohol_drinks",
+    }
+    on_profile = resolve_alcohol_input(_profile(alcohol_drinks_per_week=3.0), intake)
+    assert on_profile["status"] == "profile"
+    assert on_profile["drinks_per_week"] == 3.0
+    declared = resolve_alcohol_input(
+        _profile(alcohol_drinks_per_week=3.0),
+        intake,
+        SelfReportedRoutine(alcohol_drinks_per_week=0),
+    )
+    assert declared["status"] == "self_report"
+    assert declared["drinks_per_week"] == 0.0
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    declared=st.floats(min_value=0.0, max_value=200.0),
+    logged=st.one_of(st.none(), st.floats(min_value=0.0, max_value=200.0)),
+    n_days=st.integers(min_value=0, max_value=90),
+    on_profile=st.one_of(st.none(), st.floats(min_value=0.0, max_value=200.0)),
+)
+def test_a_declared_value_always_wins_and_is_never_flagged(
+    declared, logged, n_days, on_profile
+):
+    intake = {"n_days": n_days, "drinks_per_week": logged, "source": "synthetic"}
+    resolved = resolve_alcohol_input(
+        _profile(alcohol_drinks_per_week=on_profile),
+        intake,
+        SelfReportedRoutine(alcohol_drinks_per_week=declared),
+    )
+    assert resolved["status"] == "self_report"
+    assert resolved["drinks_per_week"] == declared
+    assert resolved["needs_input"] is False
+    assert resolved["logged_drinks_per_week"] == logged
+
+
+# --- the declared structure ---------------------------------------------------
+
+
+def test_parse_self_report_reads_inline_json_and_files(tmp_path):
+    assert parse_self_report(None) is None
+    assert parse_self_report("  ") is None
+    inline = parse_self_report('{"alcohol_drinks_per_week": 0}')
+    assert inline == SelfReportedRoutine(alcohol_drinks_per_week=0.0)
+    assert inline.source == "self_report"
+
+    path = tmp_path / "self-report.json"
+    path.write_text(
+        json.dumps({"alcohol_drinks_per_week": 2, "strength": {"sessions_per_week": 3}})
+    )
+    from_file = parse_self_report(str(path))
+    assert from_file.alcohol_drinks_per_week == 2.0
+    # The exercise model reads the routine keys; here they only have to parse.
+    assert from_file.strength == DeclaredDose(sessions_per_week=3)
+    assert self_reported_routine_from_payload(from_file.payload()) == from_file
+    assert self_reported_routine_from_payload(None) is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"alcohol_drinks_per_week": -1}',
+        '{"alcohol_drinks_per_week": true}',
+        '{"alcohol_drinks_per_week": "none"}',
+        '{"alcohol": 0}',
+        '{"source": "nutrition"}',
+        '{"strength": 3}',
+        "[0]",
+        "/nonexistent/self-report.json",
+    ],
+)
+def test_parse_self_report_rejects_malformed_values(raw):
+    with pytest.raises(ValueError):
+        parse_self_report(raw)
+
+
+def test_default_context_reads_the_environment(monkeypatch):
+    monkeypatch.setenv(SELF_REPORT_ENV, '{"alcohol_drinks_per_week": 1.5}')
+    assert self_reported_routine_from_env() == SelfReportedRoutine(
+        alcohol_drinks_per_week=1.5
+    )
+    monkeypatch.delenv(SELF_REPORT_ENV)
+    assert self_reported_routine_from_env() is None
+    assert pgu.ProtocolContext.__dataclass_fields__["self_reported_routine"]
+
+
+def test_routine_is_hashable_and_frozen():
+    routine = SelfReportedRoutine(
+        alcohol_drinks_per_week=0, strength=DeclaredDose(sessions_per_week=1)
+    )
+    hash(routine)
+    with pytest.raises(FrozenInstanceError):
+        routine.strength.sessions_per_week = 2  # type: ignore[misc]
+
+
+# --- output ---------------------------------------------------------------
+
+
+def test_markdown_shows_the_declared_value_not_needs_input(db_with):
+    declared = load_baseline(
+        db_with(routine=SelfReportedRoutine(alcohol_drinks_per_week=0))
+    )
+    lines = render_profile_input_lines(declared["profile_inputs"])
+    alcohol_line = next(line for line in lines if line.startswith("- Alcohol"))
+    assert "0.0 drinks/week (self report)" in alcohol_line
+    assert "needs input" not in alcohol_line
+
+    unknown = load_baseline(db_with())
+    lines = render_profile_input_lines(unknown["profile_inputs"])
+    alcohol_line = next(line for line in lines if line.startswith("- Alcohol"))
+    assert "**needs input**" in alcohol_line

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Literal, Optional, Tuple
 
 import numpy as np
 
@@ -54,6 +54,48 @@ BENEFIT_OVERLAP_RETENTION: Dict[str, tuple[float, ...]] = {
 # but falls outside the named clusters. Previously this was 0.70 — that
 # effectively let 40 loosely-tagged items stack to ~full additivity.
 DEFAULT_UNNAMED_CLUSTER_RETENTION: tuple[float, ...] = (1.0, 0.70, 0.50, 0.35, 0.25)
+
+
+# Who takes the high-retention slots in a benefit cluster.
+#
+# "claimed_value" (default): rank by claimed annual QALY rate alone. With a
+# fixed retention schedule this is the minimum-penalty order (the largest
+# claims keep the most; rearrangement inequality), so any other order can only
+# raise the cluster penalty.
+# "evidence_tier": rank by study-quality tier first and claimed value second,
+# so a hard-endpoint RCT member (the statin, via CTT) keeps the full slot ahead
+# of larger cohort-tier claims (garlic, cocoa). Because the order is the only
+# thing it changes, it lowers the stack total, and it can lower the top-tier
+# member's own marginal value too: putting a small high-tier item first pushes
+# every larger member down one slot. Evidence quality already enters each item
+# once through publication-bias shrinkage, so ranking by it here uses the same
+# input twice. Kept for sensitivity runs; which order is the default is Max's
+# ruling (pending), and "claimed_value" changes no published number meanwhile.
+OverlapOrder = Literal["evidence_tier", "claimed_value"]
+OVERLAP_ORDERS: tuple[str, ...] = ("evidence_tier", "claimed_value")
+DEFAULT_OVERLAP_ORDER: OverlapOrder = "claimed_value"
+
+
+def evidence_tier(entry: Optional[CatalogEntry]) -> float:
+    """Evidence tier of a catalog item, as the retention its tier keeps.
+
+    One source of truth with the engine's publication-bias shrinkage:
+    ``CatalogEntry.study_quality`` (set in ``catalog.STUDY_QUALITY_BY_ID``)
+    maps to ``1 - STUDY_QUALITY_SHRINKAGE`` from ``priors.yaml``, and an item
+    with no declared tier gets the engine's fallback shrinkage. Higher means
+    stronger evidence (``rct_preregistered_hard_endpoint`` 0.90 down to
+    ``animal_or_mechanistic`` 0.30).
+    """
+    if entry is None:
+        return 0.0
+    return 1.0 - float(entry.effective_pub_bias_shrinkage())
+
+
+def _validate_overlap_order(overlap_order: str) -> None:
+    if overlap_order not in OVERLAP_ORDERS:
+        raise ValueError(
+            f"Unknown overlap_order {overlap_order!r}; expected one of {OVERLAP_ORDERS}"
+        )
 
 
 def _retained_fraction(tag: str, rank: int) -> float:
@@ -172,10 +214,26 @@ def _expected_benefit_overlap_qaly(
     exposure_weights: Optional[np.ndarray] = None,
     item_active_years: Optional[Dict[str, float]] = None,
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
+    overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER,
 ) -> Tuple[float, List[dict]]:
-    """Return overlap penalty for positive benefits sharing the same domain."""
+    """Return overlap penalty for positive benefits sharing the same domain.
+
+    ``overlap_order`` picks who keeps the high-retention slots; see
+    ``OverlapOrder``. Ties always break on item id, so the result does not
+    depend on the order of ``item_ids``.
+    """
+    _validate_overlap_order(overlap_order)
     if not item_qalys:
         return 0.0, []
+
+    tiers = {
+        item_id: evidence_tier(catalog_entries.get(item_id)) for item_id in item_ids
+    }
+
+    def queue_key(item_id: str, value: float) -> tuple:
+        if overlap_order == "claimed_value":
+            return (-value, item_id)
+        return (-tiers[item_id], -value, item_id)
 
     groups: Dict[str, List[Tuple[str, float]]] = defaultdict(list)
     for item_id in item_ids:
@@ -230,7 +288,7 @@ def _expected_benefit_overlap_qaly(
                 if len(active_members) < 2:
                     continue
                 for rank, (item_id, annual_rate, active_fraction) in enumerate(
-                    sorted(active_members, key=lambda m: (-m[1], m[0]))
+                    sorted(active_members, key=lambda m: queue_key(m[0], m[1]))
                 ):
                     retained = _retained_fraction(tag, rank)
                     base = annual_rate * float(exposure_weight) * float(active_fraction)
@@ -253,7 +311,7 @@ def _expected_benefit_overlap_qaly(
             continue
 
         for rank, (item_id, qaly) in enumerate(
-            sorted(members, key=lambda m: (-m[1], m[0]))
+            sorted(members, key=lambda m: queue_key(m[0], m[1]))
         ):
             retained = _retained_fraction(tag, rank)
             penalty = qaly * (1.0 - retained) * penalty_multiplier
@@ -301,13 +359,17 @@ def expected_stack_interaction_qaly(
     extra_tags: Optional[Iterable[str]] = None,
     item_qalys: Optional[Dict[str, float]] = None,
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
+    overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER,
 ) -> Tuple[float, List[dict]]:
     """
     Return expected stack-level interaction QALY penalty and triggered rule details.
 
     The penalty is evaluated once per triggered rule for the whole stack,
-    avoiding per-item double counting.
+    avoiding per-item double counting. ``overlap_order`` ranks members of a
+    benefit cluster by claimed value alone (default, the minimum-penalty
+    queue) or by evidence tier then claimed value.
     """
+    _validate_overlap_order(overlap_order)
     qaly_discount_rate = validate_qaly_discount_rate(qaly_discount_rate)
     survival = _baseline_survival(profile)
     discount = (1 / (1 + qaly_discount_rate)) ** np.arange(len(survival))
@@ -367,6 +429,7 @@ def expected_stack_interaction_qaly(
         exposure_weights=survival * discount,
         item_active_years=item_active_years,
         benefit_tag_multipliers=benefit_tag_multipliers,
+        overlap_order=overlap_order,
     )
     total_penalty += overlap_penalty
     details.extend(overlap_details)
@@ -386,6 +449,7 @@ def build_stack_interaction_penalty_fn(
     item_qalys: Optional[Dict[str, float]] = None,
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
     harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
+    overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER,
 ):
     """Create a callable suitable for the greedy portfolio optimizer.
 
@@ -394,6 +458,7 @@ def build_stack_interaction_penalty_fn(
     QALYs an analysis under the same mode produced. Pass entries that were
     already guarded only with ``harm_guard="benefits_only"``.
     """
+    _validate_overlap_order(overlap_order)
     guarded_entries = guard_catalog_entries(catalog_entries, harm_guard)
 
     def _penalty(item_ids: List[str]) -> float:
@@ -407,6 +472,7 @@ def build_stack_interaction_penalty_fn(
             extra_tags=extra_tags,
             item_qalys=item_qalys,
             benefit_tag_multipliers=benefit_tag_multipliers,
+            overlap_order=overlap_order,
         )
         return penalty
 
