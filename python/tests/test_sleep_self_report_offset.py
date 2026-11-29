@@ -11,6 +11,9 @@ from hypothesis import strategies as st
 from optiqal.protocol_ground_up import load_baseline
 from optiqal.sleep_baseline import (
     LAUDERDALE_BIAS_AT_CENTER_H,
+    LAUDERDALE_BIAS_SE_H,
+    LAUDERDALE_CALIBRATION_BETA,
+    LAUDERDALE_CALIBRATION_BETA_SE,
     MEASURED_TO_SELF_REPORT_OFFSET_H,
     duration_for_construct,
     self_report_offset_hours,
@@ -21,14 +24,29 @@ from optiqal.sleep_baseline import (
 measured_hours = st.floats(min_value=0.0, max_value=14.0, allow_nan=False)
 
 
-def test_offset_matches_lauderdale_table_2_at_its_anchor_points():
-    # PMC2785092 Table 2: predicted report 6.29 h at 5 h, 7.31 h at 7 h
-    # measured; bias 0.80 h at the 6 h centre.
-    assert self_report_offset_hours(5.0) == pytest.approx(1.29, abs=1e-12)
+def test_offset_matches_lauderdale_published_figures_at_its_anchor_points():
+    # Version of record, PMID 18854708 abstract: reports rise 34 min per
+    # measured hour; 6.8 h reported at the 6 h measured mean; over-reports of
+    # 1.2 h at 5 h and 0.4 h at 7 h measured (given to 0.1 h).
+    assert LAUDERDALE_CALIBRATION_BETA == 34 / 60
     assert self_report_offset_hours(6.0) == pytest.approx(0.80, abs=1e-12)
-    assert self_report_offset_hours(7.0) == pytest.approx(0.31, abs=1e-12)
-    assert self_report_offset_hours(6.0 + 0.80 / 0.49) == pytest.approx(0.0)
+    assert self_report_offset_hours(5.0) == pytest.approx(0.80 + 26 / 60, abs=1e-12)
+    assert self_report_offset_hours(7.0) == pytest.approx(0.80 - 26 / 60, abs=1e-12)
+    assert round(self_report_offset_hours(5.0), 1) == 1.2
+    assert round(self_report_offset_hours(7.0), 1) == 0.4
+    assert self_report_offset_hours(6.0 + 0.80 / (26 / 60)) == pytest.approx(
+        0.0, abs=1e-12
+    )
     assert LAUDERDALE_BIAS_AT_CENTER_H == MEASURED_TO_SELF_REPORT_OFFSET_H
+
+
+def test_offset_uncertainty_comes_from_the_author_manuscript_cis():
+    # PMC2785092 (NIHMS159093) Table 2: bias 95% CI 0.71-0.88 h, beta
+    # 0.35-0.67. The published analysis's CIs were not available.
+    assert LAUDERDALE_BIAS_SE_H == pytest.approx((0.88 - 0.71) / (2 * 1.959964))
+    assert LAUDERDALE_CALIBRATION_BETA_SE == pytest.approx(
+        (0.67 - 0.35) / (2 * 1.959964)
+    )
 
 
 @given(first=measured_hours, second=measured_hours)
@@ -83,9 +101,9 @@ def test_baseline_uses_the_duration_dependent_offset(synthetic_snapshot):
     sigma = new["sleep_duration_uncertainty"]
     assert new["measured_sleep_h_90d"] == 7.0
     assert sigma["offset_mode"] == "duration_dependent"
-    assert sigma["self_report_offset_h"] == pytest.approx(0.31)
-    assert sigma["self_report_scale_slope"] == 0.51
-    assert new["calibrated_self_report_sleep_h_90d"] == 7.31
+    assert sigma["self_report_offset_h"] == pytest.approx(0.80 - 26 / 60, abs=1e-4)
+    assert sigma["self_report_scale_slope"] == pytest.approx(34 / 60)
+    assert new["calibrated_self_report_sleep_h_90d"] == 7.37
     old = load_baseline(replace(context, offset_mode="flat"))["derived"]
     assert old["calibrated_self_report_sleep_h_90d"] == 7.8
     assert old["sleep_duration_uncertainty"]["self_report_offset_h"] == 0.8

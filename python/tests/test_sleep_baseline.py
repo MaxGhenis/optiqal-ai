@@ -95,10 +95,11 @@ def test_default_construct_pairs_nights_and_reports_each_sigma(snapshot):
     assert sigma["device_disagreement_sd_h"] == 0.25
     assert sigma["sampling_sd_h"] == 0
     assert derived["measured_sleep_h_90d"] == 6.25
-    # offset(6.25) = 0.80 - 0.49 * 0.25 = 0.6775 h
-    assert sigma["self_report_offset_h"] == pytest.approx(0.6775)
-    assert derived["calibrated_self_report_sleep_h_90d"] == 6.93
-    assert derived["combined_sleep_h_90d"] == 6.93
+    # offset(6.25) = 0.80 - (1 - 34/60) * 0.25 = 0.6917 h
+    offset = 0.80 - (26 / 60) * 0.25
+    assert sigma["self_report_offset_h"] == pytest.approx(offset, abs=1e-4)
+    assert derived["calibrated_self_report_sleep_h_90d"] == 6.94
+    assert derived["combined_sleep_h_90d"] == 6.94
     offset_sd = (
         LAUDERDALE_BIAS_SE_H**2 + (0.25 * LAUDERDALE_CALIBRATION_BETA_SE) ** 2
     ) ** 0.5
@@ -109,14 +110,14 @@ def test_default_construct_pairs_nights_and_reports_each_sigma(snapshot):
     assert sigma["total_sd_h"] == pytest.approx(
         (calibrated_sd**2 + DURATION_THRESHOLD_SD_H**2) ** 0.5, abs=1e-4
     )
-    expected = duration_burden(6.25 + 0.6775, calibrated_sd)
+    expected = duration_burden(6.25 + offset, calibrated_sd)
     assert derived["calibrated_self_report_duration_burden"] == pytest.approx(expected)
     assert derived["sleep_component_burdens"]["duration"] == pytest.approx(
         expected, abs=1e-3
     )
     # Near 7 h the hinge is convex, so averaging over the uncertainty gives
-    # more burden than the point hinge at the same mean, (7 - 6.9275) / 1.5.
-    point = (7.0 - 6.9275) / 1.5
+    # more burden than the point hinge at the same mean, (7 - 6.9417) / 1.5.
+    point = (7.0 - (6.25 + offset)) / 1.5
     assert point < derived["calibrated_self_report_duration_burden"] < 0.5
 
 

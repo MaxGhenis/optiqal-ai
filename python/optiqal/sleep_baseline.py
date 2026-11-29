@@ -27,30 +27,37 @@ OFFSET_MODES: Tuple[str, ...] = ("duration_dependent", "flat")
 # Used only by offset_mode="flat".
 MEASURED_TO_SELF_REPORT_OFFSET_H = 0.8
 
-# Lauderdale et al. (2008), full text PMC2785092, Table 2, full sample
-# (n=647, wave 1 habitual sleep; modified errors-in-variables regression of
-# reported on actigraph-measured sleep), read 2026-11-29:
-#   bias (intercept at 6 h measured) 0.80 h, 95% CI 0.71-0.88;
-#   calibration beta 0.51, 95% CI 0.35-0.67;
-#   predicted report 6.29 h at 5 h measured and 7.31 h at 7 h measured.
-# Results text: "for each additional hour of mean sleep recorded, report of
-# habitual sleep increased, on average, by 31 minutes".
+# Lauderdale et al. (2008), Epidemiology 19(6):838-45, PMID 18854708. Version
+# of record, PubMed abstract (efetch, read 2026-11-29; errors-in-variables
+# regression of reported on wrist-actigraph sleep, CARDIA Chicago, n=669):
+# "Average measured sleep was 6 hours, whereas the average from subjective
+# reports was 6.8 hours. Subjective reports increased on average by 34 minutes
+# for each additional hour of measured sleep", so persons sleeping 5 h
+# over-reported by 1.2 h and those sleeping 7 h by 0.4 h.
+# https://pubmed.ncbi.nlm.nih.gov/18854708/
+# Calibration slope beta = 34/60 and bias 0.8 h at the 6 h mean. The offset is
+# report minus measured, offset(m) = bias + (beta - 1) (m - 6), clamped at zero:
+# 1.23 h at 5 h and 0.37 h at 7 h, which round to the published 1.2 h and 0.4 h.
+# The published Table 2 and its CIs are behind a subscription (journals.lww.com
+# returned 403) and were not read. The free full text, PMC2785092, is the NIH
+# author manuscript NIHMS159093 and reports an earlier analysis, not a rounding
+# of the published one: 31 min per hour, r 0.45, over-reports of 1.3 h and
+# 0.3 h; its Table 2 full sample (n=647) gives bias 0.80 h (95% CI 0.71-0.88)
+# and beta 0.51 (95% CI 0.35-0.67).
 # https://pmc.ncbi.nlm.nih.gov/articles/PMC2785092/
-# The abstract instead says 34 min per hour and over-reports of 1.2 h at 5 h
-# and 0.4 h at 7 h; Table 2 gives the coefficients with their CIs, so the
-# model uses Table 2. The offset is report minus measured:
-#   offset(m) = bias + (beta - 1) (m - 6), clamped at zero.
+# Judgment: the published analysis's standard errors are unknown, so take
+# them from the manuscript's CI widths, placed around the published estimates.
 LAUDERDALE_CENTER_MEASURED_H = 6.0
 LAUDERDALE_BIAS_AT_CENTER_H = 0.80
-LAUDERDALE_BIAS_95CI_H = (0.71, 0.88)
-LAUDERDALE_CALIBRATION_BETA = 0.51
-LAUDERDALE_CALIBRATION_BETA_95CI = (0.35, 0.67)
+LAUDERDALE_CALIBRATION_BETA = 34.0 / 60.0
+LAUDERDALE_MANUSCRIPT_BIAS_95CI_H = (0.71, 0.88)
+LAUDERDALE_MANUSCRIPT_BETA_95CI = (0.35, 0.67)
 _Z_95 = 1.959963984540054
-LAUDERDALE_BIAS_SE_H = (LAUDERDALE_BIAS_95CI_H[1] - LAUDERDALE_BIAS_95CI_H[0]) / (
-    2.0 * _Z_95
-)
+LAUDERDALE_BIAS_SE_H = (
+    LAUDERDALE_MANUSCRIPT_BIAS_95CI_H[1] - LAUDERDALE_MANUSCRIPT_BIAS_95CI_H[0]
+) / (2.0 * _Z_95)
 LAUDERDALE_CALIBRATION_BETA_SE = (
-    LAUDERDALE_CALIBRATION_BETA_95CI[1] - LAUDERDALE_CALIBRATION_BETA_95CI[0]
+    LAUDERDALE_MANUSCRIPT_BETA_95CI[1] - LAUDERDALE_MANUSCRIPT_BETA_95CI[0]
 ) / (2.0 * _Z_95)
 
 # Judgment: require ten observed nights for each Eight metric in a window;
@@ -345,8 +352,9 @@ def self_report_offset_hours(
 ) -> float:
     """Self-report minus measured duration at measured habitual hours.
 
-    Duration-dependent: Lauderdale Table 2, never negative. It falls 0.49 h
-    per measured hour and reaches zero at 6 + 0.80 / 0.49 = 7.63 h.
+    Duration-dependent: Lauderdale's published slope, never negative. It falls
+    1 - 34/60 = 0.43 h per measured hour and reaches zero at
+    6 + 0.80 / (26/60) = 7.85 h.
     """
     _validate_offset_mode(offset_mode)
     if offset_mode == "flat":
@@ -360,7 +368,11 @@ def self_report_offset_sd_hours(
     """Standard error of the population offset at ``measured`` hours.
 
     Delta method on Lauderdale's intercept (at the centred 6 h mean, so taken
-    as uncorrelated with the slope) and slope 95% CIs. Flat: the intercept SE.
+    as uncorrelated with the slope) and slope standard errors, which come from
+    the author manuscript's 95% CIs. Flat: the intercept SE. It is the SE of
+    the unclamped linear predictor, so above 7.85 h, where the offset is held
+    at zero, it still grows with distance from 6 h; it is small there for any
+    habitual duration a wearable reports.
     """
     _validate_offset_mode(offset_mode)
     if offset_mode == "flat":
