@@ -2241,6 +2241,9 @@ def build_specs(
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/9042068/",
                     "https://pubmed.ncbi.nlm.nih.gov/15124166/",
+                    # Fluticasone RCTs in rhinitis (Kiely 2004, Craig 2003).
+                    "https://pubmed.ncbi.nlm.nih.gov/14694248/",
+                    "https://pubmed.ncbi.nlm.nih.gov/12635578/",
                 ),
             ),
             "nasal_strips_nightly": StackSpec(
@@ -2393,6 +2396,8 @@ def build_specs(
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/32722395/",
                     "https://pubmed.ncbi.nlm.nih.gov/24638908/",
+                    # Gencer 2021: the atrial-fibrillation harm.
+                    "https://pubmed.ncbi.nlm.nih.gov/34612056/",
                 ),
             ),
             "garlic_1200": StackSpec(
@@ -3062,6 +3067,18 @@ def build_additional_specs(
                 high_qaly=0.02,
                 personalization="Marginally more plausible than low-dose omega-3 because triglycerides are not perfect, but still sharply trimmed at your baseline risk.",
                 rationale="Some cardiometabolic plausibility remains, but the incremental value over your existing health profile is modest.",
+                # Trials behind the claim: REDUCE-IT (4 g pure EPA vs mineral
+                # oil, HR 0.75), STRENGTH (4 g EPA+DHA vs corn oil, HR 0.99),
+                # VITAL (1 g, HR 0.92), Cochrane 2020 (all-cause RR 0.97), and
+                # Gencer 2021 (AF HR 1.49 above 1 g/d).
+                sources=(
+                    "https://pubmed.ncbi.nlm.nih.gov/30415628/",
+                    "https://pubmed.ncbi.nlm.nih.gov/33190147/",
+                    "https://pubmed.ncbi.nlm.nih.gov/30415637/",
+                    "https://pubmed.ncbi.nlm.nih.gov/32114706/",
+                    "https://pubmed.ncbi.nlm.nih.gov/34612056/",
+                    "https://www.amazon.com/dp/B07DX89ZHN",
+                ),
             ),
             "taurine_500_topup": make_spec(
                 "taurine_500_topup",

@@ -1277,14 +1277,36 @@ _add(
         notes=(
             "Best-supported for congestion-mediated sleep disturbance and as an adjunct "
             "in nasal-obstruction OSA phenotypes. Main benefit is upper-airway, not "
-            "general prevention."
+            "general prevention. The treatment trials enrolled people with rhinitis: "
+            "the effect transports only to congestion-driven snoring or OSA."
         ),
+        # Young 1997 (PMID 9042068) and Kramer 2004 (PMID 15124166) are
+        # association studies: nasal congestion goes with sleep-disordered
+        # breathing; neither tests a nasal steroid. The treatment evidence is
+        # two small placebo-controlled crossover RCTs of fluticasone, both in
+        # rhinitis:
+        # - Kiely 2004, Thorax 59:50 (PMID 14694248): 24 snorers with rhinitis,
+        #   23 completed; median within-subject AHI change -3.2/h (95% CI -17.7
+        #   to -0.2) vs placebo; snoring and sleep quality unchanged; diary
+        #   congestion and daytime alertness improved.
+        # - Craig 2003, Allergy Asthma Proc 24:53 (PMID 12635578): 32
+        #   subjects with perennial allergic rhinitis; subjective sleep improved
+        #   (p = 0.04) with no change in AHI.
+        # Both trials are cited on the QoL annotations and the ground-up spec.
+        # They stay out of `sources` until an independently verified study row
+        # backs them (a bare catalog citation adds an unverified atom).
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/9042068/",
             "https://pubmed.ncbi.nlm.nih.gov/30154874/",
             "https://pubmed.ncbi.nlm.nih.gov/15124166/",
         ],
-        evidence_quality="high",
+        # Judgment: GRADE-style "low". The cited RCTs start high and are
+        # downgraded twice: imprecision (crossovers of 23 and 32 people) and
+        # indirectness (rhinitis populations). The two trials also disagree:
+        # Kiely found AHI fell with sleep quality unchanged, Craig found
+        # subjective sleep improved with AHI unchanged. The grade was "high"
+        # while the cited sources were association studies.
+        evidence_quality="low",
     )
 )
 _add(
@@ -2567,7 +2589,32 @@ _add(
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
         notes="Incremental over CLO. VITAL/REDUCE-IT.",
-        sources=["https://www.amazon.com/dp/B07DX89ZHN"],
+        # Trial evidence. REDUCE-IT, VITAL and Cochrane are cited through
+        # verified study rows (STUDY_IDS_BY_ID); STRENGTH and Gencer have no
+        # verified row yet, so the ground-up spec cites them instead.
+        # - REDUCE-IT, Bhatt 2019 (PMID 30415628): 4 g/d icosapent ethyl (pure
+        #   EPA) vs mineral-oil placebo, 8,179 statin-treated high-risk adults
+        #   with raised triglycerides; CV composite HR 0.75 (0.68-0.83).
+        # - STRENGTH, Nicholls 2020 (PMID 33190147): 4 g/d EPA+DHA carboxylic
+        #   acid vs corn oil, 13,078 similar patients; MACE HR 0.99 (0.90-1.09).
+        # - VITAL, Manson 2019 (PMID 30415637): 1 g/d omega-3 vs placebo,
+        #   25,871 primary-prevention adults; major CV events HR 0.92
+        #   (0.80-1.06).
+        # - Cochrane, Abdelhamid 2020 (PMID 32114706): all-cause mortality RR
+        #   0.97 (0.93-1.01), 45 RCTs, high-certainty evidence of little or
+        #   no effect.
+        # - Gencer 2021 (PMID 34612056): atrial fibrillation HR 1.49
+        #   (1.04-2.15) at >1 g/d (the harm above).
+        # The benefit HR (0.955) is left as authored: only REDUCE-IT (4 g/d
+        # pure EPA against a mineral-oil comparator) shows a large effect;
+        # STRENGTH and VITAL are null and the Cochrane mortality estimate is
+        # 0.97.
+        sources=[
+            "https://www.amazon.com/dp/B07DX89ZHN",
+            "https://pubmed.ncbi.nlm.nih.gov/30415628/",
+            "https://pubmed.ncbi.nlm.nih.gov/30415637/",
+            "https://pubmed.ncbi.nlm.nih.gov/32114706/",
+        ],
     )
 )
 _add(
@@ -3374,7 +3421,11 @@ STUDY_IDS_BY_ID: Dict[str, List[str]] = {
     "statin_5mg": ["ctt2010_ldl_vascular"],
     "cocoa_flavanols_500": ["sesso2022_cosmos_cvd"],
     "omega3_clo": ["manson2019_vital_cvd", "aung2018_omega3_vascular"],
-    "omega3_epa_2g": ["manson2019_vital_cvd", "bhatt2019_reduceit_primary"],
+    "omega3_epa_2g": [
+        "manson2019_vital_cvd",
+        "bhatt2019_reduceit_primary",
+        "abdelhamid2020_omega3_mortality",
+    ],
     "vitamin_d_2000": ["bjelakovic2014_vitamin_d3_mortality"],
     "vitamin_k2": ["geleijnse2004_k2_mortality"],
     "melatonin_300mcg": ["ferraciolioda2013_melatonin_sleep_quality"],

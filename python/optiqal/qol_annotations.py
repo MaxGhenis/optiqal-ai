@@ -248,8 +248,15 @@ GENERAL_QOL_EVIDENCE: Dict[str, QolEvidence] = {
     "nasacort_nightly": QolEvidence(
         "rct_placebo_patient_reported",
         "respiratory_airway",
-        note="Robust allergic-rhinitis RCT base; sleep-specific benefit more modest.",
-        sources=("Kiely 2004",),
+        note=(
+            "Robust allergic-rhinitis RCT base; sleep-specific benefit more modest. "
+            "The sleep trials (Kiely 2004, Craig 2003) enrolled people with "
+            "rhinitis, so the effect transports only to congestion-driven symptoms."
+        ),
+        sources=(
+            "Kiely 2004, PMID 14694248",
+            "Craig 2003, PMID 12635578",
+        ),
     ),
     "nasal_strips_nightly": QolEvidence(
         "rct_placebo_patient_reported",
@@ -412,8 +419,17 @@ SLEEP_RELIEF_EVIDENCE: Dict[str, QolEvidence] = {
         "rct_placebo_patient_reported",
         "respiratory_airway",
         _SLEEP,
-        note="Placebo-controlled nasal steroid trials in snorers/rhinitis.",
-        sources=("Kiely 2004",),
+        note=(
+            "Two small placebo-controlled crossover trials of fluticasone, both in "
+            "rhinitis: Kiely 2004 (snorers; AHI fell, sleep quality unchanged) and "
+            "Craig 2003 (perennial allergic rhinitis; subjective sleep improved, AHI "
+            "unchanged). Transport: the relief applies to congestion-driven "
+            "breathing, which the airway target weights carry."
+        ),
+        sources=(
+            "Kiely 2004, PMID 14694248",
+            "Craig 2003, PMID 12635578",
+        ),
     ),
     "nasal_strips_nightly": QolEvidence(
         "rct_placebo_patient_reported",
