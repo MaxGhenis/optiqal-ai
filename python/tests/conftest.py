@@ -17,6 +17,8 @@ import os
 import sqlite3
 from datetime import date, timedelta
 
+import pytest
+
 # Columns load_baseline() reads from sleep_nights (a subset of the real schema).
 _SLEEP_COLUMNS = [
     "whoop_recovery",
@@ -140,6 +142,61 @@ def _build_synthetic_health_db(path: str) -> None:
         )
 
     conn.commit()
+    conn.close()
+
+
+def set_synthetic_sleep_durations(
+    conn: sqlite3.Connection,
+    nights: "list[tuple[float | None, float | None]]",
+) -> None:
+    """Overwrite the most recent nights' asleep hours with synthetic values.
+
+    ``nights[0]`` is the latest night. Each entry is (WHOOP hours, Eight
+    hours); None blanks that device for the night. WHOOP hours go into the
+    light-sleep minutes (deep and REM zeroed) so the model's asleep sum
+    reproduces them exactly; nights beyond the list keep their values.
+    """
+    dates = [
+        row[0]
+        for row in conn.execute(
+            "SELECT date FROM sleep_nights ORDER BY date DESC LIMIT ?", (len(nights),)
+        )
+    ]
+    for day, (whoop_h, eight_h) in zip(dates, nights):
+        conn.execute(
+            "UPDATE sleep_nights SET whoop_light_min=?, whoop_deep_min=?, "
+            "whoop_rem_min=?, eight_sleep_min=? WHERE date=?",
+            (
+                None if whoop_h is None else whoop_h * 60.0,
+                None if whoop_h is None else 0.0,
+                None if whoop_h is None else 0.0,
+                None if eight_h is None else eight_h * 60.0,
+                day,
+            ),
+        )
+    conn.commit()
+
+
+@pytest.fixture
+def synthetic_sleep_durations():
+    """The :func:`set_synthetic_sleep_durations` writer, for tests."""
+    return set_synthetic_sleep_durations
+
+
+@pytest.fixture
+def synthetic_snapshot(tmp_path):
+    """A writable copy of the synthetic health DB and a context reading it."""
+    from dataclasses import replace
+
+    from optiqal.protocol_ground_up import resolve_protocol_context
+
+    context = resolve_protocol_context(None)
+    source = sqlite3.connect(f"file:{context.health_db}?mode=ro", uri=True)
+    path = tmp_path / "snapshot.sqlite"
+    conn = sqlite3.connect(path)
+    source.backup(conn)
+    source.close()
+    yield conn, replace(context, health_db=path)
     conn.close()
 
 

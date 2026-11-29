@@ -523,9 +523,9 @@ def baseline_sleep_metrics(request: dict):
     """The SleepMetrics the baseline scores for ``request`` (None if none)."""
     captured = []
 
-    def capture(metrics):
+    def capture(metrics, **kwargs):
         captured.append(metrics)
-        return estimate_sleep_burden(metrics)
+        return estimate_sleep_burden(metrics, **kwargs)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(web_api, "estimate_sleep_burden", capture)

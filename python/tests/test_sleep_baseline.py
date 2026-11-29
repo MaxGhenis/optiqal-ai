@@ -37,8 +37,20 @@ def snapshot(tmp_path):
     conn.close()
 
 
+def _old_construct(context):
+    # The pre-2026-11-29 construct: unpaired device means, flat 0.8 h offset,
+    # point hinge. It must reproduce the old numbers exactly.
+    return replace(
+        context,
+        device_pairing_mode="unpaired",
+        offset_mode="flat",
+        duration_burden_mode="point",
+    )
+
+
 def test_duration_uses_asleep_columns_and_explicit_construct(snapshot):
     conn, context = snapshot
+    context = _old_construct(context)
     calibrated = load_baseline(context)
     measured = load_baseline(replace(context, duration_construct="measured"))
     assert calibrated["sleep_90d"]["whoop_sleep_h"] == 6
@@ -57,6 +69,56 @@ def test_duration_uses_asleep_columns_and_explicit_construct(snapshot):
     assert calibrated["training_180d"]["days"] == 181
     assert calibrated["body_comp_180d"]["days"] > 0
     assert calibrated["sleep_90d"]["eight_social_jetlag"] == 60
+
+
+def test_default_construct_pairs_nights_and_reports_each_sigma(snapshot):
+    from optiqal.sleep import DURATION_THRESHOLD_SD_H, duration_burden
+    from optiqal.sleep_baseline import (
+        LAUDERDALE_BIAS_SE_H,
+        LAUDERDALE_CALIBRATION_BETA,
+        LAUDERDALE_CALIBRATION_BETA_SE,
+    )
+
+    _, context = snapshot
+    baseline = load_baseline(context)
+    derived = baseline["derived"]
+    sigma = derived["sleep_duration_uncertainty"]
+    # Synthetic fixture: WHOOP 6.0 h and Eight 6.5 h on every one of 91 nights.
+    assert sigma["device_pairing_mode"] == "paired"
+    assert sigma["offset_mode"] == "duration_dependent"
+    assert sigma["duration_burden_mode"] == "expected"
+    assert sigma["pairing_status"] == "paired"
+    assert sigma["paired_nights"] == sigma["nights"] == 91
+    assert sigma["device_difference_whoop_minus_eight_mean_h"] == -0.5
+    assert sigma["device_difference_whoop_minus_eight_median_h"] == -0.5
+    assert sigma["device_difference_whoop_minus_eight_sd_h"] == 0
+    assert sigma["device_disagreement_sd_h"] == 0.25
+    assert sigma["sampling_sd_h"] == 0
+    assert derived["measured_sleep_h_90d"] == 6.25
+    # offset(6.25) = 0.80 - (1 - 34/60) * 0.25 = 0.6917 h
+    offset = 0.80 - (26 / 60) * 0.25
+    assert sigma["self_report_offset_h"] == pytest.approx(offset, abs=1e-4)
+    assert derived["calibrated_self_report_sleep_h_90d"] == 6.94
+    assert derived["combined_sleep_h_90d"] == 6.94
+    offset_sd = (
+        LAUDERDALE_BIAS_SE_H**2 + (0.25 * LAUDERDALE_CALIBRATION_BETA_SE) ** 2
+    ) ** 0.5
+    calibrated_sd = ((LAUDERDALE_CALIBRATION_BETA * 0.25) ** 2 + offset_sd**2) ** 0.5
+    assert sigma["self_report_offset_sd_h"] == pytest.approx(offset_sd, abs=1e-4)
+    assert sigma["construct_sd_h"] == pytest.approx(calibrated_sd, abs=1e-4)
+    assert sigma["threshold_sd_h"] == pytest.approx(DURATION_THRESHOLD_SD_H, abs=1e-4)
+    assert sigma["total_sd_h"] == pytest.approx(
+        (calibrated_sd**2 + DURATION_THRESHOLD_SD_H**2) ** 0.5, abs=1e-4
+    )
+    expected = duration_burden(6.25 + offset, calibrated_sd)
+    assert derived["calibrated_self_report_duration_burden"] == pytest.approx(expected)
+    assert derived["sleep_component_burdens"]["duration"] == pytest.approx(
+        expected, abs=1e-3
+    )
+    # Near 7 h the hinge is convex, so averaging over the uncertainty gives
+    # more burden than the point hinge at the same mean, (7 - 6.9417) / 1.5.
+    point = (7.0 - (6.25 + offset)) / 1.5
+    assert point < derived["calibrated_self_report_duration_burden"] < 0.5
 
 
 def test_eight_breathing_and_stale_debt_are_inert_and_no_trial_is_invented(snapshot):
@@ -87,6 +149,10 @@ def test_sparse_eight_components_fall_back_independently(snapshot):
     baseline = load_baseline(context)
     assert baseline["sleep_90d"]["eight_sleep_h"] is None
     assert baseline["derived"]["measured_sleep_h_90d"] == 6
+    sigma = baseline["derived"]["sleep_duration_uncertainty"]
+    assert sigma["pairing_status"] == "single_device"
+    assert sigma["devices"] == ["whoop"]
+    assert sigma["device_disagreement_sd_h"] == 0
     assert baseline["sleep_90d"]["eight_quality"] is None
     assert baseline["derived"]["sleep_component_burdens"]["quality"] == 0
     assert baseline["sleep_90d"]["eight_waso"] == 20

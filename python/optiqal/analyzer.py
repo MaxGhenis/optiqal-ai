@@ -33,6 +33,10 @@ from .simulate import (
     mortality_qaly_for_combined_hr,
 )
 from .sleep import (
+    DEFAULT_DURATION_BURDEN_MODE,
+    DEFAULT_DURATION_THRESHOLD_PRIOR,
+    DurationBurdenMode,
+    DurationThresholdPrior,
     SleepBurdenEstimate,
     SleepMetrics,
     estimate_sleep_burden,
@@ -64,11 +68,20 @@ class AnalysisConfig:
     active_interaction_tags: Optional[List[str]] = None
     sleep_metrics: Optional[SleepMetrics] = None
     sleep_estimate: Optional[SleepBurdenEstimate] = None
+    # How sleep_metrics' duration becomes a burden when sleep_estimate is not
+    # given (see optiqal.sleep.estimate_sleep_burden); "point" is the
+    # pre-2026-11-29 hinge.
+    duration_burden_mode: DurationBurdenMode = DEFAULT_DURATION_BURDEN_MODE
+    duration_threshold_prior: DurationThresholdPrior = DEFAULT_DURATION_THRESHOLD_PRIOR
 
     def __post_init__(self) -> None:
         self.qaly_discount_rate = validate_qaly_discount_rate(self.qaly_discount_rate)
         if self.sleep_estimate is None and self.sleep_metrics is not None:
-            self.sleep_estimate = estimate_sleep_burden(self.sleep_metrics)
+            self.sleep_estimate = estimate_sleep_burden(
+                self.sleep_metrics,
+                duration_burden_mode=self.duration_burden_mode,
+                duration_threshold_prior=self.duration_threshold_prior,
+            )
 
     @property
     def sleep_overlap_multipliers(self) -> Optional[Dict[str, float]]:
