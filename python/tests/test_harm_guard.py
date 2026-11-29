@@ -469,6 +469,30 @@ def _assert_modes_agree(entry, rows):
         )
 
 
+@pytest.mark.parametrize("item_id", NEGATIVE_QOL_IDS)
+def test_negative_qol_items_agree_across_modes_at_multiplier_one(item_id):
+    """Every catalog negative-QoL item, through simulate_catalog_entry."""
+    entry = CATALOG[item_id]
+    with mock.patch.object(
+        harm_annotations, "harm_qol_evidence", lambda *args, **kwargs: None
+    ):
+        _assert_modes_agree(entry, _rows_by_mode(entry, ALL_RULE_TAGS, 7))
+    with mock.patch.dict(NEGATIVE_QOL_EVIDENCE, {item_id: _sourced()}):
+        rows = _rows_by_mode(entry, [], 7)
+        assert rows["symmetric"][0]["qol_qaly"] == rows["benefits_only"][0]["qol_qaly"]
+        row = next(
+            r
+            for r in rows["symmetric"][0]["harm_evidence"]
+            if r["kind"] == "negative_qol"
+        )
+        assert row["multiplier_rule"] == "legacy_grade"
+        assert row["multiplier"] == pytest.approx(entry.evidence_effect_multiplier())
+    # Unpatched, the unsourced claim is shrunk by the harm guard, never more
+    # than the legacy grade multiplier would keep.
+    rows = _rows_by_mode(entry, [], 7)
+    assert rows["benefits_only"][0]["qol_qaly"] < rows["symmetric"][0]["qol_qaly"] < 0
+
+
 @settings(max_examples=40, deadline=None, derandomize=True, database=None)
 @given(
     data=st.data(),
