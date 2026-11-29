@@ -93,7 +93,11 @@ def db_with(tmp_path):
                     "INSERT INTO nutrition (date, alcohol_drinks) VALUES (?, ?)",
                     alcohol_rows,
                 )
-        return replace(resolve_protocol_context(None), health_db=path)
+        # Nothing declared unless a test says so, whatever the developer's
+        # OPTIQAL_SELF_REPORT holds.
+        return replace(
+            resolve_protocol_context(None), health_db=path, self_reported_routine=None
+        )
 
     return build
 
@@ -221,7 +225,7 @@ def test_alcohol_rows_give_drinks_per_week(db_with):
     alcohol = load_baseline(context)["profile_inputs"]["alcohol"]
     assert alcohol["status"] == "logged"
     assert alcohol["drinks_per_week"] == pytest.approx(7.0)
-    assert alcohol["n_days"] == 7
+    assert alcohol["logged_n_days"] == 7
     profile = apply_profile_inputs(context, load_baseline(context)).profile
     assert profile.alcohol_drinks_per_week == pytest.approx(7.0)
 

@@ -54,6 +54,11 @@ from .reference_case import (
     get_public_health_utility_weight,
     utility_reference_case_status,
 )
+from .self_report import (
+    SELF_REPORT_ENV,
+    SelfReportedRoutine,
+    self_reported_routine_from_env,
+)
 from .simulate import simulate_qaly_profile_vectorized
 from .sleep import (
     AirwayContributorEstimate,
@@ -206,6 +211,10 @@ class ProtocolContext:
     # ``InsuranceContext.patient_cost`` and the item's ``AccessProfile``.
     insurance: InsuranceContext = UNINSURED
     unknown_hypertension: UnknownHypertensionMode = "prior"
+    # The person's declared inputs (source "self_report"). The alcohol input
+    # reads ``alcohol_drinks_per_week`` from it ahead of the nutrition log.
+    # None = nothing declared, so an unlogged habit is unknown.
+    self_reported_routine: SelfReportedRoutine | None = None
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -337,6 +346,10 @@ DEFAULT_PROTOCOL_CONTEXT = ProtocolContext(
         activity_level="active",
     ),
     home_sleep_study=pooled_home_sleep_study(),
+    # The repository is public, so the person's declared inputs are read from
+    # OPTIQAL_SELF_REPORT (a private JSON file path or inline JSON), like the
+    # birth date; unset means nothing is declared.
+    self_reported_routine=self_reported_routine_from_env(),
 )
 
 # Backward-compatible aliases while callers migrate to ProtocolContext.
@@ -2015,22 +2028,51 @@ def resolve_hypertension_input(
 def resolve_alcohol_input(
     profile: Profile,
     intake: dict[str, Any],
+    routine: SelfReportedRoutine | None = None,
 ) -> dict[str, Any]:
-    """Alcohol intake for the ground-up profile; unknown is "needs_input"."""
+    """Alcohol intake for the ground-up profile; unknown is "needs_input".
+
+    Precedence: the declared self-report (``routine``, source
+    ``"self_report"``); then a value a caller set on the profile itself; then
+    logged ``nutrition.alcohol_drinks`` rows; then unknown. A declared 0 is
+    no drinking: no modifier and no needs-input flag.
+    """
+    logged = {
+        "logged_n_days": int(intake.get("n_days") or 0),
+        "logged_drinks_per_week": intake.get("drinks_per_week"),
+        "logged_source": intake.get("source"),
+    }
+    if routine is not None and routine.alcohol_drinks_per_week is not None:
+        return {
+            **logged,
+            "status": "self_report",
+            "source": routine.source,
+            "drinks_per_week": float(routine.alcohol_drinks_per_week),
+            "needs_input": False,
+        }
     if profile.alcohol_drinks_per_week is not None:
         return {
-            **intake,
-            "status": "declared",
+            **logged,
+            "status": "profile",
+            "source": "profile.alcohol_drinks_per_week",
             "drinks_per_week": float(profile.alcohol_drinks_per_week),
             "needs_input": False,
         }
     if intake.get("drinks_per_week") is not None:
-        return {**intake, "status": "logged", "needs_input": False}
+        return {
+            **logged,
+            "status": "logged",
+            "source": intake.get("source"),
+            "drinks_per_week": float(intake["drinks_per_week"]),
+            "needs_input": False,
+        }
     return {
-        **intake,
+        **logged,
         "status": "needs_input",
+        "source": intake.get("source"),
         "drinks_per_week": None,
         "needs_input": True,
+        "declared_input_env": SELF_REPORT_ENV,
     }
 
 
@@ -2187,7 +2229,9 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         "hypertension": resolve_hypertension_input(
             context.profile, blood_pressure, context.unknown_hypertension
         ),
-        "alcohol": resolve_alcohol_input(context.profile, alcohol_intake),
+        "alcohol": resolve_alcohol_input(
+            context.profile, alcohol_intake, context.self_reported_routine
+        ),
     }
 
     measured_sleep = measured_duration_hours(sleep_90)
@@ -5461,12 +5505,15 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
     alcohol = inputs["alcohol"]
     if alcohol["needs_input"]:
         lines.append(
-            "- Alcohol intake: **needs input**; no `nutrition.alcohol_drinks` rows, "
-            "so intake is unknown (not assumed zero)"
+            "- Alcohol intake: **needs input**; no self-report and no logged intake "
+            f"({alcohol.get('source') or 'nutrition.alcohol_drinks'}: "
+            f"{alcohol.get('logged_n_days', 0)} logged days), so intake is unknown "
+            "(not assumed zero)"
         )
     else:
         lines.append(
-            f"- Alcohol intake: {alcohol['drinks_per_week']:.1f} drinks/week ({alcohol['status']})"
+            f"- Alcohol intake: {alcohol['drinks_per_week']:.1f} drinks/week "
+            f"({alcohol['status'].replace('_', ' ')})"
         )
     return lines
 
