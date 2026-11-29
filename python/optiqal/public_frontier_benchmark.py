@@ -15,7 +15,14 @@ from .catalog import (
     has_meaningful_public_nasal_dryness_signal,
     has_meaningful_public_osa_therapy_signal,
 )
-from .sleep import SleepMetrics, estimate_sleep_burden
+from .sleep import (
+    DEFAULT_DURATION_BURDEN_MODE,
+    DEFAULT_DURATION_THRESHOLD_PRIOR,
+    DurationBurdenMode,
+    DurationThresholdPrior,
+    SleepMetrics,
+    estimate_sleep_burden,
+)
 from .web_api import build_frontier_response_with_policy
 
 BENCHMARK_SCENARIOS_PATH = (
@@ -447,6 +454,9 @@ def _nasal_support_only_payload(rng: random.Random) -> dict[str, Any]:
             },
             "n_simulations": 1000,
         }
+        # These signals read only the breathing burden and the airway
+        # contributors, never the duration burden, so the duration mode and
+        # threshold prior cannot change which payload is accepted.
         estimate = estimate_sleep_burden(SleepMetrics(**payload["sleep_metrics"]))
         if (
             has_meaningful_public_airway_signal(estimate)
@@ -763,11 +773,17 @@ def evaluate_public_frontier_case(
     scenario: PublicFrontierBenchmarkScenario,
     *,
     public_policy: Optional[PublicPolicy] = None,
+    duration_burden_mode: DurationBurdenMode = DEFAULT_DURATION_BURDEN_MODE,
+    duration_threshold_prior: DurationThresholdPrior = (
+        DEFAULT_DURATION_THRESHOLD_PRIOR
+    ),
 ) -> PublicFrontierBenchmarkCaseResult:
     """Run one scenario through the public frontier and score hard rules."""
     response = build_frontier_response_with_policy(
         scenario.payload,
         public_policy=public_policy,
+        duration_burden_mode=duration_burden_mode,
+        duration_threshold_prior=duration_threshold_prior,
     )
     frontier_ids = tuple(row["added_intervention"] for row in response["frontier"])
     top_ids = frontier_ids[: scenario.rules.top_n]
@@ -901,11 +917,20 @@ def run_public_frontier_benchmark(
     scenarios: Optional[tuple[PublicFrontierBenchmarkScenario, ...]] = None,
     *,
     public_policy: Optional[PublicPolicy] = None,
+    duration_burden_mode: DurationBurdenMode = DEFAULT_DURATION_BURDEN_MODE,
+    duration_threshold_prior: DurationThresholdPrior = (
+        DEFAULT_DURATION_THRESHOLD_PRIOR
+    ),
 ) -> PublicFrontierBenchmarkReport:
     """Run the canonical or provided benchmark scenario set."""
     active_scenarios = scenarios or CANONICAL_PUBLIC_FRONTIER_SCENARIOS
     case_results = tuple(
-        evaluate_public_frontier_case(scenario, public_policy=public_policy)
+        evaluate_public_frontier_case(
+            scenario,
+            public_policy=public_policy,
+            duration_burden_mode=duration_burden_mode,
+            duration_threshold_prior=duration_threshold_prior,
+        )
         for scenario in active_scenarios
     )
     total_checks = sum(result.checks_run for result in case_results)

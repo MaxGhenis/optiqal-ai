@@ -47,6 +47,10 @@ from optiqal.report import (
     serialize_decision_state_evaluations,
 )
 from optiqal.sleep import (
+    DEFAULT_DURATION_BURDEN_MODE,
+    DEFAULT_DURATION_THRESHOLD_PRIOR,
+    DurationBurdenMode,
+    DurationThresholdPrior,
     SleepMetrics,
     estimate_sleep_burden,
     sleep_baseline_mortality_multiplier,
@@ -205,6 +209,11 @@ def _request_sleep_metrics(
     The profile's ``sleep_hours_per_night`` is validated on every request and
     supplies the duration whenever ``sleep_metrics`` omits ``duration_hours``,
     so adding other sleep metrics never discards the reported sleep duration.
+
+    A request carries no device data, so a reported duration is taken at face
+    value on the self-report scale: ``duration_sd_hours`` stays None, which
+    the expected duration burden reads as sd_H = 0. Only the threshold prior
+    then spreads the duration burden.
     """
     sleep_hours = _optional_bounded_number(
         profile_payload.get("sleep_hours_per_night"),
@@ -333,7 +342,20 @@ def _calculate_projection(
     }
 
 
-def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
+def build_baseline_response(
+    payload: Dict[str, Any],
+    *,
+    duration_burden_mode: DurationBurdenMode = DEFAULT_DURATION_BURDEN_MODE,
+    duration_threshold_prior: DurationThresholdPrior = (
+        DEFAULT_DURATION_THRESHOLD_PRIOR
+    ),
+) -> dict[str, Any]:
+    """Baseline life expectancy and QALYs for one request.
+
+    ``duration_burden_mode`` and ``duration_threshold_prior`` select the sleep
+    duration burden (see :func:`optiqal.sleep.estimate_sleep_burden`);
+    ``duration_burden_mode="point"`` reproduces the pre-2026-11-29 output.
+    """
     profile_payload = payload.get("profile") or {}
     sleep_payload = payload.get("sleep_metrics") or {}
 
@@ -351,9 +373,18 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
     activity_level = str(profile_payload.get("activity_level", "light"))
 
     bmi_category = _bmi_category(weight_kg, height_cm)
+    # Web sd_H = 0: the request's duration has no measurement SD (see
+    # _request_sleep_metrics), so the expected burden uses the threshold prior
+    # alone.
     sleep_metrics = _request_sleep_metrics(profile_payload, sleep_payload)
     sleep_estimate = (
-        estimate_sleep_burden(sleep_metrics) if sleep_metrics is not None else None
+        estimate_sleep_burden(
+            sleep_metrics,
+            duration_burden_mode=duration_burden_mode,
+            duration_threshold_prior=duration_threshold_prior,
+        )
+        if sleep_metrics is not None
+        else None
     )
     sleep_multiplier = sleep_baseline_mortality_multiplier(sleep_estimate)
 
@@ -599,14 +630,29 @@ def _round_or_none(value: Any, digits: int) -> Optional[float]:
     return round(number, digits)
 
 
-def build_frontier_response(payload: Dict[str, Any]) -> dict[str, Any]:
-    return build_frontier_response_with_policy(payload)
+def build_frontier_response(
+    payload: Dict[str, Any],
+    *,
+    duration_burden_mode: DurationBurdenMode = DEFAULT_DURATION_BURDEN_MODE,
+    duration_threshold_prior: DurationThresholdPrior = (
+        DEFAULT_DURATION_THRESHOLD_PRIOR
+    ),
+) -> dict[str, Any]:
+    return build_frontier_response_with_policy(
+        payload,
+        duration_burden_mode=duration_burden_mode,
+        duration_threshold_prior=duration_threshold_prior,
+    )
 
 
 def build_frontier_response_with_policy(
     payload: Dict[str, Any],
     *,
     public_policy: Optional[PublicPolicy] = None,
+    duration_burden_mode: DurationBurdenMode = DEFAULT_DURATION_BURDEN_MODE,
+    duration_threshold_prior: DurationThresholdPrior = (
+        DEFAULT_DURATION_THRESHOLD_PRIOR
+    ),
 ) -> dict[str, Any]:
     profile_payload = payload.get("profile") or {}
     sleep_payload = payload.get("sleep_metrics") or {}
@@ -648,12 +694,15 @@ def build_frontier_response_with_policy(
     ):
         raise ValueError("current_stack_ids must be a unique list of catalog IDs")
 
+    # Web sd_H = 0, as in build_baseline_response.
     config = AnalysisConfig(
         profile=profile,
         n_simulations=n_simulations,
         random_state=42,
         categories=categories,
         sleep_metrics=sleep_metrics,
+        duration_burden_mode=duration_burden_mode,
+        duration_threshold_prior=duration_threshold_prior,
     )
 
     entries = get_catalog(categories)
