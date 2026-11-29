@@ -488,6 +488,20 @@
   verified_by: claude-opus-5 review lane 2026-09-04; europepmc refresh 2026-09-04
   notes: After adjustment for CVD risk factors, compared with men with 1 sauna bathing session per week, the hazard ratio of SCD was 0.78 (95% CI, 0.57-1.07) for 2 to 3 sauna bathing sessions per week and 0.37 (95% CI, 0.18-0.75) for 4 to 7 sauna bathing sessions per week (P for trend = .005).
 
+- id: shailendra2022_resistance_training_mortality
+  pmid: '35599175'
+  design: cohort_meta_analysis
+  population: nonclinical adults in prospective cohorts (10 studies; 6 for all-cause mortality)
+  exposure: any amount of resistance training
+  comparator: no resistance training
+  endpoint: all_cause_mortality
+  estimate: {type: RR, value: 0.85, ci_low: 0.77, ci_high: 0.93}
+  role: direct
+  extracted_by: claude-opus-5.5 exercise lane 2026-11-29
+  verified: 2026-11-29
+  verified_by: claude-opus-5.5 exercise lane 2026-11-29; pubmed efetch and europepmc lookup 2026-11-29
+  notes: Compared with undertaking no resistance training, undertaking any amount of resistance training reduced the risk of all-cause mortality by 15% (RR of 6 studies=0.85; 95% CI=0.77, 0.93), cardiovascular disease mortality by 19% (RR of 4 studies=0.81; 95% CI=0.66, 1.00), and cancer mortality by 14% (RR of 5 studies=0.86; 95% CI=0.78, 0.95).
+
 - id: wen2011_low_volume_activity_mortality
   pmid: '21846575'
   design: cohort_large

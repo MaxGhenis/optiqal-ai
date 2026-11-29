@@ -172,6 +172,19 @@ def test_hiit_three_times_weekly_does_not_exceed_two_for_current_baseline():
     assert hiit_3.high_qaly <= hiit_2.high_qaly
 
 
+def test_hiit_three_times_weekly_recovery_penalty_grows_with_sleep_need():
+    """sleep_need is a burden, so worse sleep makes the third session cost more."""
+    baseline = load_baseline()
+
+    def hiit_3_qol(sleep_need: float) -> float:
+        derived = {**baseline["derived"], "sleep_need": sleep_need}
+        specs = build_additional_specs({**baseline, "derived": derived})
+        return specs["hiit_3x_week"].qol_annual
+
+    assert hiit_3_qol(0.0) > hiit_3_qol(0.5) > hiit_3_qol(1.0)
+    assert hiit_3_qol(0.0) - hiit_3_qol(1.0) == pytest.approx(0.0008)
+
+
 def test_joint_fall_pathway_is_age_gated():
     spec = StackSpec(
         item_id="joint_test",

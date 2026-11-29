@@ -86,12 +86,12 @@ GENERAL_QOL_EVIDENCE: Dict[str, QolEvidence] = {
     "zone2_cardio_2x_week": QolEvidence(
         "rct_objective_endpoint",
         "fitness_function",
-        note="Moderate-intensity CRF evidence.",
+        note="Moderate-intensity CRF evidence; the personalized claim scales with easy aerobic minutes the workout log shows below the guideline.",
     ),
     "strength_maintenance": QolEvidence(
         "rct_objective_endpoint",
         "fitness_function",
-        note="Strength gains objective; kept near-flat by authoring because daily lifting already happens.",
+        note="Strength gains are objective; the personalized claim scales with the share of the twice-weekly guideline the declared routine leaves unmet.",
     ),
     "magnesium_200": QolEvidence(
         "supplement_industry_rct",

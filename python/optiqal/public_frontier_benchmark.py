@@ -777,13 +777,19 @@ def evaluate_public_frontier_case(
     duration_threshold_prior: DurationThresholdPrior = (
         DEFAULT_DURATION_THRESHOLD_PRIOR
     ),
+    exercise_model: Optional[str] = None,
 ) -> PublicFrontierBenchmarkCaseResult:
-    """Run one scenario through the public frontier and score hard rules."""
+    """Run one scenario through the public frontier and score hard rules.
+
+    ``exercise_model`` is passed to the frontier (None keeps the scenario
+    payload's choice, default "measured"; "legacy" is the QoL-only model).
+    """
     response = build_frontier_response_with_policy(
         scenario.payload,
         public_policy=public_policy,
         duration_burden_mode=duration_burden_mode,
         duration_threshold_prior=duration_threshold_prior,
+        exercise_model=exercise_model,
     )
     frontier_ids = tuple(row["added_intervention"] for row in response["frontier"])
     top_ids = frontier_ids[: scenario.rules.top_n]
@@ -921,6 +927,7 @@ def run_public_frontier_benchmark(
     duration_threshold_prior: DurationThresholdPrior = (
         DEFAULT_DURATION_THRESHOLD_PRIOR
     ),
+    exercise_model: Optional[str] = None,
 ) -> PublicFrontierBenchmarkReport:
     """Run the canonical or provided benchmark scenario set."""
     active_scenarios = scenarios or CANONICAL_PUBLIC_FRONTIER_SCENARIOS
@@ -930,6 +937,7 @@ def run_public_frontier_benchmark(
             public_policy=public_policy,
             duration_burden_mode=duration_burden_mode,
             duration_threshold_prior=duration_threshold_prior,
+            exercise_model=exercise_model,
         )
         for scenario in active_scenarios
     )
