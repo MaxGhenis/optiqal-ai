@@ -809,6 +809,7 @@ def build_frontier_response_with_policy(
         qaly_discount_rate=config.qaly_discount_rate,
         item_qalys=single_qalys,
         benefit_tag_multipliers=config.sleep_overlap_multipliers,
+        harm_guard=config.harm_guard,
     )
     frontier = rank_interventions_by_marginal_cost_per_qaly(
         single_qalys=single_qalys,

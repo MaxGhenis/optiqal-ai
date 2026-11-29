@@ -9,6 +9,11 @@ import numpy as np
 
 from .catalog import CatalogEntry
 from .defaults import DEFAULT_QALY_DISCOUNT_RATE, validate_qaly_discount_rate
+from .harm_annotations import (
+    DEFAULT_HARM_GUARD,
+    HarmGuardMode,
+    guard_catalog_entries,
+)
 from .lifecycle import get_mortality_rate
 from .profile import Profile, get_baseline_mortality_multiplier
 from .simulate import expected_event_loss
@@ -380,13 +385,21 @@ def build_stack_interaction_penalty_fn(
     extra_tags: Optional[Iterable[str]] = None,
     item_qalys: Optional[Dict[str, float]] = None,
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
+    harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
 ):
-    """Create a callable suitable for the greedy portfolio optimizer."""
+    """Create a callable suitable for the greedy portfolio optimizer.
+
+    ``catalog_entries`` are the raw (unguarded) entries; the stack rules'
+    harms take ``harm_guard`` here, so the penalty matches the single-item
+    QALYs an analysis under the same mode produced. Pass entries that were
+    already guarded only with ``harm_guard="benefits_only"``.
+    """
+    guarded_entries = guard_catalog_entries(catalog_entries, harm_guard)
 
     def _penalty(item_ids: List[str]) -> float:
         penalty, _ = expected_stack_interaction_qaly(
             item_ids=item_ids,
-            catalog_entries=catalog_entries,
+            catalog_entries=guarded_entries,
             profile=profile,
             qaly_discount_rate=qaly_discount_rate,
             active_years=active_years,

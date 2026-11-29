@@ -6,6 +6,11 @@ from dataclasses import replace
 from typing import Literal
 
 from .catalog import CATALOG
+from .harm_annotations import (
+    DEFAULT_HARM_GUARD,
+    HarmGuardMode,
+    guard_catalog_entries,
+)
 from .profile import Profile
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 from .sleep_overlap import SleepOverlapEvaluator
@@ -22,6 +27,7 @@ class ProtocolInteractionEvaluator:
         profile: Profile,
         discount_rate: float,
         overlap_mode: OverlapMode,
+        harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
     ) -> None:
         if overlap_mode not in ("component", "legacy_rank_retention"):
             raise ValueError(f"Unknown overlap mode: {overlap_mode}")
@@ -29,7 +35,9 @@ class ProtocolInteractionEvaluator:
         self.profile = profile
         self.discount_rate = discount_rate
         self.active_years = item_active_years
-        self.catalog = dict(CATALOG)
+        # Stack interaction rules carry the same harm guard as item harms.
+        self.harm_guard = harm_guard
+        self.catalog = guard_catalog_entries(dict(CATALOG), harm_guard)
         self.item_qalys = {}
         for item_id, estimate in estimates_by_id.items():
             legacy_qaly = estimate.get(

@@ -97,13 +97,14 @@ def subset_entries():
     return {item_id: CATALOG[item_id] for item_id in SUBSET_IDS}
 
 
-def run_subset_analysis(sleep_estimate):
+def run_subset_analysis(sleep_estimate, **config_overrides):
     return analyze(
         AnalysisConfig(
             profile=canonical_profile(),
             sleep_estimate=sleep_estimate,
             n_simulations=2000,
             random_state=42,
+            **config_overrides,
         ),
         catalog_entries=subset_entries(),
     )
@@ -175,9 +176,78 @@ def test_canonical_sleep_subset_matches_golden_ranges():
                 assert_between(row[field], bounds, f"{scenario_name}.{item_id}.{field}")
 
 
+def test_benefits_only_harm_guard_reproduces_the_golden_subset():
+    """The one-sided harm guard reproduces the fixture recorded before it."""
+    scenarios = {
+        "wearable_only_subset": canonical_wearable_sleep_estimate(),
+        "confirmed_mild_osa_subset": canonical_confirmed_mild_osa_estimate(),
+    }
+    for scenario_name, sleep_estimate in scenarios.items():
+        fixture = FIXTURES[scenario_name]
+        result = run_subset_analysis(sleep_estimate, harm_guard="benefits_only")
+        ordered_ids = [
+            row["id"]
+            for row in sorted(
+                result.item_results, key=lambda row: row["total_qaly"], reverse=True
+            )
+        ]
+        expected_prefix = fixture["ordered_ids_prefix"]
+        assert ordered_ids[: len(expected_prefix)] == expected_prefix
+        for item_id, field_ranges in fixture["items"].items():
+            row = result.item_results_by_id[item_id]
+            for field, bounds in field_ranges.items():
+                assert_between(row[field], bounds, f"{scenario_name}.{item_id}.{field}")
+
+
 def test_public_sleep_decision_states_match_golden_ranges():
-    fixture = FIXTURES["public_sleep_decision_states_confirmed_mild_osa"]
+    _assert_decision_states_match_golden_ranges(
+        run_subset_analysis(canonical_confirmed_mild_osa_estimate())
+    )
+
+
+def test_benefits_only_harm_guard_reproduces_the_golden_decision_states():
+    """Items and stack rules both unguarded reproduce the earlier fixture."""
+    _assert_decision_states_match_golden_ranges(
+        run_subset_analysis(
+            canonical_confirmed_mild_osa_estimate(), harm_guard="benefits_only"
+        )
+    )
+
+
+def test_decision_state_stack_penalty_takes_the_analysis_harm_guard():
+    """The stack penalty is guarded like the single-item QALYs it joins.
+
+    Building it from raw entries without the analysis's harm_guard would
+    charge unguarded stack rules next to guarded single-item harms.
+    """
     analysis = run_subset_analysis(canonical_confirmed_mild_osa_estimate())
+    sedation_stack = [
+        item_id
+        for item_id, entry in subset_entries().items()
+        if any(rule.id == "sedation_stack" for rule in entry.interaction_rules)
+    ]
+    assert len(sedation_stack) >= 2
+    penalties = {
+        mode: build_stack_interaction_penalty_fn(
+            subset_entries(),
+            analysis.config.profile,
+            analysis.config.qaly_discount_rate,
+            harm_guard=mode,
+        )(sedation_stack)
+        for mode in ("symmetric", "benefits_only")
+    }
+    # Penalties are QALY changes (negative); the guard shrinks them toward 0.
+    assert penalties["benefits_only"] < penalties["symmetric"] < 0
+    default = build_stack_interaction_penalty_fn(
+        subset_entries(),
+        analysis.config.profile,
+        analysis.config.qaly_discount_rate,
+    )(sedation_stack)
+    assert default == penalties[analysis.config.harm_guard]
+
+
+def _assert_decision_states_match_golden_ranges(analysis):
+    fixture = FIXTURES["public_sleep_decision_states_confirmed_mild_osa"]
     single_qalys = {
         item_id: row["total_qaly"]
         for item_id, row in analysis.item_results_by_id.items()
@@ -202,6 +272,7 @@ def test_public_sleep_decision_states_match_golden_ranges():
         analysis.config.qaly_discount_rate,
         item_qalys=single_qalys,
         benefit_tag_multipliers=analysis.config.sleep_overlap_multipliers,
+        harm_guard=analysis.config.harm_guard,
     )
     serialized = serialize_decision_state_evaluations(
         evaluate_decision_states(
