@@ -252,7 +252,9 @@ class AgeBandedIncidence:
             if any(not 0 <= float(rate) <= 1 for _, rate in bands):
                 raise ValueError(f"{sex} incidence rates must be in [0, 1]")
 
-    def scaled(self, factor: float, source: Optional[str] = None) -> "AgeBandedIncidence":
+    def scaled(
+        self, factor: float, source: Optional[str] = None
+    ) -> "AgeBandedIncidence":
         """The same bands with every rate multiplied by ``factor``.
 
         Used for an intervention modeled as an increment over another one
@@ -260,7 +262,9 @@ class AgeBandedIncidence:
         """
         factor = float(factor)
         if not np.isfinite(factor) or factor < 0:
-            raise ValueError(f"Incidence scale factor must be nonnegative, got {factor}")
+            raise ValueError(
+                f"Incidence scale factor must be nonnegative, got {factor}"
+            )
         return AgeBandedIncidence(
             male=tuple((lower, rate * factor) for lower, rate in self.male),
             female=tuple((lower, rate * factor) for lower, rate in self.female),

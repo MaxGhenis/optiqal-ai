@@ -477,15 +477,43 @@ def negative_qol_guard(
     return True, harm_qol_evidence(item_id, evidence)
 
 
+def catalog_negative_qol_guard(
+    item_id: str,
+    legacy_multiplier: float,
+    harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
+) -> Optional[QolEvidence]:
+    """The harm guard a catalog negative QoL claim takes, or None for legacy.
+
+    The catalog path has always shrunk every negative QoL claim by the item's
+    flat evidence-grade multiplier (``legacy_multiplier``, 1.0 at "high" down
+    to 0.5 at "very-low"). The harm guard can only add skepticism to that,
+    never remove it: the claim takes the harm guard only when the guard's
+    mean retained fraction is below the legacy multiplier, and otherwise
+    keeps the legacy multiplier. So a sourced claim (harm multiplier 1) and
+    every claim under ``benefits_only`` keep their legacy value exactly, and
+    ``symmetric`` never charges a negative claim more than ``benefits_only``.
+    The two shrinkages never stack: whichever retains less applies, the way
+    the benefit guard replaces the grade multiplier on positive claims.
+    """
+    applies, evidence = negative_qol_guard(item_id, harm_guard)
+    if not applies or evidence is None:
+        return None
+    if evidence.multiplier_mean < float(legacy_multiplier):
+        return evidence
+    return None
+
+
 def _payload_row(
     harm_id: str,
     kind: HarmKind,
     item_id: Optional[str],
     evidence: Optional[HarmEvidence],
     harm_guard: HarmGuardMode,
+    legacy_multiplier: Optional[float] = None,
 ) -> Dict[str, Any]:
     guard = harm_qol_evidence(item_id, evidence)
-    return {
+    multiplier = harm_guard_multiplier(item_id, evidence, harm_guard)
+    row = {
         "id": harm_id,
         "kind": kind,
         "classification": (
@@ -495,11 +523,22 @@ def _payload_row(
         "study_quality": None if guard is None else guard.study_quality,
         "category": None if guard is None else guard.category,
         "anchor": None if guard is None else guard.anchor,
-        "multiplier": round(harm_guard_multiplier(item_id, evidence, harm_guard), 6),
+        "multiplier": round(multiplier, 6),
         "harm_guard": harm_guard,
         "sources": [] if evidence is None else list(evidence.sources),
         "note": "" if evidence is None else evidence.note,
     }
+    if legacy_multiplier is not None:
+        # Catalog negative QoL: report the multiplier actually applied and
+        # which rule set it (see catalog_negative_qol_guard).
+        applied = catalog_negative_qol_guard(item_id, legacy_multiplier, harm_guard)
+        row["multiplier"] = round(
+            float(legacy_multiplier) if applied is None else applied.multiplier_mean,
+            6,
+        )
+        row["multiplier_rule"] = "legacy_grade" if applied is None else "harm_guard"
+        row["legacy_multiplier"] = round(float(legacy_multiplier), 6)
+    return row
 
 
 def item_harm_evidence_payload(
@@ -509,8 +548,15 @@ def item_harm_evidence_payload(
     *,
     negative_qol_claimed: bool = False,
     harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
+    negative_qol_legacy_multiplier: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
-    """Per-item transparency rows: each harm, its classification, multiplier."""
+    """Per-item transparency rows: each harm, its classification, multiplier.
+
+    ``negative_qol_legacy_multiplier`` is the catalog path's flat grade
+    multiplier for a negative QoL claim; with it the negative-QoL row reports
+    the multiplier actually applied (``catalog_negative_qol_guard``). The
+    ground-up path has no legacy multiplier and leaves it None.
+    """
     validate_harm_guard(harm_guard)
     rows = [
         _payload_row(
@@ -540,6 +586,7 @@ def item_harm_evidence_payload(
                 item_id,
                 negative_qol_evidence(item_id),
                 harm_guard,
+                negative_qol_legacy_multiplier,
             )
         )
     return rows

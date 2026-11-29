@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -12,13 +15,18 @@ from hypothesis import strategies as st
 import optiqal.harm_annotations as harm_annotations
 from optiqal.analyzer import AnalysisConfig, Decision
 from optiqal.analyzer import _evaluate_decision as evaluate_decision
-from optiqal.catalog import CATALOG, simulate_catalog_entry
+from optiqal.catalog import (
+    CATALOG,
+    EVIDENCE_EFFECT_MULTIPLIERS,
+    simulate_catalog_entry,
+)
 from optiqal.harm_annotations import (
     DIRECT_HARM_EVIDENCE,
     HARM_GUARD_MODES,
     INTERACTION_RULE_EVIDENCE,
     NEGATIVE_QOL_EVIDENCE,
     HarmEvidence,
+    catalog_negative_qol_guard,
     guard_catalog_entries,
     guard_catalog_entry,
     guard_harm_effect,
@@ -48,7 +56,6 @@ from optiqal.ratchets import (
     generate_known_unsourced_harms,
     read_ratchet,
 )
-from optiqal.simulate import simulate_qaly_profile_vectorized
 
 PROFILE = Profile(
     age=40,
@@ -177,46 +184,81 @@ def test_benefits_only_returns_the_catalog_harm_objects(item_id):
     assert guard_catalog_entries(entries, "benefits_only") is entries
 
 
-def _old_path_row(entry, tags, random_state):
-    """The pre-guard catalog row: raw harm lists, legacy negative-QoL multiplier."""
-    intervention = entry.to_intervention(profile=PROFILE, harm_guard="benefits_only")
-    intervention = replace(
-        intervention,
-        harm_model=list(entry.harm_effects),
-        interaction_rules=list(entry.interaction_rules),
-    )
-    return simulate_catalog_entry(
-        entry,
-        PROFILE,
-        n_simulations=400,
-        random_state=random_state,
-        active_interaction_tags=tags,
-        intervention=intervention,
-        harm_guard="benefits_only",
-    )
+BENEFITS_ONLY_FIXTURE = json.loads(
+    (
+        Path(__file__).parent / "fixtures" / "harm_guard_benefits_only_rows.json"
+    ).read_text()
+)
 
 
-@pytest.mark.parametrize("item_id", HARMED_IDS)
-def test_benefits_only_reproduces_old_catalog_rows_item_by_item(item_id):
+def _rebaseline_script():
+    import importlib.util
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "scripts"
+        / "rebaseline_harm_guard_benefits_only.py"
+    )
+    spec = importlib.util.spec_from_file_location("rebaseline_harm_guard", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_benefits_only_fixture_was_recorded_before_the_harm_guard():
+    assert BENEFITS_ONLY_FIXTURE["generated_from"].startswith("base commit 2ddb81e9")
+    script = _rebaseline_script()
+    expected_keys = {
+        f"{tag_name}::{item_id}"
+        for tag_name in script.TAG_SETS
+        for item_id in script.harmed_item_ids()
+    }
+    assert set(BENEFITS_ONLY_FIXTURE["rows"]) == expected_keys
+    assert set(HARMED_IDS) <= set(script.harmed_item_ids())
+    triggered = {
+        key.split("::")[1]
+        for key, row in BENEFITS_ONLY_FIXTURE["rows"].items()
+        if row["interaction_harm_qaly"] != 0
+    }
+    # The tagged rows exercise every stack rule.
+    for rule_id in INTERACTION_RULE_EVIDENCE:
+        carriers = {
+            item_id
+            for item_id, entry in CATALOG.items()
+            if any(rule.id == rule_id for rule in entry.interaction_rules)
+        }
+        assert carriers & triggered, rule_id
+
+
+@pytest.fixture(scope="module")
+def benefits_only_rows_now():
+    return _rebaseline_script().benefits_only_rows()
+
+
+@pytest.mark.parametrize("key", sorted(BENEFITS_ONLY_FIXTURE["rows"]))
+def test_benefits_only_reproduces_the_pre_guard_catalog_rows(
+    key, benefits_only_rows_now
+):
+    """Old code (fixture, base commit) vs new code under benefits_only.
+
+    The fixture holds rows the base commit produced before the harm guard
+    existed; the omega-3 AF harm, added later with no switch, is removed on
+    both sides.
+    """
+    old = BENEFITS_ONLY_FIXTURE["rows"][key]
+    new = benefits_only_rows_now[key]
+    for field, value in old.items():
+        assert new[field] == pytest.approx(value, rel=1e-9, abs=1e-12), field
+
+
+@pytest.mark.parametrize(
+    "item_id", [item_id for item_id in HARMED_IDS if CATALOG[item_id].qol_annual < 0]
+)
+def test_benefits_only_negative_qol_keeps_the_legacy_multiplier(item_id):
     entry = CATALOG[item_id]
-    tags = ["sedation_stack", "bleeding_stack", "vitamin_d"]
-    old_row, old_draws = _old_path_row(entry, tags, 11)
-    row, draws = simulate_catalog_entry(
-        entry,
-        PROFILE,
-        n_simulations=400,
-        random_state=11,
-        active_interaction_tags=tags,
-        harm_guard="benefits_only",
+    assert entry.effective_qol_annual(harm_guard="benefits_only") == (
+        entry.raw_qol_annual() * entry.evidence_effect_multiplier()
     )
-    np.testing.assert_array_equal(draws, old_draws)
-    for field in ("total_qaly", "harm_qaly", "interaction_harm_qaly", "qol_qaly"):
-        assert row[field] == old_row[field], field
-    if entry.raw_qol_annual() < 0:
-        # Legacy rule: a negative QoL claim takes the flat evidence multiplier.
-        assert entry.effective_qol_annual(harm_guard="benefits_only") == (
-            entry.raw_qol_annual() * entry.evidence_effect_multiplier()
-        )
 
 
 def _ground_up_inputs():
@@ -326,48 +368,181 @@ def test_item_without_qol_tier_uses_the_mildest_tier():
     )
 
 
-def test_sourced_harm_is_invariant_to_the_switch(monkeypatch):
-    sourced = HarmEvidence(
+def test_catalog_negative_qol_never_charges_more_than_benefits_only():
+    """The harm guard adds skepticism to the legacy grade multiplier, never less.
+
+    A very-low item with no QoL tier: the mildest-tier harm guard (0.675)
+    retains more than the legacy grade multiplier (0.5), so the legacy
+    multiplier applies in both modes.
+    """
+    entry = replace(CATALOG["egcg_400"], qol_annual=-0.004, evidence_quality="very-low")
+    with mock.patch.dict(
+        NEGATIVE_QOL_EVIDENCE,
+        {"egcg_400": HarmEvidence(basis="authored_guess", note="test row")},
+    ):
+        guard = harm_qol_evidence("egcg_400", NEGATIVE_QOL_EVIDENCE["egcg_400"])
+        assert guard.multiplier_mean > EVIDENCE_EFFECT_MULTIPLIERS["very-low"]
+        assert catalog_negative_qol_guard("egcg_400", 0.5, "symmetric") is None
+        values = {
+            mode: entry.effective_qol_annual(harm_guard=mode)
+            for mode in HARM_GUARD_MODES
+        }
+        assert values["symmetric"] == values["benefits_only"] == -0.004 * 0.5
+        row = item_harm_evidence_payload(
+            "egcg_400",
+            [],
+            negative_qol_claimed=True,
+            negative_qol_legacy_multiplier=0.5,
+        )[-1]
+        assert (row["multiplier"], row["multiplier_rule"]) == (0.5, "legacy_grade")
+
+
+def _sourced(note: str = "test row") -> HarmEvidence:
+    return HarmEvidence(
         basis="primary_source_figure",
-        note="test row",
+        note=note,
         sources=("https://pubmed.ncbi.nlm.nih.gov/1/",),
     )
-    monkeypatch.setitem(
-        DIRECT_HARM_EVIDENCE, ("trazodone_50mg", "daytime_sedation"), sourced
-    )
-    entry = CATALOG["trazodone_50mg"]
-    rows = {
+
+
+loss_distribution = st.one_of(
+    st.floats(0.0, 0.05).map(lambda v: Distribution("point", {"value": v})),
+    st.tuples(st.floats(0.0, 0.05), st.floats(0.0, 0.02)).map(
+        lambda t: Distribution("normal", {"mean": t[0], "sd": t[1]})
+    ),
+    st.tuples(st.floats(0.0, 0.03), st.floats(0.0, 0.03)).map(
+        lambda t: Distribution("uniform", {"min": t[0], "max": t[0] + t[1]})
+    ),
+)
+NEGATIVE_QOL_IDS = sorted(
+    item_id for item_id in HARMED_IDS if CATALOG[item_id].qol_annual < 0
+)
+ALL_RULE_TAGS = ["sedating", "bleeding_stack", "bleeding_stack", "vitamin_d"]
+
+
+def _with_generated_harms(data, entry):
+    """The entry with every harm and rule loss, and its QoL, redrawn."""
+
+    def redraw(harm):
+        changes = {}
+        for name in ("annual_qaly_loss", "event_qaly_loss", "chronic_annual_qaly_loss"):
+            if getattr(harm, name, None) is not None:
+                changes[name] = data.draw(loss_distribution, label=f"{harm.id}.{name}")
+        return replace(harm, **changes) if changes else harm
+
+    changes = {
+        "harm_effects": [redraw(harm) for harm in entry.harm_effects],
+        "interaction_rules": [redraw(rule) for rule in entry.interaction_rules],
+    }
+    if entry.qol_annual < 0:
+        changes["qol_annual"] = -data.draw(st.floats(1e-5, 0.01), label="qol")
+        changes["evidence_quality"] = data.draw(
+            st.sampled_from(sorted(EVIDENCE_EFFECT_MULTIPLIERS)), label="grade"
+        )
+    return replace(entry, **changes)
+
+
+def _rows_by_mode(entry, tags, seed):
+    return {
         mode: simulate_catalog_entry(
-            entry, PROFILE, n_simulations=300, random_state=3, harm_guard=mode
+            entry,
+            PROFILE,
+            n_simulations=64,
+            random_state=seed,
+            active_interaction_tags=tags,
+            harm_guard=mode,
         )
         for mode in HARM_GUARD_MODES
     }
+
+
+def _assert_modes_agree(entry, rows):
+    np.testing.assert_array_equal(rows["symmetric"][1], rows["benefits_only"][1])
+    for field in ("harm_qaly", "direct_harm_qaly", "interaction_harm_qaly", "qol_qaly"):
+        assert rows["symmetric"][0][field] == rows["benefits_only"][0][field], field
+    assert entry.effective_qol_annual(harm_guard="symmetric") == (
+        entry.effective_qol_annual(harm_guard="benefits_only")
+    )
+
+
+@settings(max_examples=40, deadline=None, derandomize=True, database=None)
+@given(
+    data=st.data(),
+    item_id=st.sampled_from(HARMED_IDS),
+    tagged=st.booleans(),
+    seed=st.integers(0, 2**31 - 1),
+)
+def test_sourced_harms_are_invariant_to_the_switch(data, item_id, tagged, seed):
+    """Mark every harm term of an item sourced: both modes give the same draws.
+
+    Covers direct harms, stack rules and negative QoL claims, over generated
+    loss distributions and evidence grades.
+    """
+    entry = _with_generated_harms(data, CATALOG[item_id])
+    direct = {(item_id, harm.id): _sourced() for harm in entry.harm_effects}
+    rules = {rule.id: _sourced() for rule in entry.interaction_rules}
+    negative = {item_id: _sourced()} if entry.qol_annual < 0 else {}
+    with (
+        mock.patch.dict(DIRECT_HARM_EVIDENCE, direct),
+        mock.patch.dict(INTERACTION_RULE_EVIDENCE, rules),
+        mock.patch.dict(NEGATIVE_QOL_EVIDENCE, negative),
+    ):
+        for harm in entry.harm_effects:
+            assert guard_harm_effect(item_id, harm, "symmetric") is harm
+        for rule in entry.interaction_rules:
+            assert guard_interaction_rule(rule, "symmetric") is rule
+        rows = _rows_by_mode(entry, ALL_RULE_TAGS if tagged else [], seed)
+        _assert_modes_agree(entry, rows)
+        assert all(
+            row["multiplier"] == 1.0 or row.get("multiplier_rule") == "legacy_grade"
+            for row in rows["symmetric"][0]["harm_evidence"]
+        )
+
+
+@settings(max_examples=40, deadline=None, derandomize=True, database=None)
+@given(
+    data=st.data(),
+    item_id=st.sampled_from(HARMED_IDS),
+    tagged=st.booleans(),
+    seed=st.integers(0, 2**31 - 1),
+)
+def test_modes_agree_when_the_multiplier_is_one(data, item_id, tagged, seed):
+    """With the harm guard's retained fraction at 1, the modes coincide.
+
+    Patches the guard itself (every path reads ``harm_qol_evidence``), so it
+    covers direct harms, stack rules and the catalog negative-QoL leg.
+    """
+    entry = _with_generated_harms(data, CATALOG[item_id])
+    with mock.patch.object(
+        harm_annotations, "harm_qol_evidence", lambda *args, **kwargs: None
+    ):
+        rows = _rows_by_mode(entry, ALL_RULE_TAGS if tagged else [], seed)
+        _assert_modes_agree(entry, rows)
+
+
+@settings(max_examples=40, deadline=None, derandomize=True, database=None)
+@given(
+    data=st.data(),
+    item_id=st.sampled_from(HARMED_IDS),
+    tagged=st.booleans(),
+    seed=st.integers(0, 2**31 - 1),
+)
+def test_symmetric_never_charges_more_than_benefits_only(data, item_id, tagged, seed):
+    entry = _with_generated_harms(data, CATALOG[item_id])
+    rows = _rows_by_mode(entry, ALL_RULE_TAGS if tagged else [], seed)
+    symmetric, old = rows["symmetric"][0], rows["benefits_only"][0]
+    tolerance = 1e-12
+    assert symmetric["direct_harm_qaly"] >= old["direct_harm_qaly"] - tolerance
     assert (
-        rows["symmetric"][0]["direct_harm_qaly"]
-        == (rows["benefits_only"][0]["direct_harm_qaly"])
+        symmetric["interaction_harm_qaly"] >= old["interaction_harm_qaly"] - tolerance
     )
-    harm = entry.harm_effects[0]
-    assert guard_harm_effect("trazodone_50mg", harm, "symmetric") is harm
-
-
-def test_modes_agree_when_the_multiplier_is_one(monkeypatch):
-    monkeypatch.setattr(
-        harm_annotations, "harm_guard_multiplier", lambda *args, **kwargs: 1.0
-    )
-    for item_id in ("trazodone_50mg", "semaglutide", "aspirin_81mg"):
-        entry = CATALOG[item_id]
-        draws = {
-            mode: simulate_qaly_profile_vectorized(
-                entry.to_intervention(harm_guard=mode),
-                PROFILE,
-                n_simulations=300,
-                active_interaction_tags=["bleeding_stack", "sedation_stack"],
-                random_state=5,
-                return_qaly_gains=True,
-            )[1]
-            for mode in HARM_GUARD_MODES
-        }
-        np.testing.assert_array_equal(draws["symmetric"], draws["benefits_only"])
+    assert symmetric["direct_harm_qaly"] <= tolerance
+    if entry.qol_annual < 0:
+        legacy = entry.evidence_effect_multiplier()
+        sym_qol = entry.effective_qol_annual(harm_guard="symmetric")
+        old_qol = entry.effective_qol_annual(harm_guard="benefits_only")
+        assert entry.raw_qol_annual() * legacy == old_qol
+        assert old_qol <= sym_qol <= 0
 
 
 @pytest.mark.parametrize("item_id", UNHARMED_IDS[:12])

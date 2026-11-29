@@ -661,9 +661,11 @@ class CatalogEntry:
         # Same replacement rule as the draw path: calibrated guard for
         # annotated positive claims, legacy flat multiplier otherwise. Under
         # harm_guard="symmetric" a classified negative claim takes the harm
-        # guard instead (multiplier 1 when sourced); "benefits_only" keeps the
-        # legacy flat multiplier on every negative claim.
-        from .harm_annotations import negative_qol_guard
+        # guard instead when it retains less than the legacy multiplier
+        # (catalog_negative_qol_guard), so a sourced claim keeps the legacy
+        # value; "benefits_only" keeps the legacy flat multiplier on every
+        # negative claim.
+        from .harm_annotations import catalog_negative_qol_guard
         from .qol_annotations import general_qol_evidence_for
 
         raw = self.raw_qol_annual(residual_mode)
@@ -674,13 +676,12 @@ class CatalogEntry:
         )
         if evidence is not None and raw > 0:
             return raw * evidence.multiplier_mean
+        legacy = self.evidence_effect_multiplier()
         if raw < 0:
-            applies, harm_evidence = negative_qol_guard(self.id, harm_guard)
-            if applies:
-                return raw * (
-                    1.0 if harm_evidence is None else harm_evidence.multiplier_mean
-                )
-        return raw * self.evidence_effect_multiplier()
+            harm_evidence = catalog_negative_qol_guard(self.id, legacy, harm_guard)
+            if harm_evidence is not None:
+                return raw * harm_evidence.multiplier_mean
+        return raw * legacy
 
     def raw_sleep_qol_annual(
         self,
@@ -1925,7 +1926,9 @@ OMEGA3_AF_RR_UP_TO_1G = _lognormal_ratio_from_ci(1.12, 1.03, 1.22)
 OMEGA3_AF_RR_OVER_1G = _lognormal_ratio_from_ci(1.49, 1.04, 2.15)
 
 
-def _lognormal_quotient(numerator: Distribution, denominator: Distribution) -> Distribution:
+def _lognormal_quotient(
+    numerator: Distribution, denominator: Distribution
+) -> Distribution:
     """Lognormal for ``numerator / denominator`` of two independent lognormals."""
     return Distribution(
         type="lognormal",
@@ -4479,7 +4482,7 @@ def _simulate_qol_effect_draws(
     harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
 ) -> tuple[np.ndarray, np.ndarray, List[Dict[str, Any]]]:
     """Sample named QoL components and preserve the legacy scalar component."""
-    from .harm_annotations import negative_qol_guard
+    from .harm_annotations import catalog_negative_qol_guard
     from .qol_annotations import general_qol_evidence_for
     from .qol_evidence import stable_seed
 
@@ -4490,10 +4493,11 @@ def _simulate_qol_effect_draws(
     # Calibrated per-claim guard replaces the flat evidence multiplier for
     # annotated positive claims (replacement, never stacked). Negative
     # (harm-side) components: under harm_guard="symmetric" a classified
-    # negative claim takes the harm guard (unsourced: the same (1 - s) * theta
-    # a benefit of its tier gets; sourced: multiplier 1). Under
-    # "benefits_only", and for unclassified claims, they keep the legacy
-    # flat multiplier.
+    # unsourced claim takes the harm guard (the same (1 - s) * theta a benefit
+    # of its tier gets) when its mean retains less than the legacy flat
+    # multiplier (catalog_negative_qol_guard); otherwise, for sourced and
+    # unclassified claims and under "benefits_only", the legacy flat
+    # multiplier applies.
     residual = apply_sleep_residual_rule(
         entry.id,
         entry.qol_annual,
@@ -4506,13 +4510,13 @@ def _simulate_qol_effect_draws(
         sleep_component_relief=entry.sleep_component_relief,
     )
 
-    negative_applies, negative_evidence = negative_qol_guard(entry.id, harm_guard)
+    negative_evidence = catalog_negative_qol_guard(
+        entry.id, evidence_multiplier, harm_guard
+    )
 
     def _guard(raw_component: np.ndarray, component_name: str) -> np.ndarray:
         mean_component = float(np.mean(raw_component))
-        if mean_component < 0 and negative_applies:
-            if negative_evidence is None:
-                return raw_component
+        if mean_component < 0 and negative_evidence is not None:
             theta = negative_evidence.transport_prior.sample(
                 n_simulations,
                 stable_seed(entry.id, component_name, "transport"),
@@ -4811,6 +4815,7 @@ def simulate_catalog_entry(
                 annual_qol_override is None and entry.raw_qol_annual(residual_mode) < 0
             ),
             harm_guard=harm_guard,
+            negative_qol_legacy_multiplier=evidence_multiplier,
         ),
         "qol_effects": qol_effect_summaries,
         "qol_years": qol_years,

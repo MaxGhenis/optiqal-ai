@@ -1,0 +1,587 @@
+{
+ "generated_from": "base commit 2ddb81e9 (before the harm guard)",
+ "n_simulations": 400,
+ "random_state": 11,
+ "rows": {
+  "all_rules::17a_estradiol": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.04310811949225667,
+   "p_benefit": 0.395,
+   "qol_qaly": -0.0408348781887032,
+   "raw_qol_qaly": -0.04298408230389812,
+   "total_qaly": 0.0022732413035534663
+  },
+  "all_rules::acarbose_50mg": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.04401509128161127,
+   "p_benefit": 0.3025,
+   "qol_qaly": -0.10208755181209817,
+   "raw_qol_qaly": -0.1074605808548402,
+   "total_qaly": -0.0580724605304869
+  },
+  "all_rules::apigenin_50": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.009934421659068238,
+   "p_benefit": 0.5675,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.009934421659068238
+  },
+  "all_rules::ashwagandha_600": {
+   "direct_harm_qaly": -0.007790183008324434,
+   "harm_qaly": -0.007790183008324434,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.012072432852829964,
+   "p_benefit": 0.5925,
+   "qol_qaly": 0.008124716959646087,
+   "raw_qol_qaly": 0.021471436047764116,
+   "total_qaly": 0.01240696680415162
+  },
+  "all_rules::aspirin_81mg": {
+   "direct_harm_qaly": -0.009692125446403285,
+   "harm_qaly": -0.00999616911671996,
+   "interaction_harm_qaly": -0.0003040436703166744,
+   "mort_qaly": 0.01602391298815888,
+   "p_benefit": 0.345,
+   "qol_qaly": -0.02040122391189764,
+   "raw_qol_qaly": -0.021474972538839624,
+   "total_qaly": -0.014373480040458719
+  },
+  "all_rules::berberine_500": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.05842424547716943,
+   "p_benefit": 0.315,
+   "qol_qaly": -0.08171184207468553,
+   "raw_qol_qaly": -0.08601246534177422,
+   "total_qaly": -0.023287596597516086
+  },
+  "all_rules::bpc157_cycle": {
+   "direct_harm_qaly": -0.009500004948722973,
+   "harm_qaly": -0.009500004948722973,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 2.2047885051154243e-05,
+   "raw_qol_qaly": 9.842966019417497e-05,
+   "total_qaly": -0.00947795706367182
+  },
+  "all_rules::creatine_5g": {
+   "direct_harm_qaly": -0.00742809667294674,
+   "harm_qaly": -0.00742809667294674,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.005738085521408808,
+   "p_benefit": 0.9475,
+   "qol_qaly": 0.06933053427251169,
+   "raw_qol_qaly": 0.11550249534500548,
+   "total_qaly": 0.06764052312097375
+  },
+  "all_rules::curcumin_250": {
+   "direct_harm_qaly": -0.0009103098533035628,
+   "harm_qaly": -0.0012149029268869232,
+   "interaction_harm_qaly": -0.0003045930735833605,
+   "mort_qaly": 0.05051219718668178,
+   "p_benefit": 0.64,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.04929729425979486
+  },
+  "all_rules::daridorexant_25mg": {
+   "direct_harm_qaly": -0.0053350710642875955,
+   "harm_qaly": -0.02249742559029294,
+   "interaction_harm_qaly": -0.017162354526005345,
+   "mort_qaly": -3.469446951953614e-18,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": -0.022497425590292944
+  },
+  "all_rules::doxepin_3mg": {
+   "direct_harm_qaly": -0.00844882781410753,
+   "harm_qaly": -0.025611182340112875,
+   "interaction_harm_qaly": -0.017162354526005345,
+   "mort_qaly": -3.469446951953614e-18,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": -0.02561118234011288
+  },
+  "all_rules::egcg_400": {
+   "direct_harm_qaly": -0.0018048240767053552,
+   "harm_qaly": -0.0018048240767053552,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.03917203931292171,
+   "p_benefit": 0.6225,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.037367215236216354
+  },
+  "all_rules::finasteride_1.25mg": {
+   "direct_harm_qaly": -0.036201387797007774,
+   "harm_qaly": -0.036201387797007774,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.11885458888090947,
+   "p_benefit": 0.9675,
+   "qol_qaly": 0.22224365622804526,
+   "raw_qol_qaly": 0.3231793679872899,
+   "total_qaly": 0.304896857311947
+  },
+  "all_rules::garlic_1200": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": -0.0003051628045072048,
+   "interaction_harm_qaly": -0.0003051628045072048,
+   "mort_qaly": 0.08561034005670191,
+   "p_benefit": 0.7725,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.0853051772521947
+  },
+  "all_rules::ginger_400": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": -0.00030397794366519826,
+   "interaction_harm_qaly": -0.00030397794366519826,
+   "mort_qaly": 0.012025628928998796,
+   "p_benefit": 0.54,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.011721650985333598
+  },
+  "all_rules::hbot_60sessions": {
+   "direct_harm_qaly": -0.0013082988945949425,
+   "harm_qaly": -0.0013082988945949425,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.00042611963151796247,
+   "raw_qol_qaly": 0.0009388155188234491,
+   "total_qaly": -0.0008821792630769798
+  },
+  "all_rules::lemborexant_5mg": {
+   "direct_harm_qaly": -0.00674581917393684,
+   "harm_qaly": -0.023908173699942185,
+   "interaction_harm_qaly": -0.017162354526005345,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": -0.023908173699942185
+  },
+  "all_rules::melatonin_300mcg": {
+   "direct_harm_qaly": -0.002972596989062829,
+   "harm_qaly": -0.002972596989062829,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.013374260748157394,
+   "p_benefit": 0.5525,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.010401663759094565
+  },
+  "all_rules::mouth_tape_nightly": {
+   "direct_harm_qaly": -0.004371522350626972,
+   "harm_qaly": -0.004371522350626972,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.045,
+   "qol_qaly": 0.00038537811267545086,
+   "raw_qol_qaly": 0.0017171134008019994,
+   "total_qaly": -0.003986144237951521
+  },
+  "all_rules::omega3_clo": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": -0.0003050641838387398,
+   "interaction_harm_qaly": -0.0003050641838387398,
+   "mort_qaly": 0.0792729203799111,
+   "p_benefit": 0.795,
+   "qol_qaly": 0.012805502861429088,
+   "raw_qol_qaly": 0.021518657038244012,
+   "total_qaly": 0.09177335905750145
+  },
+  "all_rules::omega3_epa_2g": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": -0.0003045881018885132,
+   "interaction_harm_qaly": -0.0003045881018885132,
+   "mort_qaly": 0.04979859788111072,
+   "p_benefit": 0.74,
+   "qol_qaly": 0.025947802772584606,
+   "raw_qol_qaly": 0.04299584042548533,
+   "total_qaly": 0.0754418125518068
+  },
+  "all_rules::rapamycin_5mg_wk": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0668007566038491,
+   "p_benefit": 0.4475,
+   "qol_qaly": -0.061293989906230945,
+   "raw_qol_qaly": -0.06451998937497995,
+   "total_qaly": 0.005506766697618125
+  },
+  "all_rules::semaglutide": {
+   "direct_harm_qaly": -0.09753301431276466,
+   "harm_qaly": -0.09753301431276466,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.06428597187463252,
+   "p_benefit": 0.5075,
+   "qol_qaly": 0.05232085893375129,
+   "raw_qol_qaly": 0.08602663210637199,
+   "total_qaly": 0.019073816495619143
+  },
+  "all_rules::statin_5mg": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.11269536685665008,
+   "p_benefit": 0.6525,
+   "qol_qaly": -0.04092848193373915,
+   "raw_qol_qaly": -0.04308261256183068,
+   "total_qaly": 0.07176688492291092
+  },
+  "all_rules::suvorexant_10mg": {
+   "direct_harm_qaly": -0.01076364748773139,
+   "harm_qaly": -0.027926002013736732,
+   "interaction_harm_qaly": -0.017162354526005345,
+   "mort_qaly": -3.469446951953614e-18,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": -0.027926002013736736
+  },
+  "all_rules::tadalafil_2.5mg": {
+   "direct_harm_qaly": -0.000890738018545294,
+   "harm_qaly": -0.000890738018545294,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.09978166324125316,
+   "p_benefit": 0.9925,
+   "qol_qaly": 0.2593364174215928,
+   "raw_qol_qaly": 0.43063875218824477,
+   "total_qaly": 0.3582273426443007
+  },
+  "all_rules::tb500_cycle": {
+   "direct_harm_qaly": -0.010713511757427354,
+   "harm_qaly": -0.010713511757427354,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 1.321070536576519e-05,
+   "raw_qol_qaly": 5.9057796116504996e-05,
+   "total_qaly": -0.01070030105206159
+  },
+  "all_rules::trazodone_50mg": {
+   "direct_harm_qaly": -0.028615597913342287,
+   "harm_qaly": -0.04577795243934763,
+   "interaction_harm_qaly": -0.017162354526005345,
+   "mort_qaly": -6.938893903907228e-18,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": -0.04577795243934764
+  },
+  "all_rules::vitamin_d_2000": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": -0.0022960211646340326,
+   "interaction_harm_qaly": -0.0022960211646340326,
+   "mort_qaly": 0.06336225099014071,
+   "p_benefit": 0.7225,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.061066229825506683
+  },
+  "untagged::17a_estradiol": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.04310811949225667,
+   "p_benefit": 0.395,
+   "qol_qaly": -0.0408348781887032,
+   "raw_qol_qaly": -0.04298408230389812,
+   "total_qaly": 0.0022732413035534663
+  },
+  "untagged::acarbose_50mg": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.04401509128161127,
+   "p_benefit": 0.3025,
+   "qol_qaly": -0.10208755181209817,
+   "raw_qol_qaly": -0.1074605808548402,
+   "total_qaly": -0.0580724605304869
+  },
+  "untagged::apigenin_50": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.009934421659068238,
+   "p_benefit": 0.5675,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.009934421659068238
+  },
+  "untagged::ashwagandha_600": {
+   "direct_harm_qaly": -0.007790183008324434,
+   "harm_qaly": -0.007790183008324434,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.012072432852829964,
+   "p_benefit": 0.5925,
+   "qol_qaly": 0.008124716959646087,
+   "raw_qol_qaly": 0.021471436047764116,
+   "total_qaly": 0.01240696680415162
+  },
+  "untagged::aspirin_81mg": {
+   "direct_harm_qaly": -0.009692125446403285,
+   "harm_qaly": -0.009692125446403285,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.01602391298815888,
+   "p_benefit": 0.345,
+   "qol_qaly": -0.02040122391189764,
+   "raw_qol_qaly": -0.021474972538839624,
+   "total_qaly": -0.014069436370142045
+  },
+  "untagged::berberine_500": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.05842424547716943,
+   "p_benefit": 0.315,
+   "qol_qaly": -0.08171184207468553,
+   "raw_qol_qaly": -0.08601246534177422,
+   "total_qaly": -0.023287596597516086
+  },
+  "untagged::bpc157_cycle": {
+   "direct_harm_qaly": -0.009500004948722973,
+   "harm_qaly": -0.009500004948722973,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 2.2047885051154243e-05,
+   "raw_qol_qaly": 9.842966019417497e-05,
+   "total_qaly": -0.00947795706367182
+  },
+  "untagged::creatine_5g": {
+   "direct_harm_qaly": -0.00742809667294674,
+   "harm_qaly": -0.00742809667294674,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.005738085521408808,
+   "p_benefit": 0.9475,
+   "qol_qaly": 0.06933053427251169,
+   "raw_qol_qaly": 0.11550249534500548,
+   "total_qaly": 0.06764052312097375
+  },
+  "untagged::curcumin_250": {
+   "direct_harm_qaly": -0.0009103098533035628,
+   "harm_qaly": -0.0009103098533035628,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.050512197186681776,
+   "p_benefit": 0.64,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.04960188733337821
+  },
+  "untagged::daridorexant_25mg": {
+   "direct_harm_qaly": -0.0053350710642875955,
+   "harm_qaly": -0.0053350710642875955,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": -0.0053350710642875955
+  },
+  "untagged::doxepin_3mg": {
+   "direct_harm_qaly": -0.00844882781410753,
+   "harm_qaly": -0.00844882781410753,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": -0.00844882781410753
+  },
+  "untagged::egcg_400": {
+   "direct_harm_qaly": -0.0018048240767053552,
+   "harm_qaly": -0.0018048240767053552,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.03917203931292171,
+   "p_benefit": 0.6225,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.037367215236216354
+  },
+  "untagged::finasteride_1.25mg": {
+   "direct_harm_qaly": -0.036201387797007774,
+   "harm_qaly": -0.036201387797007774,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.11885458888090947,
+   "p_benefit": 0.9675,
+   "qol_qaly": 0.22224365622804526,
+   "raw_qol_qaly": 0.3231793679872899,
+   "total_qaly": 0.304896857311947
+  },
+  "untagged::garlic_1200": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.08561034005670189,
+   "p_benefit": 0.7725,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.08561034005670189
+  },
+  "untagged::ginger_400": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.012025628928998798,
+   "p_benefit": 0.5525,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.012025628928998798
+  },
+  "untagged::hbot_60sessions": {
+   "direct_harm_qaly": -0.0013082988945949425,
+   "harm_qaly": -0.0013082988945949425,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.00042611963151796247,
+   "raw_qol_qaly": 0.0009388155188234491,
+   "total_qaly": -0.0008821792630769798
+  },
+  "untagged::lemborexant_5mg": {
+   "direct_harm_qaly": -0.00674581917393684,
+   "harm_qaly": -0.00674581917393684,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": -0.00674581917393684
+  },
+  "untagged::melatonin_300mcg": {
+   "direct_harm_qaly": -0.002972596989062829,
+   "harm_qaly": -0.002972596989062829,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.013374260748157394,
+   "p_benefit": 0.5525,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.010401663759094565
+  },
+  "untagged::mouth_tape_nightly": {
+   "direct_harm_qaly": -0.004371522350626972,
+   "harm_qaly": -0.004371522350626972,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.045,
+   "qol_qaly": 0.00038537811267545086,
+   "raw_qol_qaly": 0.0017171134008019994,
+   "total_qaly": -0.003986144237951521
+  },
+  "untagged::omega3_clo": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0792729203799111,
+   "p_benefit": 0.795,
+   "qol_qaly": 0.012805502861429088,
+   "raw_qol_qaly": 0.021518657038244012,
+   "total_qaly": 0.09207842324134019
+  },
+  "untagged::omega3_epa_2g": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.04979859788111071,
+   "p_benefit": 0.74,
+   "qol_qaly": 0.025947802772584606,
+   "raw_qol_qaly": 0.04299584042548533,
+   "total_qaly": 0.07574640065369533
+  },
+  "untagged::rapamycin_5mg_wk": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0668007566038491,
+   "p_benefit": 0.4475,
+   "qol_qaly": -0.061293989906230945,
+   "raw_qol_qaly": -0.06451998937497995,
+   "total_qaly": 0.005506766697618125
+  },
+  "untagged::semaglutide": {
+   "direct_harm_qaly": -0.09753301431276466,
+   "harm_qaly": -0.09753301431276466,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.06428597187463252,
+   "p_benefit": 0.5075,
+   "qol_qaly": 0.05232085893375129,
+   "raw_qol_qaly": 0.08602663210637199,
+   "total_qaly": 0.019073816495619143
+  },
+  "untagged::statin_5mg": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.11269536685665008,
+   "p_benefit": 0.6525,
+   "qol_qaly": -0.04092848193373915,
+   "raw_qol_qaly": -0.04308261256183068,
+   "total_qaly": 0.07176688492291092
+  },
+  "untagged::suvorexant_10mg": {
+   "direct_harm_qaly": -0.01076364748773139,
+   "harm_qaly": -0.01076364748773139,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": -0.01076364748773139
+  },
+  "untagged::tadalafil_2.5mg": {
+   "direct_harm_qaly": -0.000890738018545294,
+   "harm_qaly": -0.000890738018545294,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.09978166324125316,
+   "p_benefit": 0.9925,
+   "qol_qaly": 0.2593364174215928,
+   "raw_qol_qaly": 0.43063875218824477,
+   "total_qaly": 0.3582273426443007
+  },
+  "untagged::tb500_cycle": {
+   "direct_harm_qaly": -0.010713511757427354,
+   "harm_qaly": -0.010713511757427354,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 1.321070536576519e-05,
+   "raw_qol_qaly": 5.9057796116504996e-05,
+   "total_qaly": -0.01070030105206159
+  },
+  "untagged::trazodone_50mg": {
+   "direct_harm_qaly": -0.028615597913342287,
+   "harm_qaly": -0.028615597913342287,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.0,
+   "p_benefit": 0.0,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": -0.028615597913342287
+  },
+  "untagged::vitamin_d_2000": {
+   "direct_harm_qaly": 0.0,
+   "harm_qaly": 0.0,
+   "interaction_harm_qaly": 0.0,
+   "mort_qaly": 0.06336225099014073,
+   "p_benefit": 0.73,
+   "qol_qaly": 0.0,
+   "raw_qol_qaly": 0.0,
+   "total_qaly": 0.06336225099014073
+  }
+ }
+}

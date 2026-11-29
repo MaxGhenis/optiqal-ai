@@ -819,9 +819,7 @@ def expected_incident_condition_loss(
     free_with = np.cumprod(1.0 - np.clip(incidence + excess_hazard, 0.0, 1.0), axis=1)
     excess_prevalence = np.clip(free_without - free_with, 0.0, None)
     n_draws = max(survival.shape[0], excess_prevalence.shape[0], loss.shape[0])
-    excess_prevalence = np.broadcast_to(
-        excess_prevalence, (n_draws, survival.shape[1])
-    )
+    excess_prevalence = np.broadcast_to(excess_prevalence, (n_draws, survival.shape[1]))
     return loss * np.sum(discount * survival * excess_prevalence, axis=1)
 
 
