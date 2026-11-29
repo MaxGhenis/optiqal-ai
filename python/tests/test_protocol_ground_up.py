@@ -1571,6 +1571,8 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
         load_protocol_context(),
         output_json=out_json,
         output_md=out_md,
+        # Nothing declared, whatever the developer's OPTIQAL_SELF_REPORT holds.
+        self_reported_routine=None,
     )
 
     protocol_ground_up.main(context)

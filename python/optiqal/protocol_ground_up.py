@@ -212,6 +212,11 @@ class ProtocolContext:
     # ``InsuranceContext.patient_cost`` and the item's ``AccessProfile``.
     insurance: InsuranceContext = UNINSURED
     unknown_hypertension: UnknownHypertensionMode = "prior"
+    # The default output is the public site's data folder. Blood-pressure
+    # means and reading dates are a health-data class the payload did not
+    # carry before, so they stay out of it (status and day counts only)
+    # unless this is set; whether to publish them is Max's call.
+    publish_bp_readings: bool = False
     # The person's declared inputs (source "self_report"). The alcohol input
     # reads ``alcohol_drinks_per_week`` from it ahead of the nutrition log.
     # None = nothing declared, so an unlogged habit is unknown.
@@ -1819,6 +1824,18 @@ NCHS_DB511_HYPERTENSION_PREVALENCE: dict[
     "male": ((18, 39, 0.300), (40, 59, 0.559), (60, None, 0.727)),
     "female": ((18, 39, 0.164), (40, 59, 0.490), (60, None, 0.706)),
 }
+# Hypertension treatment: share of adults WITH hypertension taking prescribed
+# BP medication, same brief and survey ("Data table for Figure 3").
+# Men: 18-39 10.1% (5.1-17.4), 40-59 46.3% (40.9-51.8), 60+ 67.4% (61.9-72.6).
+# Women: 18-39 21.4% (15.2-28.7), 40-59 48.0% (41.7-54.4), 60+ 70.5% (66.7-74.1).
+# Medication use is part of the brief's hypertension definition, so a person
+# known to take none has P(HTN | untreated) = p (1 - t) / (1 - p t).
+NCHS_DB511_HYPERTENSION_TREATMENT: dict[
+    str, tuple[tuple[int, int | None, float], ...]
+] = {
+    "male": ((18, 39, 0.101), (40, 59, 0.463), (60, None, 0.674)),
+    "female": ((18, 39, 0.214), (40, 59, 0.480), (60, None, 0.705)),
+}
 NCHS_DB511_URL = "https://www.cdc.gov/nchs/products/databriefs/db511.htm"
 # Same definition as the prior, so a measured status and the prior agree.
 HYPERTENSION_SYSTOLIC_THRESHOLD = 130.0
@@ -1836,9 +1853,12 @@ BP_DIASTOLIC_KEYS = (
     "diastolic_bp",
     "diastolic",
 )
-# Judgment: classify on the mean of the readings in the year ending at the
-# latest one, and only when they span at least two days; a single day's
-# readings leave the status unknown.
+# Judgment: classify on readings in the year ending at the latest one. Each
+# day's readings are averaged first, then the days, so a day with many cuff
+# readings counts once. A component (systolic or diastolic) is usable only
+# with readings on at least two days. Either usable component at or above its
+# threshold is hypertensive; normotensive needs both usable and below; anything
+# else leaves the status unknown.
 BP_WINDOW_DAYS = 365
 BP_MIN_READING_DAYS = 2
 # Judgment: usual alcohol intake is the mean over logged days in the 90 days
@@ -1846,20 +1866,44 @@ BP_MIN_READING_DAYS = 2
 ALCOHOL_WINDOW_DAYS = 90
 
 
-def hypertension_prevalence_prior(age: int, sex: str) -> dict[str, Any]:
-    """NCHS Data Brief 511 hypertension prevalence for an age and sex."""
-    bands = NCHS_DB511_HYPERTENSION_PREVALENCE[sex]
+def _age_band(
+    bands: tuple[tuple[int, int | None, float], ...], age: int
+) -> tuple[int, int | None, float]:
     chosen = bands[0]
     for band in bands:
         if age >= band[0]:
             chosen = band
-    low, high, probability = chosen
-    return {
-        "probability": probability,
+    return chosen
+
+
+def hypertension_prevalence_prior(
+    age: int, sex: str, *, untreated: bool = False
+) -> dict[str, Any]:
+    """NCHS Data Brief 511 hypertension prevalence for an age and sex.
+
+    With ``untreated=True`` (the person is known to take no BP medication)
+    the prior is conditioned on that: the brief counts everyone on BP
+    medication as hypertensive, so P(HTN | untreated) = p (1 - t) / (1 - p t)
+    with t the treated share among hypertensive adults of that age and sex.
+    """
+    low, high, prevalence = _age_band(NCHS_DB511_HYPERTENSION_PREVALENCE[sex], age)
+    prior = {
+        "probability": prevalence,
         "sex": sex,
         "age_band": f"{low}+" if high is None else f"{low}-{high}",
         "definition": "SBP >= 130 or DBP >= 80 mm Hg, or taking BP medication",
+        "conditioned_on": None,
         "source": NCHS_DB511_URL,
+    }
+    if not untreated:
+        return prior
+    treated = _age_band(NCHS_DB511_HYPERTENSION_TREATMENT[sex], age)[2]
+    return {
+        **prior,
+        "probability": prevalence * (1.0 - treated) / (1.0 - prevalence * treated),
+        "population_probability": prevalence,
+        "treated_share": treated,
+        "conditioned_on": "taking no BP medication",
     }
 
 
@@ -1874,9 +1918,15 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
 
 
 def read_blood_pressure(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Mean BP over the latest year of ``metrics`` readings, if any."""
+    """Mean BP over the latest year of ``metrics`` readings, if any.
+
+    Means are of daily means and are not rounded (classification uses them
+    as is). Rows in a unit other than mmHg (or blank) are ignored.
+    """
     empty = {
         "n_days": 0,
+        "n_systolic_days": 0,
+        "n_diastolic_days": 0,
         "mean_systolic": None,
         "mean_diastolic": None,
         "first_date": None,
@@ -1906,19 +1956,23 @@ def read_blood_pressure(conn: sqlite3.Connection) -> dict[str, Any]:
         for row in rows
         if date.fromisoformat(str(row["date"])[:10]).toordinal() >= first_allowed
     ]
-    systolic = [float(row["value"]) for row in window if row["key"] in BP_SYSTOLIC_KEYS]
-    diastolic = [
-        float(row["value"]) for row in window if row["key"] in BP_DIASTOLIC_KEYS
-    ]
+
+    def daily_means(keys: tuple[str, ...]) -> list[float]:
+        by_day: dict[str, list[float]] = {}
+        for row in window:
+            if row["key"] in keys:
+                by_day.setdefault(str(row["date"])[:10], []).append(float(row["value"]))
+        return [sum(values) / len(values) for values in by_day.values()]
+
+    systolic = daily_means(BP_SYSTOLIC_KEYS)
+    diastolic = daily_means(BP_DIASTOLIC_KEYS)
     days = {str(row["date"])[:10] for row in window}
     return {
         "n_days": len(days),
-        "mean_systolic": None
-        if not systolic
-        else round(sum(systolic) / len(systolic), 1),
-        "mean_diastolic": (
-            None if not diastolic else round(sum(diastolic) / len(diastolic), 1)
-        ),
+        "n_systolic_days": len(systolic),
+        "n_diastolic_days": len(diastolic),
+        "mean_systolic": None if not systolic else sum(systolic) / len(systolic),
+        "mean_diastolic": None if not diastolic else sum(diastolic) / len(diastolic),
         "first_date": min(days),
         "last_date": last,
         "source": "metrics",
@@ -1953,41 +2007,95 @@ def read_alcohol_intake(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _published_bp_readings(
+    blood_pressure: dict[str, Any], publish_readings: bool
+) -> dict[str, Any]:
+    """The readings block for the payload: counts always; means and dates
+    only when ``publish_readings`` is set."""
+    block = {
+        "n_days": int(blood_pressure.get("n_days") or 0),
+        "n_systolic_days": int(blood_pressure.get("n_systolic_days") or 0),
+        "n_diastolic_days": int(blood_pressure.get("n_diastolic_days") or 0),
+        "window_days": BP_WINDOW_DAYS,
+        "source": blood_pressure.get("source"),
+        "published": bool(publish_readings),
+    }
+    if publish_readings:
+        for key in ("mean_systolic", "mean_diastolic"):
+            value = blood_pressure.get(key)
+            block[key] = None if value is None else round(float(value), 1)
+        block["first_date"] = blood_pressure.get("first_date")
+        block["last_date"] = blood_pressure.get("last_date")
+    return block
+
+
+def classify_blood_pressure(blood_pressure: dict[str, Any]) -> bool | None:
+    """Hypertensive (True), normotensive (False) or unknown (None) from readings.
+
+    A component counts only with readings on ``BP_MIN_READING_DAYS`` days.
+    Either usable component at or above its threshold is hypertensive (the
+    NCHS 511 / ACC-AHA 130/80 definition); normotensive needs both usable and
+    below threshold.
+    """
+
+    def usable(days_key: str, mean_key: str) -> float | None:
+        mean = blood_pressure.get(mean_key)
+        if mean is None or int(blood_pressure.get(days_key) or 0) < BP_MIN_READING_DAYS:
+            return None
+        return float(mean)
+
+    sbp = usable("n_systolic_days", "mean_systolic")
+    dbp = usable("n_diastolic_days", "mean_diastolic")
+    if (sbp is not None and sbp >= HYPERTENSION_SYSTOLIC_THRESHOLD) or (
+        dbp is not None and dbp >= HYPERTENSION_DIASTOLIC_THRESHOLD
+    ):
+        return True
+    if sbp is not None and dbp is not None:
+        return False
+    return None
+
+
 def resolve_hypertension_input(
     profile: Profile,
     blood_pressure: dict[str, Any],
     mode: UnknownHypertensionMode,
+    *,
+    publish_readings: bool = False,
 ) -> dict[str, Any]:
     """Hypertension status for the ground-up profile.
 
-    Precedence: a declared diagnosis (``profile.has_hypertension``) or an
-    explicit ``profile.hypertension_probability``; then BP readings; then
-    unknown. ``has_hypertension`` and ``probability`` are what the model uses
-    (``probability`` is set only for an unknown status under ``"prior"``).
+    Precedence: a declared diagnosis (``profile.has_hypertension``); declared
+    BP medication (``profile.taking_bp_medication=True``: treated, so
+    hypertensive whatever the readings say); an explicit
+    ``profile.hypertension_probability``; then BP readings; then unknown.
+    An unknown status under ``"prior"`` takes the NCHS 511 prevalence, and
+    when the profile declares no BP medication, the prevalence conditioned on
+    being untreated. ``has_hypertension`` and ``probability`` are what the
+    model uses (``probability`` is set only when the status is not known).
     """
     if mode not in ("prior", "assume_false"):
         raise ValueError(f"Unknown unknown_hypertension mode: {mode!r}")
-    prior = hypertension_prevalence_prior(profile.age, profile.sex)
-    readings = {
-        key: blood_pressure.get(key)
-        for key in (
-            "n_days",
-            "mean_systolic",
-            "mean_diastolic",
-            "first_date",
-            "last_date",
-            "source",
-        )
-    }
+    prior = hypertension_prevalence_prior(
+        profile.age, profile.sex, untreated=profile.taking_bp_medication is False
+    )
     result = {
         "mode": mode,
         "prior": prior,
-        "readings": readings,
+        "taking_bp_medication": profile.taking_bp_medication,
+        "readings": _published_bp_readings(blood_pressure, publish_readings),
     }
     if profile.has_hypertension:
         return {
             **result,
             "status": "declared_hypertensive",
+            "has_hypertension": True,
+            "probability": None,
+            "needs_input": False,
+        }
+    if profile.taking_bp_medication:
+        return {
+            **result,
+            "status": "treated_hypertensive",
             "has_hypertension": True,
             "probability": None,
             "needs_input": False,
@@ -2000,20 +2108,12 @@ def resolve_hypertension_input(
             "probability": float(profile.hypertension_probability),
             "needs_input": True,
         }
-    sbp = blood_pressure.get("mean_systolic")
-    dbp = blood_pressure.get("mean_diastolic")
-    if int(blood_pressure.get("n_days") or 0) >= BP_MIN_READING_DAYS and (
-        sbp is not None or dbp is not None
-    ):
-        hypertensive = (sbp is not None and sbp >= HYPERTENSION_SYSTOLIC_THRESHOLD) or (
-            dbp is not None and dbp >= HYPERTENSION_DIASTOLIC_THRESHOLD
-        )
+    measured = classify_blood_pressure(blood_pressure)
+    if measured is not None:
         return {
             **result,
-            "status": "measured_hypertensive"
-            if hypertensive
-            else "measured_normotensive",
-            "has_hypertension": bool(hypertensive),
+            "status": "measured_hypertensive" if measured else "measured_normotensive",
+            "has_hypertension": measured,
             "probability": None,
             "needs_input": False,
         }
@@ -2228,7 +2328,10 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     conn.close()
     profile_inputs = {
         "hypertension": resolve_hypertension_input(
-            context.profile, blood_pressure, context.unknown_hypertension
+            context.profile,
+            blood_pressure,
+            context.unknown_hypertension,
+            publish_readings=context.publish_bp_readings,
         ),
         "alcohol": resolve_alcohol_input(
             context.profile, alcohol_intake, context.self_reported_routine
@@ -2457,21 +2560,37 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     }
 
 
-def garlic_personalization(profile: Profile) -> str:
-    """Garlic's personalization text; it states the BP status the model used."""
-    if profile.has_hypertension:
-        return (
-            "Garlic's BP signal is clearest in hypertensive adults, and you are "
-            "documented hypertensive."
-        )
-    if profile.hypertension_probability is not None:
-        return (
-            "Garlic's BP signal is clearest in hypertensive adults; your BP status "
-            "is unknown (no readings in health.db), so this needs a BP input."
-        )
+GARLIC_BP_STATUS_TEXT = {
+    "declared_hypertensive": "declared hypertensive",
+    "treated_hypertensive": "hypertensive, on BP medication",
+    "measured_hypertensive": "measured hypertensive from health.db readings",
+    "measured_normotensive": "measured normotensive from health.db readings",
+    "declared_probability": "not known (a declared probability)",
+    "unknown": "not known (no usable readings in health.db)",
+}
+
+
+def garlic_personalization(
+    profile: Profile, hypertension_status: str | None = None
+) -> str:
+    """Garlic's personalization text.
+
+    The modeled hazard ratio scales with lipid need (LDL/TG) only; no BP term
+    enters it. The text says so and states the BP status the profile carries,
+    rather than implying the status changes the estimate.
+    """
+    if hypertension_status in GARLIC_BP_STATUS_TEXT:
+        status = GARLIC_BP_STATUS_TEXT[hypertension_status]
+    elif profile.has_hypertension:
+        status = "hypertensive (profile)"
+    elif profile.hypertension_probability is not None:
+        status = "not known"
+    else:
+        status = "not recorded as hypertensive"
     return (
-        "Downweighted because garlic's BP signal is clearest in hypertensive adults "
-        "and you are not documented hypertensive."
+        "Scaled by your lipid need (LDL/TG) only. Garlic's BP signal is clearest "
+        "in hypertensive adults, but BP is not a term in this estimate; your BP "
+        f"status: {status}."
     )
 
 
@@ -2818,7 +2937,12 @@ def build_specs(
                 qol_years=15,
                 low_qaly=0.0,
                 high_qaly=0.03,
-                personalization=garlic_personalization(context.profile),
+                personalization=garlic_personalization(
+                    context.profile,
+                    (baseline.get("profile_inputs") or {})
+                    .get("hypertension", {})
+                    .get("status"),
+                ),
                 rationale=(
                     "Garlic is a plausible small cardiometabolic adjunct, not a major longevity mover for you."
                 ),
@@ -5488,19 +5612,29 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
             treatment = "treated as normotensive (`unknown_hypertension=assume_false`)"
         else:
             prior = htn["prior"]
+            conditioned = (
+                f", {prior['conditioned_on']}" if prior.get("conditioned_on") else ""
+            )
             treatment = (
                 f"modeled as the expectation over a {htn['probability']:.1%} prevalence prior "
-                f"(NCHS Data Brief 511, {prior['sex']} {prior['age_band']})"
+                f"(NCHS Data Brief 511, {prior['sex']} {prior['age_band']}{conditioned})"
             )
         lines.append(
             f"- Blood pressure: **needs input**; {readings['n_days']} reading days in "
             f"health.db, so hypertension status is unknown and {treatment}"
         )
     elif htn["status"].startswith("measured"):
+        means = (
+            f"mean {readings['mean_systolic']}/{readings['mean_diastolic']} mmHg"
+            if readings.get("published")
+            else "means not published (`publish_bp_readings=False`)"
+        )
         lines.append(
             f"- Blood pressure: {htn['status'].replace('_', ' ')} from {readings['n_days']} "
-            f"reading days (mean {readings['mean_systolic']}/{readings['mean_diastolic']} mmHg)"
+            f"reading days ({means})"
         )
+    elif htn["status"] == "treated_hypertensive":
+        lines.append("- Blood pressure: hypertensive, on BP medication (profile)")
     else:
         lines.append(f"- Blood pressure: {htn['status'].replace('_', ' ')} (profile)")
     alcohol = inputs["alcohol"]

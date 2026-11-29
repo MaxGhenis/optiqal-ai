@@ -43,11 +43,21 @@ class Profile:
     # Usual alcohol intake in US standard drinks per week. ``None`` is unknown
     # ("needs input"), never zero drinking.
     alcohol_drinks_per_week: Optional[float] = None
+    # Whether the person takes prescribed blood-pressure medication. ``None``
+    # is unknown. On the ground-up path ``True`` means hypertensive (treated)
+    # whatever the readings say, and ``False`` conditions the prevalence prior
+    # on being untreated.
+    taking_bp_medication: Optional[bool] = None
 
     def __post_init__(self) -> None:
         p = self.hypertension_probability
         if p is not None and not (0.0 <= float(p) <= 1.0):
             raise ValueError(f"hypertension_probability must be in [0, 1], got {p}")
+        if self.taking_bp_medication not in (None, True, False):
+            raise ValueError(
+                "taking_bp_medication must be True, False or None, "
+                f"got {self.taking_bp_medication!r}"
+            )
         drinks = self.alcohol_drinks_per_week
         if drinks is not None and not (float(drinks) >= 0.0):
             raise ValueError(f"alcohol_drinks_per_week must be >= 0, got {drinks}")

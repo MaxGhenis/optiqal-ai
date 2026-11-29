@@ -361,20 +361,48 @@ def test_glp1_need_score_uses_the_expectation():
     )
 
 
-def test_garlic_text_does_not_claim_a_normotensive_reading_when_unknown():
+def test_garlic_text_says_the_estimate_ignores_bp():
     baseline = load_baseline()
     context = resolve_protocol_context(None)
     old = build_specs(baseline, context)["garlic_1200"]
+    unknown_baseline = {
+        **baseline,
+        "profile_inputs": {
+            **baseline["profile_inputs"],
+            "hypertension": {
+                **baseline["profile_inputs"]["hypertension"],
+                "status": "unknown",
+            },
+        },
+    }
     unknown = build_specs(
-        baseline,
+        unknown_baseline,
         replace(
             context, profile=replace(context.profile, hypertension_probability=0.559)
         ),
     )["garlic_1200"]
-    assert "not documented hypertensive" in old.personalization
-    assert "unknown" in unknown.personalization
-    # The modeled HR scales with LDL/TG only; the BP status changes the text.
-    assert unknown.observed_hr == old.observed_hr
+    measured = build_specs(
+        {
+            **baseline,
+            "profile_inputs": {
+                **baseline["profile_inputs"],
+                "hypertension": {
+                    **baseline["profile_inputs"]["hypertension"],
+                    "status": "measured_hypertensive",
+                },
+            },
+        },
+        replace(context, profile=replace(context.profile, has_hypertension=True)),
+    )["garlic_1200"]
+    for spec in (old, unknown, measured):
+        assert "lipid need (LDL/TG) only" in spec.personalization
+        assert "not a term in this estimate" in spec.personalization
+        assert "documented" not in spec.personalization
+        assert "needs a BP input" not in spec.personalization
+    assert "not known" in unknown.personalization
+    assert "measured hypertensive" in measured.personalization
+    # The modeled HR scales with LDL/TG only, whatever the BP status.
+    assert unknown.observed_hr == old.observed_hr == measured.observed_hr
 
 
 def test_profile_rejects_out_of_range_inputs():
