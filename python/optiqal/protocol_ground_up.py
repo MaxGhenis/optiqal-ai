@@ -50,11 +50,14 @@ from .reference_case import (
 )
 from .simulate import simulate_qaly_profile_vectorized
 from .sleep import (
+    DURATION_THRESHOLD_SD_H,
     AirwayContributorEstimate,
+    DurationBurdenMode,
     SleepBurdenEstimate,
     SleepMetrics,
     SleepStudyResult,
     apply_sleep_study,
+    duration_burden,
     effective_sleep_component_relief,
     estimate_sleep_burden,
     estimate_sleep_mortality_relief_fraction,
@@ -71,6 +74,7 @@ from .sleep_baseline import (
     OffsetMode,
     combine_device_nights,
     duration_for_construct,
+    duration_sd_for_construct,
     rounded_window,
     self_report_offset_hours,
     self_report_offset_sd_hours,
@@ -184,9 +188,11 @@ class ProtocolContext:
     home_sleep_study: SleepStudyResult
     duration_construct: DurationConstruct = "calibrated_self_report"
     # Sleep-duration methodology switches (2026-11-29). The old construct is
-    # device_pairing_mode="unpaired", offset_mode="flat".
+    # device_pairing_mode="unpaired", offset_mode="flat",
+    # duration_burden_mode="point".
     device_pairing_mode: DevicePairingMode = "paired"
     offset_mode: OffsetMode = "duration_dependent"
+    duration_burden_mode: DurationBurdenMode = "expected"
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
     residual_mode: ResidualMode = "evidence_rule"
@@ -1731,12 +1737,25 @@ def _round_or_none(value: float | None, digits: int = 4) -> float | None:
 def sleep_duration_uncertainty_payload(
     context: ProtocolContext,
     measured_duration: Any,
+    *,
+    measured_sd: float | None,
+    calibrated_sd: float | None,
+    combined_sd: float | None,
 ) -> dict[str, Any]:
-    """Device pairing and the self-report offset of the duration, at runtime."""
+    """Each named component of the habitual-duration uncertainty, at runtime.
+
+    Measured-scale components (device disagreement, sampling) pass through the
+    self-report slope on the calibrated scale; the offset SE and the threshold
+    SD add in quadrature. ``total_sd_h`` is what the expected burden uses for
+    the chosen construct (zero for the point hinge).
+    """
     measured = measured_duration.hours
+    threshold_sd = DURATION_THRESHOLD_SD_H
+    total = None if combined_sd is None else float(np.hypot(combined_sd, threshold_sd))
     return {
         "device_pairing_mode": context.device_pairing_mode,
         "offset_mode": context.offset_mode,
+        "duration_burden_mode": context.duration_burden_mode,
         "pairing_status": measured_duration.status,
         "devices": list(measured_duration.devices),
         "nights": measured_duration.nights,
@@ -1754,6 +1773,7 @@ def sleep_duration_uncertainty_payload(
             measured_duration.device_disagreement_sd_h, 4
         ),
         "sampling_sd_h": round(measured_duration.sampling_sd_h, 4),
+        "measured_sd_h": _round_or_none(measured_sd),
         "self_report_offset_h": None
         if measured is None
         else round(self_report_offset_hours(measured, context.offset_mode), 4),
@@ -1763,6 +1783,12 @@ def sleep_duration_uncertainty_payload(
         "self_report_scale_slope": None
         if measured is None
         else self_report_scale_slope(measured, context.offset_mode),
+        "calibrated_self_report_sd_h": _round_or_none(calibrated_sd),
+        "construct_sd_h": _round_or_none(combined_sd),
+        "threshold_sd_h": round(threshold_sd, 4),
+        "total_sd_h": _round_or_none(total)
+        if context.duration_burden_mode == "expected"
+        else 0.0,
     }
 
 
@@ -1882,11 +1908,26 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     combined_sleep = duration_for_construct(
         measured_sleep, context.duration_construct, context.offset_mode
     )
+    measured_sleep_sd = duration_sd_for_construct(
+        measured_sleep, measured_duration.sd_h, "measured", context.offset_mode
+    )
+    calibrated_sleep_sd = duration_sd_for_construct(
+        measured_sleep,
+        measured_duration.sd_h,
+        "calibrated_self_report",
+        context.offset_mode,
+    )
+    combined_sleep_sd = (
+        measured_sleep_sd
+        if context.duration_construct == "measured"
+        else calibrated_sleep_sd
+    )
     # No dated airway intervention is modeled. Rolling pre/post windows cannot
     # identify a treatment effect; keep this zero until a dated analysis exists.
     airway_response_signal = 0.0
     sleep_metrics = SleepMetrics(
         duration_hours=combined_sleep,
+        duration_sd_hours=combined_sleep_sd,
         recovery_score=sleep_90["whoop_recovery"],
         sleep_quality_score=sleep_90["eight_quality"],
         waso_min=sleep_90["eight_waso"],
@@ -1900,18 +1941,19 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     wearable_sleep_estimate = estimate_sleep_burden(
         sleep_metrics,
         breathing_mortality_gate_override=context.breathing_mortality_gate_override,
+        duration_burden_mode=context.duration_burden_mode,
     )
     sleep_estimate = apply_sleep_study(
         wearable_sleep_estimate,
         context.home_sleep_study,
         breathing_mortality_gate_override=context.breathing_mortality_gate_override,
     )
-    measured_duration_burden = estimate_sleep_burden(
-        replace(sleep_metrics, duration_hours=measured_sleep)
-    ).component_burdens["duration"]
-    calibrated_duration_burden = estimate_sleep_burden(
-        replace(sleep_metrics, duration_hours=calibrated_sleep)
-    ).component_burdens["duration"]
+    measured_duration_burden = duration_burden(
+        measured_sleep, measured_sleep_sd, mode=context.duration_burden_mode
+    )
+    calibrated_duration_burden = duration_burden(
+        calibrated_sleep, calibrated_sleep_sd, mode=context.duration_burden_mode
+    )
     sleep_need = clamp(
         0.55 * sleep_estimate.component_burdens["duration"]
         + 0.30 * sleep_estimate.component_burdens["daytime"]
@@ -2049,7 +2091,11 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "measured_duration_burden": measured_duration_burden,
             "calibrated_self_report_duration_burden": calibrated_duration_burden,
             "sleep_duration_uncertainty": sleep_duration_uncertainty_payload(
-                context, measured_duration
+                context,
+                measured_duration,
+                measured_sd=measured_sleep_sd,
+                calibrated_sd=calibrated_sleep_sd,
+                combined_sd=combined_sleep_sd,
             ),
             "sleep_need": round(sleep_need, 3),
             "recovery_gap": round(recovery_gap, 3),
@@ -5080,7 +5126,8 @@ def render_markdown(payload: dict[str, Any]) -> str:
             f"- Duration construct: measured {payload['baseline']['derived']['measured_sleep_h_90d']} h "
             f"({duration_sigma['device_pairing_mode']}, {duration_sigma['pairing_status']}; "
             f"{duration_sigma['paired_nights']} of {duration_sigma['nights']} nights paired), "
-            f"offset {duration_sigma['offset_mode']}"
+            f"offset {duration_sigma['offset_mode']}, burden {duration_sigma['duration_burden_mode']}; "
+            f"SD {duration_sigma['total_sd_h']} h incl. threshold SD {duration_sigma['threshold_sd_h']} h"
         )
     lines.append(
         f"- 90-day Whoop recovery: {payload['baseline']['sleep_90d']['whoop_recovery']}; "

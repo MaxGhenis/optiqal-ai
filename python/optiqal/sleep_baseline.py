@@ -396,6 +396,30 @@ def duration_for_construct(
     )
 
 
+def duration_sd_for_construct(
+    measured: float | None,
+    measured_sd: float,
+    construct: DurationConstruct,
+    offset_mode: OffsetMode = "duration_dependent",
+) -> float | None:
+    """SD of habitual duration on the construct's scale.
+
+    Calibrated: measured-scale error passes through the local slope of the
+    self-report mapping, and the offset's own standard error adds in quadrature.
+    """
+    if construct not in ("measured", "calibrated_self_report"):
+        raise ValueError(f"Unknown duration construct: {construct}")
+    _validate_offset_mode(offset_mode)
+    if measured is None:
+        return None
+    if construct == "measured":
+        return float(measured_sd)
+    return math.hypot(
+        self_report_scale_slope(measured, offset_mode) * float(measured_sd),
+        self_report_offset_sd_hours(measured, offset_mode),
+    )
+
+
 def rounded_window(window: dict) -> dict:
     return {
         key: (

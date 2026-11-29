@@ -23,9 +23,15 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import Dict, Mapping, Optional, Sequence, Tuple
+from typing import Dict, Literal, Mapping, Optional, Sequence, Tuple
 
 from .reference_case import PUBLIC_HEALTH_UTILITY_WEIGHTS
+
+# "expected" averages the duration burden over the uncertainty in habitual
+# duration and in the threshold; "point" evaluates the hinge at one value.
+DurationBurdenMode = Literal["expected", "point"]
+DURATION_BURDEN_MODES: Tuple[str, ...] = ("expected", "point")
+DEFAULT_DURATION_BURDEN_MODE: DurationBurdenMode = "expected"
 
 
 def _clamp(value: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -35,6 +41,11 @@ def _clamp(value: float, lo: float = 0.0, hi: float = 1.0) -> float:
 @dataclass(frozen=True)
 class SleepMetrics:
     duration_hours: Optional[float] = None
+    # Standard deviation of ``duration_hours`` as an estimate of habitual
+    # duration on the scale of the 7 h threshold (measurement, sampling and
+    # construct-calibration error). None means no measurement uncertainty is
+    # known: the expected burden then carries only the threshold uncertainty.
+    duration_sd_hours: Optional[float] = None
     recovery_score: Optional[float] = None
     sleep_quality_score: Optional[float] = None
     waso_min: Optional[float] = None
@@ -367,6 +378,32 @@ SLEEP_COMPONENT_BENEFIT_TAGS = {
 }
 
 
+# Burden ramps of the duration component: full burden 1.5 h below the 7 h
+# short-sleep threshold and 2 h above the 9 h long-sleep threshold.
+# Watson et al. 2015 AASM/SRS consensus (PMID 26039963) recommends 7 or more
+# hours for adults. Its methodology paper (PMID 26235159, PMC4513271, read
+# 2026-11-29): consensus that "7-9 hours of sleep were appropriate", that the
+# appropriateness of "9 or more hours ... could not be ascertained", and no
+# consensus on 6-7 h. It calls self-report "the method most relevant to
+# clinical, public health, and policy recommendations", so the thresholds are
+# on the self-report scale. https://pubmed.ncbi.nlm.nih.gov/26039963/
+# The ramp widths (1.5 h, 2 h) predate this note and are not from the paper.
+SHORT_SLEEP_THRESHOLD_H = 7.0
+SHORT_SLEEP_RAMP_H = 1.5
+LONG_SLEEP_THRESHOLD_H = 9.0
+LONG_SLEEP_RAMP_H = 2.0
+
+# Watson et al. 2015 methodology (PMID 26235159, PMC4513271, read 2026-11-29):
+# "Panel members voted on the appropriateness of one-hour increments ranging
+# from 5 to 10 hours of sleep", in bins <5, 5-6, 6-7, 7-8, 8-9, 9-10, >=10 h.
+# https://pmc.ncbi.nlm.nih.gov/articles/PMC4513271/
+# Judgment: a threshold set on a 1 h grid is resolved only to +/-0.5 h around
+# its edge (the panel reached no consensus on the 6-7 h bin); a uniform error
+# over that hour has SD 1/sqrt(12) = 0.289 h. The same grid set the 9 h edge,
+# so both thresholds carry this SD, independently.
+DURATION_THRESHOLD_SD_H = 1.0 / math.sqrt(12.0)
+
+
 def _duration_burden(duration_hours: Optional[float]) -> float:
     if duration_hours is None:
         return 0.0
@@ -375,6 +412,94 @@ def _duration_burden(duration_hours: Optional[float]) -> float:
     if duration_hours > 9.0:
         return _clamp((duration_hours - 9.0) / 2.0)
     return 0.0
+
+
+def _normal_cdf(z: float) -> float:
+    return 0.5 * math.erfc(-z / math.sqrt(2.0))
+
+
+def _normal_pdf(z: float) -> float:
+    return math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
+
+
+def _expected_positive_part(mean: float, sd: float) -> float:
+    """E[max(0, X)] for X ~ Normal(mean, sd^2), sd > 0.
+
+    E[max(0, X)] = mean * Phi(mean / sd) + sd * phi(mean / sd).
+    """
+    z = mean / sd
+    return max(0.0, mean * _normal_cdf(z) + sd * _normal_pdf(z))
+
+
+def _expected_ramp(gap_mean: float, gap_sd: float, width: float) -> float:
+    """E[clamp(G / width, 0, 1)] for G ~ Normal(gap_mean, gap_sd^2).
+
+    clamp(g / w, 0, 1) = (max(0, g) - max(0, g - w)) / w, and each positive
+    part has the closed-form normal expectation above.
+    """
+    if gap_sd <= 0.0:
+        return _clamp(gap_mean / width)
+    return _clamp(
+        (
+            _expected_positive_part(gap_mean, gap_sd)
+            - _expected_positive_part(gap_mean - width, gap_sd)
+        )
+        / width
+    )
+
+
+def expected_duration_burden(
+    duration_hours: Optional[float],
+    duration_sd_hours: Optional[float] = None,
+    *,
+    threshold_sd_hours: float = DURATION_THRESHOLD_SD_H,
+) -> float:
+    """Expected duration burden with uncertain habitual duration and thresholds.
+
+    Habitual duration H ~ Normal(duration_hours, duration_sd_hours^2) and each
+    threshold T ~ Normal(T0, threshold_sd_hours^2), independent. The short-sleep
+    ramp depends only on T - H ~ Normal(7 - mu, sd_H^2 + sd_T^2), the long-sleep
+    ramp only on H - 9, so the expectation of the hinge is the sum of two
+    closed-form normal ramp expectations. It is smooth in the mean, has no kink
+    at 7 h, and equals the point hinge when both SDs are zero.
+    """
+    if duration_hours is None:
+        return 0.0
+    sd_h = 0.0 if duration_sd_hours is None else float(duration_sd_hours)
+    sd_t = float(threshold_sd_hours)
+    if not (math.isfinite(sd_h) and sd_h >= 0.0):
+        raise ValueError("duration_sd_hours must be a finite number >= 0")
+    if not (math.isfinite(sd_t) and sd_t >= 0.0):
+        raise ValueError("threshold_sd_hours must be a finite number >= 0")
+    total_sd = math.hypot(sd_h, sd_t)
+    if total_sd == 0.0:
+        return _duration_burden(duration_hours)
+    mean = float(duration_hours)
+    return _clamp(
+        _expected_ramp(SHORT_SLEEP_THRESHOLD_H - mean, total_sd, SHORT_SLEEP_RAMP_H)
+        + _expected_ramp(mean - LONG_SLEEP_THRESHOLD_H, total_sd, LONG_SLEEP_RAMP_H)
+    )
+
+
+def duration_burden(
+    duration_hours: Optional[float],
+    duration_sd_hours: Optional[float] = None,
+    *,
+    mode: DurationBurdenMode = DEFAULT_DURATION_BURDEN_MODE,
+    threshold_sd_hours: float = DURATION_THRESHOLD_SD_H,
+) -> float:
+    """Duration component burden under the chosen construct.
+
+    ``mode="point"`` is the pre-2026-11-29 hinge at the point estimate (it
+    ignores both SDs); ``mode="expected"`` is :func:`expected_duration_burden`.
+    """
+    if mode == "point":
+        return _duration_burden(duration_hours)
+    if mode == "expected":
+        return expected_duration_burden(
+            duration_hours, duration_sd_hours, threshold_sd_hours=threshold_sd_hours
+        )
+    raise ValueError(f"Unknown duration burden mode: {mode}")
 
 
 def _continuity_burden(
@@ -471,10 +596,20 @@ def estimate_sleep_burden(
     metrics: SleepMetrics,
     *,
     breathing_mortality_gate_override: Optional[float] = None,
+    duration_burden_mode: DurationBurdenMode = DEFAULT_DURATION_BURDEN_MODE,
 ) -> SleepBurdenEstimate:
-    """Estimate annual direct QALY burden from a sleep phenotype."""
+    """Estimate annual direct QALY burden from a sleep phenotype.
+
+    The duration component is the expected hinge over the uncertainty in
+    ``metrics.duration_sd_hours`` and the 7 h / 9 h thresholds by default;
+    ``duration_burden_mode="point"`` restores the point hinge.
+    """
     burdens = {
-        "duration": _duration_burden(metrics.duration_hours),
+        "duration": duration_burden(
+            metrics.duration_hours,
+            metrics.duration_sd_hours,
+            mode=duration_burden_mode,
+        ),
         "continuity": _continuity_burden(metrics.waso_min, metrics.latency_min),
         "quality": _quality_burden(metrics.sleep_quality_score),
         "regularity": _regularity_burden(
