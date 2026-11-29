@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import math
 import sqlite3
-from typing import Literal
+import statistics
+from dataclasses import dataclass, replace
+from typing import Literal, Optional, Sequence, Tuple
 
 DurationConstruct = Literal["calibrated_self_report", "measured"]
+# How two wearables combine into one measured duration. "paired" puts every
+# night on one scale using the device offset seen on nights both reported;
+# "unpaired" (pre-2026-11-29) averages each device's own window mean.
+DevicePairingMode = Literal["paired", "unpaired"]
+DEVICE_PAIRING_MODES: Tuple[str, ...] = ("paired", "unpaired")
 
 # Lauderdale et al. (2008), PMID 18854708, abstract fetched 2026-09-23:
 # CARDIA mean actigraphy sleep was 6.0 h versus 6.8 h self-reported.
@@ -18,6 +26,11 @@ MEASURED_TO_SELF_REPORT_OFFSET_H = 0.8
 # Judgment: require ten observed nights for each Eight metric in a window;
 # fewer observations are too sparse to personalize that component reliably.
 MIN_EIGHT_NIGHTS = 10
+# Judgment: the same ten-night floor applies to each device's duration in the
+# paired construct (symmetric, so relabelling the devices changes nothing), and
+# to the nights both devices report before their offset is estimated.
+MIN_DEVICE_NIGHTS = MIN_EIGHT_NIGHTS
+MIN_PAIRED_NIGHTS = MIN_EIGHT_NIGHTS
 
 EIGHT_SLEEP_COLUMNS = {
     "eight_score": "eight_score",
@@ -30,6 +43,7 @@ EIGHT_SLEEP_COLUMNS = {
     "eight_snore_pct": "eight_snore_pct",
 }
 WHOOP_ASLEEP_HOURS_SQL = "(whoop_light_min + whoop_deep_min + whoop_rem_min) / 60.0"
+EIGHT_ASLEEP_HOURS_SQL = EIGHT_SLEEP_COLUMNS["eight_sleep_h"]
 
 
 def sleep_window(conn: sqlite3.Connection, anchor_date: str | None, days: int) -> dict:
@@ -62,13 +76,227 @@ def sleep_window(conn: sqlite3.Connection, anchor_date: str | None, days: int) -
     return dict(row)
 
 
+def sleep_duration_nights(
+    conn: sqlite3.Connection, anchor_date: str | None, days: int
+) -> list[tuple[Optional[float], Optional[float]]]:
+    """Per-night (WHOOP, Eight) asleep hours in the same window as sleep_window.
+
+    A device that did not report a night gives None for that night.
+    """
+    rows = conn.execute(
+        f"SELECT {WHOOP_ASLEEP_HOURS_SQL}, {EIGHT_ASLEEP_HOURS_SQL} "
+        "FROM sleep_nights WHERE date >= date(?, ?) AND date <= ? ORDER BY date",
+        (anchor_date, f"-{days} day", anchor_date),
+    ).fetchall()
+    return [
+        (
+            None if row[0] is None else float(row[0]),
+            None if row[1] is None else float(row[1]),
+        )
+        for row in rows
+    ]
+
+
 def measured_duration_hours(window: dict) -> float | None:
+    """Unpaired construct: mean of each device's own window mean."""
     values = [
         float(window[key])
         for key in ("whoop_sleep_h", "eight_sleep_h")
         if window.get(key) is not None
     ]
     return sum(values) / len(values) if values else None
+
+
+@dataclass(frozen=True)
+class MeasuredDuration:
+    """Measured (wearable-scale) habitual duration and its uncertainty.
+
+    ``device_disagreement_sd_h``: if the two devices' biases against the
+    actigraphy scale are exchangeable, b_W, b_E ~ iid Normal(0, tau^2), their
+    observed offset Delta = b_W - b_E estimates 2 tau^2, and the midpoint
+    scale carries bias variance tau^2 / 2 = Delta^2 / 4, so SD = |Delta| / 2.
+    Judgment: the exchangeability; neither device is validated against the
+    other here. With one device the disagreement is not estimable and is 0.
+
+    ``sampling_sd_h``: SD of the per-night values over sqrt(nights), the
+    standard error of the window mean as an estimate of habitual duration. It
+    ignores night-to-night autocorrelation, which would widen it.
+    """
+
+    hours: Optional[float]
+    pairing_mode: str
+    status: str
+    nights: int
+    paired_nights: int
+    devices: Tuple[str, ...]
+    device_difference_mean_h: Optional[float]
+    device_difference_median_h: Optional[float]
+    device_difference_sd_h: Optional[float]
+    device_disagreement_sd_h: float
+    sampling_sd_h: float
+
+    @property
+    def sd_h(self) -> float:
+        return math.hypot(self.device_disagreement_sd_h, self.sampling_sd_h)
+
+
+def _sd(values: Sequence[float]) -> float:
+    return statistics.stdev(values) if len(values) >= 2 else 0.0
+
+
+def _unpaired_measured_duration(
+    nights: Sequence[tuple[Optional[float], Optional[float]]],
+    window: dict,
+    status: str,
+    paired_nights: int,
+    difference: Optional[Sequence[float]],
+) -> MeasuredDuration:
+    """The pre-2026-11-29 combination, with its uncertainty made explicit."""
+    hours = measured_duration_hours(window)
+    whoop = [w for w, _ in nights if w is not None]
+    eight = [e for _, e in nights if e is not None]
+    devices = tuple(
+        name
+        for name, key in (("whoop", "whoop_sleep_h"), ("eight", "eight_sleep_h"))
+        if window.get(key) is not None
+    )
+    sampling_var = 0.0
+    used = {"whoop": whoop, "eight": eight}
+    for name in devices:
+        values = used[name]
+        if values:
+            sampling_var += _sd(values) ** 2 / len(values)
+    if devices:
+        sampling_var /= len(devices) ** 2
+    disagreement = 0.0
+    if len(devices) == 2:
+        disagreement = (
+            abs(float(window["whoop_sleep_h"]) - float(window["eight_sleep_h"])) / 2.0
+        )
+    return MeasuredDuration(
+        hours=hours,
+        pairing_mode="unpaired",
+        status=status,
+        nights=sum(1 for w, e in nights if w is not None or e is not None),
+        paired_nights=paired_nights,
+        devices=devices,
+        device_difference_mean_h=(statistics.fmean(difference) if difference else None),
+        device_difference_median_h=(
+            statistics.median(difference) if difference else None
+        ),
+        device_difference_sd_h=_sd(difference) if difference else None,
+        device_disagreement_sd_h=disagreement,
+        sampling_sd_h=math.sqrt(sampling_var),
+    )
+
+
+def combine_device_nights(
+    nights: Sequence[tuple[Optional[float], Optional[float]]],
+    *,
+    pairing_mode: DevicePairingMode = "paired",
+    window: Optional[dict] = None,
+) -> MeasuredDuration:
+    """Combine per-night (WHOOP, Eight) hours into one habitual duration.
+
+    Paired: a device counts only with at least MIN_DEVICE_NIGHTS nights. The
+    device offset Delta = mean(WHOOP - Eight) over nights both reported (at
+    least MIN_PAIRED_NIGHTS) moves single-device nights onto the midpoint
+    scale (WHOOP - Delta/2, Eight + Delta/2); paired nights use the mean of the
+    two. The estimate is the mean over all nights, so a device's missing
+    nights no longer shift the result. With too few paired nights it falls
+    back to the unpaired construct and says so in ``status``.
+
+    Unpaired needs ``window`` (from :func:`sleep_window`) and reproduces the
+    pre-2026-11-29 ``measured_duration_hours`` exactly.
+    """
+    if pairing_mode not in DEVICE_PAIRING_MODES:
+        raise ValueError(f"Unknown device pairing mode: {pairing_mode}")
+    nights = list(nights)
+    both = [(w, e) for w, e in nights if w is not None and e is not None]
+    difference = [w - e for w, e in both]
+    if pairing_mode == "unpaired":
+        if window is None:
+            raise ValueError("unpaired pairing needs the sleep_window aggregates")
+        return _unpaired_measured_duration(
+            nights, window, "unpaired", len(both), difference
+        )
+
+    whoop_count = sum(1 for w, _ in nights if w is not None)
+    eight_count = sum(1 for _, e in nights if e is not None)
+    use_whoop = whoop_count >= MIN_DEVICE_NIGHTS
+    use_eight = eight_count >= MIN_DEVICE_NIGHTS
+    devices = tuple(
+        name for name, used in (("whoop", use_whoop), ("eight", use_eight)) if used
+    )
+    diff_stats = dict(
+        device_difference_mean_h=statistics.fmean(difference) if difference else None,
+        device_difference_median_h=(
+            statistics.median(difference) if difference else None
+        ),
+        device_difference_sd_h=_sd(difference) if difference else None,
+    )
+    if not devices:
+        return MeasuredDuration(
+            hours=None,
+            pairing_mode="paired",
+            status="no_device_with_enough_nights",
+            nights=0,
+            paired_nights=len(both),
+            devices=(),
+            device_disagreement_sd_h=0.0,
+            sampling_sd_h=0.0,
+            **diff_stats,
+        )
+    if len(devices) == 1:
+        index = 0 if use_whoop else 1
+        values = [night[index] for night in nights if night[index] is not None]
+        return MeasuredDuration(
+            hours=statistics.fmean(values),
+            pairing_mode="paired",
+            status="single_device",
+            nights=len(values),
+            paired_nights=len(both),
+            devices=devices,
+            device_disagreement_sd_h=0.0,
+            sampling_sd_h=_sd(values) / math.sqrt(len(values)),
+            **diff_stats,
+        )
+    if len(both) < MIN_PAIRED_NIGHTS:
+        whoop = [w for w, _ in nights if w is not None]
+        eight = [e for _, e in nights if e is not None]
+        fallback_window = {
+            "whoop_sleep_h": statistics.fmean(whoop),
+            "eight_sleep_h": statistics.fmean(eight),
+        }
+        result = _unpaired_measured_duration(
+            nights,
+            fallback_window,
+            "insufficient_paired_nights",
+            len(both),
+            difference,
+        )
+        return replace(result, pairing_mode="paired")
+
+    delta = statistics.fmean(difference)
+    values: list[float] = []
+    for w, e in nights:
+        if w is not None and e is not None:
+            values.append((w + e) / 2.0)
+        elif w is not None:
+            values.append(w - delta / 2.0)
+        elif e is not None:
+            values.append(e + delta / 2.0)
+    return MeasuredDuration(
+        hours=statistics.fmean(values),
+        pairing_mode="paired",
+        status="paired",
+        nights=len(values),
+        paired_nights=len(both),
+        devices=devices,
+        device_disagreement_sd_h=abs(delta) / 2.0,
+        sampling_sd_h=_sd(values) / math.sqrt(len(values)),
+        **diff_stats,
+    )
 
 
 def duration_for_construct(

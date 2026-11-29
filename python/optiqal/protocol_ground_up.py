@@ -66,10 +66,12 @@ from .sleep import (
 )
 from .sleep_baseline import (
     WHOOP_ASLEEP_HOURS_SQL,
+    DevicePairingMode,
     DurationConstruct,
+    combine_device_nights,
     duration_for_construct,
-    measured_duration_hours,
     rounded_window,
+    sleep_duration_nights,
     sleep_window,
 )
 from .sleep_overlap import mortality_exposure_weights
@@ -177,6 +179,9 @@ class ProtocolContext:
     profile: Profile
     home_sleep_study: SleepStudyResult
     duration_construct: DurationConstruct = "calibrated_self_report"
+    # Sleep-duration methodology switches (2026-11-29). The old construct is
+    # device_pairing_mode="unpaired".
+    device_pairing_mode: DevicePairingMode = "paired"
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
     residual_mode: ResidualMode = "evidence_rule"
@@ -1714,6 +1719,37 @@ def query_one(conn: sqlite3.Connection, sql: str) -> sqlite3.Row:
     return row
 
 
+def _round_or_none(value: float | None, digits: int = 4) -> float | None:
+    return None if value is None else round(float(value), digits)
+
+
+def sleep_duration_uncertainty_payload(
+    context: ProtocolContext,
+    measured_duration: Any,
+) -> dict[str, Any]:
+    """Device pairing of the measured duration and its named spread, at runtime."""
+    return {
+        "device_pairing_mode": context.device_pairing_mode,
+        "pairing_status": measured_duration.status,
+        "devices": list(measured_duration.devices),
+        "nights": measured_duration.nights,
+        "paired_nights": measured_duration.paired_nights,
+        "device_difference_whoop_minus_eight_mean_h": _round_or_none(
+            measured_duration.device_difference_mean_h
+        ),
+        "device_difference_whoop_minus_eight_median_h": _round_or_none(
+            measured_duration.device_difference_median_h
+        ),
+        "device_difference_whoop_minus_eight_sd_h": _round_or_none(
+            measured_duration.device_difference_sd_h
+        ),
+        "device_disagreement_sd_h": round(
+            measured_duration.device_disagreement_sd_h, 4
+        ),
+        "sampling_sd_h": round(measured_duration.sampling_sd_h, 4),
+    }
+
+
 def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     context = resolve_protocol_context(context)
     conn = sqlite3.connect(f"file:{context.health_db}?mode=ro", uri=True)
@@ -1722,6 +1758,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     anchor_date = conn.execute("SELECT MAX(date) FROM sleep_nights").fetchone()[0]
     sleep_90 = sleep_window(conn, anchor_date, 90)
     sleep_30 = sleep_window(conn, anchor_date, 30)
+    sleep_90_nights = sleep_duration_nights(conn, anchor_date, 90)
     training_180 = query_one(
         conn,
         f"""
@@ -1819,7 +1856,10 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     )
     conn.close()
 
-    measured_sleep = measured_duration_hours(sleep_90)
+    measured_duration = combine_device_nights(
+        sleep_90_nights, pairing_mode=context.device_pairing_mode, window=sleep_90
+    )
+    measured_sleep = measured_duration.hours
     calibrated_sleep = duration_for_construct(measured_sleep, "calibrated_self_report")
     combined_sleep = duration_for_construct(measured_sleep, context.duration_construct)
     # No dated airway intervention is modeled. Rolling pre/post windows cannot
@@ -1988,6 +2028,9 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             else round(calibrated_sleep, 2),
             "measured_duration_burden": measured_duration_burden,
             "calibrated_self_report_duration_burden": calibrated_duration_burden,
+            "sleep_duration_uncertainty": sleep_duration_uncertainty_payload(
+                context, measured_duration
+            ),
             "sleep_need": round(sleep_need, 3),
             "recovery_gap": round(recovery_gap, 3),
             "sleep_quality_gap": round(sleep_quality_gap, 3),
@@ -5011,6 +5054,13 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"- 90-day sleep duration ({payload['baseline']['derived']['duration_construct']}): {payload['baseline']['derived']['combined_sleep_h_90d']} h/night "
         f"(measured time asleep: Whoop {payload['baseline']['sleep_90d']['whoop_sleep_h']} h, Eight Sleep {payload['baseline']['sleep_90d']['eight_sleep_h']} h)"
     )
+    duration_sigma = payload["baseline"]["derived"].get("sleep_duration_uncertainty")
+    if duration_sigma:
+        lines.append(
+            f"- Duration construct: measured {payload['baseline']['derived']['measured_sleep_h_90d']} h "
+            f"({duration_sigma['device_pairing_mode']}, {duration_sigma['pairing_status']}; "
+            f"{duration_sigma['paired_nights']} of {duration_sigma['nights']} nights paired)"
+        )
     lines.append(
         f"- 90-day Whoop recovery: {payload['baseline']['sleep_90d']['whoop_recovery']}; "
         f"Eight Sleep score: {payload['baseline']['sleep_90d']['eight_score']}"

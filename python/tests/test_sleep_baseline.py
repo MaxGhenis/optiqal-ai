@@ -37,8 +37,15 @@ def snapshot(tmp_path):
     conn.close()
 
 
+def _old_construct(context):
+    # The pre-2026-11-29 construct: unpaired device means. It must reproduce
+    # the old numbers exactly.
+    return replace(context, device_pairing_mode="unpaired")
+
+
 def test_duration_uses_asleep_columns_and_explicit_construct(snapshot):
     conn, context = snapshot
+    context = _old_construct(context)
     calibrated = load_baseline(context)
     measured = load_baseline(replace(context, duration_construct="measured"))
     assert calibrated["sleep_90d"]["whoop_sleep_h"] == 6
@@ -87,6 +94,10 @@ def test_sparse_eight_components_fall_back_independently(snapshot):
     baseline = load_baseline(context)
     assert baseline["sleep_90d"]["eight_sleep_h"] is None
     assert baseline["derived"]["measured_sleep_h_90d"] == 6
+    sigma = baseline["derived"]["sleep_duration_uncertainty"]
+    assert sigma["pairing_status"] == "single_device"
+    assert sigma["devices"] == ["whoop"]
+    assert sigma["device_disagreement_sd_h"] == 0
     assert baseline["sleep_90d"]["eight_quality"] is None
     assert baseline["derived"]["sleep_component_burdens"]["quality"] == 0
     assert baseline["sleep_90d"]["eight_waso"] == 20
