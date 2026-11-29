@@ -42,6 +42,42 @@ _SLEEP_COLUMNS = [
 ]
 
 
+SYNTHETIC_WORKOUT_ONE_OFFS = (
+    (10, "rowing", 30.0),
+    (17, "cycling", 60.0),
+    (24, "spin", 45.0),
+    (31, "elliptical", 30.0),
+    (38, "hiking-rucking", 90.0),
+    (45, "commuting", 20.0),
+    (52, "mountain-biking", 60.0),
+    (59, "pickleball", 60.0),
+    # Outside the 90-day window: must not count.
+    (95, "weightlifting", 60.0),
+    (120, "running", 60.0),
+)
+
+
+def synthetic_workout_rows() -> list[tuple[int, str, float]]:
+    """``(days before today, activity, minutes)`` rows of the synthetic log."""
+    rows: list[tuple[int, str, float]] = []
+    for offset in range(90):
+        weekday = offset % 7
+        if weekday == 0:
+            rows.append((offset, "running", 40.0))
+        elif weekday == 3:
+            rows.append((offset, "running", 30.0))
+        elif weekday == 1:
+            rows.append((offset, "weightlifting", 30.0))
+        elif weekday == 2:
+            rows.append((offset, "walking", 50.0))
+        if offset % 14 == 5:
+            rows.append((offset, "yoga", 30.0))
+        if offset % 14 == 12:
+            rows.append((offset, "activity", 45.0))
+    rows.extend(SYNTHETIC_WORKOUT_ONE_OFFS)
+    return rows
+
+
 def _build_synthetic_health_db(path: str) -> None:
     conn = sqlite3.connect(path)
     cur = conn.cursor()
@@ -117,6 +153,34 @@ def _build_synthetic_health_db(path: str) -> None:
             "INSERT INTO body_comp (date, weight_kg, body_fat_pct, muscle_mass_kg, "
             "source) VALUES (?, ?, ?, ?, ?)",
             (day, 68.0, 14.0, 34.0, "synthetic"),
+        )
+
+    # Synthetic workout log (same schema as the real table). A weekly pattern
+    # over the 90-day window plus a few one-off modes, so every label class
+    # in optiqal.exercise.WORKOUT_LABELS is exercised, including the untyped
+    # WHOOP "activity" label and yoga. Two rows fall outside the window.
+    cur.execute(
+        "CREATE TABLE workouts (date TEXT, start_time TEXT, activity TEXT, "
+        "duration_min REAL, calories REAL, avg_hr REAL, max_hr REAL, "
+        "source TEXT, notes TEXT)"
+    )
+    for date_offset, activity, duration_min in synthetic_workout_rows():
+        day = (today - timedelta(days=date_offset)).isoformat()
+        cur.execute(
+            "INSERT INTO workouts (date, start_time, activity, duration_min, "
+            "calories, avg_hr, max_hr, source, notes) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                day,
+                f"{day}T07:00:00",
+                activity,
+                duration_min,
+                8.0 * duration_min,
+                130.0,
+                160.0,
+                "synthetic",
+                None,
+            ),
         )
 
     # Which product supplies which catalog item. Real product names, synthetic

@@ -20,9 +20,11 @@ from typing import Any
 
 import numpy as np
 
+from . import exercise as ex
 from .bundles import BUNDLES
 from .catalog import CATALOG, CatalogEntry, public_display_category
-from .confounding import ConfoundingPrior
+from .confounding import CATEGORY_PRIORS, ConfoundingPrior
+from .exercise import ExerciseModel
 from .intervention import (
     Distribution,
     Intervention,
@@ -180,6 +182,10 @@ class ProtocolContext:
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
     residual_mode: ResidualMode = "evidence_rule"
+    # "measured" reads the routine from the workouts table and gives exercise
+    # items sourced mortality legs; "legacy" reproduces the strain-only,
+    # QoL-only exercise model (see build_exercise_specs).
+    exercise_model: ExerciseModel = "measured"
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -343,6 +349,9 @@ class StackSpec:
     airway_target_weights: dict[str, float] | None = None
     apply_profile_effect_rules: bool = True
     model_details: dict[str, Any] | None = None
+    # None keeps the catalog entry's flag; True lets a personalized overlay
+    # carry a mortality leg the generic entry lacks (still null at HR 1.0).
+    has_direct_mortality_effect: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -365,6 +374,7 @@ class ResolvedStackSpec:
     airway_target_weights: dict[str, float] = field(default_factory=dict)
     apply_profile_effect_rules: bool = True
     model_details: dict[str, Any] | None = None
+    has_direct_mortality_effect: bool | None = None
 
 
 def _protocol_confounding_prior_values(prior_key: str) -> tuple[float, float]:
@@ -446,6 +456,7 @@ def make_spec(
     airway_target_weights: dict[str, float] | None = None,
     apply_profile_effect_rules: bool = True,
     model_details: dict[str, Any] | None = None,
+    has_direct_mortality_effect: bool | None = None,
 ) -> StackSpec:
     return StackSpec(
         item_id=item_id,
@@ -474,6 +485,7 @@ def make_spec(
         else dict(airway_target_weights),
         apply_profile_effect_rules=apply_profile_effect_rules,
         model_details=None if model_details is None else dict(model_details),
+        has_direct_mortality_effect=has_direct_mortality_effect,
     )
 
 
@@ -586,6 +598,7 @@ def resolve_stack_spec(
         ),
         apply_profile_effect_rules=spec.apply_profile_effect_rules,
         model_details=None if spec.model_details is None else dict(spec.model_details),
+        has_direct_mortality_effect=spec.has_direct_mortality_effect,
     )
 
 
@@ -609,7 +622,11 @@ def apply_spec_to_catalog_entry(
         qol_annual=resolved.qol_annual,
         qol_years=resolved.qol_years,
         has_direct_mortality_effect=(
-            base_entry.has_direct_mortality_effect
+            (
+                base_entry.has_direct_mortality_effect
+                if resolved.has_direct_mortality_effect is None
+                else resolved.has_direct_mortality_effect
+            )
             and not math.isclose(resolved.observed_hr, 1.0, rel_tol=0.0, abs_tol=1e-12)
         ),
         profile_effect_rules=[],
@@ -1817,6 +1834,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         if has_product_mappings
         else {}
     )
+    exercise_baseline = ex.load_exercise_baseline(conn, anchor_date)
     conn.close()
 
     measured_sleep = measured_duration_hours(sleep_90)
@@ -1892,6 +1910,9 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     hiit_headroom = clamp(
         structured_intensity_headroom * (1.0 - 0.35 * fitness_signal), 0.15, 1.0
     )
+    vo2max_estimate = ex.estimated_vo2max(
+        training_180["avg_rhr"], float(context.profile.age)
+    )
     vitamin_d_need = clamp((30.0 - float(labs.get("Vitamin D", 51.5))) / 20.0, 0.0, 1.0)
     kidney_caution = clamp(
         max(
@@ -1933,6 +1954,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             if training_180["very_high_strain_share"] is None
             else round(very_high_strain_share, 3),
         },
+        "exercise_90d": exercise_baseline.payload(),
         "latest_lab_date": latest_lab_date,
         "body_comp_latest": (
             None
@@ -2034,6 +2056,12 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "structured_intensity_headroom": round(structured_intensity_headroom, 3),
             "fitness_signal": round(fitness_signal, 3),
             "hiit_headroom": round(hiit_headroom, 3),
+            "exercise_baseline_known": exercise_baseline.known,
+            "vo2max_estimate_ml_kg_min": None
+            if vo2max_estimate is None
+            else round(vo2max_estimate, 1),
+            "strength_headroom": round(ex.strength_headroom(exercise_baseline), 3),
+            "zone2_headroom": round(ex.zone2_headroom(exercise_baseline), 3),
             "vitamin_d_need": round(vitamin_d_need, 3),
             "kidney_caution": round(kidney_caution, 3),
         },
@@ -2873,6 +2901,214 @@ def build_specs(
     )
 
 
+EXERCISE_ITEM_IDS = (
+    "hiit_1x_week",
+    "hiit_2x_week",
+    "hiit_3x_week",
+    "zone2_cardio_2x_week",
+    "tempo_run_1x_week",
+    "strength_maintenance",
+)
+# The measured model shrinks every exercise mortality leg with the calibrated
+# exercise category prior (Ballin 2021 RCT review, Finnish Twin Cohort,
+# Mendelian randomization). The legacy model keeps the item-level rows in
+# priors.yaml, which were inert while every observed HR was 1.0.
+EXERCISE_CONFOUNDING_PRIOR = CATEGORY_PRIORS["exercise"]
+# Authored QoL coefficients per unit of headroom (unchanged by this model).
+HIIT_QOL_PER_HEADROOM = {
+    "hiit_1x_week": 0.0028,
+    "hiit_2x_week": 0.0045,
+    "hiit_3x_week": 0.0038,
+    "tempo_run_1x_week": 0.0034,
+}
+ZONE2_QOL_PER_HEADROOM = 0.0018
+# Recovery cost of a third weekly interval session. It grows with sleep need
+# (a burden: higher means worse sleep).
+HIIT_3X_RECOVERY_PENALTY_PER_SLEEP_NEED = 0.0008
+
+
+def hiit_3x_qol_annual(hiit_headroom: float, sleep_need: float) -> float:
+    return (
+        HIIT_QOL_PER_HEADROOM["hiit_3x_week"] * hiit_headroom
+        - HIIT_3X_RECOVERY_PENALTY_PER_SLEEP_NEED * sleep_need
+    )
+
+
+def build_exercise_specs(
+    baseline: dict[str, Any],
+    context: ProtocolContext | None = None,
+) -> dict[str, StackSpec]:
+    """Exercise items, from the measured workout baseline.
+
+    ``exercise_model="measured"`` (default) reads the routine from the
+    workouts table, gives strength a muscle-strengthening dose-response leg,
+    interval and tempo work a cardiorespiratory-fitness leg and zone 2 an
+    aerobic-volume leg, and sets strength and zone-2 QoL headroom from the
+    log. ``"legacy"`` reproduces the earlier strain-only, QoL-only numbers:
+    observed HR 1.0, a constant strength claim and zone-2 headroom from the
+    strain proxy. The HIIT 3x recovery-penalty sign fix applies to both.
+    """
+    context = resolve_protocol_context(context)
+    derived = baseline["derived"]
+    sleep_need = float(derived["sleep_need"])
+    hiit_headroom = float(derived["hiit_headroom"])
+    training_180 = baseline.get("training_180d", {})
+    routine = ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
+    legacy = context.exercise_model == "legacy"
+    vo2max = derived.get("vo2max_estimate_ml_kg_min")
+    strain_sentence = (
+        f"Your 180-day Whoop pattern shows avg strain {training_180.get('avg_strain', 0)} with "
+        f"{round(100 * float(training_180.get('high_strain_share') or 0.0), 1)}% of days at >=14 strain, "
+        "which sets the interval-work QoL headroom."
+    )
+
+    def leg(
+        item_id: str, observed_hr: float, base_log_sd: float, extra_sd: float = 0.0
+    ) -> dict[str, Any]:
+        if legacy:
+            return {"observed_hr": 1.0, "log_sd": base_log_sd}
+        return {
+            "observed_hr": observed_hr,
+            "log_sd": ex.combine_log_sd(base_log_sd, extra_sd),
+            "conf_alpha": EXERCISE_CONFOUNDING_PRIOR.alpha,
+            "conf_beta": EXERCISE_CONFOUNDING_PRIOR.beta,
+            "has_direct_mortality_effect": True,
+        }
+
+    def text(measured: str) -> str:
+        if legacy:
+            return (
+                "Legacy exercise model (no mortality leg, constant strength claim, "
+                "strain-based zone-2 headroom). " + ex.exercise_routine_summary(routine)
+            )
+        return measured
+
+    cardio_sources = (
+        "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+        "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+        "https://pubmed.ncbi.nlm.nih.gov/40976973/",
+        "https://pubmed.ncbi.nlm.nih.gov/14624296/",
+        "https://pubmed.ncbi.nlm.nih.gov/11153730/",
+    )
+    function_lineage = "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
+    specs: dict[str, StackSpec] = {}
+    cardio_meta = {
+        "hiit_1x_week": (
+            0.06,
+            0.0,
+            0.04,
+            "One weekly HIIT session looks like a plausible way to improve VO2max/cardiorespiratory fitness a bit without assuming sedentary-person returns.",
+        ),
+        "hiit_2x_week": (
+            0.07,
+            0.0,
+            0.06,
+            "Two HIIT sessions per week is still plausible as a small positive, but only if it replaces easier cardio rather than stacking on top of everything.",
+        ),
+        "hiit_3x_week": (
+            0.08,
+            -0.005,
+            0.05,
+            "A third interval session adds no expected VO2max over two (a 2025 frequency study found no clear extra benefit from 3x over 2x in recreational runners) and carries a recovery cost that grows with sleep need.",
+        ),
+        "tempo_run_1x_week": (
+            0.06,
+            0.0,
+            0.045,
+            "A weekly tempo run is a credible middle-ground training intervention with modest expected upside, between easy running and true intervals.",
+        ),
+    }
+    for item_id, (base_log_sd, low_qaly, high_qaly, rationale) in cardio_meta.items():
+        gain = ex.cardio_item_vo2_gain(item_id, vo2max)
+        observed_hr = ex.crf_observed_hr(gain)
+        qol_annual = (
+            hiit_3x_qol_annual(hiit_headroom, sleep_need)
+            if item_id == "hiit_3x_week"
+            else HIIT_QOL_PER_HEADROOM[item_id] * hiit_headroom
+        )
+        specs[item_id] = make_spec(
+            item_id,
+            **leg(item_id, observed_hr, base_log_sd),
+            qol_annual=qol_annual,
+            qol_years=12,
+            general_qol_utility_weight_ids=FUNCTION_QOL,
+            general_qol_lineage_note=function_lineage,
+            low_qaly=low_qaly,
+            high_qaly=high_qaly,
+            personalization=text(
+                strain_sentence
+                + " "
+                + ex.cardio_personalization(item_id, routine, vo2max, gain, observed_hr)
+            ),
+            rationale=rationale,
+            sources=cardio_sources
+            if item_id != "tempo_run_1x_week"
+            else tuple(s for s in cardio_sources if "40976973" not in s),
+        )
+
+    zone2_headroom = (
+        hiit_headroom
+        if legacy
+        else float(derived.get("zone2_headroom", ex.zone2_headroom(routine)))
+    )
+    zone2_hr, zone2_sd = ex.zone2_observed_hr(routine)
+    specs["zone2_cardio_2x_week"] = make_spec(
+        "zone2_cardio_2x_week",
+        **leg("zone2_cardio_2x_week", zone2_hr, 0.05, zone2_sd),
+        qol_annual=ZONE2_QOL_PER_HEADROOM * zone2_headroom,
+        qol_years=12,
+        general_qol_utility_weight_ids=FUNCTION_QOL,
+        general_qol_lineage_note=function_lineage,
+        low_qaly=0.0,
+        high_qaly=0.025,
+        personalization=text(
+            ex.zone2_personalization(routine, zone2_headroom, zone2_hr)
+        ),
+        rationale=(
+            "Structured zone-2 work helps most below the aerobic guideline; at or above it the volume sits on the flat part of the dose-response curve."
+        ),
+        sources=(
+            "https://pubmed.ncbi.nlm.nih.gov/25844730/",
+            "https://pubmed.ncbi.nlm.nih.gov/35876019/",
+            "https://www.cdc.gov/nchs/products/databriefs/db443.htm",
+        ),
+    )
+
+    strength_hr, strength_sd = ex.strength_observed_hr(routine)
+    strength_headroom = float(
+        derived.get("strength_headroom", ex.strength_headroom(routine))
+    )
+    specs["strength_maintenance"] = make_spec(
+        "strength_maintenance",
+        **leg("strength_maintenance", strength_hr, 0.04, strength_sd),
+        qol_annual=(
+            ex.LEGACY_STRENGTH_QOL_ANNUAL
+            if legacy
+            else ex.STRENGTH_QOL_FULL_HEADROOM * strength_headroom
+        ),
+        qol_years=12,
+        general_qol_utility_weight_ids=FUNCTION_QOL,
+        general_qol_lineage_note=(
+            "Strength/function utility is anchored to a mild motor-impairment fallback weight."
+        ),
+        # The sanity range stays the frozen precommitment (predeclared ranges
+        # v1); a measured estimate above it is reported, not hidden.
+        low_qaly=0.0,
+        high_qaly=0.01,
+        personalization=text(ex.strength_personalization(routine, strength_hr)),
+        rationale=(
+            "Two weekly strength sessions are worth most to someone who does little muscle-strengthening work now; past ~40 min/week the cohort dose-response gives no further mortality gain."
+        ),
+        sources=(
+            "https://pubmed.ncbi.nlm.nih.gov/35228201/",
+            "https://pubmed.ncbi.nlm.nih.gov/35599175/",
+            "https://odphp.health.gov/sites/default/files/2019-10/PAG_ExecutiveSummary.pdf",
+            "https://www.cdc.gov/nchs/products/databriefs/db443.htm",
+        ),
+    )
+    return specs
+
+
 def build_additional_specs(
     baseline: dict[str, Any],
     context: ProtocolContext | None = None,
@@ -2882,8 +3118,6 @@ def build_additional_specs(
     cardio_need = baseline["derived"]["cardio_need"]
     sleep_airway = baseline["derived"]["sleep_airway"]
     sleep_study = baseline["derived"].get("sleep_study") or {}
-    hiit_headroom = baseline["derived"]["hiit_headroom"]
-    training_180 = baseline.get("training_180d", {})
     stress_multiplier = 0.45 + 0.55 * sleep_need
     metabolic_multiplier = 0.10 + 0.35 * cardio_need
     semaglutide_spec = build_semaglutide_spec(baseline, context.profile)
@@ -3461,144 +3695,7 @@ def build_additional_specs(
                     "https://www.drugs.com/pro/belsomra.html",
                 ),
             ),
-            "hiit_1x_week": make_spec(
-                "hiit_1x_week",
-                observed_hr=1.0,
-                log_sd=0.06,
-                qol_annual=0.0028 * hiit_headroom,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=0.0,
-                high_qaly=0.04,
-                personalization=(
-                    f"Your 180-day Whoop pattern shows avg strain {training_180.get('avg_strain', 0)} with "
-                    f"{round(100 * float(training_180.get('high_strain_share', 0.0)), 1)}% of days at >=14 strain, "
-                    f"so I model one structured interval session as a modest CRF upgrade rather than a big new training load."
-                ),
-                rationale=(
-                    "One weekly HIIT session looks like a plausible way to improve VO2max/cardiorespiratory fitness a bit without assuming sedentary-person returns."
-                ),
-                sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-                    "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-                ),
-            ),
-            "hiit_2x_week": make_spec(
-                "hiit_2x_week",
-                observed_hr=1.0,
-                log_sd=0.07,
-                qol_annual=0.0045 * hiit_headroom,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=0.0,
-                high_qaly=0.06,
-                personalization=(
-                    "Two weekly interval sessions can add a bit more CRF upside, but the marginal return is still capped because you already train daily and your Whoop fitness proxies are strong."
-                ),
-                rationale=(
-                    "Two HIIT sessions per week is still plausible as a small positive, but only if it replaces easier cardio rather than stacking on top of everything."
-                ),
-                sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-                    "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-                    "https://pubmed.ncbi.nlm.nih.gov/40976973/",
-                ),
-            ),
-            "hiit_3x_week": make_spec(
-                "hiit_3x_week",
-                observed_hr=1.0,
-                log_sd=0.08,
-                # The recovery cost of a third session grows with sleep need
-                # (a burden: higher means worse sleep).
-                qol_annual=0.0038 * hiit_headroom - 0.0008 * sleep_need,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=-0.005,
-                high_qaly=0.05,
-                personalization=(
-                    "I allow a third interval session only as a near-flat extension of 2x/week, because your training load is already high and a 2025 frequency study found no clear extra benefit from 3x over 2x in recreational runners."
-                ),
-                rationale=(
-                    "Three HIIT sessions per week could be fine for some people, but for you I model it as roughly flat to slightly worse than 2x/week unless the extra stimulus clearly outperforms the recovery cost."
-                ),
-                sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-                    "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-                    "https://pubmed.ncbi.nlm.nih.gov/40976973/",
-                ),
-            ),
-            "zone2_cardio_2x_week": make_spec(
-                "zone2_cardio_2x_week",
-                observed_hr=1.0,
-                log_sd=0.05,
-                qol_annual=0.0018 * hiit_headroom,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=0.0,
-                high_qaly=0.025,
-                personalization=(
-                    "Because you already run and train daily, I only give a small positive for making some cardio more intentionally aerobic and structured."
-                ),
-                rationale=(
-                    "Structured zone-2 work is still plausible as a small positive, but less likely than HIIT to create a meaningful new stimulus in your current routine."
-                ),
-                sources=("https://pubmed.ncbi.nlm.nih.gov/38599681/",),
-            ),
-            "tempo_run_1x_week": make_spec(
-                "tempo_run_1x_week",
-                observed_hr=1.0,
-                log_sd=0.06,
-                qol_annual=0.0034 * hiit_headroom,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=0.0,
-                high_qaly=0.045,
-                personalization=(
-                    "I place tempo work between zone 2 and HIIT: probably more additive than easy running, but not as distinct a VO2max stimulus as true intervals."
-                ),
-                rationale=(
-                    "A weekly tempo run is a credible middle-ground training intervention with modest expected upside."
-                ),
-                sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-                    "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-                ),
-            ),
-            "strength_maintenance": make_spec(
-                "strength_maintenance",
-                observed_hr=1.0,
-                log_sd=0.04,
-                qol_annual=0.0003,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Strength/function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=0.0,
-                high_qaly=0.01,
-                personalization=(
-                    "Near flat because your described routine already contains daily strength work, so a separate strength-maintenance intervention adds little."
-                ),
-                rationale=(
-                    "Strength is important in general, but your marginal gain from formalizing it further appears small."
-                ),
-                sources=("https://pubmed.ncbi.nlm.nih.gov/38599681/",),
-            ),
+            **build_exercise_specs(baseline, context),
             "traditional_sauna_4x_week": make_spec(
                 "traditional_sauna_4x_week",
                 observed_hr=1.0,
@@ -3613,7 +3710,10 @@ def build_additional_specs(
                 low_qaly=0.0,
                 high_qaly=0.03,
                 personalization=(
-                    "You already exercise daily and your cardiometabolic baseline is good, so I treat sauna as a modest relaxation/recovery and BP-surrogate intervention rather than as a real direct-longevity claim."
+                    ex.exercise_routine_summary(
+                        ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
+                    )
+                    + " I treat sauna as a modest relaxation/recovery and BP-surrogate intervention rather than as a real direct-longevity claim."
                 ),
                 rationale=(
                     "Traditional dry sauna is the most plausible of the classic biohacker add-ons, but the credible benefit for you still looks modest."
