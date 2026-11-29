@@ -763,11 +763,17 @@ def evaluate_public_frontier_case(
     scenario: PublicFrontierBenchmarkScenario,
     *,
     public_policy: Optional[PublicPolicy] = None,
+    exercise_model: Optional[str] = None,
 ) -> PublicFrontierBenchmarkCaseResult:
-    """Run one scenario through the public frontier and score hard rules."""
+    """Run one scenario through the public frontier and score hard rules.
+
+    ``exercise_model`` is passed to the frontier (None keeps the scenario
+    payload's choice, default "measured"; "legacy" is the QoL-only model).
+    """
     response = build_frontier_response_with_policy(
         scenario.payload,
         public_policy=public_policy,
+        exercise_model=exercise_model,
     )
     frontier_ids = tuple(row["added_intervention"] for row in response["frontier"])
     top_ids = frontier_ids[: scenario.rules.top_n]
@@ -901,11 +907,14 @@ def run_public_frontier_benchmark(
     scenarios: Optional[tuple[PublicFrontierBenchmarkScenario, ...]] = None,
     *,
     public_policy: Optional[PublicPolicy] = None,
+    exercise_model: Optional[str] = None,
 ) -> PublicFrontierBenchmarkReport:
     """Run the canonical or provided benchmark scenario set."""
     active_scenarios = scenarios or CANONICAL_PUBLIC_FRONTIER_SCENARIOS
     case_results = tuple(
-        evaluate_public_frontier_case(scenario, public_policy=public_policy)
+        evaluate_public_frontier_case(
+            scenario, public_policy=public_policy, exercise_model=exercise_model
+        )
         for scenario in active_scenarios
     )
     total_checks = sum(result.checks_run for result in case_results)

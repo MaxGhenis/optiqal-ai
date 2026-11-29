@@ -3596,8 +3596,9 @@ _LEGACY_EXERCISE_LOG_SD: Dict[str, float] = {
 def legacy_exercise_catalog_entries() -> Dict[str, CatalogEntry]:
     """The QoL-only exercise entries, for reproducing pre-mortality-leg numbers.
 
-    Pass them as ``catalog_entries`` (or patch them into ``CATALOG``) to run
-    the old exercise model; every other entry is unchanged.
+    Pass them as ``catalog_entries``, or call ``get_catalog(...,
+    exercise_model="legacy")``, to run the old exercise model; every other
+    entry is unchanged.
     """
     entries: Dict[str, CatalogEntry] = {}
     for item_id, sources in _LEGACY_EXERCISE_SOURCES.items():
@@ -4358,13 +4359,31 @@ def build_public_policy_spec(
     }
 
 
+CATALOG_EXERCISE_MODELS = ("measured", "legacy")
+
+
 def get_catalog(
     categories: Optional[List[str]] = None,
+    *,
+    exercise_model: str = "measured",
 ) -> Dict[str, CatalogEntry]:
-    """Get catalog entries, optionally filtered by category."""
+    """Get catalog entries, optionally filtered by category.
+
+    ``exercise_model="legacy"`` swaps in the QoL-only exercise entries
+    (``legacy_exercise_catalog_entries``); the default keeps the entries with
+    sourced mortality legs.
+    """
+    if exercise_model not in CATALOG_EXERCISE_MODELS:
+        raise ValueError(
+            f"exercise_model must be one of {CATALOG_EXERCISE_MODELS}, "
+            f"got {exercise_model!r}"
+        )
+    entries = dict(CATALOG)
+    if exercise_model == "legacy":
+        entries.update(legacy_exercise_catalog_entries())
     if categories is None:
-        return dict(CATALOG)
-    return {k: v for k, v in CATALOG.items() if v.category in categories}
+        return entries
+    return {k: v for k, v in entries.items() if v.category in categories}
 
 
 def _sample_catalog_distribution(

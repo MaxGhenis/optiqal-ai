@@ -10,6 +10,7 @@ from typing import Any, Dict, Literal, Optional
 # cycle that only resolves for some __init__ import orders.
 from optiqal.analyzer import AnalysisConfig, analyze
 from optiqal.catalog import (
+    CATALOG_EXERCISE_MODELS,
     PublicPolicy,
     build_public_policy_spec,
     get_catalog,
@@ -607,8 +608,23 @@ def build_frontier_response_with_policy(
     payload: Dict[str, Any],
     *,
     public_policy: Optional[PublicPolicy] = None,
+    exercise_model: Optional[str] = None,
 ) -> dict[str, Any]:
+    """Public frontier for one request.
+
+    ``exercise_model`` (keyword, else the payload's ``"exercise_model"``,
+    default ``"measured"``) picks the exercise entries: ``"measured"`` gives
+    interval, tempo and strength items their sourced mortality legs;
+    ``"legacy"`` restores the QoL-only entries and the earlier numbers.
+    """
     profile_payload = payload.get("profile") or {}
+    resolved_exercise_model = (
+        exercise_model
+        if exercise_model is not None
+        else payload.get("exercise_model", "measured")
+    )
+    if resolved_exercise_model not in CATALOG_EXERCISE_MODELS:
+        raise ValueError(f"exercise_model must be one of {CATALOG_EXERCISE_MODELS}")
     sleep_payload = payload.get("sleep_metrics") or {}
 
     weight_kg = _bounded_number(
@@ -656,7 +672,7 @@ def build_frontier_response_with_policy(
         sleep_metrics=sleep_metrics,
     )
 
-    entries = get_catalog(categories)
+    entries = get_catalog(categories, exercise_model=resolved_exercise_model)
     unknown_stack_ids = set(current_stack_ids) - set(entries)
     if unknown_stack_ids:
         raise ValueError("current_stack_ids contains an unknown catalog ID")
