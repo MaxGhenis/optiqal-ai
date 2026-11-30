@@ -613,6 +613,21 @@ def read_hypnotic_rescue_log(
     return {"status": "logged", **counts}
 
 
+# The rescue log's payload when the output may not publish it
+# (``ProtocolContext.publish_hypnotic_log`` off): the log is not read, so
+# this block is the same whatever the dose log holds.
+RESCUE_LOG_WITHHELD = "withheld"
+PUBLISH_HYPNOTIC_LOG_SWITCH = "publish_hypnotic_log"
+
+
+def withheld_hypnotic_rescue_log() -> dict[str, Any]:
+    return {
+        "status": RESCUE_LOG_WITHHELD,
+        "published": False,
+        "switch": PUBLISH_HYPNOTIC_LOG_SWITCH,
+    }
+
+
 def zolpidem_motn_dose_mg(sex: str, age: float) -> float:
     """Label 2.2 and 2.4: 1.75 mg for women and anyone over 65, else 3.5 mg."""
     if sex == "female" or float(age) > ZOLPIDEM_MOTN_REDUCED_DOSE_OVER_AGE:
@@ -629,6 +644,17 @@ def zolpidem_motn_effect(
 ) -> SleepItemEffect:
     """Per-rescue-night effect averaged over the logged rescue frequency."""
     status = rescue_log.get("status")
+    if status == RESCUE_LOG_WITHHELD:
+        return SleepItemEffect(
+            relief={},
+            needs_input=("zolpidem_rescue_frequency",),
+            annual_cost=0.0,
+            model_details={
+                "missing": "The rescue frequency comes from the dose log, which "
+                f"is read only when {PUBLISH_HYPNOTIC_LOG_SWITCH} is set.",
+                "rescue_log_status": status,
+            },
+        )
     if status != "logged":
         return SleepItemEffect(
             relief={},
@@ -715,6 +741,15 @@ def zolpidem_motn_personalization(
     alcohol_drinks_per_week: Optional[float] = None,
 ) -> str:
     """Runtime text, including where logged use falls outside the labels."""
+    if rescue_log.get("status") == RESCUE_LOG_WITHHELD:
+        # The same text whatever the log holds, so it reveals nothing.
+        return (
+            "Not valued in this output: the rescue frequency this item's value "
+            "and cost scale with comes from the dose log, and the log is read "
+            f"only when {PUBLISH_HYPNOTIC_LOG_SWITCH} is set, because the value, "
+            "cost and this text would reveal the logged doses. The item stays "
+            "out of rankings and optimizers."
+        )
     if effect.needs_input:
         return (
             "Needs input: no zolpidem dose is logged, so the rescue frequency "

@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import optiqal.protocol_ground_up as pg
@@ -56,6 +56,7 @@ from optiqal.sleep_items import (
     read_hypnotic_rescue_log,
     sleep_extension_effect,
     time_of_day_class,
+    withheld_hypnotic_rescue_log,
     zolpidem_motn_dose_mg,
     zolpidem_motn_effect,
     zolpidem_motn_personalization,
@@ -675,6 +676,12 @@ def _log_doses(conn, rows) -> None:
     conn.commit()
 
 
+def _publishing(snapshot):
+    """The snapshot with the dose log read and published (switch on)."""
+    conn, context = snapshot
+    return conn, replace(context, publish_hypnotic_log=True)
+
+
 def _rescue_rows(nights: int, dose: float = 3.5, label: str = "night_waking"):
     return [(back, "Zolpidem SL", dose, label) for back in range(nights)]
 
@@ -905,7 +912,7 @@ def test_rescue_counts_follow_the_label_classes(rows):
 def test_zolpidem_needs_input_without_logged_doses(
     synthetic_snapshot, small_sims, with_table
 ):
-    conn, context = synthetic_snapshot
+    conn, context = _publishing(synthetic_snapshot)
     if with_table:
         # A dose log with other products but no zolpidem.
         _log_doses(conn, [(1, "Glycine", 2000.0, "bedtime")])
@@ -941,10 +948,125 @@ def test_zolpidem_needs_input_without_logged_doses(
     assert rows == []
 
 
-def test_zolpidem_with_no_rescue_night_in_the_window_is_zero(
+# --- The publish switch for the dose log (default off) -----------------------
+
+_LOG_KEYS_THAT_REVEAL_USE = (
+    "rescue_nights",
+    "doses_above_motn_max",
+    "time_of_day_counts",
+    "rescue_nights_in_window",
+    "rescue_nights_per_year",
+    "outside the labels",
+)
+
+
+def test_the_dose_log_is_withheld_by_default():
+    assert (
+        pg.ProtocolContext.__dataclass_fields__["publish_hypnotic_log"].default is False
+    )
+    assert pg.resolve_protocol_context(None).publish_hypnotic_log is False
+
+
+def test_withheld_log_leaves_the_output_independent_of_the_log(
     synthetic_snapshot, small_sims
 ):
     conn, context = synthetic_snapshot
+    _rescue_profile(conn)
+    before = _pipeline(context)
+    reference = pg.public_estimate_payload(_estimate(before, ZOLPIDEM_MOTN_ID))
+    # Post-bedtime doses above the MOTN maximum: the most revealing log.
+    _log_doses(conn, _rescue_rows(12, dose=10.0, label="pre_dawn"))
+    after = _pipeline(context)
+    baseline, _, specs, _ = after
+    assert baseline["derived"]["hypnotic_rescue_log"] == (
+        withheld_hypnotic_rescue_log()
+    )
+    assert baseline == before[0]
+    spec = specs[ZOLPIDEM_MOTN_ID]
+    assert spec.needs_input == ("zolpidem_rescue_frequency",)
+    assert spec.annual_cost == 0.0
+    estimate = _estimate(after, ZOLPIDEM_MOTN_ID)
+    assert estimate["value_status"] == "needs_input"
+    assert estimate["total_qaly"] == 0.0
+    assert estimate["sticker_annual_cost"] == 0.0
+    assert "Not valued in this output" in estimate["personalization"]
+    public = pg.public_estimate_payload(estimate)
+    assert public == reference
+    text = repr(public) + repr(baseline["derived"]["hypnotic_rescue_log"])
+    for key in _LOG_KEYS_THAT_REVEAL_USE:
+        assert key not in text
+
+    # Switch on: the same log is read and valued, as before the switch.
+    published = _pipeline(replace(context, publish_hypnotic_log=True))
+    log = published[0]["derived"]["hypnotic_rescue_log"]
+    assert log["status"] == "logged" and log["published"] is True
+    assert log["rescue_nights"] == 12
+    assert log["rescue_doses_above_motn_max"] == 12
+    on = _estimate(published, ZOLPIDEM_MOTN_ID)
+    assert on["value_status"] == "estimated"
+    assert on["total_qaly"] > 0
+    assert "outside the labels' timing" in on["personalization"]
+
+
+@settings(
+    max_examples=8,
+    deadline=None,
+    derandomize=True,
+    database=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+@given(
+    rows=st.lists(
+        st.tuples(
+            st.integers(0, 120),
+            st.sampled_from(["zolpidem", "Ambien", "Zolpidem SL", "Glycine"]),
+            st.sampled_from([None, 0.0, 1.75, 3.5, 10.0]),
+            st.sampled_from(["bedtime", "evening", "night_waking", "morning", None]),
+        ),
+        max_size=10,
+    )
+)
+def test_withheld_baseline_is_the_same_for_any_dose_log(synthetic_snapshot, rows):
+    conn, context = synthetic_snapshot
+    conn.execute("DROP TABLE IF EXISTS supplements")
+    conn.commit()
+    reference = pg.load_baseline(context)
+    _log_doses(conn, rows)
+    assert pg.load_baseline(context) == reference
+
+
+def test_main_withholds_a_logged_dose_history_by_default(
+    synthetic_snapshot, small_sims, tmp_path
+):
+    import json
+
+    conn, context = synthetic_snapshot
+    _rescue_profile(conn)
+    _log_doses(conn, _rescue_rows(12, dose=10.0, label="pre_dawn"))
+    context = replace(
+        context,
+        output_json=tmp_path / "ground-up.json",
+        output_md=tmp_path / "ground-up.md",
+        self_reported_routine=None,
+    )
+    pg.main(context)
+    raw = (tmp_path / "ground-up.json").read_text()
+    payload = json.loads(raw)
+    assert payload["baseline"]["derived"]["hypnotic_rescue_log"] == (
+        withheld_hypnotic_rescue_log()
+    )
+    item = next(row for row in payload["items"] if row["id"] == ZOLPIDEM_MOTN_ID)
+    assert item["value_status"] == "needs_input"
+    assert item["status"] == pg.NEEDS_INPUT_STATUS
+    for text in (raw, (tmp_path / "ground-up.md").read_text()):
+        for key in _LOG_KEYS_THAT_REVEAL_USE:
+            assert key not in text
+
+
+def test_zolpidem_with_no_rescue_night_in_the_window_is_zero(
+    synthetic_snapshot, small_sims
+):
+    conn, context = _publishing(synthetic_snapshot)
     _rescue_profile(conn)
     # Logged, but only before the window and at bedtime.
     _log_doses(
@@ -964,7 +1086,7 @@ def test_zolpidem_with_no_rescue_night_in_the_window_is_zero(
 def test_zolpidem_value_and_cost_scale_with_logged_rescue_nights(
     synthetic_snapshot, small_sims
 ):
-    conn, context = synthetic_snapshot
+    conn, context = _publishing(synthetic_snapshot)
     _rescue_profile(conn)
     _log_doses(conn, _rescue_rows(20))
     pipeline = _pipeline(context)
@@ -996,7 +1118,7 @@ def test_zolpidem_value_and_cost_scale_with_logged_rescue_nights(
 
 
 def test_zolpidem_insurance_reaches_the_estimate(synthetic_snapshot, small_sims):
-    conn, context = synthetic_snapshot
+    conn, context = _publishing(synthetic_snapshot)
     _rescue_profile(conn)
     _log_doses(conn, _rescue_rows(12))
     pipeline = _pipeline(context)
@@ -1019,7 +1141,7 @@ def test_zolpidem_insurance_reaches_the_estimate(synthetic_snapshot, small_sims)
 def test_zolpidem_has_no_quantified_harm_under_any_guard(
     synthetic_snapshot, small_sims, mode
 ):
-    conn, context = synthetic_snapshot
+    conn, context = _publishing(synthetic_snapshot)
     _rescue_profile(conn)
     _log_doses(conn, _rescue_rows(10))
     estimate = _estimate(_pipeline(context), ZOLPIDEM_MOTN_ID, harm_guard=mode)
@@ -1030,7 +1152,7 @@ def test_zolpidem_has_no_quantified_harm_under_any_guard(
 def test_zolpidem_personalization_reports_out_of_label_use_from_the_log(
     synthetic_snapshot,
 ):
-    conn, context = synthetic_snapshot
+    conn, context = _publishing(synthetic_snapshot)
     _rescue_profile(conn)
     _log_doses(
         conn,
@@ -1087,7 +1209,7 @@ def test_zolpidem_personalization_is_quiet_for_label_conformant_use():
 def test_zolpidem_add_row_carries_the_sedation_rule_with_another_hypnotic(
     synthetic_snapshot, small_sims
 ):
-    conn, context = synthetic_snapshot
+    conn, context = _publishing(synthetic_snapshot)
     _rescue_profile(conn)
     _log_doses(conn, _rescue_rows(10))
     baseline, context, specs, items = _pipeline(context)
@@ -1127,7 +1249,7 @@ def test_zolpidem_add_row_carries_the_sedation_rule_with_another_hypnotic(
 
 
 def test_zolpidem_drop_is_negated_add(synthetic_snapshot, small_sims):
-    conn, context = synthetic_snapshot
+    conn, context = _publishing(synthetic_snapshot)
     _rescue_profile(conn)
     _log_doses(conn, _rescue_rows(15))
     baseline, context, specs, items = _pipeline(context)

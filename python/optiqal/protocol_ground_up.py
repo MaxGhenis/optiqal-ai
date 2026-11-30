@@ -122,6 +122,7 @@ from .sleep_items import (
     sleep_extension_effect,
     sleep_extension_personalization,
     sleep_metrics_inputs_payload,
+    withheld_hypnotic_rescue_log,
     zolpidem_motn_effect,
     zolpidem_motn_personalization,
 )
@@ -282,6 +283,14 @@ class ProtocolContext:
     # carry before, so they stay out of it (status and day counts only)
     # unless this is set; whether to publish them is Max's call.
     publish_bp_readings: bool = False
+    # Logged zolpidem doses (rescue-night counts, strengths, time-of-day
+    # labels) are a health-data class the payload did not carry before. The
+    # middle-of-the-night rescue item's value, cost and text are all
+    # functions of that log, so an output cannot use the log without
+    # revealing it: unless this is set, the log is not read, the item is not
+    # valued (needs input) and the payload is the same whatever the log
+    # holds. Whether to publish it is Max's call.
+    publish_hypnotic_log: bool = False
     # The person's declared routine and inputs (strength, intervals, alcohol;
     # source "self_report"). The alcohol input reads ``alcohol_drinks_per_week``
     # from it ahead of the nutrition log. None = nothing declared, so every
@@ -2646,15 +2655,23 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     alcohol_intake = read_alcohol_intake(conn)
     # Logged zolpidem doses (counts only, never dates) for the
     # middle-of-the-night rescue item's frequency; a product the person maps
-    # to that item counts as zolpidem too.
-    hypnotic_rescue_log = read_hypnotic_rescue_log(
-        conn,
-        anchor_date,
-        product_names=tuple(
-            name
-            for item_id, name in supplying_products.items()
-            if item_id == ZOLPIDEM_MOTN_ID
-        ),
+    # to that item counts as zolpidem too. Read only when the output may
+    # publish them (``publish_hypnotic_log``).
+    hypnotic_rescue_log = (
+        {
+            **read_hypnotic_rescue_log(
+                conn,
+                anchor_date,
+                product_names=tuple(
+                    name
+                    for item_id, name in supplying_products.items()
+                    if item_id == ZOLPIDEM_MOTN_ID
+                ),
+            ),
+            "published": True,
+        }
+        if context.publish_hypnotic_log
+        else withheld_hypnotic_rescue_log()
     )
     conn.close()
     profile_inputs = {
