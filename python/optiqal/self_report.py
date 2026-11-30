@@ -9,6 +9,11 @@ structure, :class:`SelfReportedRoutine`, whose ``source`` is always
 "already done": the exercise model then uses its stated population prior and
 flags the input.
 
+The same structure carries declared answers the database cannot hold:
+weekly alcohol intake and whether the person takes prescribed
+blood-pressure medication (``taking_bp_medication``: JSON ``true`` or
+``false``; absent or ``null`` is unknown, never "no").
+
 The repository is public, so no person's routine is committed here. The
 default protocol context reads it from the environment variable
 ``OPTIQAL_SELF_REPORT``, which holds either a path to a private JSON file or
@@ -16,7 +21,8 @@ the JSON itself, for example::
 
     {"strength": {"share_of_workouts": 1.0},
      "intervals": {"sessions_per_week": 2},
-     "alcohol_drinks_per_week": 3}
+     "alcohol_drinks_per_week": 3,
+     "taking_bp_medication": false}
 """
 
 from __future__ import annotations
@@ -30,6 +36,14 @@ from typing import Any, Literal, Mapping
 
 SELF_REPORT_ENV = "OPTIQAL_SELF_REPORT"
 SelfReportSource = Literal["self_report"]
+
+
+def _optional_bool(value: Any, name: str) -> bool | None:
+    # ``type(...) is bool`` rejects 0 and 1, which compare equal to False and
+    # True: a numeric answer is a malformed file, not a yes or no.
+    if value is None or type(value) is bool:
+        return value
+    raise ValueError(f"{name} must be JSON true, false or null, got {value!r}")
 
 
 def _optional_number(value: Any, name: str) -> float | None:
@@ -92,17 +106,22 @@ class DeclaredDose:
 
 @dataclass(frozen=True)
 class SelfReportedRoutine:
-    """The person's declared routine: strength, intervals and alcohol.
+    """The person's declared routine and inputs.
 
-    ``None`` in any field means that habit was not declared (unknown).
-    ``alcohol_drinks_per_week`` is carried for the alcohol-intake input (a
-    declared 0 means no drinking, not unknown); the exercise model does not
-    read it.
+    ``None`` in any field means that habit or input was not declared
+    (unknown). ``alcohol_drinks_per_week`` is carried for the alcohol-intake
+    input (a declared 0 means no drinking, not unknown).
+    ``taking_bp_medication`` is carried for the hypertension input: ``True``
+    means the person takes prescribed blood-pressure medication, ``False``
+    that they take none, and ``None`` (the key absent or ``null``) is
+    unknown, never "no". A value set on the profile itself takes precedence
+    over this one. The exercise model reads neither.
     """
 
     strength: DeclaredDose | None = None
     intervals: DeclaredDose | None = None
     alcohol_drinks_per_week: float | None = None
+    taking_bp_medication: bool | None = None
     source: SelfReportSource = "self_report"
 
     def __post_init__(self) -> None:
@@ -113,10 +132,21 @@ class SelfReportedRoutine:
             "alcohol_drinks_per_week",
             _optional_number(self.alcohol_drinks_per_week, "alcohol_drinks_per_week"),
         )
+        object.__setattr__(
+            self,
+            "taking_bp_medication",
+            _optional_bool(self.taking_bp_medication, "taking_bp_medication"),
+        )
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "SelfReportedRoutine":
-        allowed = {"strength", "intervals", "alcohol_drinks_per_week", "source"}
+        allowed = {
+            "strength",
+            "intervals",
+            "alcohol_drinks_per_week",
+            "taking_bp_medication",
+            "source",
+        }
         unknown = set(data) - allowed
         if unknown:
             raise ValueError(f"unknown self-report keys: {sorted(unknown)}")
@@ -133,6 +163,7 @@ class SelfReportedRoutine:
             strength=dose("strength"),
             intervals=dose("intervals"),
             alcohol_drinks_per_week=data.get("alcohol_drinks_per_week"),
+            taking_bp_medication=data.get("taking_bp_medication"),
             source=data.get("source", "self_report"),
         )
 
@@ -142,6 +173,7 @@ class SelfReportedRoutine:
             "strength": None if self.strength is None else self.strength.payload(),
             "intervals": None if self.intervals is None else self.intervals.payload(),
             "alcohol_drinks_per_week": self.alcohol_drinks_per_week,
+            "taking_bp_medication": self.taking_bp_medication,
         }
 
 

@@ -259,10 +259,11 @@ class ProtocolContext:
     # carry before, so they stay out of it (status and day counts only)
     # unless this is set; whether to publish them is Max's call.
     publish_bp_readings: bool = False
-    # The person's declared routine and inputs (strength, intervals, alcohol;
-    # source "self_report"). The alcohol input reads ``alcohol_drinks_per_week``
-    # from it ahead of the nutrition log. None = nothing declared, so every
-    # habit is unknown.
+    # The person's declared routine and inputs (strength, intervals, alcohol,
+    # BP medication; source "self_report"). The alcohol input reads
+    # ``alcohol_drinks_per_week`` from it ahead of the nutrition log; the
+    # hypertension input reads ``taking_bp_medication`` when the profile leaves
+    # it unset. None = nothing declared, so every habit is unknown.
     self_reported_routine: SelfReportedRoutine | None = None
 
 
@@ -2116,33 +2117,59 @@ def classify_blood_pressure(blood_pressure: dict[str, Any]) -> bool | None:
     return None
 
 
+BpMedicationSource = Literal["profile", "self_report"]
+
+
+def resolve_bp_medication(
+    profile: Profile,
+    routine: SelfReportedRoutine | None = None,
+) -> tuple[bool | None, BpMedicationSource | None]:
+    """Whether the person takes BP medication, and where that answer came from.
+
+    A value set on the profile itself (not ``None``) wins; otherwise the
+    declared self-report's ``taking_bp_medication``; otherwise unknown
+    (``(None, None)``). Every reader of the medication flag on the ground-up
+    path goes through this one helper, so they all see the same value.
+    """
+    if profile.taking_bp_medication is not None:
+        return profile.taking_bp_medication, "profile"
+    if routine is not None and routine.taking_bp_medication is not None:
+        return routine.taking_bp_medication, "self_report"
+    return None, None
+
+
 def resolve_hypertension_input(
     profile: Profile,
     blood_pressure: dict[str, Any],
     mode: UnknownHypertensionMode,
     *,
     publish_readings: bool = False,
+    routine: SelfReportedRoutine | None = None,
 ) -> dict[str, Any]:
     """Hypertension status for the ground-up profile.
 
     Precedence: a declared diagnosis (``profile.has_hypertension``); declared
-    BP medication (``profile.taking_bp_medication=True``: treated, so
-    hypertensive whatever the readings say); an explicit
-    ``profile.hypertension_probability``; then BP readings; then unknown.
-    An unknown status under ``"prior"`` takes the NCHS 511 prevalence, and
-    when the profile declares no BP medication, the prevalence conditioned on
-    being untreated. ``has_hypertension`` and ``probability`` are what the
-    model uses (``probability`` is set only when the status is not known).
+    BP medication (``True``: treated, so hypertensive whatever the readings
+    say); an explicit ``profile.hypertension_probability``; then BP readings;
+    then unknown. The medication answer is ``profile.taking_bp_medication``
+    when set, else the self-report's (``routine``); see
+    :func:`resolve_bp_medication`. An unknown status under ``"prior"`` takes
+    the NCHS 511 prevalence, and when no BP medication is declared, the
+    prevalence conditioned on being untreated. ``has_hypertension`` and
+    ``probability`` are what the model uses (``probability`` is set only when
+    the status is not known).
     """
     if mode not in ("prior", "assume_false"):
         raise ValueError(f"Unknown unknown_hypertension mode: {mode!r}")
+    taking_bp_medication, medication_source = resolve_bp_medication(profile, routine)
     prior = hypertension_prevalence_prior(
-        profile.age, profile.sex, untreated=profile.taking_bp_medication is False
+        profile.age, profile.sex, untreated=taking_bp_medication is False
     )
     result = {
         "mode": mode,
         "prior": prior,
-        "taking_bp_medication": profile.taking_bp_medication,
+        "taking_bp_medication": taking_bp_medication,
+        "taking_bp_medication_source": medication_source,
         "readings": _published_bp_readings(blood_pressure, publish_readings),
     }
     if profile.has_hypertension:
@@ -2153,7 +2180,7 @@ def resolve_hypertension_input(
             "probability": None,
             "needs_input": False,
         }
-    if profile.taking_bp_medication:
+    if taking_bp_medication:
         return {
             **result,
             "status": "treated_hypertensive",
@@ -2256,6 +2283,11 @@ def apply_profile_inputs(
         context.profile,
         has_hypertension=bool(hypertension["has_hypertension"]),
         hypertension_probability=hypertension["probability"],
+        # The resolved medication answer (profile, else self-report), so the
+        # profile payload and later readers carry the value the status used.
+        taking_bp_medication=hypertension.get(
+            "taking_bp_medication", context.profile.taking_bp_medication
+        ),
         alcohol_drinks_per_week=alcohol["drinks_per_week"],
     )
     if profile == context.profile:
@@ -2465,6 +2497,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             blood_pressure,
             context.unknown_hypertension,
             publish_readings=context.publish_bp_readings,
+            routine=context.self_reported_routine,
         ),
         "alcohol": resolve_alcohol_input(
             context.profile, alcohol_intake, context.self_reported_routine
@@ -6037,6 +6070,11 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
     lines = []
     htn = inputs["hypertension"]
     readings = htn["readings"]
+    # Say where a declared medication answer came from when it was the
+    # self-report; a profile value keeps the wording it had.
+    medication_from_self_report = htn.get("taking_bp_medication_source") == (
+        "self_report"
+    )
     if htn["status"] == "unknown":
         if htn["probability"] is None:
             treatment = "treated as normotensive (`unknown_hypertension=assume_false`)"
@@ -6045,6 +6083,8 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
             conditioned = (
                 f", {prior['conditioned_on']}" if prior.get("conditioned_on") else ""
             )
+            if conditioned and medication_from_self_report:
+                conditioned += " (self-report)"
             treatment = (
                 f"modeled as the expectation over a {htn['probability']:.1%} prevalence prior "
                 f"(NCHS Data Brief 511, {prior['sex']} {prior['age_band']}{conditioned})"
@@ -6064,7 +6104,10 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
             f"reading days ({means})"
         )
     elif htn["status"] == "treated_hypertensive":
-        lines.append("- Blood pressure: hypertensive, on BP medication (profile)")
+        declared_by = "self-report" if medication_from_self_report else "profile"
+        lines.append(
+            f"- Blood pressure: hypertensive, on BP medication ({declared_by})"
+        )
     else:
         lines.append(f"- Blood pressure: {htn['status'].replace('_', ' ')} (profile)")
     alcohol = inputs["alcohol"]
