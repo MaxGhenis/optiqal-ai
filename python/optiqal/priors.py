@@ -36,6 +36,7 @@ _AUTHORED_INTERVENTION_KEYS = {
 _INTERVENTION_KEYS = {
     "17a_estradiol",
     "acarbose_50mg",
+    "alcohol_stop",
     "alpha_lipoic_acid_300",
     "apap_nightly",
     "apigenin_50",

@@ -40,6 +40,8 @@ from .intervention import (
     MortalityEffect,
 )
 from .preventive_items import (
+    ALCOHOL_STOP_ID,
+    ALCOHOL_STOP_YEARS,
     BP_CUFF_ANNUAL_COST,
     BP_CUFF_ID,
     BP_CUFF_LEAD_TIME_YEARS,
@@ -3513,6 +3515,40 @@ _add(
             "detection window so the cuff costs its price once."
         ),
         sources=[USPSTF_HYPERTENSION_URL],
+        evidence_quality="moderate",
+        public_display_category_override="service",
+    )
+)
+
+_add(
+    _catalog_entry(
+        ALCOHOL_STOP_ID,
+        "Stop drinking alcohol",
+        "supplement_candidate",
+        hr_observed=1.0,
+        log_sd=0.05,
+        annual_cost=0,
+        qol_annual=0.0,
+        qol_years=ALCOHOL_STOP_YEARS,
+        has_direct_mortality_effect=False,
+        access_profile=AccessProfile(
+            tier="behavioral",
+            coverage_outlook="na",
+            friction="medium",
+            notes="A behavior change; no purchase or prescription.",
+        ),
+        notes=(
+            "Stop drinking alcohol. The value is the value if the person drinks "
+            "now: all-cause mortality by daily intake against lifetime "
+            "nondrinkers and, with a home sleep study on file, the effect of "
+            "alcohol on breathing during sleep. It needs the person's intake in "
+            "drinks per week (declared, or logged in health.db); at 0 it does not "
+            "apply. Money no longer spent on alcohol and any enjoyment given up "
+            "are not counted."
+        ),
+        sources=[
+            "https://www.niaaa.nih.gov/alcohols-effects-health/what-standard-drink"
+        ],
         evidence_quality="moderate",
         public_display_category_override="service",
     )

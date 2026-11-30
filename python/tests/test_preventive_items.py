@@ -1,4 +1,4 @@
-"""Preventive catalog items (red-team fix 8): flu vaccine, home BP cuff.
+"""Preventive catalog items (red-team fix 8): flu vaccine, BP cuff, alcohol.
 
 Synthetic profiles and the synthetic health DB from conftest only.
 """
@@ -662,13 +662,20 @@ def test_main_reports_and_excludes_input_status_items(tmp_path, monkeypatch):
     payload = json.loads(out_json.read_text())
     status = payload["summary"]["item_input_status"]
     assert {"id": BP, "missing_inputs": ["blood_pressure"]} in status["needs_input"]
+    # The synthetic DB logs no alcohol and nothing is declared.
+    assert {
+        "id": pi.ALCOHOL_STOP_ID,
+        "missing_inputs": ["alcohol_drinks_per_week"],
+    } in status["needs_input"]
     items = {item["id"]: item for item in payload["items"]}
     assert items[BP]["status"] == "needs_input"
     assert items[BP]["total_qaly"] == 0.0
     assert items[FLU]["total_qaly"] > 0
-    for rows in payload["rankings"].values():
-        assert BP not in {row["id"] for row in rows}
-    assert BP not in {row["id"] for row in payload["state_marginal_decisions"]}
+    for held in (BP, pi.ALCOHOL_STOP_ID):
+        assert items[held]["total_qaly"] == 0.0
+        for rows in payload["rankings"].values():
+            assert held not in {row["id"] for row in rows}
+        assert held not in {row["id"] for row in payload["state_marginal_decisions"]}
     assert f"- {BP}: **needs input** (blood_pressure)" in out_md.read_text()
 
 
@@ -691,3 +698,234 @@ def test_protocol_metadata_exports_the_input_status():
     assert metadata[BP]["input_status"] == "needs_input"
     assert metadata[BP]["missing_inputs"] == ["blood_pressure"]
     assert "input_status" not in metadata[FLU]
+
+
+# --- stop drinking alcohol --------------------------------------------------
+
+ALCOHOL = pi.ALCOHOL_STOP_ID
+
+
+def _with_alcohol(baseline, drinks_per_week):
+    """A baseline copy whose alcohol input is a synthetic declared intake."""
+    from optiqal.self_report import SelfReportedRoutine
+
+    routine = (
+        None
+        if drinks_per_week is None
+        else SelfReportedRoutine(alcohol_drinks_per_week=drinks_per_week)
+    )
+    alcohol = pgu.resolve_alcohol_input(SYNTHETIC_PROFILE, {}, routine)
+    return {
+        **baseline,
+        "profile_inputs": {**baseline["profile_inputs"], "alcohol": alcohol},
+    }
+
+
+def _alcohol_estimate(ground_up, drinks_per_week, include_draws=True):
+    context, baseline, _, items = ground_up
+    baseline = _with_alcohol(baseline, drinks_per_week)
+    spec = pgu.build_alcohol_stop_spec(baseline, context)
+    estimate = pgu.estimate_item(
+        items[ALCOHOL], spec, baseline, context, include_draws=include_draws
+    )
+    return spec, estimate
+
+
+def test_alcohol_is_a_null_behavioral_catalog_shell():
+    entry = CATALOG[ALCOHOL]
+    assert pgu.status_for_category(entry.category) in pgu.ACTIONABLE_STATUSES
+    assert entry.hr_observed == 1.0 and entry.qol_annual == 0.0
+    assert entry.annual_cost == 0 and entry.harm_effects == []
+    assert entry.sleep_component_relief == {}
+    assert entry.access_profile.tier == "behavioral"
+    assert public_display_category(entry) == "service"
+    for insurance in (UNINSURED, DC_MEDICAID_MANAGED_CARE):
+        assert insurance.patient_cost(entry.annual_cost, entry.access_profile) == 0.0
+    evidence = pgu.sleep_relief_evidence_for(ALCOHOL)
+    assert evidence is not None and evidence.anchor == "published_delta"
+
+
+def test_alcohol_band_cis_match_the_point_estimate_bands():
+    from optiqal.profile import ALCOHOL_ALL_CAUSE_MORTALITY_RR
+
+    rr_bands = [lower for lower, _ in ALCOHOL_ALL_CAUSE_MORTALITY_RR]
+    ci_bands = [lower for lower, _ in pi.ALCOHOL_ALL_CAUSE_MORTALITY_RR_CI]
+    assert rr_bands == ci_bands
+    for (_, rr), (_, (low, high)) in zip(
+        ALCOHOL_ALL_CAUSE_MORTALITY_RR, pi.ALCOHOL_ALL_CAUSE_MORTALITY_RR_CI
+    ):
+        assert low < rr < high
+
+
+def test_stopping_heavy_drinking_inverts_the_zhao_rr():
+    # 28 drinks/week = 56 g/day, the 45-64 g/day band (RR 1.19).
+    assert pi.alcohol_change_hazard_ratio(28.0) == pytest.approx(1 / 1.19)
+    assert pi.alcohol_change_log_sd(28.0) == pytest.approx(
+        math.log(1.32 / 1.07) / (2 * 1.959964)
+    )
+    # 3 drinks/week sits in a band with RR below 1: no excess, no change.
+    assert pi.alcohol_change_hazard_ratio(3.0) == 1.0
+    assert pi.alcohol_change_log_sd(3.0) == 0.0
+    # Cutting from 42 to 14 drinks/week: 1.05 / 1.35.
+    assert pi.alcohol_change_hazard_ratio(42.0, 14.0) == pytest.approx(1.05 / 1.35)
+    with pytest.raises(ValueError):
+        pi.alcohol_change_hazard_ratio(3.0, 7.0)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    low=st.floats(min_value=0.0, max_value=100.0),
+    high=st.floats(min_value=0.0, max_value=100.0),
+)
+def test_alcohol_hazard_ratio_is_bounded_and_monotone(low, high):
+    low, high = sorted((low, high))
+    for drinks in (low, high):
+        hr = pi.alcohol_change_hazard_ratio(drinks)
+        assert 1 / 1.35 - 1e-12 <= hr <= 1.0
+        assert pi.alcohol_change_hazard_ratio(drinks, drinks) == 1.0
+    # A heavier drinker never gains less from stopping.
+    assert pi.alcohol_change_hazard_ratio(high) <= pi.alcohol_change_hazard_ratio(low)
+    # Cutting to an intake never beats stopping.
+    assert pi.alcohol_change_hazard_ratio(high, low) >= pi.alcohol_change_hazard_ratio(
+        high
+    )
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    low=st.floats(min_value=0.0, max_value=30.0),
+    high=st.floats(min_value=0.0, max_value=30.0),
+    burden=st.floats(min_value=0.01, max_value=1.0),
+)
+def test_breathing_relief_is_bounded_and_monotone(ground_up, low, high, burden):
+    study = ground_up[0].home_sleep_study
+    low, high = sorted((low, high))
+    lo = pi.alcohol_breathing_relief(study, burden, low)
+    hi = pi.alcohol_breathing_relief(study, burden, high)
+    assert 0.0 <= lo <= hi <= 1.0
+    assert pi.alcohol_breathing_relief(study, burden, high, high) == 0.0
+    assert pi.alcohol_breathing_relief(None, burden, high) == 0.0
+    assert pi.alcohol_breathing_relief(study, burden, 0.0) == 0.0
+
+
+def test_unknown_alcohol_intake_needs_input(ground_up):
+    _, baseline, specs, _ = ground_up
+    # The synthetic DB has no nutrition table and no routine is declared.
+    assert baseline["profile_inputs"]["alcohol"]["needs_input"]
+    assert specs[ALCOHOL].input_status == "needs_input"
+    spec, estimate = _alcohol_estimate(ground_up, None)
+    assert spec.input_status == "needs_input"
+    assert spec.missing_inputs == ("alcohol_drinks_per_week",)
+    assert "Needs your alcohol intake" in spec.personalization
+    assert estimate["total_qaly"] == 0.0
+    assert estimate["missing_inputs"] == ["alcohol_drinks_per_week"]
+
+
+def test_declared_zero_alcohol_does_not_apply(ground_up):
+    spec, estimate = _alcohol_estimate(ground_up, 0.0)
+    assert spec.input_status == "not_applicable"
+    assert spec.missing_inputs == ()
+    assert "Does not apply" in spec.personalization
+    assert estimate["total_qaly"] == 0.0
+    assert estimate["input_status"] == "not_applicable"
+    np.testing.assert_array_equal(estimate["_total_draws"], 0.0)
+
+
+def test_heavy_drinking_gives_a_positive_finite_value(ground_up):
+    from optiqal.confounding import publication_bias_correct
+
+    spec, estimate = _alcohol_estimate(ground_up, 28.0)
+    assert spec.input_status is None
+    assert spec.observed_hr == pytest.approx(
+        publication_bias_correct(1 / 1.19, study_quality="cohort_meta_analysis")
+    )
+    assert (spec.conf_alpha, spec.conf_beta) == pytest.approx((1.6, 4.0))
+    assert spec.has_direct_mortality_effect
+    assert spec.sleep_component_relief["breathing"] > 0
+    assert math.isfinite(estimate["total_qaly"]) and estimate["total_qaly"] > 0
+    assert estimate["mortality_qaly"] > 0
+    assert estimate["modeled_total_cost"] == 0.0
+    assert "45-65 g/day" in spec.personalization
+    assert "28.0 drinks/week" in spec.personalization
+
+
+def test_light_drinking_has_no_mortality_leg(ground_up):
+    spec, estimate = _alcohol_estimate(ground_up, 3.0)
+    assert spec.input_status is None
+    assert spec.observed_hr == 1.0 and spec.log_sd == 0.0
+    assert not spec.has_direct_mortality_effect
+    assert estimate["mortality_qaly"] == 0.0
+    # Only the breathing leg is left.
+    assert estimate["total_qaly"] >= 0.0
+
+
+def test_alcohol_value_rises_with_intake(ground_up):
+    values = [
+        _alcohol_estimate(ground_up, drinks, include_draws=False)[1]["total_qaly"]
+        for drinks in (0.0, 3.0, 14.0, 28.0, 42.0)
+    ]
+    assert values[0] == 0.0
+    assert values == sorted(values)
+    assert values[-1] > values[2] > 0
+
+
+def test_logged_alcohol_in_health_db_values_the_item(synthetic_snapshot):
+    """End to end: logged synthetic drinks make the item apply."""
+    conn, context = synthetic_snapshot
+    conn.execute("CREATE TABLE nutrition (date TEXT, alcohol_drinks REAL)")
+    conn.executemany(
+        "INSERT INTO nutrition (date, alcohol_drinks) VALUES (?, ?)",
+        [(f"2026-01-{day:02d}", 4.0) for day in range(1, 29)],
+    )
+    conn.commit()
+    context = replace(context, profile=SYNTHETIC_PROFILE, self_reported_routine=None)
+    baseline = pgu.load_baseline(context)
+    alcohol = baseline["profile_inputs"]["alcohol"]
+    assert alcohol["status"] == "logged"
+    assert alcohol["drinks_per_week"] == pytest.approx(28.0)
+    spec = pgu.build_preventive_specs(baseline, context)[ALCOHOL]
+    assert spec.input_status is None
+    assert spec.observed_hr < 1.0
+
+
+def test_declared_zero_routine_through_load_baseline(synthetic_snapshot):
+    from optiqal.self_report import SelfReportedRoutine
+
+    _, context = synthetic_snapshot
+    context = replace(
+        context,
+        profile=SYNTHETIC_PROFILE,
+        self_reported_routine=SelfReportedRoutine(alcohol_drinks_per_week=0),
+    )
+    baseline = pgu.load_baseline(context)
+    assert baseline["profile_inputs"]["alcohol"]["status"] == "self_report"
+    spec = pgu.build_preventive_specs(baseline, context)[ALCOHOL]
+    assert spec.input_status == "not_applicable"
+
+
+def test_alcohol_drop_is_negated_add(ground_up):
+    context, baseline, specs, items = ground_up
+    baseline = _with_alcohol(baseline, 28.0)
+    specs = {**specs, ALCOHOL: pgu.build_alcohol_stop_spec(baseline, context)}
+
+    def rows(status):
+        protocol_items = [
+            {**items[ALCOHOL], "status": status},
+            {**items["vitamin_d_2000"], "status": "taking"},
+        ]
+        estimates = {
+            item["id"]: pgu.estimate_item(
+                item, specs[item["id"]], baseline, context, include_draws=True
+            )
+            for item in protocol_items
+        }
+        table = pgu.build_state_marginal_decision_table(
+            protocol_items, estimates, specs, context, baseline
+        )
+        return {row["id"]: row for row in table}
+
+    add, drop = rows("watching")[ALCOHOL], rows("taking")[ALCOHOL]
+    assert add["action"] == "add" and drop["action"] == "drop"
+    assert drop["delta_qaly"] == -add["delta_qaly"]
+    assert drop["delta_cost"] == -add["delta_cost"] == 0.0
+    assert add["delta_qaly"] > 0

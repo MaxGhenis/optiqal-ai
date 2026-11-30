@@ -88,6 +88,7 @@ POST_FREEZE_INTERVENTION_PRIORS = frozenset(
         "eight_sleep_pod6_upgrade",
         "influenza_vaccine_annual",
         "home_bp_cuff_yearly",
+        "alcohol_stop",
     }
 )
 

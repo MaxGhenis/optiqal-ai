@@ -27,6 +27,10 @@ from __future__ import annotations
 from typing import Dict, Optional
 
 from .preventive_items import (
+    ALCOHOL_SLEEP_APNEA_URL,
+    ALCOHOL_SLEEP_QOL_CATEGORY,
+    ALCOHOL_SLEEP_QOL_STUDY_QUALITY,
+    ALCOHOL_STOP_ID,
     CDC_FLU_BURDEN_URL,
     FLU_QALD_URL,
     FLU_VACCINE_ID,
@@ -562,6 +566,18 @@ SLEEP_RELIEF_EVIDENCE: Dict[str, QolEvidence] = {
         "sleep_symptom",
         _SLEEP,
         note="PSG WASO endpoints in registered trials.",
+    ),
+    # Breathing relief of stopping alcohol (set by the ground-up spec only
+    # when intake is positive and a home sleep study is on file).
+    ALCOHOL_STOP_ID: QolEvidence(
+        ALCOHOL_SLEEP_QOL_STUDY_QUALITY,
+        ALCOHOL_SLEEP_QOL_CATEGORY,
+        _SLEEP,
+        note=(
+            "Meta-analysis of 14 RCTs of alcohol before sleep with objective "
+            "AHI and SpO2 endpoints, applied to drinking nights."
+        ),
+        sources=(ALCOHOL_SLEEP_APNEA_URL,),
     ),
 }
 

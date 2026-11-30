@@ -51,6 +51,12 @@ from .intervention import (
     allocate_interaction_rule,
 )
 from .preventive_items import (
+    ALCOHOL_MORTALITY_STUDY_QUALITY,
+    ALCOHOL_MORTALITY_URL,
+    ALCOHOL_SLEEP_APNEA_URL,
+    ALCOHOL_STOP_ID,
+    ALCOHOL_STOP_SANITY_RANGE,
+    ALCOHOL_STOP_YEARS,
     BP_CUFF_ID,
     BP_CUFF_LEAD_TIME_YEARS,
     BP_CUFF_MORTALITY_STUDY_QUALITY,
@@ -71,6 +77,11 @@ from .preventive_items import (
     FLU_VACCINE_RR,
     FLU_VACCINE_SANITY_RANGE,
     USPSTF_HYPERTENSION_URL,
+    alcohol_band_label,
+    alcohol_breathing_relief,
+    alcohol_change_hazard_ratio,
+    alcohol_change_log_sd,
+    alcohol_excess_rr,
     bp_cuff_parameters,
     flu_vaccine_parameters,
 )
@@ -4208,6 +4219,138 @@ def build_bp_cuff_spec(baseline: dict[str, Any], context: ProtocolContext) -> St
     )
 
 
+# Judgment: the alcohol mortality leg rests on a meta-analysis of cohorts, so
+# its confounding prior is the calibrated substance prior adjusted for cohort
+# evidence (confounding.get_confounding_prior), not an item-level number.
+ALCOHOL_COHORT_CONFOUNDING_PRIOR = get_confounding_prior("substance", "cohort")
+
+
+def _resolved_alcohol_input(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> dict[str, Any]:
+    """The alcohol input load_baseline resolved, else from profile and routine."""
+    inputs = baseline.get("profile_inputs") or {}
+    if inputs.get("alcohol"):
+        return inputs["alcohol"]
+    return resolve_alcohol_input(context.profile, {}, context.self_reported_routine)
+
+
+def build_alcohol_stop_spec(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> StackSpec:
+    """Stop drinking alcohol, from the resolved alcohol-intake input.
+
+    Unknown intake needs input; a known intake of 0 has nothing to stop (the
+    item does not apply). A positive intake gives the all-cause HR of moving
+    to the lifetime-nondrinker level (Zhao 2023 bands, floored at RR 1) and,
+    when a home sleep study is on file, the breathing relief of removing the
+    Kolla 2018 alcohol effect from drinking nights.
+    """
+    alcohol = _resolved_alcohol_input(baseline, context)
+    drinks = alcohol.get("drinks_per_week")
+    source = str(alcohol.get("source") or alcohol.get("status") or "unknown")
+    sources = (ALCOHOL_MORTALITY_URL, ALCOHOL_SLEEP_APNEA_URL)
+    rationale = (
+        "All-cause mortality by mean daily intake vs lifetime nondrinkers comes "
+        "from a meta-analysis of 107 cohorts adjusted for former-drinker bias "
+        "(Zhao 2023); bands with RR below 1 count as no excess. Alcohol before "
+        "sleep raised AHI by 2.33/h overall and 7.10/h in OSA in a meta-analysis "
+        "of 14 RCTs (Kolla 2018)."
+    )
+    null_kwargs = dict(
+        observed_hr=1.0,
+        log_sd=0.0,
+        qol_annual=0.0,
+        qol_years=ALCOHOL_STOP_YEARS,
+        low_qaly=ALCOHOL_STOP_SANITY_RANGE[0],
+        high_qaly=ALCOHOL_STOP_SANITY_RANGE[1],
+        rationale=rationale,
+        sources=sources,
+    )
+    if drinks is None:
+        return make_spec(
+            ALCOHOL_STOP_ID,
+            personalization=(
+                "Needs your alcohol intake: none declared (alcohol_drinks_per_week "
+                f"in {alcohol.get('declared_input_env') or SELF_REPORT_ENV}) and none "
+                f"logged ({alcohol.get('logged_n_days') or 0} days; "
+                f"{alcohol.get('logged_source') or 'nutrition.alcohol_drinks'}), so "
+                "the item is not valued."
+            ),
+            model_details={"alcohol_input": dict(alcohol)},
+            input_status="needs_input",
+            missing_inputs=("alcohol_drinks_per_week",),
+            **null_kwargs,
+        )
+    drinks = float(drinks)
+    if drinks <= 0:
+        return make_spec(
+            ALCOHOL_STOP_ID,
+            personalization=(
+                f"Does not apply: your alcohol intake is 0 drinks/week ({source}), "
+                "so there is nothing to stop (value 0)."
+            ),
+            model_details={"alcohol_input": dict(alcohol)},
+            input_status="not_applicable",
+            **null_kwargs,
+        )
+    hr = alcohol_change_hazard_ratio(drinks)
+    sleep_estimate = protocol_sleep_estimate_from_baseline_dict(baseline)
+    breathing = (
+        float(sleep_estimate.component_burdens.get("breathing", 0.0))
+        if sleep_estimate is not None
+        else 0.0
+    )
+    relief = alcohol_breathing_relief(context.home_sleep_study, breathing, drinks)
+    rr = alcohol_excess_rr(drinks)
+    mortality_text = (
+        f"stopping moves you to the lifetime-nondrinker level (HR {hr:.3f} before "
+        "the engine's evidence adjustments)"
+        if hr < 1.0
+        else "that band carries no excess all-cause risk, so stopping has no "
+        "mortality effect here"
+    )
+    sleep_text = (
+        f" Removing alcohol from drinking nights lowers your modeled breathing "
+        f"burden by {relief:.1%}."
+        if relief > 0
+        else ""
+    )
+    personalization = (
+        f"You drink about {drinks:.1f} drinks/week ({source}), "
+        f"{alcohol_band_label(drinks)} (RR {rr:.2f} vs lifetime nondrinkers): "
+        f"{mortality_text}.{sleep_text}"
+    )
+    return make_spec(
+        ALCOHOL_STOP_ID,
+        observed_hr=publication_bias_correct(
+            hr, study_quality=ALCOHOL_MORTALITY_STUDY_QUALITY
+        ),
+        log_sd=alcohol_change_log_sd(drinks),
+        conf_alpha=ALCOHOL_COHORT_CONFOUNDING_PRIOR.alpha,
+        conf_beta=ALCOHOL_COHORT_CONFOUNDING_PRIOR.beta,
+        qol_annual=0.0,
+        qol_years=ALCOHOL_STOP_YEARS,
+        low_qaly=ALCOHOL_STOP_SANITY_RANGE[0],
+        high_qaly=ALCOHOL_STOP_SANITY_RANGE[1],
+        personalization=personalization,
+        rationale=rationale,
+        sources=sources,
+        sleep_component_relief={"breathing": relief} if relief > 0 else {},
+        has_direct_mortality_effect=hr < 1.0,
+        model_details={
+            "alcohol_input": dict(alcohol),
+            "drinks_per_week": drinks,
+            "band": alcohol_band_label(drinks),
+            "band_rr": rr,
+            "hazard_ratio_before_shrinkage": hr,
+            "mortality_study_quality": ALCOHOL_MORTALITY_STUDY_QUALITY,
+            "breathing_burden": breathing,
+            "breathing_relief": relief,
+        },
+    )
+
+
 def build_preventive_specs(
     baseline: dict[str, Any], context: ProtocolContext
 ) -> dict[str, StackSpec]:
@@ -4215,6 +4358,7 @@ def build_preventive_specs(
     return {
         FLU_VACCINE_ID: build_flu_vaccine_spec(baseline, context),
         BP_CUFF_ID: build_bp_cuff_spec(baseline, context),
+        ALCOHOL_STOP_ID: build_alcohol_stop_spec(baseline, context),
     }
 
 
@@ -5214,6 +5358,10 @@ ITEMS_ADDED_AFTER_RANGE_FREEZE: dict[str, str] = {
     BP_CUFF_ID: (
         "2026-11-29: home blood-pressure cuff with a yearly check (red-team fix "
         "8); its spec range was declared after the freeze."
+    ),
+    ALCOHOL_STOP_ID: (
+        "2026-11-29: stopping alcohol (red-team fix 8); its spec range was "
+        "declared after the freeze."
     ),
 }
 
