@@ -250,6 +250,8 @@ def test_cbt_i_needs_input_without_continuity_metrics(synthetic_snapshot, small_
     assert estimate["value_status"] == "needs_input"
     assert estimate["needs_input"] == ["sleep_continuity_metrics"]
     assert estimate["total_qaly"] == 0.0
+    # Not valued, so not priced: no course sticker on an unvalued estimate.
+    assert estimate["sticker_annual_cost"] == 0.0
     assert "Needs input" in estimate["personalization"]
     assert not pg.is_actionable_item(estimate)
 
@@ -728,6 +730,8 @@ def test_zolpidem_catalog_entry_and_label_constants():
         ("male", 66, ZOLPIDEM_MOTN_REDUCED_DOSE_MG),
         ("female", 40, ZOLPIDEM_MOTN_REDUCED_DOSE_MG),
         ("female", 70, ZOLPIDEM_MOTN_REDUCED_DOSE_MG),
+        # No label dose for another sex value: the lower one.
+        ("other", 40, ZOLPIDEM_MOTN_REDUCED_DOSE_MG),
     ],
 )
 def test_zolpidem_dose_follows_the_label(sex, age, dose):
@@ -1114,6 +1118,7 @@ def test_zolpidem_value_and_cost_scale_with_logged_rescue_nights(
         "next_day_impairment",
         "complex_sleep_behaviours",
         "sleep_apnea_desaturation",
+        "label_adverse_reactions",
     }
 
 
@@ -1171,6 +1176,8 @@ def test_zolpidem_personalization_reports_out_of_label_use_from_the_log(
     assert "4-hours-remaining rule cannot be checked" in text
     # The synthetic conftest stack holds trazodone, another sedating item.
     assert CATALOG["trazodone_50mg"].name in text
+    # Label 2.3's lower dose is not applied: the text says what is assumed.
+    assert "as if the other were stopped" in text
 
 
 def test_zolpidem_personalization_is_quiet_for_label_conformant_use():
@@ -1195,7 +1202,7 @@ def test_zolpidem_personalization_is_quiet_for_label_conformant_use():
     text = zolpidem_motn_personalization(
         log, effect, sex="female", age=40, alcohol_drinks_per_week=0.0
     )
-    assert "1.75 mg" in text and "women and anyone over 65" in text
+    assert "1.75 mg" in text and "for women and anyone over 65" in text
     assert "outside the labels" not in text
     assert "no time of day recorded" not in text
     assert "alcohol" not in text

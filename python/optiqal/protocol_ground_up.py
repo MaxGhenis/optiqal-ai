@@ -961,6 +961,7 @@ def build_cbt_i_spec(baseline: dict[str, Any]) -> StackSpec:
         sources=CBT_I_SOURCES,
         model_details=effect.model_details,
         needs_input=effect.needs_input,
+        annual_cost=effect.annual_cost,
     )
 
 

@@ -215,6 +215,8 @@ def cbt_i_effect(inputs: Mapping[str, Any]) -> SleepItemEffect:
         return SleepItemEffect(
             relief={},
             needs_input=("sleep_continuity_metrics",),
+            # Not valued, so not priced either.
+            annual_cost=0.0,
             model_details={
                 "missing": "WASO and sleep latency are both missing from the "
                 "90-day sleep window, so the continuity burden CBT-I acts on "
@@ -412,8 +414,9 @@ ZOLPIDEM_MOTN_MIN_BEDTIME_REMAINING_H = 4.0
 ZOLPIDEM_IR_MIN_BEDTIME_REMAINING_H = 7.0
 
 # Effect per rescue night. Roth T et al., Sleep 2008;31:1277-84, PMID
-# 18788653, PMC2542968 Table 3: 82 adults with insomnia (crossover), a
-# scheduled awakening after 3.5 h then 4 h in bed, PSG least-squares means.
+# 18788653, PMC2542968 Table 3: 82 adults with insomnia, 3-way crossover;
+# awakened 4 h after lights out, dosed, kept awake 30 min, then back to bed
+# for 4 h (abstract, re-read 2026-11-29); PSG least-squares means.
 # Latency to persistent sleep: placebo 28.12 min, 1.75 mg 16.89, 3.5 mg
 # 9.69. Total sleep time: placebo 183.12 min, 1.75 mg 197.80, 3.5 mg 208.99.
 # WASO after the return to sleep did not differ (15.71 / 15.81 / 15.06), and
@@ -629,8 +632,13 @@ def withheld_hypnotic_rescue_log() -> dict[str, Any]:
 
 
 def zolpidem_motn_dose_mg(sex: str, age: float) -> float:
-    """Label 2.2 and 2.4: 1.75 mg for women and anyone over 65, else 3.5 mg."""
-    if sex == "female" or float(age) > ZOLPIDEM_MOTN_REDUCED_DOSE_OVER_AGE:
+    """Label 2.2 and 2.4: 3.5 mg for men up to 65, else 1.75 mg.
+
+    Judgment: the label doses by sex (1.75 mg women, 3.5 mg men) and gives no
+    dose for another sex value, so anyone not recorded as male gets the lower
+    label dose.
+    """
+    if sex != "male" or float(age) > ZOLPIDEM_MOTN_REDUCED_DOSE_OVER_AGE:
         return ZOLPIDEM_MOTN_REDUCED_DOSE_MG
     return ZOLPIDEM_MOTN_DOSE_MG
 
@@ -720,6 +728,12 @@ def zolpidem_motn_effect(
                     "Label 5.7: lower oxygen saturation in mild-to-moderate "
                     "sleep apnea; no magnitude given, so not modeled."
                 ),
+                "label_adverse_reactions": (
+                    "Label Table 1 (4-week study): gastrointestinal 4% vs 2% "
+                    "placebo, nervous system 5% vs 3% (headache 3% vs 1%), "
+                    "general 3% vs 0%. Not modeled: a utility loss per event "
+                    "would be authored."
+                ),
             },
             "baseline_note": (
                 "Logged rescue nights are already part of the 90-day sleep "
@@ -761,7 +775,8 @@ def zolpidem_motn_personalization(
     details = effect.model_details
     dose = details["dose_mg"]
     reason = (
-        "label 2.2/2.4: women and anyone over 65"
+        "label 2.2/2.4: the lower dose, for women and anyone over 65; the "
+        "label gives no dose for other sex values, so they get it too"
         if dose == ZOLPIDEM_MOTN_REDUCED_DOSE_MG
         else "label 2.2: men up to 65"
     )
@@ -819,7 +834,10 @@ def zolpidem_motn_personalization(
             + ", ".join(concomitant_sedatives)
             + ": label 2.3 calls for 1.75 mg with another CNS depressant and "
             "advises against combining sedative-hypnotics at bedtime or in the "
-            "night, so the optimizers never hold both (insomnia_rx group)."
+            "night. The estimate uses the dose above, as if the other were "
+            "stopped: the optimizers never hold both (insomnia_rx group), and "
+            "the add row on top of it carries the sedation-stack penalty "
+            "instead."
         )
     if sleep_apnea_flag:
         parts.append(
