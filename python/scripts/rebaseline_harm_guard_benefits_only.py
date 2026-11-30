@@ -67,16 +67,23 @@ FIELDS = (
 # Added after the base commit, in both modes: removed so old and new code
 # simulate the same harm list.
 POST_BASE_HARM_IDS = ("atrial_fibrillation",)
+# Catalog items added after the base commit: the base code has no row for
+# them, so they cannot be in a fixture it generated. Their harms are tested
+# where the item is (tests/test_preventive_items.py).
+POST_BASE_ITEM_IDS = ("influenza_vaccine_annual",)
 
 
 def harmed_item_ids() -> list[str]:
     return sorted(
         item_id
         for item_id, entry in CATALOG.items()
-        if entry.harm_effects
-        or entry.interaction_rules
-        or entry.qol_annual < 0
-        or any(effect.annual_qaly.mean < 0 for effect in entry.qol_effects)
+        if item_id not in POST_BASE_ITEM_IDS
+        and (
+            entry.harm_effects
+            or entry.interaction_rules
+            or entry.qol_annual < 0
+            or any(effect.annual_qaly.mean < 0 for effect in entry.qol_effects)
+        )
     )
 
 

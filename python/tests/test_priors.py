@@ -83,7 +83,11 @@ def _literal_projection(priors: dict) -> dict:
 # is never edited to admit them: everything else must still equal it exactly,
 # and every extra row must be declared here.
 POST_FREEZE_INTERVENTION_PRIORS = frozenset(
-    {"l_theanine_200_bedtime", "eight_sleep_pod6_upgrade"}
+    {
+        "l_theanine_200_bedtime",
+        "eight_sleep_pod6_upgrade",
+        "influenza_vaccine_annual",
+    }
 )
 
 

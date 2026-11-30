@@ -26,6 +26,14 @@ from __future__ import annotations
 
 from typing import Dict, Optional
 
+from .preventive_items import (
+    CDC_FLU_BURDEN_URL,
+    FLU_QALD_URL,
+    FLU_VACCINE_ID,
+    FLU_VACCINE_QOL_CATEGORY,
+    FLU_VACCINE_QOL_STUDY_QUALITY,
+    FLU_VACCINE_REVIEW_URL,
+)
 from .provisional_params import (
     EIGHT_SLEEP_POD6_QOL_CATEGORY,
     EIGHT_SLEEP_POD6_QOL_STUDY_QUALITY,
@@ -394,6 +402,20 @@ GENERAL_QOL_EVIDENCE: Dict[str, QolEvidence] = {
         "mechanistic_or_self_experiment",
         "pain_joint",
         note="Animal-only evidence; no human RCTs.",
+    ),
+    # Published delta: the claim is the Cochrane placebo-controlled RR on
+    # lab-confirmed influenza times CDC age-band illness rates times the
+    # Fragaszy community-cohort QALD per case, with no authored shading.
+    FLU_VACCINE_ID: QolEvidence(
+        FLU_VACCINE_QOL_STUDY_QUALITY,
+        FLU_VACCINE_QOL_CATEGORY,
+        "published_delta",
+        note=(
+            "Averted influenza illness: placebo-controlled RCT meta-analysis on "
+            "an objective endpoint (lab-confirmed influenza), CDC age-band "
+            "burden and a measured EQ-5D loss per case."
+        ),
+        sources=(FLU_VACCINE_REVIEW_URL, CDC_FLU_BURDEN_URL, FLU_QALD_URL),
     ),
 }
 

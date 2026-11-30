@@ -29,7 +29,12 @@ from .catalog import (
     InsuranceContext,
     public_display_category,
 )
-from .confounding import CATEGORY_PRIORS, ConfoundingPrior
+from .confounding import (
+    CATEGORY_PRIORS,
+    ConfoundingPrior,
+    get_confounding_prior,
+    publication_bias_correct,
+)
 from .exercise import ExerciseModel
 from .harm_annotations import (
     DEFAULT_HARM_GUARD,
@@ -44,6 +49,22 @@ from .intervention import (
     Intervention,
     MortalityEffect,
     allocate_interaction_rule,
+)
+from .preventive_items import (
+    CDC_ADULT_SCHEDULE_URL,
+    CDC_FLU_BURDEN_URL,
+    CDC_FLU_PRICE_LIST_URL,
+    CMS_PFS_URL,
+    FLU_QALD_URL,
+    FLU_VACCINE_FEVER_CONTROL,
+    FLU_VACCINE_FEVER_VACCINATED,
+    FLU_VACCINE_HORIZON_YEARS,
+    FLU_VACCINE_ID,
+    FLU_VACCINE_MORTALITY_STUDY_QUALITY,
+    FLU_VACCINE_REVIEW_URL,
+    FLU_VACCINE_RR,
+    FLU_VACCINE_SANITY_RANGE,
+    flu_vaccine_parameters,
 )
 from .priors import load_priors
 from .profile import Profile
@@ -1046,9 +1067,10 @@ def is_sticker_perspective(insurance: InsuranceContext) -> bool:
     """True when the context leaves every price at sticker (no payer share).
 
     With ``cost_share >= 1`` a covered claim and a denied one both cost the
-    full sticker, so ``patient_cost`` returns the sticker for every item.
+    full sticker, so ``patient_cost`` returns the sticker for every item,
+    unless the context covers ACA preventive services at $0.
     """
-    return float(insurance.cost_share) >= 1.0
+    return float(insurance.cost_share) >= 1.0 and not insurance.covers_aca_preventive
 
 
 def item_annual_costs(
@@ -1079,6 +1101,7 @@ def cost_perspective_payload(insurance: InsuranceContext) -> dict[str, Any]:
         "perspective": "sticker" if sticker else "patient_out_of_pocket",
         "cost_share": float(insurance.cost_share),
         "denial_rate": dict(insurance.denial_rate),
+        "covers_aca_preventive": bool(insurance.covers_aca_preventive),
         "note": (
             "Every item is priced at its cash retail sticker."
             if sticker
@@ -3908,6 +3931,97 @@ def build_exercise_specs(
     return specs
 
 
+# Judgment: the preventive items' mortality legs rest on RCT evidence (or a
+# cohort meta-analysis for alcohol), so their confounding prior is the
+# calibrated category prior adjusted for that evidence type
+# (confounding.get_confounding_prior), not an item-level number.
+PREVENTIVE_RCT_CONFOUNDING_PRIOR = get_confounding_prior("medical", "rct")
+
+
+def build_flu_vaccine_spec(
+    baseline: dict[str, Any],
+    context: ProtocolContext,
+    *,
+    burden_multiplier: float = 1.0,
+    vaccine_rr: float = FLU_VACCINE_RR,
+) -> StackSpec:
+    """Annual influenza vaccine, valued if not already vaccinated yearly.
+
+    Age-banded CDC 2023-24 illness and death rates, the Cochrane RR on
+    lab-confirmed influenza and the Flu Watch QALD per case give a yearly QoL
+    gain and hazard ratio at the person's age in each season of the horizon
+    (``preventive_items.flu_vaccine_parameters``). The derived HR takes the
+    mortality study-quality shrinkage of its tier; the QoL claim takes the QoL
+    evidence guard in ``estimate_item``; the confounding prior acts in the
+    simulator. ``burden_multiplier`` (a heavier or milder season) and
+    ``vaccine_rr`` are sensitivity inputs; the defaults are the sourced values.
+    """
+    profile = context.profile
+    sleep_estimate = protocol_sleep_estimate_from_baseline_dict(baseline)
+    params = flu_vaccine_parameters(
+        profile,
+        horizon_years=FLU_VACCINE_HORIZON_YEARS,
+        discount_rate=QALY_DISCOUNT_RATE,
+        baseline_hazard_multiplier=sleep_baseline_mortality_multiplier(sleep_estimate),
+        burden_multiplier=burden_multiplier,
+        vaccine_rr=vaccine_rr,
+    )
+    observed_hr = publication_bias_correct(
+        params.observed_hr, study_quality=FLU_VACCINE_MORTALITY_STUDY_QUALITY
+    )
+    first = params.years[0]
+    averted_cases = first.illness_per_100k / 1e5 * (1.0 - vaccine_rr) * 100.0
+    averted_deaths = first.deaths_per_100k * (1.0 - vaccine_rr)
+    personalization = (
+        f"Valued as if you are not already vaccinated every season (health.db has no "
+        f"vaccination record). At age {profile.age}, CDC 2023-24 rates for your age "
+        f"band give about {averted_cases:.1f} averted influenza illnesses per 100 "
+        f"vaccinated adults a season and {averted_deaths:.1f} averted deaths per "
+        f"100,000; the {params.horizon_years}-season horizon follows your age bands."
+    )
+    return make_spec(
+        FLU_VACCINE_ID,
+        observed_hr=observed_hr,
+        log_sd=params.log_sd,
+        conf_alpha=PREVENTIVE_RCT_CONFOUNDING_PRIOR.alpha,
+        conf_beta=PREVENTIVE_RCT_CONFOUNDING_PRIOR.beta,
+        qol_annual=params.qol_annual,
+        qol_years=float(params.horizon_years),
+        low_qaly=FLU_VACCINE_SANITY_RANGE[0],
+        high_qaly=FLU_VACCINE_SANITY_RANGE[1],
+        personalization=personalization,
+        rationale=(
+            "ACIP recommends one dose every season for adults 19 and up. In "
+            f"placebo-controlled trials of healthy adults the vaccine cut "
+            f"lab-confirmed influenza by {1.0 - FLU_VACCINE_RR:.0%} (RR "
+            f"{FLU_VACCINE_RR}); deaths are assumed to fall by the same share. "
+            f"Fever after vaccination rises from {FLU_VACCINE_FEVER_CONTROL:.1%} to "
+            f"{FLU_VACCINE_FEVER_VACCINATED:.1%} and is charged as a sourced harm."
+        ),
+        sources=(
+            FLU_VACCINE_REVIEW_URL,
+            CDC_FLU_BURDEN_URL,
+            FLU_QALD_URL,
+            CDC_ADULT_SCHEDULE_URL,
+            CDC_FLU_PRICE_LIST_URL,
+            CMS_PFS_URL,
+        ),
+        has_direct_mortality_effect=True,
+        model_details={
+            "flu_vaccine": params.payload(),
+            "mortality_study_quality": FLU_VACCINE_MORTALITY_STUDY_QUALITY,
+            "confounding_prior": "medical category prior adjusted for RCT evidence",
+        },
+    )
+
+
+def build_preventive_specs(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> dict[str, StackSpec]:
+    """Ground-up specs for the preventive items (preventive_items.py)."""
+    return {FLU_VACCINE_ID: build_flu_vaccine_spec(baseline, context)}
+
+
 def build_additional_specs(
     baseline: dict[str, Any],
     context: ProtocolContext | None = None,
@@ -4651,6 +4765,9 @@ def build_additional_specs(
                 low_qaly=EIGHT_SLEEP_POD6_SANITY_RANGE[0],
                 high_qaly=EIGHT_SLEEP_POD6_SANITY_RANGE[1],
             ),
+            # Preventive items (added 2026-11-29): flu vaccine, home BP cuff,
+            # stopping alcohol. Personal inputs are read at runtime.
+            **build_preventive_specs(baseline, context),
         }
     )
 
@@ -4893,6 +5010,10 @@ ITEMS_ADDED_AFTER_RANGE_FREEZE: dict[str, str] = {
     EIGHT_SLEEP_POD6_UPGRADE_ID: (
         "2026-09-24: Eight Sleep Pod 6 upgrade with provisional parameters; "
         "its spec range was declared after the freeze."
+    ),
+    FLU_VACCINE_ID: (
+        "2026-11-29: annual influenza vaccine (red-team fix 8); its spec range "
+        "was declared after the freeze."
     ),
 }
 

@@ -77,6 +77,7 @@ _INTERVENTION_KEYS = {
     "hiit_3x_week",
     "humidifier_nightly",
     "hyaluronic_acid_120",
+    "influenza_vaccine_annual",
     "infrared_sauna_4x_week",
     "l_lysine_1000",
     "l_theanine_200",
