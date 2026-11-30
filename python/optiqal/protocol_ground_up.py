@@ -51,12 +51,16 @@ from .intervention import (
     allocate_interaction_rule,
 )
 from .preventive_items import (
+    ALCOHOL_AHI_INCREASE,
+    ALCOHOL_BREATHING_MODES,
     ALCOHOL_MORTALITY_STUDY_QUALITY,
     ALCOHOL_MORTALITY_URL,
+    ALCOHOL_SLEEP_APNEA_FULL_TEXT_URL,
     ALCOHOL_SLEEP_APNEA_URL,
     ALCOHOL_STOP_ID,
     ALCOHOL_STOP_SANITY_RANGE,
     ALCOHOL_STOP_YEARS,
+    ALCOHOL_TRIAL_DRINKS_PER_NIGHT,
     BP_CUFF_ID,
     BP_CUFF_LEAD_TIME_YEARS,
     BP_CUFF_MORTALITY_STUDY_QUALITY,
@@ -67,6 +71,7 @@ from .preventive_items import (
     CDC_FLU_BURDEN_URL,
     CDC_FLU_PRICE_LIST_URL,
     CMS_PFS_URL,
+    DEFAULT_ALCOHOL_BREATHING_MODE,
     FLU_QALD_URL,
     FLU_VACCINE_FEVER_CONTROL,
     FLU_VACCINE_FEVER_VACCINATED,
@@ -77,6 +82,7 @@ from .preventive_items import (
     FLU_VACCINE_RR,
     FLU_VACCINE_SANITY_RANGE,
     USPSTF_HYPERTENSION_URL,
+    AlcoholBreathingMode,
     alcohol_band_label,
     alcohol_breathing_relief,
     alcohol_change_hazard_ratio,
@@ -310,6 +316,12 @@ class ProtocolContext:
     # from it ahead of the nutrition log. None = nothing declared, so every
     # habit is unknown.
     self_reported_routine: SelfReportedRoutine | None = None
+    # Breathing leg of stopping alcohol (preventive_items.ALCOHOL_BREATHING_MODES):
+    # "dose_scaled" (default) scales the Kolla 2018 overall effect to the
+    # weekly intake on a study-burden curve without the engine's REI-5 jump;
+    # "off" drops the leg; "per_drink_night" is the first form (full trial
+    # effect per drink, OSA-subgroup effect at REI >= 5), kept for comparison.
+    alcohol_breathing: AlcoholBreathingMode = DEFAULT_ALCOHOL_BREATHING_MODE
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -4244,12 +4256,22 @@ def build_alcohol_stop_spec(
     item does not apply). A positive intake gives the all-cause HR of moving
     to the lifetime-nondrinker level (Zhao 2023 bands, floored at RR 1) and,
     when a home sleep study is on file, the breathing relief of removing the
-    Kolla 2018 alcohol effect from drinking nights.
+    Kolla 2018 alcohol effect, computed as ``context.alcohol_breathing`` says
+    (``preventive_items.ALCOHOL_BREATHING_MODES``).
     """
+    if context.alcohol_breathing not in ALCOHOL_BREATHING_MODES:
+        raise ValueError(
+            f"alcohol_breathing must be one of {ALCOHOL_BREATHING_MODES}, "
+            f"got {context.alcohol_breathing!r}"
+        )
     alcohol = _resolved_alcohol_input(baseline, context)
     drinks = alcohol.get("drinks_per_week")
     source = str(alcohol.get("source") or alcohol.get("status") or "unknown")
-    sources = (ALCOHOL_MORTALITY_URL, ALCOHOL_SLEEP_APNEA_URL)
+    sources = (
+        ALCOHOL_MORTALITY_URL,
+        ALCOHOL_SLEEP_APNEA_URL,
+        ALCOHOL_SLEEP_APNEA_FULL_TEXT_URL,
+    )
     rationale = (
         "All-cause mortality by mean daily intake vs lifetime nondrinkers comes "
         "from a meta-analysis of 107 cohorts adjusted for former-drinker bias "
@@ -4301,7 +4323,12 @@ def build_alcohol_stop_spec(
         if sleep_estimate is not None
         else 0.0
     )
-    relief = alcohol_breathing_relief(context.home_sleep_study, breathing, drinks)
+    relief = alcohol_breathing_relief(
+        context.home_sleep_study,
+        breathing,
+        drinks,
+        mode=context.alcohol_breathing,
+    )
     rr = alcohol_excess_rr(drinks)
     mortality_text = (
         f"stopping moves you to the lifetime-nondrinker level (HR {hr:.3f} before "
@@ -4310,12 +4337,20 @@ def build_alcohol_stop_spec(
         else "that band carries no excess all-cause risk, so stopping has no "
         "mortality effect here"
     )
-    sleep_text = (
-        f" Removing alcohol from drinking nights lowers your modeled breathing "
-        f"burden by {relief:.1%}."
-        if relief > 0
-        else ""
-    )
+    if relief > 0 and context.alcohol_breathing == "dose_scaled":
+        sleep_text = (
+            f" On your home sleep study, the trial effect on breathing (AHI "
+            f"+{ALCOHOL_AHI_INCREASE}/h per {ALCOHOL_TRIAL_DRINKS_PER_NIGHT:g}-drink "
+            f"night), scaled to {drinks:.1f} drinks/week, is {relief:.1%} of your "
+            "modeled breathing burden."
+        )
+    elif relief > 0:
+        sleep_text = (
+            f" Removing alcohol from drinking nights lowers your modeled breathing "
+            f"burden by {relief:.1%}."
+        )
+    else:
+        sleep_text = ""
     personalization = (
         f"You drink about {drinks:.1f} drinks/week ({source}), "
         f"{alcohol_band_label(drinks)} (RR {rr:.2f} vs lifetime nondrinkers): "
@@ -4347,6 +4382,7 @@ def build_alcohol_stop_spec(
             "mortality_study_quality": ALCOHOL_MORTALITY_STUDY_QUALITY,
             "breathing_burden": breathing,
             "breathing_relief": relief,
+            "breathing_mode": context.alcohol_breathing,
         },
     )
 

@@ -575,7 +575,8 @@ SLEEP_RELIEF_EVIDENCE: Dict[str, QolEvidence] = {
         _SLEEP,
         note=(
             "Meta-analysis of 14 RCTs of alcohol before sleep with objective "
-            "AHI and SpO2 endpoints, applied to drinking nights."
+            "AHI and SpO2 endpoints, scaled to the weekly intake from the "
+            "trials' median dose (alcohol_breathing='dose_scaled')."
         ),
         sources=(ALCOHOL_SLEEP_APNEA_URL,),
     ),

@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Literal, Mapping, Optional, Sequence
 
 from .lifecycle import get_mortality_rate
 from .profile import (
     ALCOHOL_ALL_CAUSE_MORTALITY_RR,
+    STANDARD_DRINK_GRAMS_ETHANOL,
     Profile,
     alcohol_grams_per_day,
     alcohol_mortality_rr,
@@ -552,13 +553,50 @@ ALCOHOL_AHI_INCREASE_OSA = 7.10
 ALCOHOL_MEAN_SPO2_DROP = 0.60
 ALCOHOL_NADIR_SPO2_DROP = 1.25
 ALCOHOL_SLEEP_APNEA_URL = "https://pubmed.ncbi.nlm.nih.gov/30017492/"
-# Judgment: the OSA subgroup effect applies at a study REI >= 5 events/h (the
-# usual diagnostic threshold), the overall effect below it.
+# Kolla 2018 full text (author manuscript PMC8520474, read via NCBI PMC efetch
+# 2026-11-29), on the trial doses: at 70 kg body weight and 14 g per standard
+# drink the trials gave 1.5 to 6 drinks a night, most of them 2 to 3; in g/kg,
+# "from 0.325 g/kg to 1.2 g/kg with a median dose of 0.5 g/kg". The median
+# trial night is therefore 0.5 g/kg x 70 kg / 14 g = 2.5 standard drinks, and
+# the largest about 6.
+ALCOHOL_TRIAL_MEDIAN_DOSE_G_PER_KG = 0.5
+ALCOHOL_TRIAL_REFERENCE_WEIGHT_KG = 70.0
+ALCOHOL_TRIAL_DRINKS_PER_NIGHT = (
+    ALCOHOL_TRIAL_MEDIAN_DOSE_G_PER_KG
+    * ALCOHOL_TRIAL_REFERENCE_WEIGHT_KG
+    / STANDARD_DRINK_GRAMS_ETHANOL
+)
+ALCOHOL_TRIAL_MAX_DRINKS_PER_NIGHT = 6.0
+ALCOHOL_SLEEP_APNEA_FULL_TEXT_URL = "https://pmc.ncbi.nlm.nih.gov/articles/PMC8520474/"
+
+# How the breathing leg of stopping alcohol is computed (ProtocolContext
+# field ``alcohol_breathing``).
+#   "dose_scaled" (default): the Kolla overall effect (AHI +2.33/h, SpO2) per
+#       median trial dose, scaled to the person's weekly intake, evaluated on
+#       the engine's study-burden curve with its jump at REI 5 removed.
+#   "off": no breathing leg (mortality only).
+#   "per_drink_night": the first form of this item, kept for comparison. Each
+#       drink is a separate night carrying the full trial effect, with the OSA
+#       subgroup effect (7.10/h) at REI >= 5, evaluated on the engine curve
+#       as it is. Near REI 5 its value is driven by the engine's step, not by
+#       the evidence (red-team review of unit B2, 2026-11-29).
+AlcoholBreathingMode = Literal["dose_scaled", "off", "per_drink_night"]
+ALCOHOL_BREATHING_MODES: tuple[str, ...] = ("dose_scaled", "off", "per_drink_night")
+DEFAULT_ALCOHOL_BREATHING_MODE: AlcoholBreathingMode = "dose_scaled"
+
+# "per_drink_night" only. Judgment: the OSA subgroup effect applies at a study
+# REI >= 5 events/h (the usual diagnostic threshold), the overall effect below
+# it.
 ALCOHOL_OSA_REI_THRESHOLD = 5.0
-# Judgment: each drink is on a separate night, up to every night (7 a week),
-# and a drinking night carries the full trial effect (the Kolla trials dosed
-# alcohol on the study night), a dry night none.
+# "per_drink_night" only. Judgment: each drink is on a separate night, up to
+# every night (7 a week), and a drinking night carries the full trial effect
+# (the Kolla trials dosed alcohol on the study night), a dry night none.
 ALCOHOL_MAX_DRINKING_NIGHTS = 7.0
+# The REI at which sleep._study_breathing_burden steps from 0.10 x REI/5 to
+# 0.25 + ... (a diagnostic-category jump). "dose_scaled" integrates the
+# engine curve's slope across it and leaves the jump out.
+ENGINE_STUDY_REI_STEP = 5.0
+
 # Judgment: stopping returns all-cause risk to the lifetime-nondrinker level
 # of Zhao's comparison (former drinkers carried higher risk there, read as
 # sick-quitter confounding, not a harm of stopping). Bands whose RR is below
@@ -627,28 +665,79 @@ def alcohol_band_label(drinks_per_week: float) -> str:
 
 
 def alcohol_drinking_night_share(drinks_per_week: float) -> float:
-    """Share of nights with alcohol at this intake (see the judgment above)."""
+    """Share of nights with alcohol at this intake ("per_drink_night" only)."""
     return min(max(float(drinks_per_week), 0.0), ALCOHOL_MAX_DRINKING_NIGHTS) / 7.0
 
 
-def _study_without_alcohol(
-    study: SleepStudyResult, night_share: float
-) -> SleepStudyResult:
-    ahi_increase = (
-        ALCOHOL_AHI_INCREASE_OSA
-        if study.rei >= ALCOHOL_OSA_REI_THRESHOLD
-        else ALCOHOL_AHI_INCREASE
+def alcohol_trial_dose_exposure(drinks_per_week: float) -> float:
+    """Mean nightly alcohol exposure in median Kolla trial doses.
+
+    Judgment: the breathing effect is linear in the dose, so a night with d
+    drinks carries d / 2.5 of the trial effect, and the weekly mean is
+    drinks_per_week / (7 x 2.5) whatever the drinks per occasion are.
+    Judgment: the dose is not extrapolated past the trials' largest night
+    (about 6 drinks), so the exposure stops rising at 6 drinks every night
+    (42 a week).
+    """
+    drinks = min(
+        max(float(drinks_per_week), 0.0), 7.0 * ALCOHOL_TRIAL_MAX_DRINKS_PER_NIGHT
     )
+    return drinks / 7.0 / ALCOHOL_TRIAL_DRINKS_PER_NIGHT
+
+
+def _study_without_alcohol(
+    study: SleepStudyResult, exposure: float, ahi_increase: float
+) -> SleepStudyResult:
+    """The study with ``exposure`` trial-effect units of alcohol removed."""
     return replace(
         study,
-        rei=max(study.rei - night_share * ahi_increase, 0.0),
+        rei=max(study.rei - exposure * ahi_increase, 0.0),
         mean_spo2=None
         if study.mean_spo2 is None
-        else min(study.mean_spo2 + night_share * ALCOHOL_MEAN_SPO2_DROP, 100.0),
+        else min(study.mean_spo2 + exposure * ALCOHOL_MEAN_SPO2_DROP, 100.0),
         nadir_spo2=None
         if study.nadir_spo2 is None
-        else min(study.nadir_spo2 + night_share * ALCOHOL_NADIR_SPO2_DROP, 100.0),
+        else min(study.nadir_spo2 + exposure * ALCOHOL_NADIR_SPO2_DROP, 100.0),
     )
+
+
+def step_free_study_burden_drop(
+    with_alcohol: SleepStudyResult, without_alcohol: SleepStudyResult
+) -> float:
+    """Study-burden drop between two studies, without the engine's REI-5 jump.
+
+    ``sleep._study_breathing_burden`` jumps at REI 5. When the REI path from
+    ``with_alcohol`` down to ``without_alcohol`` crosses 5, the drop is split
+    there: the part at or above 5 (with-alcohol SpO2), then the part from just
+    below 5 down; the jump itself is left out. Otherwise it is the plain
+    difference. The drop is continuous in both REIs and in the SpO2 values.
+    """
+    high = with_alcohol.rei
+    low = without_alcohol.rei
+    if low < ENGINE_STUDY_REI_STEP <= high:
+        at_step = replace(with_alcohol, rei=ENGINE_STUDY_REI_STEP)
+        below_step = replace(
+            with_alcohol, rei=math.nextafter(ENGINE_STUDY_REI_STEP, 0.0)
+        )
+        return (
+            _study_breathing_burden(with_alcohol)
+            - _study_breathing_burden(at_step)
+            + _study_breathing_burden(below_step)
+            - _study_breathing_burden(without_alcohol)
+        )
+    return _study_breathing_burden(with_alcohol) - _study_breathing_burden(
+        without_alcohol
+    )
+
+
+def _relief_from_counterfactual_study(
+    study_burden: float, study_burden_without: float, breathing_burden: float
+) -> float:
+    """Relief when the study burden falls from ``study_burden`` to ``..._without``."""
+    b = float(breathing_burden)
+    wearable = max(4.0 * b - 3.0 * study_burden, 0.0) if study_burden >= b else b
+    b_without = max(wearable, 0.25 * wearable + 0.75 * study_burden_without)
+    return min(max(1.0 - b_without / b, 0.0), 1.0)
 
 
 def alcohol_breathing_relief(
@@ -656,28 +745,55 @@ def alcohol_breathing_relief(
     breathing_burden: float,
     drinks_per_week: float,
     target_drinks_per_week: float = 0.0,
+    *,
+    mode: str = DEFAULT_ALCOHOL_BREATHING_MODE,
 ) -> float:
     """Fraction of the modeled breathing burden that the change removes.
 
     The home study's REI and SpO2 are read as averages over the person's usual
-    mix of drinking and dry nights. Removing the Kolla effect from the nights
-    that stop being drinking nights gives the study as it would read after the
-    change. The model blends the study into the wearable burden w as
-    ``max(w, 0.25 w + 0.75 s)`` (``sleep.apply_sleep_study``); w is recovered
-    from the blended burden b: ``4 b - 3 s`` when the study branch is the
-    larger one (``s >= b``), else b itself. Without a study there is nothing
-    to adjust and the relief is 0.
+    mix of drinking and dry nights. Removing the Kolla effect for the alcohol
+    that stops gives the study as it would read after the change. The model
+    blends the study into the wearable burden w as ``max(w, 0.25 w + 0.75 s)``
+    (``sleep.apply_sleep_study``); w is recovered from the blended burden b:
+    ``4 b - 3 s`` when the study branch is the larger one (``s >= b``), else b
+    itself. Without a study there is nothing to adjust and the relief is 0.
+
+    ``mode`` is one of ``ALCOHOL_BREATHING_MODES`` (see there).
     """
-    if study is None or breathing_burden <= 0:
-        return 0.0
-    share = alcohol_drinking_night_share(drinks_per_week) - (
-        alcohol_drinking_night_share(target_drinks_per_week)
-    )
-    if share <= 0:
+    if mode not in ALCOHOL_BREATHING_MODES:
+        raise ValueError(
+            f"alcohol_breathing must be one of {ALCOHOL_BREATHING_MODES}, got {mode!r}"
+        )
+    if mode == "off" or study is None or breathing_burden <= 0:
         return 0.0
     s_with = _study_breathing_burden(study)
-    s_without = _study_breathing_burden(_study_without_alcohol(study, share))
-    b = float(breathing_burden)
-    wearable = max(4.0 * b - 3.0 * s_with, 0.0) if s_with >= b else b
-    b_without = max(wearable, 0.25 * wearable + 0.75 * s_without)
-    return min(max(1.0 - b_without / b, 0.0), 1.0)
+    if mode == "per_drink_night":
+        share = alcohol_drinking_night_share(drinks_per_week) - (
+            alcohol_drinking_night_share(target_drinks_per_week)
+        )
+        if share <= 0:
+            return 0.0
+        ahi_increase = (
+            ALCOHOL_AHI_INCREASE_OSA
+            if study.rei >= ALCOHOL_OSA_REI_THRESHOLD
+            else ALCOHOL_AHI_INCREASE
+        )
+        s_without = _study_breathing_burden(
+            _study_without_alcohol(study, share, ahi_increase)
+        )
+        return _relief_from_counterfactual_study(s_with, s_without, breathing_burden)
+    exposure = alcohol_trial_dose_exposure(drinks_per_week) - (
+        alcohol_trial_dose_exposure(target_drinks_per_week)
+    )
+    if exposure <= 0:
+        return 0.0
+    # Judgment: the overall Kolla effect at every REI. The OSA-subgroup effect
+    # (7.10/h, two small trials in diagnosed OSA) is not used, so the effect
+    # does not jump at the diagnostic threshold; this understates the relief
+    # for a drinker with moderate or severe OSA.
+    drop = step_free_study_burden_drop(
+        study, _study_without_alcohol(study, exposure, ALCOHOL_AHI_INCREASE)
+    )
+    return _relief_from_counterfactual_study(
+        s_with, max(s_with - drop, 0.0), breathing_burden
+    )

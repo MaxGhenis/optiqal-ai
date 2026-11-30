@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from optiqal import preventive_items as pi
@@ -861,21 +861,190 @@ def test_alcohol_hazard_ratio_is_bounded_and_monotone(low, high):
     )
 
 
+def _synthetic_study(rei, mean_spo2=95.0, nadir_spo2=88.0, study_type="home"):
+    from optiqal.sleep import SleepStudyResult
+
+    return SleepStudyResult(
+        study_type=study_type, rei=rei, mean_spo2=mean_spo2, nadir_spo2=nadir_spo2
+    )
+
+
+def _blended_breathing_burden(study, wearable):
+    """The breathing burden the engine gives a wearable burden plus this study."""
+    from optiqal.sleep import _study_breathing_burden
+
+    s = _study_breathing_burden(study)
+    return max(wearable, 0.25 * wearable + 0.75 * s)
+
+
+def _first_form_relief(study, breathing_burden, drinks, target=0.0):
+    """The relief exactly as commit 03d1cc21 computed it (reference copy)."""
+    from optiqal.sleep import _study_breathing_burden
+
+    if study is None or breathing_burden <= 0:
+        return 0.0
+    share = min(max(drinks, 0.0), 7.0) / 7.0 - min(max(target, 0.0), 7.0) / 7.0
+    if share <= 0:
+        return 0.0
+    ahi = 7.10 if study.rei >= 5.0 else 2.33
+    without = replace(
+        study,
+        rei=max(study.rei - share * ahi, 0.0),
+        mean_spo2=min(study.mean_spo2 + share * 0.60, 100.0),
+        nadir_spo2=min(study.nadir_spo2 + share * 1.25, 100.0),
+    )
+    s_with = _study_breathing_burden(study)
+    s_without = _study_breathing_burden(without)
+    b = float(breathing_burden)
+    wearable = max(4.0 * b - 3.0 * s_with, 0.0) if s_with >= b else b
+    b_without = max(wearable, 0.25 * wearable + 0.75 * s_without)
+    return min(max(1.0 - b_without / b, 0.0), 1.0)
+
+
+# The engine's largest study-burden slopes (sleep._study_breathing_burden):
+# severity core 0.025 per event/h (REI 5-15), 0.06/3 per SpO2 point (mean),
+# 0.10/6 per point (nadir), times the 1.08 home-study multiplier. With the
+# 0.75 study weight in the blend, these bound how fast the dose-scaled relief
+# can rise per drink a week.
+def _dose_scaled_relief_slope_bound(breathing_burden):
+    per_trial_dose = 1.08 * (
+        0.025 * pi.ALCOHOL_AHI_INCREASE
+        + 0.06 / 3.0 * pi.ALCOHOL_MEAN_SPO2_DROP
+        + 0.10 / 6.0 * pi.ALCOHOL_NADIR_SPO2_DROP
+    )
+    per_drink_week = per_trial_dose / (7.0 * pi.ALCOHOL_TRIAL_DRINKS_PER_NIGHT)
+    return 0.75 * per_drink_week / breathing_burden
+
+
+REI_BOTH_SIDES_OF_5 = st.floats(min_value=2.0, max_value=9.0)
+
+
+def test_alcohol_breathing_default_and_modes():
+    assert pi.ALCOHOL_BREATHING_MODES == ("dose_scaled", "off", "per_drink_night")
+    assert pi.DEFAULT_ALCOHOL_BREATHING_MODE == "dose_scaled"
+    field = pgu.ProtocolContext.__dataclass_fields__["alcohol_breathing"]
+    assert field.default == "dose_scaled"
+    study = _synthetic_study(6.0)
+    with pytest.raises(ValueError, match="alcohol_breathing"):
+        pi.alcohol_breathing_relief(study, 0.3, 7.0, mode="nightly")
+
+
+def test_alcohol_trial_dose_is_the_kolla_median():
+    # Kolla 2018: median 0.5 g/kg at 70 kg, 14 g per drink = 2.5 drinks a night.
+    assert pi.ALCOHOL_TRIAL_DRINKS_PER_NIGHT == pytest.approx(2.5)
+    assert pi.alcohol_trial_dose_exposure(0.0) == 0.0
+    assert pi.alcohol_trial_dose_exposure(17.5) == pytest.approx(1.0)
+    # Not extrapolated past 6 drinks every night.
+    assert pi.alcohol_trial_dose_exposure(42.0) == pytest.approx(6.0 / 2.5)
+    assert pi.alcohol_trial_dose_exposure(100.0) == pi.alcohol_trial_dose_exposure(42.0)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    rei=REI_BOTH_SIDES_OF_5,
+    mean_spo2=st.floats(min_value=92.0, max_value=97.0),
+    nadir_spo2=st.floats(min_value=80.0, max_value=95.0),
+    wearable=st.floats(min_value=0.0, max_value=0.3),
+    drinks=st.floats(min_value=0.0, max_value=44.0),
+    step=st.floats(min_value=1e-6, max_value=2.0),
+)
+def test_dose_scaled_relief_is_continuous_in_drinks_across_rei_5(
+    rei, mean_spo2, nadir_spo2, wearable, drinks, step
+):
+    """No jump in drinks/week, for studies on either side of the REI-5 step."""
+    study = _synthetic_study(rei, mean_spo2, nadir_spo2)
+    burden = _blended_breathing_burden(study, wearable)
+    low = pi.alcohol_breathing_relief(study, burden, drinks)
+    high = pi.alcohol_breathing_relief(study, burden, drinks + step)
+    assert 0.0 <= low <= high <= 1.0
+    assert high - low <= _dose_scaled_relief_slope_bound(burden) * step + 1e-12
+
+
+def test_first_form_jumps_at_the_rei_5_step_and_dose_scaled_does_not():
+    """The artifact the review found: a mild study crossing REI 5."""
+    study = _synthetic_study(5.5)
+    burden = _blended_breathing_burden(study, 0.1)
+    # 7.10/h x drinks/7 removes 0.5 events/h at 0.493 drinks/week.
+    before, after = 0.49, 0.50
+    jump = pi.alcohol_breathing_relief(
+        study, burden, after, mode="per_drink_night"
+    ) - pi.alcohol_breathing_relief(study, burden, before, mode="per_drink_night")
+    bound = _dose_scaled_relief_slope_bound(burden) * (after - before)
+    assert jump > 100 * bound
+    smooth = pi.alcohol_breathing_relief(study, burden, after) - (
+        pi.alcohol_breathing_relief(study, burden, before)
+    )
+    assert 0.0 <= smooth <= bound
+    # At 3 drinks/week the first form removes most of the burden; the
+    # dose-scaled form a few percent.
+    first = pi.alcohol_breathing_relief(study, burden, 3.0, mode="per_drink_night")
+    scaled = pi.alcohol_breathing_relief(study, burden, 3.0)
+    assert first > 0.5 and 0.0 < scaled < 0.05
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    rei=st.floats(min_value=0.5, max_value=12.0),
+    delta=st.floats(min_value=1e-6, max_value=0.5),
+    exposure=st.floats(min_value=0.0, max_value=2.4),
+)
+def test_step_free_study_drop_is_continuous_in_rei(rei, delta, exposure):
+    from optiqal.sleep import _study_breathing_burden
+
+    def drop(value):
+        study = _synthetic_study(value)
+        without = pi._study_without_alcohol(study, exposure, pi.ALCOHOL_AHI_INCREASE)
+        return study, without, pi.step_free_study_burden_drop(study, without)
+
+    study, without, low = drop(rei)
+    _, _, high = drop(rei + delta)
+    # Each end moves with slope at most 0.025 x 1.08 per event/h.
+    assert abs(high - low) <= 2 * 0.025 * 1.08 * delta + 1e-12
+    assert low >= -1e-12
+    if not (without.rei < pi.ENGINE_STUDY_REI_STEP <= study.rei):
+        # Off the step it is the engine's own difference.
+        assert low == _study_breathing_burden(study) - _study_breathing_burden(without)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    rei=st.floats(min_value=0.0, max_value=40.0),
+    wearable=st.floats(min_value=0.0, max_value=0.5),
+    burden=st.one_of(st.none(), st.floats(min_value=0.01, max_value=1.0)),
+    drinks=st.floats(min_value=0.0, max_value=60.0),
+    target=st.floats(min_value=0.0, max_value=60.0),
+)
+def test_first_form_mode_reproduces_the_first_form_exactly(
+    rei, wearable, burden, drinks, target
+):
+    study = _synthetic_study(rei)
+    if burden is None:
+        burden = _blended_breathing_burden(study, wearable)
+    assume(burden > 0)
+    assert pi.alcohol_breathing_relief(
+        study, burden, drinks, target, mode="per_drink_night"
+    ) == _first_form_relief(study, burden, drinks, target)
+
+
 @settings(max_examples=100, deadline=None)
 @given(
-    low=st.floats(min_value=0.0, max_value=30.0),
-    high=st.floats(min_value=0.0, max_value=30.0),
+    rei=st.floats(min_value=0.0, max_value=40.0),
+    low=st.floats(min_value=0.0, max_value=60.0),
+    high=st.floats(min_value=0.0, max_value=60.0),
     burden=st.floats(min_value=0.01, max_value=1.0),
+    mode=st.sampled_from(pi.ALCOHOL_BREATHING_MODES),
 )
-def test_breathing_relief_is_bounded_and_monotone(ground_up, low, high, burden):
-    study = ground_up[0].home_sleep_study
+def test_breathing_relief_is_bounded_and_monotone(rei, low, high, burden, mode):
+    study = _synthetic_study(rei)
     low, high = sorted((low, high))
-    lo = pi.alcohol_breathing_relief(study, burden, low)
-    hi = pi.alcohol_breathing_relief(study, burden, high)
+    lo = pi.alcohol_breathing_relief(study, burden, low, mode=mode)
+    hi = pi.alcohol_breathing_relief(study, burden, high, mode=mode)
     assert 0.0 <= lo <= hi <= 1.0
-    assert pi.alcohol_breathing_relief(study, burden, high, high) == 0.0
-    assert pi.alcohol_breathing_relief(None, burden, high) == 0.0
-    assert pi.alcohol_breathing_relief(study, burden, 0.0) == 0.0
+    assert pi.alcohol_breathing_relief(study, burden, high, high, mode=mode) == 0.0
+    assert pi.alcohol_breathing_relief(None, burden, high, mode=mode) == 0.0
+    assert pi.alcohol_breathing_relief(study, burden, 0.0, mode=mode) == 0.0
+    if mode == "off":
+        assert hi == 0.0
 
 
 def test_unknown_alcohol_intake_needs_input(ground_up):
@@ -927,6 +1096,41 @@ def test_light_drinking_has_no_mortality_leg(ground_up):
     assert estimate["mortality_qaly"] == 0.0
     # Only the breathing leg is left.
     assert estimate["total_qaly"] >= 0.0
+
+
+@pytest.mark.parametrize("drinks", [3.0, 28.0])
+def test_alcohol_breathing_mode_moves_only_the_breathing_leg(ground_up, drinks):
+    context, baseline, _, items = ground_up
+    baseline = _with_alcohol(baseline, drinks)
+    specs = {
+        mode: pgu.build_alcohol_stop_spec(
+            baseline, replace(context, alcohol_breathing=mode)
+        )
+        for mode in pi.ALCOHOL_BREATHING_MODES
+    }
+    default = pgu.build_alcohol_stop_spec(baseline, context)
+    assert default == specs["dose_scaled"]
+    for mode, spec in specs.items():
+        assert spec.model_details["breathing_mode"] == mode
+        # The mortality leg does not depend on the breathing mode.
+        assert spec.observed_hr == default.observed_hr
+        assert spec.log_sd == default.log_sd
+    assert specs["off"].sleep_component_relief == {}
+    reliefs = {
+        mode: spec.model_details["breathing_relief"] for mode, spec in specs.items()
+    }
+    assert reliefs["off"] == 0.0
+    assert 0.0 <= reliefs["dose_scaled"] <= reliefs["per_drink_night"]
+    off = pgu.estimate_item(items[ALCOHOL], specs["off"], baseline, context)
+    if drinks == 3.0:
+        # No mortality excess at 3 drinks/week, so nothing is left with it off.
+        assert off["total_qaly"] == 0.0
+    else:
+        assert off["total_qaly"] == pytest.approx(off["mortality_qaly"])
+    with pytest.raises(ValueError, match="alcohol_breathing"):
+        pgu.build_alcohol_stop_spec(
+            baseline, replace(context, alcohol_breathing="nightly")
+        )
 
 
 def test_alcohol_value_rises_with_intake(ground_up):
