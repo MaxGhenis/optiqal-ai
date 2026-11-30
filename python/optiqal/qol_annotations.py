@@ -35,6 +35,7 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_QOL_STUDY_QUALITY,
 )
 from .qol_evidence import QolEvidence
+from .sleep_items import CBT_I_ID
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
 
 # --------------------------------------------------------------------------
@@ -457,6 +458,20 @@ SLEEP_RELIEF_EVIDENCE: Dict[str, QolEvidence] = {
             "PROVISIONAL: no trial of any Pod 6 feature; the apnea mitigation "
             "feature is filed, not cleared. See provisional_params.py."
         ),
+    ),
+    # Relief computed at runtime from the pooled metric change on the
+    # person's own baseline (optiqal/sleep_items.py), so the claim is a
+    # published delta. The comparators are inactive and unblinded and the
+    # outcomes are sleep diaries: open-label tier.
+    CBT_I_ID: QolEvidence(
+        "rct_open_label",
+        "sleep_symptom",
+        _SLEEP,
+        note=(
+            "Trauer 2015 meta-analysis of 20 RCTs vs inactive comparators, "
+            "diary WASO -26.0 and SOL -19.0 min; continuity only."
+        ),
+        sources=("PMID 26054060", "PMID 31491656"),
     ),
     "humidifier_nightly": QolEvidence(
         "mechanistic_or_self_experiment",

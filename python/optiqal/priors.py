@@ -82,6 +82,7 @@ _INTERVENTION_KEYS = {
     "l_theanine_200",
     "l_theanine_200_bedtime",
     "eight_sleep_pod6_upgrade",
+    "cbt_i_course",
     "lemborexant_5mg",
     "lions_mane_1g",
     "lithium_1mg_orotate",

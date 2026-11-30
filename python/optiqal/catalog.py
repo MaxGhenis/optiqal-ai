@@ -66,6 +66,12 @@ from .sleep import (
     sleep_baseline_mortality_multiplier,
     sleep_intervention_mortality_hr_multiplier,
 )
+from .sleep_items import (
+    CBT_I_COMPONENTS,
+    CBT_I_COURSE_PRICE_USD,
+    CBT_I_ID,
+    CBT_I_QOL_YEARS,
+)
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
 
 
@@ -117,6 +123,7 @@ class AccessProfile:
         "brand_rx_prior_auth",
         "dme_rx",
         "specialist_device",
+        "clinician_service",
         "cash_pay",
     ] = "cash_pay"
     coverage_outlook: Literal["na", "likely", "mixed", "unlikely"] = "na"
@@ -127,8 +134,19 @@ class AccessProfile:
 # Access tiers a payer can plausibly cover. Behavioral interventions cost
 # nothing to begin with, and OTC supplements are excluded from essentially
 # every US medical benefit, so neither is payable regardless of insurance.
+# ``clinician_service`` is a course of clinician visits (e.g. psychotherapy):
+# behavioral health treatment, "such as psychotherapy and counseling", is one
+# of the services "all plans must cover" as an essential health benefit
+# (https://www.healthcare.gov/coverage/mental-health-substance-abuse-coverage/,
+# retrieved 2026-11-29).
 COVERABLE_TIERS: frozenset[str] = frozenset(
-    {"generic_rx", "brand_rx_prior_auth", "dme_rx", "specialist_device"}
+    {
+        "generic_rx",
+        "brand_rx_prior_auth",
+        "dme_rx",
+        "specialist_device",
+        "clinician_service",
+    }
 )
 
 
@@ -1259,6 +1277,54 @@ _add(
             "https://www.drugs.com/pro/belsomra.html",
         ],
         evidence_quality="low",
+    )
+)
+# Metric-change sleep items (added 2026-11-29). Their relief fractions are
+# personal: the ground-up spec computes them at runtime from the person's
+# baseline sleep metrics (optiqal/sleep_items.py). The catalog lists the
+# components each item acts on at relief 0.0, so the sleep-stack search and
+# the overlap tags see them while the population catalog path, which has no
+# personal baseline to compute a counterfactual on, credits nothing.
+_add(
+    _catalog_entry(
+        CBT_I_ID,
+        "CBT-I course (therapist-led)",
+        "sleep_candidate",
+        hr_observed=1.0,
+        log_sd=0.05,
+        # One-time course: with qol_years 1.0 the engine's discounted cost
+        # over the effect window equals the course price exactly.
+        annual_cost=CBT_I_COURSE_PRICE_USD,
+        qol_annual=0.0,
+        qol_years=CBT_I_QOL_YEARS,
+        has_direct_mortality_effect=False,
+        sleep_component_relief={component: 0.0 for component in CBT_I_COMPONENTS},
+        benefit_tags=[
+            SLEEP_COMPONENT_BENEFIT_TAGS[component] for component in CBT_I_COMPONENTS
+        ],
+        access_profile=AccessProfile(
+            tier="clinician_service",
+            coverage_outlook="likely",
+            friction="high",
+            notes=(
+                "Course of psychotherapy visits, an essential health benefit. "
+                "Coverage is likely; finding a clinician trained in CBT-I is the "
+                "main barrier."
+            ),
+        ),
+        notes=(
+            "Multicomponent cognitive behavioral therapy for insomnia, first-line "
+            "for chronic insomnia in the ACP and AASM guidelines. A one-time course "
+            "of an intake and four sessions; the effect window is the 12 months "
+            "the follow-up trials cover. Relief is computed per person from the "
+            "pooled change in wake after sleep onset and sleep latency; sources "
+            "and figures are in optiqal/sleep_items.py."
+        ),
+        sources=[
+            "https://www.healthcare.gov/coverage/mental-health-substance-abuse-coverage/",
+        ],
+        # ACP grades the CBT-I evidence moderate quality (strong recommendation).
+        evidence_quality="moderate",
     )
 )
 _add(

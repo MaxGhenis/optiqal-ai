@@ -72,6 +72,7 @@ from .self_report import (
 )
 from .simulate import simulate_qaly_profile_vectorized
 from .sleep import (
+    COMPONENT_MAX_ANNUAL_QALY_LOSS,
     DURATION_THRESHOLD_SD_H,
     AirwayContributorEstimate,
     DurationBurdenMode,
@@ -106,6 +107,15 @@ from .sleep_baseline import (
     sleep_duration_nights,
     sleep_window,
 )
+from .sleep_items import (
+    CBT_I_COMPONENTS,
+    CBT_I_ID,
+    CBT_I_QOL_YEARS,
+    CBT_I_SOURCES,
+    cbt_i_effect,
+    cbt_i_personalization,
+    sleep_metrics_inputs_payload,
+)
 from .sleep_overlap import mortality_exposure_weights
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
 from .stack_interactions import DEFAULT_OVERLAP_ORDER, OverlapOrder
@@ -116,6 +126,10 @@ QALY_DISCOUNT_RATE = DEFAULT_REFERENCE_CASE.health_discount_rate
 COST_DISCOUNT_RATE = DEFAULT_REFERENCE_CASE.cost_discount_rate
 ACTIONABLE_STATUSES = {"considering", "testing", "watching"}
 CURRENT_STACK_STATUSES = {"taking", "testing"}
+# Status of a candidate whose value needs a personal input health.db lacks
+# (StackSpec.needs_input). It is neither actionable nor current, so every
+# ranking, add row, protocol optimizer and the sleep-stack search skip it.
+NEEDS_INPUT_STATUS = "needs_input"
 REFERENCE_CASE_SENSITIVITY_RATES = (0.0, 0.015, 0.03, 0.05)
 SEXUAL_FUNCTION_QOL = ("erectile_dysfunction_tto_utility_gain_stolk_2000",)
 HAIR_QOL = ("mild_alopecia_areata_tto_proxy_2024",)
@@ -434,6 +448,14 @@ class StackSpec:
     # None keeps the catalog entry's flag; True lets a personalized overlay
     # carry a mortality leg the generic entry lacks (still null at HR 1.0).
     has_direct_mortality_effect: bool | None = None
+    # Personal inputs the item needs and health.db lacks. A non-empty tuple
+    # means the item's value is not computed: its spec carries no effect, and
+    # main() takes it out of rankings, add rows and optimizers (status
+    # NEEDS_INPUT_STATUS) instead of ranking a number built on a default.
+    needs_input: tuple[str, ...] | None = None
+    # Sticker annual cost computed from runtime inputs (e.g. a per-use price
+    # times logged uses). None keeps the catalog entry's annual_cost.
+    annual_cost: float | None = None
 
 
 @dataclass(frozen=True)
@@ -457,6 +479,8 @@ class ResolvedStackSpec:
     apply_profile_effect_rules: bool = True
     model_details: dict[str, Any] | None = None
     has_direct_mortality_effect: bool | None = None
+    needs_input: tuple[str, ...] = ()
+    annual_cost: float | None = None
 
 
 def _protocol_confounding_prior_values(prior_key: str) -> tuple[float, float]:
@@ -539,6 +563,8 @@ def make_spec(
     apply_profile_effect_rules: bool = True,
     model_details: dict[str, Any] | None = None,
     has_direct_mortality_effect: bool | None = None,
+    needs_input: tuple[str, ...] | None = None,
+    annual_cost: float | None = None,
 ) -> StackSpec:
     return StackSpec(
         item_id=item_id,
@@ -568,6 +594,8 @@ def make_spec(
         apply_profile_effect_rules=apply_profile_effect_rules,
         model_details=None if model_details is None else dict(model_details),
         has_direct_mortality_effect=has_direct_mortality_effect,
+        needs_input=None if needs_input is None else tuple(needs_input),
+        annual_cost=None if annual_cost is None else float(annual_cost),
     )
 
 
@@ -681,6 +709,8 @@ def resolve_stack_spec(
         apply_profile_effect_rules=spec.apply_profile_effect_rules,
         model_details=None if spec.model_details is None else dict(spec.model_details),
         has_direct_mortality_effect=spec.has_direct_mortality_effect,
+        needs_input=tuple(spec.needs_input or ()),
+        annual_cost=spec.annual_cost,
     )
 
 
@@ -879,6 +909,41 @@ def build_glp1_phenotype_model(
         "all_cause_proxy_hr_source": GLP1_ALL_CAUSE_PROXY_HR,
         "sleep_component_relief": sleep_component_relief,
     }
+
+
+def _sleep_metrics_inputs(baseline: dict[str, Any]) -> dict[str, Any]:
+    return dict(baseline["derived"].get("sleep_metrics_inputs") or {})
+
+
+def _max_sleep_qaly(components: tuple[str, ...] | list[str], years: float) -> float:
+    """Unguarded ceiling: every listed component's whole burden relieved."""
+    return sum(COMPONENT_MAX_ANNUAL_QALY_LOSS[c] for c in components) * discount_factor(
+        years
+    )
+
+
+def build_cbt_i_spec(baseline: dict[str, Any]) -> StackSpec:
+    """CBT-I: relief computed from the pooled WASO/latency change at runtime."""
+    effect = cbt_i_effect(_sleep_metrics_inputs(baseline))
+    return make_spec(
+        CBT_I_ID,
+        # Sanity range: zero to the unguarded ceiling of the one component
+        # the item acts on over its one-year window (no mortality leg:
+        # continuity carries no mortality weight).
+        low_qaly=0.0,
+        high_qaly=_max_sleep_qaly(CBT_I_COMPONENTS, CBT_I_QOL_YEARS),
+        sleep_component_relief=effect.relief,
+        personalization=cbt_i_personalization(effect),
+        rationale=(
+            "Multicomponent CBT-I is the first-line treatment for chronic insomnia "
+            "(ACP 2016, strong; AASM 2021, strong). The model credits the pooled "
+            "change in wake after sleep onset and sleep latency (Trauer 2015) on "
+            "your measured baseline, held for one year (van der Zweerde 2019)."
+        ),
+        sources=CBT_I_SOURCES,
+        model_details=effect.model_details,
+        needs_input=effect.needs_input,
+    )
 
 
 def build_semaglutide_spec(
@@ -1453,7 +1518,35 @@ def status_for_category(category: str) -> str:
 
 
 def is_actionable_item(item: dict[str, Any]) -> bool:
+    # An estimate whose value needs a missing input is never actionable, even
+    # before apply_needs_input_status() relabels it.
+    if item.get("needs_input"):
+        return False
     return str(item.get("status", "")) in ACTIONABLE_STATUSES
+
+
+def apply_needs_input_status(
+    protocol_items: list[dict[str, Any]],
+    estimates_by_id: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Relabel needs-input candidates so no ranking or optimizer uses them.
+
+    A candidate whose estimate reports ``needs_input`` gets
+    ``NEEDS_INPUT_STATUS`` in its protocol item and its estimate. A current
+    item keeps its status: it is in the state whatever its estimate says.
+    """
+    updated: list[dict[str, Any]] = []
+    for item in protocol_items:
+        estimate = estimates_by_id.get(str(item["id"]))
+        if (
+            estimate is not None
+            and estimate.get("needs_input")
+            and str(item.get("status", "")) not in CURRENT_STACK_STATUSES
+        ):
+            item = {**item, "status": NEEDS_INPUT_STATUS}
+            estimate["status"] = NEEDS_INPUT_STATUS
+        updated.append(item)
+    return updated
 
 
 def current_stack_interaction_tags(
@@ -2695,6 +2788,17 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
                 measured_sd=measured_sleep_sd,
                 calibrated_sd=calibrated_sleep_sd,
                 combined_sd=combined_sleep_sd,
+            ),
+            # Unrounded inputs behind the sleep burden, so metric-change items
+            # (optiqal/sleep_items.py) can recompute it with a change applied.
+            "sleep_metrics_inputs": sleep_metrics_inputs_payload(
+                sleep_metrics,
+                measured_hours=measured_sleep,
+                measured_sd_h=measured_duration.sd_h,
+                duration_construct=context.duration_construct,
+                offset_mode=context.offset_mode,
+                duration_burden_mode=context.duration_burden_mode,
+                duration_threshold_prior=context.duration_threshold_prior,
             ),
             "sleep_need": round(sleep_need, 3),
             "recovery_gap": round(recovery_gap, 3),
@@ -4643,6 +4747,9 @@ def build_additional_specs(
                 low_qaly=L_THEANINE_BEDTIME_SANITY_RANGE[0],
                 high_qaly=L_THEANINE_BEDTIME_SANITY_RANGE[1],
             ),
+            # Metric-change sleep items (added 2026-11-29): relief computed
+            # at runtime from the person's baseline (optiqal/sleep_items.py).
+            CBT_I_ID: build_cbt_i_spec(baseline),
             # Eight Sleep Pod 6 upgrade (added 2026-09-24). Sparse spec: the
             # provisional relief, airway weights, cost and device life all come
             # from the catalog entry, which reads optiqal/provisional_params.py.
@@ -4893,6 +5000,10 @@ ITEMS_ADDED_AFTER_RANGE_FREEZE: dict[str, str] = {
     EIGHT_SLEEP_POD6_UPGRADE_ID: (
         "2026-09-24: Eight Sleep Pod 6 upgrade with provisional parameters; "
         "its spec range was declared after the freeze."
+    ),
+    CBT_I_ID: (
+        "2026-11-29: CBT-I course (red-team wave B); its spec range, zero to "
+        "the unguarded continuity ceiling, was declared after the freeze."
     ),
 }
 
@@ -5204,8 +5315,15 @@ def estimate_item(
     p_harm = float(np.mean(total_draws < 0))
     if p_benefit == 0.0 and p_harm == 0.0:
         p_benefit = p_harm = 0.5
+    # A spec-level sticker (computed from runtime inputs, such as a per-use
+    # price times logged uses) replaces the catalog's annual cost.
+    sticker_input = (
+        resolved.annual_cost
+        if resolved.annual_cost is not None
+        else item.get("annual_cost")
+    )
     sticker_annual_cost, patient_annual_cost = item_annual_costs(
-        item["id"], item.get("annual_cost"), context.insurance
+        item["id"], sticker_input, context.insurance
     )
     total_cost = modeled_total_cost(patient_annual_cost, resolved.qol_years)
     item_cost_per_qaly = cost_per_qaly(total_cost, total_qaly)
@@ -5234,6 +5352,10 @@ def estimate_item(
         "status": item.get("status"),
         "category": item.get("category"),
         "display_category": item.get("display_category"),
+        # "needs_input": a personal input the value depends on is missing, so
+        # the estimate carries no effect and stays out of rankings.
+        "value_status": "needs_input" if resolved.needs_input else "estimated",
+        "needs_input": list(resolved.needs_input),
         # ``annual_cost`` is what the model charges (patient cost under
         # ``context.insurance``); the sticker stays alongside it so any
         # insurance discount is auditable.
@@ -6304,6 +6426,12 @@ def render_markdown(payload: dict[str, Any]) -> str:
             f"sanity range [{item['range_low_qaly']:.3f}, {item['range_high_qaly']:.3f}]"
         )
         lines.append(f"- Reference-case status: {item['reference_case_status']}")
+        if item.get("needs_input"):
+            lines.append(
+                "- Needs input: "
+                + ", ".join(item["needs_input"])
+                + " (value not computed; left out of rankings and optimizers)"
+            )
         if item["qaly_lineage"]["issues"]:
             lines.append(
                 "- Utility-lineage gaps: " + ", ".join(item["qaly_lineage"]["issues"])
@@ -6359,6 +6487,7 @@ def main(context: ProtocolContext | None = None) -> None:
         for item in protocol_items
     ]
     estimates_by_id = {item["id"]: item for item in internal_estimates}
+    protocol_items = apply_needs_input_status(protocol_items, estimates_by_id)
     current_state = evaluate_protocol_state(
         active_state_item_ids(protocol_items),
         estimates_by_id,

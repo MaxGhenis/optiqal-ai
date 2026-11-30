@@ -891,6 +891,47 @@ def estimate_sleep_relief_annual_qaly(
     return relief
 
 
+def counterfactual_component_relief(
+    baseline: SleepMetrics,
+    counterfactual: SleepMetrics,
+    components: Sequence[str],
+    *,
+    duration_burden_mode: DurationBurdenMode = DEFAULT_DURATION_BURDEN_MODE,
+    duration_threshold_prior: DurationThresholdPrior = (
+        DEFAULT_DURATION_THRESHOLD_PRIOR
+    ),
+) -> Dict[str, float]:
+    """Relief fractions ``1 - b(counterfactual) / b(baseline)`` per component.
+
+    For an item whose evidence is a change in a measured sleep metric (minutes
+    of WASO, hours of sleep), the relief is what the engine's own burden
+    functions give for the metrics with and without the change, under the
+    same duration-burden switches as the baseline. A component with no
+    baseline burden gets 0. The fraction is clamped to [0, 1] like every
+    other relief fraction: a change that would raise a burden earns 0 here,
+    not a harm.
+    """
+    before = estimate_sleep_burden(
+        baseline,
+        duration_burden_mode=duration_burden_mode,
+        duration_threshold_prior=duration_threshold_prior,
+    ).component_burdens
+    after = estimate_sleep_burden(
+        counterfactual,
+        duration_burden_mode=duration_burden_mode,
+        duration_threshold_prior=duration_threshold_prior,
+    ).component_burdens
+    relief: Dict[str, float] = {}
+    for component in components:
+        if component not in before:
+            raise ValueError(f"Unknown sleep component: {component}")
+        start = float(before[component])
+        relief[component] = (
+            0.0 if start <= 0.0 else _clamp(1.0 - float(after[component]) / start)
+        )
+    return relief
+
+
 def estimate_airway_target_multiplier(
     estimate: Optional[SleepBurdenEstimate],
     target_weights: Optional[Mapping[str, float]],
