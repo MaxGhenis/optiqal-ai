@@ -6700,6 +6700,13 @@ def main(context: ProtocolContext | None = None) -> None:
         "baseline": baseline,
         "summary": {
             "needs_input": needs_input_flags(baseline),
+            # Items whose value needs a personal input the run lacks (not
+            # valued; out of rankings and optimizers), with what is missing.
+            "items_needing_input": {
+                item["id"]: list(item["needs_input"])
+                for item in sorted(estimates, key=lambda row: row["id"])
+                if item.get("needs_input")
+            },
             "n_items": len(estimates),
             "total_stack_qaly": current_state["total_qaly"],
             "total_stack_days": current_state["total_days"],
