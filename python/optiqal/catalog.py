@@ -647,6 +647,13 @@ class CatalogEntry:
     public_lane: PublicRecommendationLane = "personal_only"
     public_condition: Optional[PublicCondition] = None
     public_display_category_override: Optional[PublicDisplayCategory] = None
+    # Valued only in the ground-up path: the generic entry is a null shell
+    # (no benefit) and a ground-up spec computes the personal value from
+    # runtime inputs. ``get_catalog`` leaves these entries out unless asked,
+    # so ``analyze``, ``simulate_catalog`` and the web API, and any page built
+    # from them, never list the shell as if it were the item's value. The
+    # ground-up path reads ``CATALOG`` directly and keeps them.
+    ground_up_only: bool = False
 
     def profile_effect_multiplier(self, profile: Optional[Profile]) -> float:
         """Transport-study effects into the user profile with explicit shrinkage rules.
@@ -3431,6 +3438,8 @@ _add(
 # ground-up spec (protocol_ground_up.build_preventive_specs) from sourced
 # inputs in optiqal/preventive_items.py. The citations live there and in the
 # spec, not here, until study rows with an independent verifier back them.
+# They are ground_up_only, so the generic analysis (and the protocol page
+# generator, which lists analyze()'s item_results) never shows the shell.
 # ---------------------------------------------------------------------------
 _add(
     _catalog_entry(
@@ -3482,6 +3491,7 @@ _add(
         sources=[CDC_ADULT_SCHEDULE_URL, CDC_FLU_BURDEN_URL],
         evidence_quality="moderate",
         public_display_category_override="service",
+        ground_up_only=True,
     )
 )
 
@@ -3517,6 +3527,7 @@ _add(
         sources=[USPSTF_HYPERTENSION_URL],
         evidence_quality="moderate",
         public_display_category_override="service",
+        ground_up_only=True,
     )
 )
 
@@ -3551,6 +3562,7 @@ _add(
         ],
         evidence_quality="moderate",
         public_display_category_override="service",
+        ground_up_only=True,
     )
 )
 
@@ -4739,19 +4751,26 @@ def get_catalog(
     categories: Optional[List[str]] = None,
     *,
     exercise_model: str = "measured",
+    include_ground_up_only: bool = False,
 ) -> Dict[str, CatalogEntry]:
     """Get catalog entries, optionally filtered by category.
 
     ``exercise_model="legacy"`` swaps in the QoL-only exercise entries
     (``legacy_exercise_catalog_entries``); the default keeps the entries with
-    sourced mortality legs.
+    sourced mortality legs. Entries marked ``ground_up_only`` (null generic
+    shells valued only by a ground-up spec) are left out unless
+    ``include_ground_up_only`` is set.
     """
     if exercise_model not in CATALOG_EXERCISE_MODELS:
         raise ValueError(
             f"exercise_model must be one of {CATALOG_EXERCISE_MODELS}, "
             f"got {exercise_model!r}"
         )
-    entries = dict(CATALOG)
+    entries = {
+        item_id: entry
+        for item_id, entry in CATALOG.items()
+        if include_ground_up_only or not entry.ground_up_only
+    }
     if exercise_model == "legacy":
         entries.update(legacy_exercise_catalog_entries())
     if categories is None:

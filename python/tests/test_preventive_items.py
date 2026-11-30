@@ -84,6 +84,76 @@ def test_fever_harm_is_the_cochrane_excess_times_the_ari_qald():
     )
 
 
+# --- ground-up-only: the null shells stay out of the generic analysis -----
+
+CATALOG_CATEGORIES = sorted({entry.category for entry in CATALOG.values()})
+
+
+def test_preventive_items_are_the_only_ground_up_only_entries():
+    assert {
+        item_id for item_id, entry in CATALOG.items() if entry.ground_up_only
+    } == set(pi.PREVENTIVE_ITEM_IDS)
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    categories=st.one_of(
+        st.none(),
+        st.lists(st.sampled_from(CATALOG_CATEGORIES), unique=True),
+    ),
+    exercise_model=st.sampled_from(["measured", "legacy"]),
+)
+def test_get_catalog_leaves_ground_up_only_entries_out(categories, exercise_model):
+    from optiqal.catalog import get_catalog
+
+    generic = get_catalog(categories, exercise_model=exercise_model)
+    full = get_catalog(
+        categories, exercise_model=exercise_model, include_ground_up_only=True
+    )
+    assert not any(entry.ground_up_only for entry in generic.values())
+    # Leaving them out removes exactly the ground-up-only entries, nothing else.
+    assert generic == {
+        item_id: entry for item_id, entry in full.items() if not entry.ground_up_only
+    }
+    if categories is None and exercise_model == "measured":
+        assert full == CATALOG
+
+
+def test_generic_analysis_never_lists_the_null_shells():
+    """The protocol page generator lists analyze().item_results by category.
+
+    A null shell there would read as the item's value (the flu vaccine as net
+    harmful from its fever harm alone; alcohol as an item being considered).
+    """
+    from optiqal.analyzer import AnalysisConfig, analyze
+    from optiqal.catalog import simulate_catalog
+
+    ids = set(pi.PREVENTIVE_ITEM_IDS)
+    categories = sorted({CATALOG[item_id].category for item_id in ids})
+    result = analyze(
+        AnalysisConfig(
+            profile=SYNTHETIC_PROFILE, n_simulations=200, categories=categories
+        )
+    )
+    listed = {row["id"] for row in result.item_results}
+    assert listed and not ids & listed
+    rows = simulate_catalog(SYNTHETIC_PROFILE, n_simulations=200, categories=categories)
+    assert rows and not ids & {row["id"] for row in rows}
+    # Passing the entries explicitly still simulates them (the caller's choice).
+    explicit = simulate_catalog(
+        SYNTHETIC_PROFILE,
+        n_simulations=200,
+        catalog_entries={item_id: CATALOG[item_id] for item_id in ids},
+    )
+    assert {row["id"] for row in explicit} == ids
+
+
+def test_ground_up_path_keeps_the_ground_up_only_items(ground_up):
+    _, _, specs, items = ground_up
+    for item_id in pi.PREVENTIVE_ITEM_IDS:
+        assert item_id in items and item_id in specs
+
+
 # --- the ground-up value --------------------------------------------------
 
 

@@ -345,9 +345,16 @@ def test_add_without_overrides_reproduces_every_catalog_row(age, sex):
     direct harm.
     """
     config = _config(age, sex, n_simulations=16, random_state=7)
+    # Decisions read the shipped CATALOG, ground-up-only shells included,
+    # which the generic simulate_catalog default leaves out; pass them all.
     catalog_rows = {
         row["id"]: row
-        for row in simulate_catalog(config.profile, n_simulations=16, random_state=7)
+        for row in simulate_catalog(
+            config.profile,
+            n_simulations=16,
+            random_state=7,
+            catalog_entries=get_catalog(include_ground_up_only=True),
+        )
     }
     decisions = evaluate_decisions(
         [Decision("add", item_id, item_id) for item_id in SHIPPED_IDS], config
