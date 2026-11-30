@@ -201,6 +201,29 @@ def test_null_vaccine_effect_gives_exactly_zero_benefit(ground_up):
     assert estimate["total_qaly"] == pytest.approx(estimate["direct_harm_qaly"])
 
 
+def test_flu_attack_rate_switch_moves_only_the_qol_leg(ground_up):
+    context, baseline, specs, _ = ground_up
+    assert pgu.ProtocolContext.__dataclass_fields__["flu_attack_rate"].default == (
+        "cdc"
+    )
+    assert specs[FLU] == pgu.build_flu_vaccine_spec(baseline, context)
+    trial = pgu.build_flu_vaccine_spec(
+        baseline, replace(context, flu_attack_rate="trial_control")
+    )
+    assert trial == pgu.build_flu_vaccine_spec(
+        baseline, context, attack_rate="trial_control"
+    )
+    assert trial.observed_hr == specs[FLU].observed_hr
+    assert trial.log_sd == specs[FLU].log_sd
+    assert 0.0 < trial.qol_annual < specs[FLU].qol_annual
+    assert trial.model_details["flu_vaccine"]["attack_rate"] == "trial_control"
+    assert "control-arm" in trial.personalization
+    with pytest.raises(ValueError, match="attack_rate"):
+        pgu.build_flu_vaccine_spec(
+            baseline, replace(context, flu_attack_rate="surveillance")
+        )
+
+
 def test_flu_value_rises_with_the_season_burden(ground_up):
     context, baseline, _, _ = ground_up
     totals = [
@@ -223,12 +246,17 @@ def test_flu_value_rises_with_the_season_burden(ground_up):
     sex=st.sampled_from(["male", "female"]),
     low=st.floats(min_value=0.0, max_value=3.0),
     high=st.floats(min_value=0.0, max_value=3.0),
+    attack_rate=st.sampled_from(pi.FLU_ATTACK_RATES),
 )
-def test_flu_parameters_are_monotone_in_attack_rate(age, sex, low, high):
+def test_flu_parameters_are_monotone_in_attack_rate(age, sex, low, high, attack_rate):
     low, high = sorted((low, high))
     profile = Profile(age, sex, "normal", "never", False)
-    mild = pi.flu_vaccine_parameters(profile, burden_multiplier=low)
-    heavy = pi.flu_vaccine_parameters(profile, burden_multiplier=high)
+    mild = pi.flu_vaccine_parameters(
+        profile, burden_multiplier=low, attack_rate=attack_rate
+    )
+    heavy = pi.flu_vaccine_parameters(
+        profile, burden_multiplier=high, attack_rate=attack_rate
+    )
     assert 0.0 <= mild.qol_annual <= heavy.qol_annual
     assert 1.0 >= mild.observed_hr >= heavy.observed_hr > 0.0
     assert math.isfinite(heavy.log_sd) and heavy.log_sd >= 0.0
@@ -247,9 +275,114 @@ def test_flu_parameters_follow_the_cdc_age_bands(age, sex):
     assert params.years[0].illness_per_100k == illness
     assert params.years[0].deaths_per_100k == deaths
     for row in params.years:
+        rr = 0.41 if row.age < 65 else 0.42
+        assert row.vaccine_rr == rr
         assert row.qol_gain_qaly == pytest.approx(
-            pi.flu_burden_for_age(row.age)[0] / 1e5 * (1 - 0.41) * 1.74 / 365.0
+            pi.flu_burden_for_age(row.age)[0] / 1e5 * (1 - rr) * 1.74 / 365.0
         )
+
+
+@pytest.mark.parametrize(
+    "age,rr,ci,control",
+    [
+        (10, 0.41, (0.36, 0.47), 0.023),
+        (16, 0.41, (0.36, 0.47), 0.023),
+        (40, 0.41, (0.36, 0.47), 0.023),
+        (64, 0.41, (0.36, 0.47), 0.023),
+        (65, 0.42, (0.27, 0.66), 0.06),
+        (90, 0.42, (0.27, 0.66), 0.06),
+    ],
+)
+def test_flu_rr_by_age_is_the_cochrane_review_for_that_population(age, rr, ci, control):
+    # Healthy adults 16-65 (PMID 29388196) below 65; adults 65+ (PMID
+    # 29388197) from 65.
+    assert pi.flu_vaccine_efficacy_for_age(age) == (rr, ci, control)
+
+
+def test_flu_horizon_switches_to_the_elderly_rr_at_65():
+    profile = Profile(60, "male", "normal", "never", False)
+    params = pi.flu_vaccine_parameters(profile)
+    assert [(row.age, row.vaccine_rr) for row in params.years] == [
+        (60.0 + t, 0.41 if t < 5 else 0.42) for t in range(10)
+    ]
+    single = pi.flu_vaccine_parameters(profile, vaccine_rr=pi.FLU_VACCINE_RR)
+    assert {row.vaccine_rr for row in single.years} == {0.41}
+    # 0.42 averts slightly less than 0.41 in the 65+ seasons.
+    assert params.observed_hr > single.observed_hr
+    assert params.qol_annual < single.qol_annual
+
+
+def _first_form_flu(profile, horizon_years=10, discount_rate=0.03):
+    """flu_vaccine_parameters as commit 9d68bd52 computed it (reference copy)."""
+    from optiqal.lifecycle import get_mortality_rate
+    from optiqal.sleep_overlap import mortality_exposure_weights
+
+    weights = mortality_exposure_weights(profile, 1.0, discount_rate)
+    n_years = min(horizon_years, len(weights))
+    averted = 1.0 - 0.41
+    qol, log_hr = [], []
+    for t in range(n_years):
+        age = float(profile.age + t)
+        illness, deaths, _ = pi.flu_burden_for_age(age)
+        qol.append(illness / 1e5 * averted * 1.74 / 365.0)
+        reduction = min(
+            deaths / 1e5 * averted / get_mortality_rate(age, profile.sex), 0.99
+        )
+        log_hr.append(math.log(1.0 - reduction))
+    discounts = [1.0 / (1.03**t) for t in range(n_years)]
+    qol_annual = sum(q * d for q, d in zip(qol, discounts)) / sum(discounts)
+    window = weights[:n_years]
+    mean_log_hr = sum(h * w for h, w in zip(log_hr, window)) / sum(window)
+    _, _, (lo, hi) = pi.flu_burden_for_age(profile.age)
+    rel = math.hypot(
+        math.log(hi / lo) / (2 * 1.959964),
+        0.41 * (math.log(0.47 / 0.36) / (2 * 1.959964)) / averted,
+    )
+    return qol_annual, math.exp(mean_log_hr), abs(mean_log_hr) * rel
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    age=st.integers(min_value=18, max_value=90),
+    sex=st.sampled_from(["male", "female"]),
+)
+def test_single_rr_override_reproduces_the_first_form_exactly(age, sex):
+    profile = Profile(age, sex, "normal", "never", False)
+    params = pi.flu_vaccine_parameters(profile, vaccine_rr=pi.FLU_VACCINE_RR)
+    qol_annual, observed_hr, log_sd = _first_form_flu(profile)
+    assert params.qol_annual == pytest.approx(qol_annual, rel=1e-12)
+    assert params.observed_hr == pytest.approx(observed_hr, rel=1e-12)
+    assert params.log_sd == pytest.approx(log_sd, rel=1e-12)
+    if age + params.horizon_years - 1 < 65:
+        # A horizon that stays below 65 never meets the elderly RR.
+        assert pi.flu_vaccine_parameters(profile) == replace(
+            params, vaccine_rr_override=None
+        )
+
+
+@pytest.mark.parametrize("age", [40, 70])
+def test_trial_control_attack_rate_reproduces_the_trial_risk(age):
+    profile = Profile(age, "male", "normal", "never", False)
+    cdc = pi.flu_vaccine_parameters(profile)
+    trial = pi.flu_vaccine_parameters(profile, attack_rate="trial_control")
+    rr, _, control = pi.flu_vaccine_efficacy_for_age(age)
+    assert trial.years[0].illness_per_100k == pytest.approx(control * 1e5)
+    assert trial.years[0].qol_gain_qaly == pytest.approx(
+        control * (1 - rr) * 1.74 / 365.0
+    )
+    # Only the QoL leg moves; deaths stay on the CDC rate.
+    assert trial.observed_hr == cdc.observed_hr
+    assert trial.log_sd == cdc.log_sd
+    assert [row.log_hazard_ratio for row in trial.years] == [
+        row.log_hazard_ratio for row in cdc.years
+    ]
+    if age == 40:
+        # CDC 11,654 per 100,000 vs the trials' 2.3%: about 5 times.
+        assert cdc.qol_annual / trial.qol_annual == pytest.approx(
+            11654.3 / 2300.0, rel=1e-9
+        )
+    with pytest.raises(ValueError, match="attack_rate"):
+        pi.flu_vaccine_parameters(profile, attack_rate="surveillance")
 
 
 # --- harms ----------------------------------------------------------------

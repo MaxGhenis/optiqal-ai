@@ -70,6 +70,52 @@ FLU_VACCINE_FEVER_CONTROL = 0.015
 FLU_VACCINE_FEVER_VACCINATED = 0.023
 FLU_VACCINE_HOSPITALISATION_RR = 0.96
 FLU_VACCINE_REVIEW_URL = "https://pubmed.ncbi.nlm.nih.gov/29388196/"
+# The control-arm risk of that review: 2.3% lab-confirmed influenza a season.
+FLU_TRIAL_CONTROL_RISK = 0.023
+
+# Demicheli 2018, Cochrane review CD004876, PMID 29388197 (efetch abstract
+# read 2026-11-29): adults 65 and older, 8 RCTs (over 5,000 participants,
+# 1965-2000): influenza over a single season 6% (placebo) -> 2.4% (RR 0.42,
+# 95% CI 0.27-0.66; low certainty, "due to uncertainty over how influenza
+# was diagnosed"); ILI RR 0.59 (0.47-0.73); mortality RR 1.02 (0.11-9.72,
+# very low certainty, one underpowered trial); fever 1.6% -> 2.5% (RR 1.57,
+# 0.92-2.71).
+FLU_VACCINE_RR_65_PLUS = 0.42
+FLU_VACCINE_RR_65_PLUS_CI = (0.27, 0.66)
+FLU_TRIAL_CONTROL_RISK_65_PLUS = 0.06
+FLU_VACCINE_ELDERLY_REVIEW_URL = "https://pubmed.ncbi.nlm.nih.gov/29388197/"
+
+# Vaccine efficacy by age: (min age, max age or None, (RR, RR 95% CI,
+# control-arm influenza risk a season)). The healthy-adult review (16-65)
+# applies below 65, the elderly review (65 and older) from 65; a profile under
+# 16 takes the first row.
+FLU_VACCINE_EFFICACY_BY_AGE: tuple[
+    tuple[int, Optional[int], tuple[float, tuple[float, float], float]], ...
+] = (
+    (16, 64, (FLU_VACCINE_RR, FLU_VACCINE_RR_CI, FLU_TRIAL_CONTROL_RISK)),
+    (
+        65,
+        None,
+        (
+            FLU_VACCINE_RR_65_PLUS,
+            FLU_VACCINE_RR_65_PLUS_CI,
+            FLU_TRIAL_CONTROL_RISK_65_PLUS,
+        ),
+    ),
+)
+
+# Where the season's influenza illness rate comes from (QoL leg).
+#   "cdc" (default): the CDC 2023-24 symptomatic illness rate of the age band
+#       (11.7% a season at 18-49), the US burden the item is valued against.
+#   "trial_control": the control-arm lab-confirmed influenza risk of the
+#       Cochrane review for that age (2.3% below 65, 6% from 65), about a
+#       fifth of the CDC rate at 18-49. The trials' surveillance counted
+#       lab-confirmed cases only, so the two measure different things; which
+#       one an unvaccinated person faces is Max's call.
+# The death leg uses the CDC death rate in both.
+FluAttackRate = Literal["cdc", "trial_control"]
+FLU_ATTACK_RATES: tuple[str, ...] = ("cdc", "trial_control")
+DEFAULT_FLU_ATTACK_RATE: FluAttackRate = "cdc"
 
 # CDC preliminary 2023-2024 US influenza burden, Table 2, rates per 100,000
 # (https://archive.cdc.gov/www_cdc_gov/flu-burden/php/data-vis/2023-2024.html,
@@ -95,7 +141,8 @@ CDC_FLU_BURDEN_URL = (
 # 1.74 (n=23), influenza B 2.37 (n=7); all acute respiratory illness (ARI)
 # at ages 16-65: 0.34 QALD per episode.
 # Judgment: the H1N1pdm09 figure (the larger sample) is the loss per averted
-# case at every adult age; the study has no age-65+ split for adults.
+# case at every adult age. The study's 65+ rows (H1N1pdm09 1.75 QALD,
+# influenza B 0.95, n=4 each) are too small to use.
 FLU_QALD_PER_CASE = 1.74
 ARI_QALD_PER_EPISODE = 0.34
 FLU_QALD_URL = "https://pubmed.ncbi.nlm.nih.gov/28991409/"
@@ -174,6 +221,7 @@ class FluVaccineYear:
     deaths_per_100k: float
     qol_gain_qaly: float
     log_hazard_ratio: float
+    vaccine_rr: float
 
 
 @dataclass(frozen=True)
@@ -186,6 +234,8 @@ class FluVaccineParameters:
     horizon_years: int
     burden_multiplier: float
     years: tuple[FluVaccineYear, ...]
+    attack_rate: str = DEFAULT_FLU_ATTACK_RATE
+    vaccine_rr_override: Optional[float] = None
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -194,7 +244,8 @@ class FluVaccineParameters:
             "log_sd": self.log_sd,
             "horizon_years": self.horizon_years,
             "burden_multiplier": self.burden_multiplier,
-            "vaccine_rr": FLU_VACCINE_RR,
+            "attack_rate": self.attack_rate,
+            "vaccine_rr_override": self.vaccine_rr_override,
             "qald_per_case": FLU_QALD_PER_CASE,
             "years": [
                 {
@@ -202,6 +253,7 @@ class FluVaccineParameters:
                     "age": row.age,
                     "illness_per_100k": row.illness_per_100k,
                     "deaths_per_100k": row.deaths_per_100k,
+                    "vaccine_rr": row.vaccine_rr,
                     "qol_gain_qaly": row.qol_gain_qaly,
                     "log_hazard_ratio": row.log_hazard_ratio,
                 }
@@ -217,6 +269,13 @@ def flu_burden_for_age(
     return _age_band_row(CDC_FLU_BURDEN_2023_24_PER_100K, age)[2]
 
 
+def flu_vaccine_efficacy_for_age(
+    age: float,
+) -> tuple[float, tuple[float, float], float]:
+    """Cochrane (RR, RR 95% CI, control-arm risk) for the age's population."""
+    return _age_band_row(FLU_VACCINE_EFFICACY_BY_AGE, age)[2]
+
+
 def flu_vaccine_parameters(
     profile: Profile,
     *,
@@ -224,8 +283,9 @@ def flu_vaccine_parameters(
     discount_rate: float = 0.03,
     baseline_hazard_multiplier: float = 1.0,
     burden_multiplier: float = 1.0,
-    vaccine_rr: float = FLU_VACCINE_RR,
+    vaccine_rr: Optional[float] = None,
     qald_per_case: float = FLU_QALD_PER_CASE,
+    attack_rate: str = DEFAULT_FLU_ATTACK_RATE,
 ) -> FluVaccineParameters:
     """Annual-vaccination QoL and mortality inputs over the horizon.
 
@@ -233,8 +293,14 @@ def flu_vaccine_parameters(
     illness rate x (1 - RR), each worth ``qald_per_case`` QALDs; averted
     deaths = flu death rate x (1 - RR), as a share of the life-table
     all-cause death rate at that age and sex, which gives that year's hazard
-    ratio. ``burden_multiplier`` scales the season's illness and deaths
-    together (a heavier or milder season than 2023-24).
+    ratio. The RR is that age's Cochrane figure (healthy adults below 65,
+    the elderly review from 65; ``FLU_VACCINE_EFFICACY_BY_AGE``); a
+    ``vaccine_rr`` given applies at every age instead (a sensitivity input,
+    with the healthy-adult CI; ``FLU_VACCINE_RR`` reproduces the first form of
+    this item, which used the healthy-adult RR at every age). The illness
+    rate is CDC's or the trial control arm's (``attack_rate``, see
+    ``FLU_ATTACK_RATES``). ``burden_multiplier`` scales the season's illness
+    and deaths together (a heavier or milder season than 2023-24).
 
     The engine takes one constant annual QoL and one constant HR per item.
     The QoL equivalent is the discounted mean of the yearly gains. The HR
@@ -244,25 +310,37 @@ def flu_vaccine_parameters(
     the same mortality QALYs to first order.
 
     Judgment: the vaccine's effect on influenza death equals its effect on
-    lab-confirmed influenza (the Cochrane review has no death endpoint), and
-    the CDC population rates, which include vaccinated people, stand in for
-    an unvaccinated person's risk (this understates that risk).
+    lab-confirmed influenza (neither review has a usable death endpoint; the
+    elderly review's mortality RR 1.02 rests on 4 deaths), and the CDC
+    population rates, which include vaccinated people, stand in for an
+    unvaccinated person's risk (this understates that risk).
+    Judgment: the uncertainty (``log_sd``) comes from the death UI and the RR
+    CI of the person's current age band, even where later seasons fall in the
+    next band.
     """
     if horizon_years < 1:
         raise ValueError("horizon_years must be at least 1")
     if burden_multiplier < 0:
         raise ValueError("burden_multiplier must be non-negative")
+    if attack_rate not in FLU_ATTACK_RATES:
+        raise ValueError(
+            f"flu attack_rate must be one of {FLU_ATTACK_RATES}, got {attack_rate!r}"
+        )
     weights = mortality_exposure_weights(
         profile, baseline_hazard_multiplier, discount_rate
     )
     n_years = min(int(horizon_years), len(weights))
-    averted_share = 1.0 - float(vaccine_rr)
     years: list[FluVaccineYear] = []
     for t in range(n_years):
         age = float(profile.age + t)
         illness, deaths, _ = flu_burden_for_age(age)
+        banded_rr, _, control_risk = flu_vaccine_efficacy_for_age(age)
+        rr = banded_rr if vaccine_rr is None else float(vaccine_rr)
+        if attack_rate == "trial_control":
+            illness = control_risk * 1e5
         illness *= burden_multiplier
         deaths *= burden_multiplier
+        averted_share = 1.0 - rr
         qol_gain = illness / 1e5 * averted_share * qald_per_case / 365.0
         all_cause = get_mortality_rate(age, profile.sex)
         relative_reduction = min(deaths / 1e5 * averted_share / all_cause, 0.99)
@@ -274,6 +352,7 @@ def flu_vaccine_parameters(
                 deaths_per_100k=deaths,
                 qol_gain_qaly=qol_gain,
                 log_hazard_ratio=math.log(1.0 - relative_reduction),
+                vaccine_rr=rr,
             )
         )
     discounts = [_discount(row.year, discount_rate) for row in years]
@@ -290,9 +369,13 @@ def flu_vaccine_parameters(
     # Relative uncertainty of the log HR: the CDC death UI of the current age
     # band (log-scale width) and the Cochrane RR CI carried to (1 - RR).
     _, _, (death_lo, death_hi) = flu_burden_for_age(profile.age)
+    if vaccine_rr is None:
+        current_rr, (rr_lo, rr_hi), _ = flu_vaccine_efficacy_for_age(profile.age)
+    else:
+        current_rr, (rr_lo, rr_hi) = float(vaccine_rr), FLU_VACCINE_RR_CI
     death_rel_sd = math.log(death_hi / death_lo) / (2 * 1.959964)
-    rr_log_sd = math.log(FLU_VACCINE_RR_CI[1] / FLU_VACCINE_RR_CI[0]) / (2 * 1.959964)
-    averted_rel_sd = float(vaccine_rr) * rr_log_sd / max(averted_share, 1e-9)
+    rr_log_sd = math.log(rr_hi / rr_lo) / (2 * 1.959964)
+    averted_rel_sd = current_rr * rr_log_sd / max(1.0 - current_rr, 1e-9)
     rel_sd = math.hypot(death_rel_sd, averted_rel_sd)
     return FluVaccineParameters(
         qol_annual=qol_annual,
@@ -301,6 +384,8 @@ def flu_vaccine_parameters(
         horizon_years=n_years,
         burden_multiplier=float(burden_multiplier),
         years=tuple(years),
+        attack_rate=attack_rate,
+        vaccine_rr_override=None if vaccine_rr is None else float(vaccine_rr),
     )
 
 

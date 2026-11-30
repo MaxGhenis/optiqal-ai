@@ -72,7 +72,9 @@ from .preventive_items import (
     CDC_FLU_PRICE_LIST_URL,
     CMS_PFS_URL,
     DEFAULT_ALCOHOL_BREATHING_MODE,
+    DEFAULT_FLU_ATTACK_RATE,
     FLU_QALD_URL,
+    FLU_VACCINE_ELDERLY_REVIEW_URL,
     FLU_VACCINE_FEVER_CONTROL,
     FLU_VACCINE_FEVER_VACCINATED,
     FLU_VACCINE_HORIZON_YEARS,
@@ -80,9 +82,11 @@ from .preventive_items import (
     FLU_VACCINE_MORTALITY_STUDY_QUALITY,
     FLU_VACCINE_REVIEW_URL,
     FLU_VACCINE_RR,
+    FLU_VACCINE_RR_65_PLUS,
     FLU_VACCINE_SANITY_RANGE,
     USPSTF_HYPERTENSION_URL,
     AlcoholBreathingMode,
+    FluAttackRate,
     alcohol_band_label,
     alcohol_breathing_relief,
     alcohol_change_hazard_ratio,
@@ -322,6 +326,11 @@ class ProtocolContext:
     # "off" drops the leg; "per_drink_night" is the first form (full trial
     # effect per drink, OSA-subgroup effect at REI >= 5), kept for comparison.
     alcohol_breathing: AlcoholBreathingMode = DEFAULT_ALCOHOL_BREATHING_MODE
+    # Influenza illness rate for the flu vaccine's QoL leg
+    # (preventive_items.FLU_ATTACK_RATES): "cdc" (default) is the CDC 2023-24
+    # symptomatic illness rate; "trial_control" the Cochrane control-arm
+    # lab-confirmed risk (about a fifth of it at 18-49).
+    flu_attack_rate: FluAttackRate = DEFAULT_FLU_ATTACK_RATE
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -4039,20 +4048,25 @@ def build_flu_vaccine_spec(
     context: ProtocolContext,
     *,
     burden_multiplier: float = 1.0,
-    vaccine_rr: float = FLU_VACCINE_RR,
+    vaccine_rr: float | None = None,
+    attack_rate: str | None = None,
 ) -> StackSpec:
     """Annual influenza vaccine, valued if not already vaccinated yearly.
 
-    Age-banded CDC 2023-24 illness and death rates, the Cochrane RR on
-    lab-confirmed influenza and the Flu Watch QALD per case give a yearly QoL
-    gain and hazard ratio at the person's age in each season of the horizon
+    Age-banded CDC 2023-24 illness and death rates, the age band's Cochrane
+    RR on lab-confirmed influenza (healthy adults below 65, the elderly review
+    from 65) and the Flu Watch QALD per case give a yearly QoL gain and hazard
+    ratio at the person's age in each season of the horizon
     (``preventive_items.flu_vaccine_parameters``). The derived HR takes the
     mortality study-quality shrinkage of its tier; the QoL claim takes the QoL
     evidence guard in ``estimate_item``; the confounding prior acts in the
     simulator. ``burden_multiplier`` (a heavier or milder season) and
-    ``vaccine_rr`` are sensitivity inputs; the defaults are the sourced values.
+    ``vaccine_rr`` (one RR at every age) are sensitivity inputs; the defaults
+    are the sourced values. ``attack_rate`` overrides
+    ``context.flu_attack_rate`` (``preventive_items.FLU_ATTACK_RATES``).
     """
     profile = context.profile
+    attack_rate = context.flu_attack_rate if attack_rate is None else attack_rate
     sleep_estimate = protocol_sleep_estimate_from_baseline_dict(baseline)
     params = flu_vaccine_parameters(
         profile,
@@ -4061,19 +4075,34 @@ def build_flu_vaccine_spec(
         baseline_hazard_multiplier=sleep_baseline_mortality_multiplier(sleep_estimate),
         burden_multiplier=burden_multiplier,
         vaccine_rr=vaccine_rr,
+        attack_rate=attack_rate,
     )
     observed_hr = publication_bias_correct(
         params.observed_hr, study_quality=FLU_VACCINE_MORTALITY_STUDY_QUALITY
     )
     first = params.years[0]
-    averted_cases = first.illness_per_100k / 1e5 * (1.0 - vaccine_rr) * 100.0
-    averted_deaths = first.deaths_per_100k * (1.0 - vaccine_rr)
+    averted_cases = first.illness_per_100k / 1e5 * (1.0 - first.vaccine_rr) * 100.0
+    averted_deaths = first.deaths_per_100k * (1.0 - first.vaccine_rr)
+    illness_text = (
+        "CDC 2023-24 rates for your age band give"
+        if attack_rate == "cdc"
+        else "the trials' control-arm influenza risk for your age and CDC 2023-24 "
+        "death rates give"
+    )
+    ages_65 = [row.age for row in params.years if row.age >= 65]
+    rr_text = (
+        f" From age {ages_65[0]:g} the elderly-trial RR ({FLU_VACCINE_RR_65_PLUS}, "
+        "low certainty) applies."
+        if ages_65 and params.vaccine_rr_override is None and profile.age < 65
+        else ""
+    )
     personalization = (
         f"Valued as if you are not already vaccinated every season (health.db has no "
-        f"vaccination record). At age {profile.age}, CDC 2023-24 rates for your age "
-        f"band give about {averted_cases:.1f} averted influenza illnesses per 100 "
+        f"vaccination record). At age {profile.age}, {illness_text} about "
+        f"{averted_cases:.1f} averted influenza illnesses per 100 "
         f"vaccinated adults a season and {averted_deaths:.1f} averted deaths per "
-        f"100,000; the {params.horizon_years}-season horizon follows your age bands."
+        f"100,000; the {params.horizon_years}-season horizon follows your age "
+        f"bands.{rr_text}"
     )
     return make_spec(
         FLU_VACCINE_ID,
@@ -4090,12 +4119,15 @@ def build_flu_vaccine_spec(
             "ACIP recommends one dose every season for adults 19 and up. In "
             f"placebo-controlled trials of healthy adults the vaccine cut "
             f"lab-confirmed influenza by {1.0 - FLU_VACCINE_RR:.0%} (RR "
-            f"{FLU_VACCINE_RR}); deaths are assumed to fall by the same share. "
+            f"{FLU_VACCINE_RR}), and in adults 65 and older by "
+            f"{1.0 - FLU_VACCINE_RR_65_PLUS:.0%} (RR {FLU_VACCINE_RR_65_PLUS}, low "
+            "certainty); deaths are assumed to fall by the same share. "
             f"Fever after vaccination rises from {FLU_VACCINE_FEVER_CONTROL:.1%} to "
             f"{FLU_VACCINE_FEVER_VACCINATED:.1%} and is charged as a sourced harm."
         ),
         sources=(
             FLU_VACCINE_REVIEW_URL,
+            FLU_VACCINE_ELDERLY_REVIEW_URL,
             CDC_FLU_BURDEN_URL,
             FLU_QALD_URL,
             CDC_ADULT_SCHEDULE_URL,

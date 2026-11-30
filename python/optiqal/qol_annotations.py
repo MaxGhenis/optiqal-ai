@@ -33,6 +33,7 @@ from .preventive_items import (
     ALCOHOL_STOP_ID,
     CDC_FLU_BURDEN_URL,
     FLU_QALD_URL,
+    FLU_VACCINE_ELDERLY_REVIEW_URL,
     FLU_VACCINE_ID,
     FLU_VACCINE_QOL_CATEGORY,
     FLU_VACCINE_QOL_STUDY_QUALITY,
@@ -415,11 +416,17 @@ GENERAL_QOL_EVIDENCE: Dict[str, QolEvidence] = {
         FLU_VACCINE_QOL_CATEGORY,
         "published_delta",
         note=(
-            "Averted influenza illness: placebo-controlled RCT meta-analysis on "
-            "an objective endpoint (lab-confirmed influenza), CDC age-band "
-            "burden and a measured EQ-5D loss per case."
+            "Averted influenza illness: placebo-controlled RCT meta-analyses on "
+            "an objective endpoint (lab-confirmed influenza; healthy adults "
+            "below 65, adults 65 and older from 65), CDC age-band burden and a "
+            "measured EQ-5D loss per case."
         ),
-        sources=(FLU_VACCINE_REVIEW_URL, CDC_FLU_BURDEN_URL, FLU_QALD_URL),
+        sources=(
+            FLU_VACCINE_REVIEW_URL,
+            FLU_VACCINE_ELDERLY_REVIEW_URL,
+            CDC_FLU_BURDEN_URL,
+            FLU_QALD_URL,
+        ),
     ),
 }
 
