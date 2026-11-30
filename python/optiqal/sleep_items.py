@@ -450,7 +450,8 @@ NADAC_ZOLPIDEM_SL_USD_PER_TABLET = {
     ZOLPIDEM_MOTN_REDUCED_DOSE_MG: 4.80666,
 }
 
-# Zolpidem products above 3.5 mg are all bedtime products: Ambien (above,
+# The zolpidem labels above 3.5 mg checked here are all bedtime-only (the
+# Zolpimist spray is not on openFDA and was not checked): Ambien (above,
 # 5/10 mg) and, from the openFDA drug label API (retrieved 2026-11-29),
 # Edluar sublingual 5/10 mg (label effective 2022-08-15: "immediately before
 # bedtime") and Ambien CR 6.25/12.5 mg (effective 2025-02-07: "immediately
