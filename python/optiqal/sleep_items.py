@@ -447,12 +447,38 @@ NADAC_ZOLPIDEM_SL_USD_PER_TABLET = {
     ZOLPIDEM_MOTN_REDUCED_DOSE_MG: 4.80666,
 }
 
-# Reading rescue nights from the dose log (health.db ``supplements``).
+# Zolpidem products above 3.5 mg are all bedtime products: Ambien (above,
+# 5/10 mg) and, from the openFDA drug label API (retrieved 2026-11-29),
+# Edluar sublingual 5/10 mg (label effective 2022-08-15: "immediately before
+# bedtime") and Ambien CR 6.25/12.5 mg (effective 2025-02-07: "immediately
+# before bedtime with at least 7-8 hours remaining").
+
+# Reading rescue nights from the dose log (health.db ``supplements``). The
+# table's time_of_day is a free-text label (the schema comment lists
+# "morning, evening, bedtime"), so each label is classed three ways after
+# normalising (lower case; spaces and hyphens to underscores):
+# - bedtime-like: a dose at lights-out, not a rescue night;
+# - post-bedtime: explicitly after going to bed, a rescue night; only these
+#   are ever called outside the labels' timing;
+# - anything else (e.g. "morning", "afternoon", "night"): timing unknown
+#   relative to bedtime.
 ZOLPIDEM_LOG_NAMES = ("zolpidem", "ambien", "intermezzo", "edluar", "zolpimist")
-BEDTIME_TIME_OF_DAY_LABELS = frozenset({"bedtime", "before_bed"})
-# Judgment: the frequency window is the sleep baseline's 90-day window, and
-# a logged zolpidem dose not labelled bedtime marks a rescue night (a dose
-# with no label counts too, flagged as timing not recorded). A dose logged
+BEDTIME_TIME_OF_DAY_LABELS = frozenset({"bedtime", "before_bed", "evening"})
+POST_BEDTIME_TIME_OF_DAY_LABELS = frozenset(
+    {
+        "middle_of_night",
+        "middle_of_the_night",
+        "night_waking",
+        "overnight",
+        "early_morning",
+        "early_am",
+        "pre_dawn",
+    }
+)
+# Judgment: the frequency window is the sleep baseline's 90-day window. A
+# logged zolpidem dose that is not bedtime-like marks a rescue night: a
+# post-bedtime label does, and so does a dose with no label or a label whose
+# timing is unknown (both flagged, never called off-label). A dose logged
 # with strength 0 or NULL is a dose whose strength was not recorded.
 RESCUE_LOG_WINDOW_DAYS = 90
 ZOLPIDEM_MOTN_QOL_YEARS = 40.0
@@ -464,6 +490,24 @@ ZOLPIDEM_MOTN_SOURCES = (
     "https://pmc.ncbi.nlm.nih.gov/articles/PMC2542968/",
     "https://data.medicaid.gov/dataset/fbb83258-11c7-47f5-8b18-5f8e79f7e704",
 )
+
+
+def time_of_day_class(label: Optional[str]) -> str:
+    """``"bedtime"``, ``"post_bedtime"``, ``"unknown"`` or ``"not_recorded"``."""
+    normalised = _normalise_label(label)
+    if not normalised:
+        return "not_recorded"
+    if normalised in BEDTIME_TIME_OF_DAY_LABELS:
+        return "bedtime"
+    if normalised in POST_BEDTIME_TIME_OF_DAY_LABELS:
+        return "post_bedtime"
+    return "unknown"
+
+
+def _normalise_label(label: Optional[str]) -> str:
+    if not label:
+        return ""
+    return "_".join(str(label).strip().lower().replace("-", " ").split())
 
 
 def read_hypnotic_rescue_log(
@@ -493,13 +537,18 @@ def read_hypnotic_rescue_log(
         "rescue_nights_per_year": 0.0,
         "time_of_day_counts": {},
         "doses_above_motn_max": 0,
-        # Doses above the MOTN maximum logged at a time other than bedtime:
-        # immediate-release zolpidem taken after going to bed.
+        # Doses above the MOTN maximum logged with a post-bedtime label: a
+        # bedtime zolpidem product taken after going to bed.
         "rescue_doses_above_motn_max": 0,
         "rescue_above_motn_max_time_of_day_counts": {},
+        # Doses above the MOTN maximum whose timing is unknown or not
+        # recorded: never called outside the labels' timing.
+        "doses_above_motn_max_timing_unknown": 0,
         "doses_within_motn_max": 0,
         "doses_strength_not_recorded": 0,
         "rescue_nights_timing_not_recorded": 0,
+        "rescue_nights_timing_unknown": 0,
+        "timing_unknown_time_of_day_counts": {},
         "rows_outside_window": 0,
     }
     if not has_table:
@@ -519,31 +568,39 @@ def read_hypnotic_rescue_log(
     in_window = [r for r in rows if start <= date.fromisoformat(str(r[0])[:10]) <= end]
     rescue_dates: set[str] = set()
     untimed_dates: set[str] = set()
+    unknown_dates: set[str] = set()
     labels: dict[str, int] = {}
     above_max_labels: dict[str, int] = {}
+    unknown_labels: dict[str, int] = {}
     counts = dict(base)
     for day, _name, dose_mg, time_of_day in in_window:
-        label = str(time_of_day).strip() if time_of_day else ""
-        shown = label or "not_recorded"
+        timing = time_of_day_class(time_of_day)
+        shown = _normalise_label(time_of_day) or "not_recorded"
         labels[shown] = labels.get(shown, 0) + 1
-        at_bedtime = label in BEDTIME_TIME_OF_DAY_LABELS
         if dose_mg is None or float(dose_mg) <= 0.0:
             counts["doses_strength_not_recorded"] += 1
         elif float(dose_mg) > ZOLPIDEM_MOTN_DOSE_MG:
             counts["doses_above_motn_max"] += 1
-            if not at_bedtime:
+            if timing == "post_bedtime":
                 counts["rescue_doses_above_motn_max"] += 1
                 above_max_labels[shown] = above_max_labels.get(shown, 0) + 1
+            elif timing != "bedtime":
+                counts["doses_above_motn_max_timing_unknown"] += 1
         else:
             counts["doses_within_motn_max"] += 1
-        if at_bedtime:
+        if timing == "bedtime":
             counts["bedtime_doses"] += 1
             continue
-        rescue_dates.add(str(day)[:10])
-        if not label:
-            untimed_dates.add(str(day)[:10])
+        night = str(day)[:10]
+        rescue_dates.add(night)
+        if timing == "not_recorded":
+            untimed_dates.add(night)
+        elif timing == "unknown":
+            unknown_dates.add(night)
+            unknown_labels[shown] = unknown_labels.get(shown, 0) + 1
     counts["rescue_nights"] = len(rescue_dates)
     counts["rescue_nights_timing_not_recorded"] = len(untimed_dates)
+    counts["rescue_nights_timing_unknown"] = len(unknown_dates)
     counts["rescue_nights_per_year"] = (
         len(rescue_dates) * 365.25 / counts["window_nights"]
     )
@@ -551,6 +608,7 @@ def read_hypnotic_rescue_log(
     counts["rescue_above_motn_max_time_of_day_counts"] = dict(
         sorted(above_max_labels.items())
     )
+    counts["timing_unknown_time_of_day_counts"] = dict(sorted(unknown_labels.items()))
     counts["rows_outside_window"] = len(rows) - len(in_window)
     return {"status": "logged", **counts}
 
@@ -678,23 +736,35 @@ def zolpidem_motn_personalization(
         f"logged in the last {log['window_days']} days (about "
         f"{details['rescue_nights_per_year']:.0f} nights a year)."
     ]
-    if log["rescue_doses_above_motn_max"]:
+    if log.get("rescue_doses_above_motn_max"):
         label_text = ", ".join(
             f"'{label}'" for label in log["rescue_above_motn_max_time_of_day_counts"]
         )
         parts.append(
             "Logged use outside the labels' timing: "
             f"{log['rescue_doses_above_motn_max']} dose(s) logged at "
-            f"{label_text} exceed the 3.5 mg middle-of-the-night maximum, so "
-            "they are immediate-release zolpidem, which is labelled only for "
-            "bedtime with 7-8 h remaining and not for a dose after going to bed."
+            f"{label_text}, after going to bed, exceed the 3.5 mg "
+            "middle-of-the-night maximum; the zolpidem labels at those "
+            "strengths (immediate-release, extended-release, 5/10 mg "
+            "sublingual) are for a dose immediately before bedtime, not "
+            "after going to bed."
         )
-    if log["bedtime_doses"]:
+    if log.get("bedtime_doses"):
         parts.append(
-            f"{log['bedtime_doses']} dose(s) logged at bedtime are not counted "
-            "as rescue nights."
+            f"{log['bedtime_doses']} dose(s) logged at bedtime or in the "
+            "evening are not counted as rescue nights."
         )
-    if log["rescue_nights_timing_not_recorded"]:
+    if log.get("rescue_nights_timing_unknown"):
+        label_text = ", ".join(
+            f"'{label}'" for label in log.get("timing_unknown_time_of_day_counts", {})
+        )
+        parts.append(
+            f"{log['rescue_nights_timing_unknown']} rescue night(s) have a "
+            f"time-of-day label ({label_text}) the model cannot place relative "
+            "to bedtime; they are counted as rescue nights, and their timing "
+            "is not judged against the labels."
+        )
+    if log.get("rescue_nights_timing_not_recorded"):
         parts.append(
             f"{log['rescue_nights_timing_not_recorded']} rescue night(s) have "
             "no time of day recorded; they are counted as rescue nights."

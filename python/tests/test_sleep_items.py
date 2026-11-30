@@ -33,6 +33,7 @@ from optiqal.sleep import (
     counterfactual_component_relief,
 )
 from optiqal.sleep_items import (
+    BEDTIME_TIME_OF_DAY_LABELS,
     CBT_I_COURSE_PRICE_USD,
     CBT_I_ID,
     CBT_I_LATENCY_DELTA_MIN,
@@ -41,6 +42,7 @@ from optiqal.sleep_items import (
     CMS_PFS_2026_CPT_90791_USD,
     CMS_PFS_2026_CPT_90834_USD,
     NADAC_ZOLPIDEM_SL_USD_PER_TABLET,
+    POST_BEDTIME_TIME_OF_DAY_LABELS,
     SLEEP_EXTENSION_ID,
     SLEEP_EXTENSION_MEASURED_DELTA_H,
     SLEEP_EXTENSION_QOL_YEARS,
@@ -53,6 +55,7 @@ from optiqal.sleep_items import (
     metrics_with_measured_duration_change,
     read_hypnotic_rescue_log,
     sleep_extension_effect,
+    time_of_day_class,
     zolpidem_motn_dose_mg,
     zolpidem_motn_effect,
     zolpidem_motn_personalization,
@@ -752,6 +755,11 @@ def test_rescue_log_counts_nights_by_label_and_strength():
     assert log["rescue_above_motn_max_time_of_day_counts"] == {"night_waking": 1}
     assert log["doses_within_motn_max"] == 3
     assert log["doses_strength_not_recorded"] == 1
+    # "morning" cannot be placed relative to bedtime: a rescue night whose
+    # timing is unknown.
+    assert log["rescue_nights_timing_unknown"] == 1
+    assert log["timing_unknown_time_of_day_counts"] == {"morning": 1}
+    assert log["doses_above_motn_max_timing_unknown"] == 0
     assert log["rows_outside_window"] == 1
     assert log["window_nights"] == 91
     assert log["rescue_nights_per_year"] == pytest.approx(4 * 365.25 / 91)
@@ -770,6 +778,127 @@ def test_rescue_log_counts_nights_by_label_and_strength():
     empty.execute(_SUPPLEMENTS_DDL)
     empty.execute("INSERT INTO supplements VALUES ('2030-03-30', 'Glycine', 2, NULL)")
     assert read_hypnotic_rescue_log(empty, "2030-03-31")["status"] == "no_rows"
+
+
+@pytest.mark.parametrize(
+    ("label", "timing"),
+    [
+        ("bedtime", "bedtime"),
+        ("Before bed", "bedtime"),
+        ("evening", "bedtime"),
+        ("night_waking", "post_bedtime"),
+        ("middle-of-the-night", "post_bedtime"),
+        ("pre_dawn", "post_bedtime"),
+        ("morning", "unknown"),
+        ("afternoon", "unknown"),
+        ("night", "unknown"),
+        ("", "not_recorded"),
+        (None, "not_recorded"),
+    ],
+)
+def test_time_of_day_labels_are_classed_three_ways(label, timing):
+    assert time_of_day_class(label) == timing
+
+
+def _memory_log(rows):
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute(_SUPPLEMENTS_DDL)
+    conn.executemany("INSERT INTO supplements VALUES (?, ?, ?, ?)", rows)
+    return read_hypnotic_rescue_log(conn, "2030-03-31")
+
+
+def _text_for(log):
+    effect = zolpidem_motn_effect(
+        {"metrics": {"waso_min": 60.0}}, log, sex="male", age=40
+    )
+    return zolpidem_motn_personalization(
+        log, effect, sex="male", age=40, alcohol_drinks_per_week=0.0
+    )
+
+
+def test_an_evening_dose_is_not_a_rescue_night_and_not_called_off_label():
+    log = _memory_log(
+        [
+            ("2030-03-30", "zolpidem", 10.0, "evening"),
+            ("2030-03-20", "zolpidem", 3.5, "night_waking"),
+        ]
+    )
+    assert log["bedtime_doses"] == 1
+    assert log["rescue_nights"] == 1
+    assert log["doses_above_motn_max"] == 1
+    assert log["rescue_doses_above_motn_max"] == 0
+    text = _text_for(log)
+    assert "outside the labels' timing" not in text
+    assert "1 dose(s) logged at bedtime or in the evening" in text
+
+
+def test_a_dose_of_unknown_timing_counts_but_is_never_called_off_label():
+    log = _memory_log(
+        [
+            ("2030-03-30", "zolpidem", 10.0, "morning"),
+            ("2030-03-29", "zolpidem", 10.0, None),
+        ]
+    )
+    assert log["rescue_nights"] == 2
+    assert log["rescue_nights_timing_unknown"] == 1
+    assert log["rescue_nights_timing_not_recorded"] == 1
+    assert log["doses_above_motn_max_timing_unknown"] == 2
+    assert log["rescue_doses_above_motn_max"] == 0
+    text = _text_for(log)
+    assert "outside the labels' timing" not in text
+    assert "('morning') the model cannot place relative to bedtime" in text
+    assert "1 rescue night(s) have no time of day recorded" in text
+
+
+_LABELS = st.one_of(
+    st.sampled_from(
+        sorted(BEDTIME_TIME_OF_DAY_LABELS | POST_BEDTIME_TIME_OF_DAY_LABELS)
+        + ["morning", "afternoon", "night", "Evening", "Early AM", ""]
+    ),
+    st.none(),
+    st.text(max_size=12),
+)
+
+
+@settings(max_examples=200, deadline=None, derandomize=True, database=None)
+@given(
+    rows=st.lists(
+        st.tuples(
+            st.integers(0, 90),
+            _LABELS,
+            st.sampled_from([None, 0.0, 1.75, 3.5, 5.0, 10.0]),
+        ),
+        min_size=1,
+        max_size=12,
+    )
+)
+def test_rescue_counts_follow_the_label_classes(rows):
+    from datetime import date, timedelta
+
+    end = date(2030, 3, 31)
+    dated = [
+        ((end - timedelta(days=back)).isoformat(), "zolpidem", dose, label)
+        for back, label, dose in rows
+    ]
+    log = _memory_log(dated)
+    classes = [(day, time_of_day_class(label), dose) for day, _, dose, label in dated]
+    assert log["rescue_nights"] == len(
+        {day for day, timing, _ in classes if timing != "bedtime"}
+    )
+    assert log["bedtime_doses"] == sum(timing == "bedtime" for _, timing, _ in classes)
+    above = [(timing, dose) for _, timing, dose in classes if dose and dose > 3.5]
+    post_bedtime_above = sum(timing == "post_bedtime" for timing, _ in above)
+    assert log["rescue_doses_above_motn_max"] == post_bedtime_above
+    assert log["doses_above_motn_max"] == len(above)
+    assert log["doses_above_motn_max_timing_unknown"] == sum(
+        timing in ("unknown", "not_recorded") for timing, _ in above
+    )
+    # Only a post-bedtime dose above the MOTN maximum is ever called
+    # outside the labels' timing.
+    text = _text_for(log)
+    assert ("outside the labels' timing" in text) == (post_bedtime_above > 0)
 
 
 @pytest.mark.parametrize("with_table", [False, True])
@@ -915,7 +1044,7 @@ def test_zolpidem_personalization_reports_out_of_label_use_from_the_log(
     assert log["doses_above_motn_max"] == 5  # the bedtime 5 mg dose too
     assert "5 rescue nights" in text
     assert "outside the labels' timing: 4 dose(s) logged at 'pre_dawn'" in text
-    assert "1 dose(s) logged at bedtime are not counted" in text
+    assert "1 dose(s) logged at bedtime or in the evening are not counted" in text
     assert "1 logged dose(s) have no strength recorded" in text
     assert "4-hours-remaining rule cannot be checked" in text
     # The synthetic conftest stack holds trazodone, another sedating item.
