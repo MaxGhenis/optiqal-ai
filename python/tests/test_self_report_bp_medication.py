@@ -18,6 +18,7 @@ import sqlite3
 from dataclasses import FrozenInstanceError, replace
 from datetime import date, timedelta
 
+import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -185,6 +186,55 @@ def test_no_routine_is_the_same_as_an_undeclared_flag():
         False,
         "profile",
     )
+
+
+# 0 and 1 compare equal to False and True, and numpy booleans compare equal to
+# both, so an ``in (None, True, False)`` check let them through: a profile 0
+# then beat a self-reported answer yet read as neither "no" nor "unknown", and
+# a numpy boolean broke the JSON output.
+@pytest.mark.parametrize(
+    "value",
+    [0, 1, 0.0, 1.0, np.False_, np.True_, "false", "yes"],
+    ids=["0", "1", "0.0", "1.0", "np.False_", "np.True_", "str-false", "str-yes"],
+)
+def test_profile_rejects_numbers_numpy_booleans_and_strings(value):
+    with pytest.raises(ValueError, match="taking_bp_medication"):
+        _profile(taking_bp_medication=value)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    value=st.one_of(
+        st.integers(),
+        st.floats(allow_nan=True),
+        st.text(max_size=8),
+        st.sampled_from([np.False_, np.True_]),
+        st.lists(st.booleans(), max_size=2),
+    )
+)
+def test_profile_accepts_only_true_false_or_none(value):
+    with pytest.raises(ValueError, match="taking_bp_medication"):
+        _profile(taking_bp_medication=value)
+
+
+@settings(max_examples=50, deadline=None)
+@given(on_profile=TRI_STATE, declared=TRI_STATE)
+def test_resolved_medication_is_a_real_bool_or_none_and_serializes(
+    on_profile, declared
+):
+    taking, source = resolve_bp_medication(
+        _profile(taking_bp_medication=on_profile), _routine(declared)
+    )
+    assert taking is None or type(taking) is bool
+    htn = resolve_hypertension_input(
+        _profile(taking_bp_medication=on_profile),
+        NO_READINGS,
+        "prior",
+        routine=_routine(declared),
+    )
+    # main() writes the block with json.dumps; a numpy boolean would raise here.
+    assert json.loads(json.dumps(htn))["taking_bp_medication"] is taking
+    assert source in (None, "profile", "self_report")
 
 
 readings_strategy = st.one_of(

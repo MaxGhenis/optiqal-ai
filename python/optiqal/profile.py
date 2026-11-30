@@ -53,7 +53,12 @@ class Profile:
         p = self.hypertension_probability
         if p is not None and not (0.0 <= float(p) <= 1.0):
             raise ValueError(f"hypertension_probability must be in [0, 1], got {p}")
-        if self.taking_bp_medication not in (None, True, False):
+        # ``type(...) is bool``, not ``in (None, True, False)``: the ``in`` test
+        # compares with ``==``, so 0, 1, 0.0 and numpy booleans would pass and
+        # then read as neither "no" nor "unknown" (the untreated prior keys on
+        # ``is False``), and a numpy boolean breaks the JSON output.
+        medication = self.taking_bp_medication
+        if medication is not None and type(medication) is not bool:
             raise ValueError(
                 "taking_bp_medication must be True, False or None, "
                 f"got {self.taking_bp_medication!r}"
