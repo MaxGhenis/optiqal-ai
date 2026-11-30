@@ -1,4 +1,4 @@
-"""Preventive catalog items (red-team fix 8): the annual influenza vaccine.
+"""Preventive catalog items (red-team fix 8): flu vaccine, home BP cuff.
 
 Synthetic profiles and the synthetic health DB from conftest only.
 """
@@ -310,3 +310,384 @@ def test_flu_drop_is_negated_add(ground_up):
     assert drop["delta_qaly"] == -add["delta_qaly"]
     assert drop["delta_cost"] == -add["delta_cost"]
     assert add["delta_qaly"] > 0
+
+
+# --- home blood-pressure cuff ---------------------------------------------
+
+BP = pi.BP_CUFF_ID
+
+
+def _with_hypertension(baseline, profile, blood_pressure=None, mode="prior"):
+    """A baseline copy whose hypertension input is resolved for ``profile``."""
+    hypertension = pgu.resolve_hypertension_input(profile, blood_pressure or {}, mode)
+    return {
+        **baseline,
+        "profile_inputs": {**baseline["profile_inputs"], "hypertension": hypertension},
+    }
+
+
+def _readings(sbp, dbp, days=10):
+    return {
+        "mean_systolic": float(sbp),
+        "n_systolic_days": days,
+        "mean_diastolic": float(dbp),
+        "n_diastolic_days": days,
+    }
+
+
+def test_bp_cuff_is_a_null_otc_catalog_shell():
+    entry = CATALOG[BP]
+    assert entry.category == "rx_candidate"
+    assert entry.hr_observed == 1.0 and entry.qol_annual == 0.0
+    assert entry.harm_effects == []
+    assert entry.access_profile.tier == "otc"
+    assert not entry.access_profile.aca_preventive
+    assert public_display_category(entry) == "service"
+    # The one-time price, spread over the lead time, discounts back to $40.
+    discounted = sum(
+        entry.annual_cost / (1.03**year)
+        for year in range(int(pi.BP_CUFF_LEAD_TIME_YEARS))
+    )
+    assert discounted == pytest.approx(pi.BP_CUFF_PRICE_USD, abs=0.02)
+
+
+def test_bp_treatment_hr_is_ettehad_per_10_scaled_to_the_trial_reduction():
+    assert pi.bp_treatment_hazard_ratio() == pytest.approx(
+        0.87 ** (pi.BP_TREATMENT_SBP_REDUCTION_MMHG / 10)
+    )
+    assert pi.bp_treatment_hazard_ratio(10.0) == pytest.approx(0.87)
+    assert pi.bp_treatment_hazard_ratio(0.0) == 1.0
+
+
+def test_unknown_bp_status_gives_a_positive_finite_value(ground_up):
+    context, baseline, specs, _ = ground_up
+    assert baseline["profile_inputs"]["hypertension"]["status"] == "unknown"
+    spec = specs[BP]
+    assert spec.input_status is None
+    assert 0.9 < spec.observed_hr < 1.0
+    estimate = _estimate(ground_up, BP)
+    assert math.isfinite(estimate["total_qaly"]) and estimate["total_qaly"] > 0
+    assert estimate["mortality_qaly"] > 0
+    assert estimate["qol_qaly"] == 0.0
+    assert "input_status" not in estimate
+    details = estimate["assumptions"]["model_details"]["bp_cuff"]
+    assert details["applies"] and 0 < details["effective_exponent"] < 1
+    # The personalization is built at run time from the resolved input.
+    assert "NCHS Data Brief 511" in spec.personalization
+    assert f"{details['p_undetected_hypertension']:.1%}" in spec.personalization
+
+
+@pytest.mark.parametrize(
+    ("profile_changes", "blood_pressure", "status"),
+    [
+        ({"has_hypertension": True}, None, "declared_hypertensive"),
+        ({"taking_bp_medication": True}, None, "treated_hypertensive"),
+        ({}, _readings(150, 95), "measured_hypertensive"),
+        ({}, _readings(112, 70), "measured_normotensive"),
+    ],
+)
+def test_known_bp_status_makes_the_cuff_not_applicable(
+    ground_up, profile_changes, blood_pressure, status
+):
+    context, baseline, _, items = ground_up
+    profile = replace(SYNTHETIC_PROFILE, **profile_changes)
+    context = replace(context, profile=profile)
+    baseline = _with_hypertension(baseline, profile, blood_pressure)
+    assert baseline["profile_inputs"]["hypertension"]["status"] == status
+    spec = pgu.build_bp_cuff_spec(baseline, context)
+    assert spec.input_status == "not_applicable"
+    assert spec.missing_inputs == ()
+    assert spec.observed_hr == 1.0 and spec.qol_annual == 0.0
+    assert "Does not apply" in spec.personalization
+    estimate = pgu.estimate_item(items[BP], spec, baseline, context, include_draws=True)
+    assert estimate["total_qaly"] == 0.0
+    assert estimate["input_status"] == "not_applicable"
+    np.testing.assert_array_equal(estimate["_total_draws"], 0.0)
+
+
+def test_unknown_bp_without_a_prior_needs_the_bp_input(ground_up):
+    context, baseline, _, items = ground_up
+    # SYNTHETIC_PROFILE, not context.profile: apply_profile_inputs has already
+    # written the NCHS prior onto the context's profile.
+    context = replace(
+        context, profile=SYNTHETIC_PROFILE, unknown_hypertension="assume_false"
+    )
+    baseline = _with_hypertension(baseline, SYNTHETIC_PROFILE, mode="assume_false")
+    assert baseline["profile_inputs"]["hypertension"]["probability"] is None
+    spec = pgu.build_bp_cuff_spec(baseline, context)
+    assert spec.input_status == "needs_input"
+    assert spec.missing_inputs == ("blood_pressure",)
+    assert "Needs your blood pressure" in spec.personalization
+    estimate = pgu.estimate_item(items[BP], spec, baseline, context)
+    assert estimate["total_qaly"] == 0.0
+    assert estimate["missing_inputs"] == ["blood_pressure"]
+
+
+def test_bp_readings_in_health_db_rule_the_cuff_out(synthetic_snapshot):
+    """End to end: normotensive synthetic readings make the item not apply."""
+    conn, context = synthetic_snapshot
+    conn.execute(
+        "CREATE TABLE metrics (date TEXT, source TEXT, key TEXT, value REAL, unit TEXT)"
+    )
+    rows = []
+    for day in range(1, 8):
+        rows.append((f"2026-01-0{day}", "synthetic", "bp_systolic", 114.0, "mmHg"))
+        rows.append((f"2026-01-0{day}", "synthetic", "bp_diastolic", 72.0, "mmHg"))
+    conn.executemany(
+        "INSERT INTO metrics (date, source, key, value, unit) VALUES (?, ?, ?, ?, ?)",
+        rows,
+    )
+    conn.commit()
+    context = replace(context, profile=SYNTHETIC_PROFILE, self_reported_routine=None)
+    baseline = pgu.load_baseline(context)
+    status = baseline["profile_inputs"]["hypertension"]["status"]
+    assert status == "measured_normotensive"
+    spec = pgu.build_preventive_specs(baseline, context)[BP]
+    assert spec.input_status == "not_applicable"
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    age=st.integers(min_value=18, max_value=95),
+    sex=st.sampled_from(["male", "female"]),
+    low=st.floats(min_value=0.0, max_value=1.0),
+    high=st.floats(min_value=0.0, max_value=1.0),
+    treated_share=st.floats(min_value=0.0, max_value=1.0),
+)
+def test_bp_cuff_chain_is_bounded_and_monotone(age, sex, low, high, treated_share):
+    low, high = sorted((low, high))
+
+    def params(probability):
+        return pi.bp_cuff_parameters(
+            {"status": "declared_probability", "probability": probability},
+            age,
+            sex,
+            treated_share,
+        )
+
+    lo, hi = params(low), params(high)
+    for p in (lo, hi):
+        assert p.applies
+        assert 0.0 <= p.p_undetected_hypertension <= 1.0
+        assert 0.0 <= p.treatment_uptake <= 1.0
+        assert 0.0 <= p.effective_exponent <= 1.0
+        assert p.treatment_hr <= p.observed_hr <= 1.0
+        assert 0.0 <= p.log_sd <= p.treatment_log_sd
+    # More chance of hypertension never makes the check worth less.
+    assert hi.effective_exponent >= lo.effective_exponent
+    assert hi.observed_hr <= lo.observed_hr
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    status=st.sampled_from(pi.BP_STATUSES_KNOWN),
+    probability=st.one_of(st.none(), st.floats(min_value=0.0, max_value=1.0)),
+    age=st.integers(min_value=18, max_value=95),
+    sex=st.sampled_from(["male", "female"]),
+    treated_share=st.floats(min_value=0.0, max_value=1.0),
+)
+def test_known_bp_status_never_applies(status, probability, age, sex, treated_share):
+    params = pi.bp_cuff_parameters(
+        {"status": status, "probability": probability}, age, sex, treated_share
+    )
+    assert not params.applies
+    assert params.effective_exponent == 0.0
+    assert params.observed_hr == 1.0 and params.log_sd == 0.0
+
+
+def test_untreated_conditioning_lowers_the_undetected_share_consistently():
+    """p(1-a)/(1-pt) is P(hypertensive and unaware | untreated) under NCHS 511."""
+    age, sex = 45, "male"
+    unconditioned = pgu.hypertension_prevalence_prior(age, sex, untreated=False)
+    conditioned = pgu.hypertension_prevalence_prior(age, sex, untreated=True)
+    treated = conditioned["treated_share"]
+    a = pi.hypertension_awareness(age, sex)
+    params = pi.bp_cuff_parameters(
+        {
+            "status": "unknown",
+            "probability": conditioned["probability"],
+            "prior": conditioned,
+        },
+        age,
+        sex,
+        treated,
+    )
+    p = unconditioned["probability"]
+    assert params.p_undetected_hypertension == pytest.approx(
+        p * (1 - a) / (1 - p * treated)
+    )
+    # Unaware hypertensives are untreated, so conditioning on "untreated" raises
+    # their share of the population.
+    assert params.p_undetected_hypertension >= p * (1 - a)
+
+
+@pytest.mark.parametrize(
+    "insurance",
+    [
+        UNINSURED,
+        DC_MEDICAID_MANAGED_CARE,
+        InsuranceContext(name="aca", cost_share=0.2, covers_aca_preventive=True),
+    ],
+)
+def test_bp_cuff_is_paid_in_cash_under_every_insurance_context(insurance):
+    entry = CATALOG[BP]
+    assert insurance.patient_cost(entry.annual_cost, entry.access_profile) == (
+        pytest.approx(entry.annual_cost)
+    )
+
+
+def test_bp_cuff_drop_is_negated_add(ground_up):
+    added = _state_rows(ground_up, {BP: "considering", "vitamin_d_2000": "taking"})
+    dropped = _state_rows(ground_up, {BP: "taking", "vitamin_d_2000": "taking"})
+    add, drop = added[BP], dropped[BP]
+    assert add["action"] == "add" and drop["action"] == "drop"
+    assert drop["delta_qaly"] == -add["delta_qaly"]
+    assert drop["delta_cost"] == -add["delta_cost"]
+    assert add["delta_qaly"] > 0
+
+
+# --- item input statuses (needs_input / not_applicable) --------------------
+
+
+def test_make_spec_rejects_an_unknown_input_status():
+    with pytest.raises(ValueError, match="input status"):
+        pgu.make_spec(BP, observed_hr=1.0, log_sd=0.0, input_status="maybe")
+
+
+def test_apply_spec_input_statuses_sets_status_and_keeps_the_listed_one():
+    specs = {
+        BP: pgu.make_spec(
+            BP,
+            observed_hr=1.0,
+            log_sd=0.0,
+            input_status="needs_input",
+            missing_inputs=("blood_pressure",),
+        ),
+        FLU: pgu.make_spec(FLU, observed_hr=1.0, log_sd=0.0),
+    }
+    items = [
+        {"id": BP, "status": "considering"},
+        {"id": FLU, "status": "considering"},
+        {"id": "no_spec", "status": "taking"},
+    ]
+    updated = pgu.apply_spec_input_statuses(items, specs)
+    assert updated[0] == {
+        "id": BP,
+        "status": "needs_input",
+        "listed_status": "considering",
+        "missing_inputs": ["blood_pressure"],
+    }
+    assert updated[1:] == items[1:]
+    assert items[0]["status"] == "considering"  # input not mutated
+
+
+def test_input_status_summary_and_markdown_lines():
+    estimates = [
+        {"id": BP, "input_status": "needs_input", "missing_inputs": ["blood_pressure"]},
+        {"id": FLU},
+        {"id": "other", "input_status": "not_applicable", "missing_inputs": []},
+    ]
+    summary = pgu.item_input_status_summary(estimates)
+    assert summary == {
+        "needs_input": [{"id": BP, "missing_inputs": ["blood_pressure"]}],
+        "not_applicable": ["other"],
+    }
+    lines = pgu.render_item_input_status_lines({"item_input_status": summary})
+    assert lines[0].startswith(f"- {BP}: **needs input** (blood_pressure)")
+    assert lines[1] == "- other: does not apply on current inputs (value 0)"
+    assert pgu.render_item_input_status_lines({}) == []
+
+
+@pytest.mark.parametrize("input_status", pgu.ITEM_INPUT_STATUSES)
+def test_input_status_items_are_left_out_of_rankings_and_optimizers(
+    ground_up, input_status
+):
+    from optiqal import sleep_stack
+
+    context, baseline, specs, items = ground_up
+    held = replace(
+        specs[BP],
+        observed_hr=1.0,
+        log_sd=0.0,
+        input_status=input_status,
+        missing_inputs=("blood_pressure",) if input_status == "needs_input" else (),
+    )
+    specs = {**specs, BP: held}
+    protocol_items = pgu.apply_spec_input_statuses(
+        [
+            {**items[BP], "status": "considering"},
+            {**items[FLU], "status": "considering"},
+            {**items["vitamin_d_2000"], "status": "taking"},
+        ],
+        specs,
+    )
+    assert protocol_items[0]["status"] == input_status
+    estimates = [
+        pgu.estimate_item(
+            item, specs[item["id"]], baseline, context, include_draws=True
+        )
+        for item in protocol_items
+    ]
+    by_id = {estimate["id"]: estimate for estimate in estimates}
+    assert by_id[BP]["total_qaly"] == 0.0
+    assert by_id[BP]["status"] == input_status
+    rankings = pgu.build_decision_rankings(estimates)
+    for rows in rankings.values():
+        assert BP not in {row["id"] for row in rows}
+    assert FLU in {row["id"] for row in rankings["actionable_by_total_qaly"]}
+    assert BP not in pgu.optimizable_protocol_item_ids(protocol_items)
+    assert BP not in pgu.active_state_item_ids(protocol_items)
+    assert not sleep_stack._is_candidate(protocol_items[0])
+    rows = pgu.build_state_marginal_decision_table(
+        protocol_items, by_id, specs, context, baseline
+    )
+    assert BP not in {row["id"] for row in rows}
+    assert FLU in {row["id"] for row in rows}
+
+
+def test_main_reports_and_excludes_input_status_items(tmp_path, monkeypatch):
+    """End to end on the synthetic DB, with no prevalence prior for BP."""
+    import json
+
+    monkeypatch.setattr(pgu, "N_SIMULATIONS", 1_000)
+    out_json, out_md = tmp_path / "ground-up.json", tmp_path / "ground-up.md"
+    context = replace(
+        pgu.resolve_protocol_context(None),
+        output_json=out_json,
+        output_md=out_md,
+        self_reported_routine=None,
+        unknown_hypertension="assume_false",
+    )
+    pgu.main(context)
+    payload = json.loads(out_json.read_text())
+    status = payload["summary"]["item_input_status"]
+    assert {"id": BP, "missing_inputs": ["blood_pressure"]} in status["needs_input"]
+    items = {item["id"]: item for item in payload["items"]}
+    assert items[BP]["status"] == "needs_input"
+    assert items[BP]["total_qaly"] == 0.0
+    assert items[FLU]["total_qaly"] > 0
+    for rows in payload["rankings"].values():
+        assert BP not in {row["id"] for row in rows}
+    assert BP not in {row["id"] for row in payload["state_marginal_decisions"]}
+    assert f"- {BP}: **needs input** (blood_pressure)" in out_md.read_text()
+
+
+def test_protocol_metadata_exports_the_input_status():
+    from optiqal.protocol_personalization import protocol_metadata_from_specs
+
+    ranged = {"low_qaly": -0.001, "high_qaly": 0.02}
+    specs = {
+        BP: pgu.make_spec(
+            BP,
+            observed_hr=1.0,
+            log_sd=0.0,
+            input_status="needs_input",
+            missing_inputs=("blood_pressure",),
+            **ranged,
+        ),
+        FLU: pgu.make_spec(FLU, observed_hr=1.0, log_sd=0.0, **ranged),
+    }
+    metadata = protocol_metadata_from_specs(specs)
+    assert metadata[BP]["input_status"] == "needs_input"
+    assert metadata[BP]["missing_inputs"] == ["blood_pressure"]
+    assert "input_status" not in metadata[FLU]

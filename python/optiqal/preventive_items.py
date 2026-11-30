@@ -1,4 +1,4 @@
-"""Preventive catalog items: the annual influenza vaccine.
+"""Preventive catalog items: the annual influenza vaccine and a home BP cuff.
 
 Added 2026-11-29 (red-team fix 8). Each item's value is the value "if not
 already done". This module holds the sourced inputs and the pure functions
@@ -15,15 +15,16 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from .lifecycle import get_mortality_rate
 from .profile import Profile
 from .sleep_overlap import mortality_exposure_weights
 
 FLU_VACCINE_ID = "influenza_vaccine_annual"
+BP_CUFF_ID = "home_bp_cuff_yearly"
 
-PREVENTIVE_ITEM_IDS = (FLU_VACCINE_ID,)
+PREVENTIVE_ITEM_IDS = (FLU_VACCINE_ID, BP_CUFF_ID)
 
 
 def _age_band_row(
@@ -293,3 +294,221 @@ def flu_vaccine_parameters(
         burden_multiplier=float(burden_multiplier),
         years=tuple(years),
     )
+
+
+# =============================================================================
+# Home blood-pressure cuff with a yearly check
+# =============================================================================
+
+# NCHS Data Brief 511 (https://www.cdc.gov/nchs/products/databriefs/db511.htm),
+# "Data table for Figure 2", read 2026-11-29: hypertension awareness among
+# adults with hypertension (told by a doctor or other health professional),
+# NHANES August 2021-August 2023. All adults 59.2% (56.4-61.9).
+# Men: 18-39 23.3%, 40-59 55.1%, 60+ 72.8%.
+# Women: 18-39 34.6%, 40-59 58.5%, 60+ 74.5%.
+NCHS_DB511_HYPERTENSION_AWARENESS: dict[
+    str, tuple[tuple[int, Optional[int], float], ...]
+] = {
+    "male": ((18, 39, 0.233), (40, 59, 0.551), (60, None, 0.728)),
+    "female": ((18, 39, 0.346), (40, 59, 0.585), (60, None, 0.745)),
+}
+
+# Ettehad 2016 Lancet, PMID 26724178 (efetch abstract read 2026-11-29): per 10
+# mm Hg SBP reduction, all-cause mortality RR 0.87 (0.84-0.91); 123 studies,
+# 613,815 participants.
+BP_ALL_CAUSE_RR_PER_10_MMHG = 0.87
+BP_ALL_CAUSE_RR_PER_10_MMHG_CI = (0.84, 0.91)
+# BPLTTC 2021 Lancet, PMID 33933205 (abstract and PMC8102467 full text read
+# 2026-11-29): mean achieved SBP difference between randomised groups,
+# excluding the first 12 months, 6.3 mm Hg (6.1-6.4); MACE HR per 5 mm Hg
+# 0.91 (0.89-0.94) in people without previous CVD.
+BP_TREATMENT_SBP_REDUCTION_MMHG = 6.3
+BP_TREATMENT_MACE_HR_PER_5_MMHG_NO_CVD = 0.91
+# USPSTF 2021 (Grade A): screen adults 18+ without known hypertension;
+# annual screening at 40+; confirm with measurements outside the clinic
+# before starting treatment.
+USPSTF_HYPERTENSION_URL = (
+    "https://www.uspreventiveservicestaskforce.org/uspstf/recommendation/"
+    "hypertension-in-adults-screening"
+)
+
+# Judgment: a cuff check detects hypertension that would otherwise go
+# undetected for 2 years (the lead time); after that the person would have
+# been diagnosed anyway, so the treatment effect runs for those 2 years only.
+BP_CUFF_LEAD_TIME_YEARS = 2.0
+# Judgment: the cuff costs about $40 once (a validated upper-arm cuff); the
+# price was not checked at a retailer. It is spread over the lead time.
+BP_CUFF_PRICE_USD = 40.0
+BP_CUFF_MORTALITY_STUDY_QUALITY = "meta_analysis_rcts"
+BP_CUFF_SANITY_RANGE: tuple[float, float] = (-0.001, 0.02)
+
+
+def bp_treatment_hazard_ratio(
+    sbp_reduction_mmhg: float = BP_TREATMENT_SBP_REDUCTION_MMHG,
+) -> float:
+    """All-cause HR for an SBP reduction, log-linear in Ettehad's per-10 RR."""
+    return math.exp(math.log(BP_ALL_CAUSE_RR_PER_10_MMHG) * sbp_reduction_mmhg / 10.0)
+
+
+def bp_treatment_log_sd(
+    sbp_reduction_mmhg: float = BP_TREATMENT_SBP_REDUCTION_MMHG,
+) -> float:
+    """SD of the treatment log HR from Ettehad's CI, scaled like the mean."""
+    low, high = BP_ALL_CAUSE_RR_PER_10_MMHG_CI
+    return math.log(high / low) / (2 * 1.959964) * sbp_reduction_mmhg / 10.0
+
+
+def hypertension_awareness(age: float, sex: str) -> float:
+    """NCHS 511 share of hypertensive adults aware of it, by age and sex."""
+    return _age_band_row(NCHS_DB511_HYPERTENSION_AWARENESS[sex], age)[2]
+
+
+@dataclass(frozen=True)
+class BpCuffParameters:
+    """Detection chain for the cuff check, from the resolved BP input."""
+
+    applies: bool
+    reason: str
+    p_undetected_hypertension: float
+    treatment_uptake: float
+    treatment_hr: float
+    treatment_log_sd: float
+    effective_exponent: float
+    observed_hr: float
+    log_sd: float
+    awareness: Optional[float]
+    treated_share: Optional[float]
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "applies": self.applies,
+            "reason": self.reason,
+            "p_undetected_hypertension": self.p_undetected_hypertension,
+            "treatment_uptake": self.treatment_uptake,
+            "treatment_hr": self.treatment_hr,
+            "treatment_sbp_reduction_mmhg": BP_TREATMENT_SBP_REDUCTION_MMHG,
+            "effective_exponent": self.effective_exponent,
+            "observed_hr_before_shrinkage": self.observed_hr,
+            "log_sd": self.log_sd,
+            "awareness": self.awareness,
+            "treated_share": self.treated_share,
+            "lead_time_years": BP_CUFF_LEAD_TIME_YEARS,
+        }
+
+
+# Statuses where the cuff cannot find what is not already known.
+BP_STATUSES_KNOWN = (
+    "declared_hypertensive",
+    "treated_hypertensive",
+    "measured_hypertensive",
+    "measured_normotensive",
+)
+
+
+def bp_cuff_parameters(
+    hypertension: Mapping[str, Any],
+    age: float,
+    sex: str,
+    treated_share: float,
+) -> BpCuffParameters:
+    """Value chain for a home cuff from the resolved hypertension input.
+
+    ``hypertension`` is ``baseline["profile_inputs"]["hypertension"]``
+    (``resolve_hypertension_input``). When the status is already known
+    (declared, treated or measured), the cuff detects nothing new and the item
+    does not apply. Otherwise
+
+        P(undetected hypertension) x P(treated | detected)
+
+    is the chance the check leads to treatment that would not otherwise
+    happen within the lead time, and the treatment HR is raised to that power
+    (the expectation of the log HR over "treated" and "not").
+
+    P(undetected) is P(hypertensive and unaware) under the prior: with the
+    NCHS 511 prevalence p and awareness a, p (1 - a); when the prior is
+    conditioned on taking no BP medication (treated share t), the treated are
+    a subset of the aware, so it is p (1 - a) / (1 - p t). A declared
+    probability q stands in for p.
+    Judgment: a person whose status the model does not know is as likely to
+    be unaware as the NCHS population of the same age and sex.
+    Judgment: a newly detected person starts treatment at the rate aware
+    hypertensive adults of that age and sex are treated (t / a, NCHS 511).
+    """
+    status = str(hypertension.get("status"))
+    awareness = hypertension_awareness(age, sex)
+    uptake = min(max(float(treated_share) / awareness, 0.0), 1.0)
+    treatment_hr = bp_treatment_hazard_ratio()
+    treatment_log_sd = bp_treatment_log_sd()
+    if status in BP_STATUSES_KNOWN:
+        return BpCuffParameters(
+            applies=False,
+            reason=f"hypertension status already known ({status})",
+            p_undetected_hypertension=0.0,
+            treatment_uptake=uptake,
+            treatment_hr=treatment_hr,
+            treatment_log_sd=treatment_log_sd,
+            effective_exponent=0.0,
+            observed_hr=1.0,
+            log_sd=0.0,
+            awareness=awareness,
+            treated_share=float(treated_share),
+        )
+    probability = hypertension.get("probability")
+    if probability is None:
+        return BpCuffParameters(
+            applies=False,
+            reason="hypertension status unknown and no prior probability "
+            "(unknown_hypertension='assume_false')",
+            p_undetected_hypertension=0.0,
+            treatment_uptake=uptake,
+            treatment_hr=treatment_hr,
+            treatment_log_sd=treatment_log_sd,
+            effective_exponent=0.0,
+            observed_hr=1.0,
+            log_sd=0.0,
+            awareness=awareness,
+            treated_share=float(treated_share),
+        )
+    prior = hypertension.get("prior") or {}
+    if status == "unknown" and prior.get("conditioned_on") is not None:
+        p_pop = float(prior["population_probability"])
+        t = float(prior["treated_share"])
+        p_undetected = p_pop * (1.0 - awareness) / (1.0 - p_pop * t)
+    else:
+        p_undetected = float(probability) * (1.0 - awareness)
+    p_undetected = min(max(p_undetected, 0.0), 1.0)
+    exponent = p_undetected * uptake
+    return BpCuffParameters(
+        applies=True,
+        reason=f"hypertension status {status}",
+        p_undetected_hypertension=p_undetected,
+        treatment_uptake=uptake,
+        treatment_hr=treatment_hr,
+        treatment_log_sd=treatment_log_sd,
+        effective_exponent=exponent,
+        observed_hr=math.exp(math.log(treatment_hr) * exponent),
+        log_sd=treatment_log_sd * exponent,
+        awareness=awareness,
+        treated_share=float(treated_share),
+    )
+
+
+def one_time_cost_as_annual(price: float, years: float, rate: float = 0.03) -> float:
+    """Annual cost whose discounted sum over ``years`` equals a one-time price.
+
+    The ground-up path charges ``annual_cost x discount_factor(qol_years)``,
+    so this makes a purchase made once cost its price over the item window.
+    """
+    whole = int(math.floor(years))
+    factor = sum(_discount(t, rate) for t in range(whole))
+    remainder = years - whole
+    if remainder:
+        factor += remainder * _discount(whole, rate)
+    if factor <= 0:
+        raise ValueError("years must be positive")
+    return float(price) / factor
+
+
+BP_CUFF_ANNUAL_COST = round(
+    one_time_cost_as_annual(BP_CUFF_PRICE_USD, BP_CUFF_LEAD_TIME_YEARS), 2
+)

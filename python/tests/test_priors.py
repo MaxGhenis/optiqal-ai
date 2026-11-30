@@ -87,6 +87,7 @@ POST_FREEZE_INTERVENTION_PRIORS = frozenset(
         "l_theanine_200_bedtime",
         "eight_sleep_pod6_upgrade",
         "influenza_vaccine_annual",
+        "home_bp_cuff_yearly",
     }
 )
 

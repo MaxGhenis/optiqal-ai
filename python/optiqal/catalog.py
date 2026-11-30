@@ -40,6 +40,9 @@ from .intervention import (
     MortalityEffect,
 )
 from .preventive_items import (
+    BP_CUFF_ANNUAL_COST,
+    BP_CUFF_ID,
+    BP_CUFF_LEAD_TIME_YEARS,
     CDC_ADULT_SCHEDULE_URL,
     CDC_FLU_BURDEN_URL,
     FLU_VACCINE_ANNUAL_COST,
@@ -47,6 +50,7 @@ from .preventive_items import (
     FLU_VACCINE_FEVER_ANNUAL_QALY_LOSS_SD,
     FLU_VACCINE_HORIZON_YEARS,
     FLU_VACCINE_ID,
+    USPSTF_HYPERTENSION_URL,
 )
 from .priors import load_priors
 from .profile import Profile
@@ -3474,6 +3478,41 @@ _add(
             "administration amount."
         ),
         sources=[CDC_ADULT_SCHEDULE_URL, CDC_FLU_BURDEN_URL],
+        evidence_quality="moderate",
+        public_display_category_override="service",
+    )
+)
+
+_add(
+    _catalog_entry(
+        BP_CUFF_ID,
+        "Home blood-pressure cuff, yearly check",
+        "rx_candidate",
+        hr_observed=1.0,
+        log_sd=0.05,
+        annual_cost=BP_CUFF_ANNUAL_COST,
+        qol_annual=0.0,
+        qol_years=BP_CUFF_LEAD_TIME_YEARS,
+        has_direct_mortality_effect=False,
+        access_profile=AccessProfile(
+            tier="otc",
+            coverage_outlook="na",
+            friction="low",
+            notes=(
+                "A validated upper-arm cuff bought over the counter. ACA plans "
+                "cover blood pressure screening visits, not the cuff."
+            ),
+        ),
+        notes=(
+            "A validated home cuff and a reading at least once a year, as USPSTF "
+            "recommends for adults 40 and up (grade A), with out-of-office "
+            "readings to confirm before treatment. The value is earlier detection "
+            "of hypertension that would otherwise go undetected, and the "
+            "treatment that follows. A reading also resolves the unknown "
+            "hypertension status other items use. The price is spread over the "
+            "detection window so the cuff costs its price once."
+        ),
+        sources=[USPSTF_HYPERTENSION_URL],
         evidence_quality="moderate",
         public_display_category_override="service",
     )

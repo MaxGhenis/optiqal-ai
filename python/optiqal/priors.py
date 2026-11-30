@@ -76,6 +76,7 @@ _INTERVENTION_KEYS = {
     "hiit_2x_week",
     "hiit_3x_week",
     "humidifier_nightly",
+    "home_bp_cuff_yearly",
     "hyaluronic_acid_120",
     "influenza_vaccine_annual",
     "infrared_sauna_4x_week",
