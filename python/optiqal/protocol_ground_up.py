@@ -6084,7 +6084,7 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
                 f", {prior['conditioned_on']}" if prior.get("conditioned_on") else ""
             )
             if conditioned and medication_from_self_report:
-                conditioned += " (self-report)"
+                conditioned += ", per the self-report"
             treatment = (
                 f"modeled as the expectation over a {htn['probability']:.1%} prevalence prior "
                 f"(NCHS Data Brief 511, {prior['sex']} {prior['age_band']}{conditioned})"

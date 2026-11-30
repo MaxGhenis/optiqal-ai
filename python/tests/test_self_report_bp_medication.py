@@ -375,7 +375,7 @@ def test_declared_false_end_to_end(context_with):
     assert profile_payload(profile)["taking_bp_medication"] is False
     line = _bp_line(baseline)
     assert "**needs input**" in line
-    assert "taking no BP medication (self-report)" in line
+    assert "taking no BP medication, per the self-report)" in line
 
 
 def test_declared_true_end_to_end(context_with):
@@ -421,7 +421,7 @@ def test_absent_end_to_end_matches_no_self_report(context_with):
     assert applied_key.profile.taking_bp_medication is None
     assert applied_none.profile.hypertension_probability == htn["probability"]
     assert _bp_line(base_key) == _bp_line(base_none)
-    assert "(self-report)" not in _bp_line(base_none)
+    assert "self-report" not in _bp_line(base_none)
 
 
 def test_profile_value_beats_the_self_report_end_to_end(context_with):
@@ -432,4 +432,4 @@ def test_profile_value_beats_the_self_report_end_to_end(context_with):
     assert htn["taking_bp_medication"] is False
     assert htn["taking_bp_medication_source"] == "profile"
     assert applied.profile.taking_bp_medication is False
-    assert "(self-report)" not in _bp_line(baseline)
+    assert "self-report" not in _bp_line(baseline)
