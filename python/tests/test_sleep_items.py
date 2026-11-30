@@ -128,9 +128,10 @@ def test_cbt_i_catalog_entry():
 
 
 def test_cbt_i_course_price_is_the_fee_schedule_sum_charged_once():
+    # One conversion factor (the general 2026 rate, 33.4009) for both codes.
     assert CMS_PFS_2026_CPT_90791_USD == 173.35
-    assert CMS_PFS_2026_CPT_90834_USD == 114.47
-    assert CBT_I_COURSE_PRICE_USD == round(173.35 + 4 * 114.47, 2) == 631.23
+    assert CMS_PFS_2026_CPT_90834_USD == 113.90
+    assert CBT_I_COURSE_PRICE_USD == round(173.35 + 4 * 113.90, 2) == 628.95
     entry = CATALOG[CBT_I_ID]
     assert entry.annual_cost == CBT_I_COURSE_PRICE_USD
     # A one-time course: the discounted cost over its one-year window is the

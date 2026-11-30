@@ -171,11 +171,22 @@ CBT_I_COMPONENTS = ("continuity",)
 CBT_I_QOL_YEARS = 1.0
 
 # Price: CMS Physician Fee Schedule 2026, national non-facility payment
-# (PFS look-up API, retrieved 2026-11-29): CPT 90791 psychiatric diagnostic
-# evaluation 5.19 RVU x conversion factor 33.4009 = $173.35; CPT 90834
-# psychotherapy 45 minutes 3.41 RVU x 33.5675 = $114.47.
-CMS_PFS_2026_CPT_90791_USD = 173.35
-CMS_PFS_2026_CPT_90834_USD = 114.47
+# (PFS indicators API, dataset 7c7df311-5315-4f38-b9ed-fd62f8bebe11,
+# retrieved 2026-11-29). Each code has two rows, one per 2026 conversion
+# factor: 33.5675 for qualifying APM participants and 33.4009 for everyone
+# else. Both codes use the general (non-qualifying) 33.4009: CPT 90791
+# psychiatric diagnostic evaluation 5.19 RVU x 33.4009 = $173.35; CPT 90834
+# psychotherapy 45 minutes 3.41 RVU x 33.4009 = $113.90. Each session is
+# billed at its per-code fee, rounded to the cent.
+CMS_PFS_2026_CONVERSION_FACTOR = 33.4009
+CMS_PFS_2026_CPT_90791_RVU = 5.19
+CMS_PFS_2026_CPT_90834_RVU = 3.41
+CMS_PFS_2026_CPT_90791_USD = round(
+    CMS_PFS_2026_CPT_90791_RVU * CMS_PFS_2026_CONVERSION_FACTOR, 2
+)
+CMS_PFS_2026_CPT_90834_USD = round(
+    CMS_PFS_2026_CPT_90834_RVU * CMS_PFS_2026_CONVERSION_FACTOR, 2
+)
 # Four treatment sessions, the CBT-I course length in Sweetman 2019 (Sleep
 # 2019;42:zsz178, PMID 31403168: "four sessions of CBT-i").
 # Judgment: billing the course as one 90791 intake plus four 90834 sessions.
