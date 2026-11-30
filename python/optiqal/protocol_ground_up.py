@@ -112,8 +112,12 @@ from .sleep_items import (
     CBT_I_ID,
     CBT_I_QOL_YEARS,
     CBT_I_SOURCES,
+    SLEEP_EXTENSION_ID,
+    SLEEP_EXTENSION_SOURCES,
     cbt_i_effect,
     cbt_i_personalization,
+    sleep_extension_effect,
+    sleep_extension_personalization,
     sleep_metrics_inputs_payload,
 )
 from .sleep_overlap import mortality_exposure_weights
@@ -941,6 +945,32 @@ def build_cbt_i_spec(baseline: dict[str, Any]) -> StackSpec:
             "your measured baseline, held for one year (van der Zweerde 2019)."
         ),
         sources=CBT_I_SOURCES,
+        model_details=effect.model_details,
+        needs_input=effect.needs_input,
+    )
+
+
+def build_sleep_extension_spec(baseline: dict[str, Any]) -> StackSpec:
+    """Sleep extension: +1.2 h measured, through the expected duration burden."""
+    inputs = _sleep_metrics_inputs(baseline)
+    effect = sleep_extension_effect(inputs)
+    return make_spec(
+        SLEEP_EXTENSION_ID,
+        # Judgment: sanity range only (no effect on the value), the APAP
+        # item's upper bound, since both carry a duration/breathing
+        # mortality leg over a long horizon.
+        low_qaly=0.0,
+        high_qaly=0.15,
+        sleep_component_relief=effect.relief,
+        personalization=sleep_extension_personalization(inputs, effect),
+        rationale=(
+            "An earlier bedtime aimed at 8.5 h in bed added 1.2 h/night of "
+            "actigraphy sleep in a 2-week RCT of short sleepers (Tasali 2022). "
+            "The model adds that change to your measured habitual duration and "
+            "reads the duration burden, and its mortality share, off the "
+            "expected-burden function."
+        ),
+        sources=SLEEP_EXTENSION_SOURCES,
         model_details=effect.model_details,
         needs_input=effect.needs_input,
     )
@@ -4750,6 +4780,7 @@ def build_additional_specs(
             # Metric-change sleep items (added 2026-11-29): relief computed
             # at runtime from the person's baseline (optiqal/sleep_items.py).
             CBT_I_ID: build_cbt_i_spec(baseline),
+            SLEEP_EXTENSION_ID: build_sleep_extension_spec(baseline),
             # Eight Sleep Pod 6 upgrade (added 2026-09-24). Sparse spec: the
             # provisional relief, airway weights, cost and device life all come
             # from the catalog entry, which reads optiqal/provisional_params.py.
@@ -5004,6 +5035,10 @@ ITEMS_ADDED_AFTER_RANGE_FREEZE: dict[str, str] = {
     CBT_I_ID: (
         "2026-11-29: CBT-I course (red-team wave B); its spec range, zero to "
         "the unguarded continuity ceiling, was declared after the freeze."
+    ),
+    SLEEP_EXTENSION_ID: (
+        "2026-11-29: behavioural sleep extension (red-team wave B); its spec "
+        "range was declared after the freeze."
     ),
 }
 

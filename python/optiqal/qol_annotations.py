@@ -35,7 +35,7 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_QOL_STUDY_QUALITY,
 )
 from .qol_evidence import QolEvidence
-from .sleep_items import CBT_I_ID
+from .sleep_items import CBT_I_ID, SLEEP_EXTENSION_ID
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
 
 # --------------------------------------------------------------------------
@@ -472,6 +472,19 @@ SLEEP_RELIEF_EVIDENCE: Dict[str, QolEvidence] = {
             "diary WASO -26.0 and SOL -19.0 min; continuity only."
         ),
         sources=("PMID 26054060", "PMID 31491656"),
+    ),
+    # Behavioural RCT whose endpoint is objective (actigraphy duration), and
+    # the claim is the duration relief computed from that endpoint at
+    # runtime: objective-endpoint tier, like APAP's AHI and doxepin's PSG.
+    SLEEP_EXTENSION_ID: QolEvidence(
+        "rct_objective_endpoint",
+        "sleep_symptom",
+        _SLEEP,
+        note=(
+            "Tasali 2022 RCT, actigraphy +1.2 h/night (1.0-1.4) in short "
+            "sleepers aged 21-40 with overweight, over 2 weeks; duration only."
+        ),
+        sources=("PMID 35129580",),
     ),
     "humidifier_nightly": QolEvidence(
         "mechanistic_or_self_experiment",

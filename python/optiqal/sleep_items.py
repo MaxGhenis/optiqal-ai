@@ -182,8 +182,7 @@ CMS_PFS_2026_CPT_90834_USD = 114.47
 # Medicare rates understate cash-pay rates; the price is a floor.
 CBT_I_TREATMENT_SESSIONS = 4
 CBT_I_COURSE_PRICE_USD = round(
-    CMS_PFS_2026_CPT_90791_USD
-    + CBT_I_TREATMENT_SESSIONS * CMS_PFS_2026_CPT_90834_USD,
+    CMS_PFS_2026_CPT_90791_USD + CBT_I_TREATMENT_SESSIONS * CMS_PFS_2026_CPT_90834_USD,
     2,
 )
 
@@ -267,3 +266,99 @@ def cbt_i_personalization(effect: SleepItemEffect) -> str:
         "and its effect is held for the 12 months the follow-ups cover."
     )
 
+
+# --- Behavioural sleep extension --------------------------------------------
+#
+# Tasali E et al., JAMA Intern Med 2022;182:365-374, PMID 35129580 (full text
+# PMC8822469): 80 adults aged 21-40 with BMI 25.0-29.9 and habitual sleep
+# under 6.5 h; one individualized sleep-hygiene counselling session aimed at
+# 8.5 h in bed, followed for a 2-week intervention period; actigraphy sleep
+# duration +1.2 h/night (95% CI 1.0 to 1.4) vs control. The change is on the
+# measured (actigraphy) scale, so it is added to measured habitual duration
+# and mapped through the baseline's construct and expected-burden switches.
+# Transport gap: young adults with overweight who curtailed their sleep, over
+# two weeks; the evidence guard's sleep-symptom transport prior is the
+# engine's only adjustment for it.
+SLEEP_EXTENSION_ID = "sleep_extension_nightly"
+SLEEP_EXTENSION_MEASURED_DELTA_H = 1.2
+SLEEP_EXTENSION_MEASURED_DELTA_CI_H = (1.0, 1.4)
+SLEEP_EXTENSION_TRIAL_MAX_HABITUAL_H = 6.5
+SLEEP_EXTENSION_COMPONENTS = ("duration",)
+# Judgment: the effect lasts as long as the habit, over the catalog's
+# default horizon for nightly behaviours (head elevation uses the same 40
+# years). The trial observed two weeks. Listed for Max's ruling.
+SLEEP_EXTENSION_QOL_YEARS = 40.0
+
+SLEEP_EXTENSION_SOURCES = (
+    "https://pubmed.ncbi.nlm.nih.gov/35129580/",
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8822469/",
+)
+
+
+def sleep_extension_effect(inputs: Mapping[str, Any]) -> SleepItemEffect:
+    """Sleep-extension relief on this person's baseline, or ``needs_input``."""
+    measured = inputs.get("measured_hours")
+    if measured is None:
+        return SleepItemEffect(
+            relief={},
+            needs_input=("measured_sleep_duration",),
+            model_details={
+                "missing": "No measured habitual sleep duration in the 90-day "
+                "window, so the duration burden cannot be computed."
+            },
+        )
+    metrics = metrics_from_inputs(inputs)
+    counterfactual = metrics_with_measured_duration_change(
+        inputs, SLEEP_EXTENSION_MEASURED_DELTA_H
+    )
+    relief = counterfactual_component_relief(
+        metrics,
+        counterfactual,
+        SLEEP_EXTENSION_COMPONENTS,
+        **_burden_switches(inputs),
+    )
+    return SleepItemEffect(
+        relief=relief,
+        model_details={
+            "measured_delta_h": SLEEP_EXTENSION_MEASURED_DELTA_H,
+            "measured_delta_ci_h": list(SLEEP_EXTENSION_MEASURED_DELTA_CI_H),
+            "baseline_duration_h": metrics.duration_hours,
+            "counterfactual_duration_h": counterfactual.duration_hours,
+            "duration_construct": inputs.get("duration_construct"),
+            "within_trial_population": float(measured)
+            < SLEEP_EXTENSION_TRIAL_MAX_HABITUAL_H,
+            "time_cost_note": (
+                "Priced at $0: Optiqal does not value time, so the extra time "
+                "in bed costs nothing in this model."
+            ),
+            "transport_note": (
+                "Trial population: adults 21-40 with overweight and habitual "
+                "sleep under 6.5 h, followed for 2 weeks."
+            ),
+        },
+    )
+
+
+def sleep_extension_personalization(
+    inputs: Mapping[str, Any], effect: SleepItemEffect
+) -> str:
+    if effect.needs_input:
+        return (
+            "Needs input: no measured habitual sleep duration, so the duration "
+            "burden sleep extension acts on cannot be computed. The item stays "
+            "out of rankings and optimizers until it can."
+        )
+    details = effect.model_details
+    measured = float(inputs["measured_hours"])
+    population = "inside" if details["within_trial_population"] else "above"
+    relief = effect.relief.get("duration", 0.0)
+    return (
+        f"Adding the trial's +1.2 h of actigraphy sleep to your measured "
+        f"{measured:.2f} h moves the model's duration from "
+        f"{details['baseline_duration_h']:.2f} h to "
+        f"{details['counterfactual_duration_h']:.2f} h "
+        f"({details['duration_construct']} scale), removing {relief:.0%} of the "
+        "duration burden before the evidence guard. Your measured duration is "
+        f"{population} the trial's under-6.5 h inclusion range, and the trial "
+        "lasted two weeks. Cost is $0 because Optiqal does not value time."
+    )

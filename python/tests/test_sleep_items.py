@@ -40,7 +40,12 @@ from optiqal.sleep_items import (
     CBT_I_WASO_DELTA_MIN,
     CMS_PFS_2026_CPT_90791_USD,
     CMS_PFS_2026_CPT_90834_USD,
+    SLEEP_EXTENSION_ID,
+    SLEEP_EXTENSION_MEASURED_DELTA_H,
+    SLEEP_EXTENSION_QOL_YEARS,
     cbt_i_effect,
+    metrics_with_measured_duration_change,
+    sleep_extension_effect,
 )
 from optiqal.sleep_stack import select_sleep_stack_universe
 
@@ -244,9 +249,7 @@ def test_cbt_i_needs_input_without_continuity_metrics(synthetic_snapshot, small_
     assert pg.NEEDS_INPUT_STATUS not in pg.CURRENT_STACK_STATUSES
 
     rankings = pg.build_decision_rankings([estimate])
-    assert all(
-        row["id"] != CBT_I_ID for rows in rankings.values() for row in rows
-    )
+    assert all(row["id"] != CBT_I_ID for rows in rankings.values() for row in rows)
     assert CBT_I_ID not in pg.optimizable_protocol_item_ids(relabeled)
     universe, excluded = select_sleep_stack_universe(
         relabeled, {CBT_I_ID: estimate}, baseline=baseline
@@ -397,3 +400,229 @@ def test_new_sleep_items_stay_off_the_public_lane():
     from optiqal.catalog import public_recommendation_lane
 
     assert public_recommendation_lane(CATALOG[CBT_I_ID]) == "personal_only"
+
+
+# --- Sleep extension ----------------------------------------------------------
+
+
+def _set_durations(conn, hours) -> None:
+    """Every night's asleep hours on both devices (WHOOP as light sleep)."""
+    if hours is None:
+        conn.execute(
+            "UPDATE sleep_nights SET whoop_light_min = NULL, whoop_deep_min = NULL, "
+            "whoop_rem_min = NULL, eight_sleep_min = NULL"
+        )
+    else:
+        conn.execute(
+            "UPDATE sleep_nights SET whoop_light_min = ?, whoop_deep_min = 0, "
+            "whoop_rem_min = 0, eight_sleep_min = ?",
+            (hours * 60.0, hours * 60.0),
+        )
+    conn.commit()
+
+
+def _short_ramp(hours: float) -> float:
+    """Independent point-mode short-sleep ramp: 7 h edge, 1.5 h width."""
+    return max(0.0, min(1.0, (7.0 - hours) / 1.5))
+
+
+def test_sleep_extension_catalog_entry():
+    entry = CATALOG[SLEEP_EXTENSION_ID]
+    assert entry.category == "sleep_candidate"
+    assert entry.annual_cost == 0.0
+    assert entry.access_profile.tier == "behavioral"
+    assert entry.hr_observed == 1.0 and entry.qol_annual == 0.0
+    assert entry.harm_effects == [] and entry.exclusive_group is None
+    assert dict(entry.sleep_component_relief) == {"duration": 0.0}
+    assert entry.benefit_tags == [SLEEP_COMPONENT_BENEFIT_TAGS["duration"]]
+    assert entry.qol_years == SLEEP_EXTENSION_QOL_YEARS
+    assert SLEEP_EXTENSION_MEASURED_DELTA_H == 1.2
+    assert SLEEP_RELIEF_EVIDENCE[SLEEP_EXTENSION_ID].study_quality == (
+        "rct_objective_endpoint"
+    )
+    assert SLEEP_EXTENSION_ID in pg.ITEMS_ADDED_AFTER_RANGE_FREEZE
+
+
+@pytest.mark.parametrize("hours", [5.0, 5.8, 6.2, 6.6, 7.4])
+def test_sleep_extension_relief_matches_the_point_ramp(synthetic_snapshot, hours):
+    conn, context = synthetic_snapshot
+    _set_durations(conn, hours)
+    context = replace(
+        context, duration_construct="measured", duration_burden_mode="point"
+    )
+    baseline = pg.load_baseline(context)
+    spec = pg.build_additional_specs(baseline, context)[SLEEP_EXTENSION_ID]
+    before = _short_ramp(hours)
+    after = _short_ramp(hours + 1.2)
+    expected = 0.0 if before == 0 else 1.0 - after / before
+    assert spec.needs_input == ()
+    assert spec.sleep_component_relief["duration"] == pytest.approx(expected)
+
+
+def test_sleep_extension_value_is_positive_free_and_finite(
+    synthetic_snapshot, small_sims
+):
+    conn, context = synthetic_snapshot
+    _set_durations(conn, 6.0)
+    pipeline = _pipeline(context)
+    estimate = _estimate(pipeline, SLEEP_EXTENSION_ID)
+    assert estimate["value_status"] == "estimated"
+    assert math.isfinite(estimate["total_qaly"]) and estimate["total_qaly"] > 0
+    assert estimate["sleep_qol_qaly"] > 0
+    # Duration carries mortality weight, so relief also lowers the hazard.
+    assert estimate["mortality_qaly"] > 0
+    assert estimate["direct_harm_qaly"] == 0.0
+    assert estimate["modeled_total_cost"] == 0.0
+    assert estimate["cost_per_qaly"] is None
+    covered = _estimate(
+        pipeline, SLEEP_EXTENSION_ID, insurance=DC_MEDICAID_MANAGED_CARE
+    )
+    assert covered["patient_annual_cost"] == 0.0
+    assert "does not value time" in estimate["personalization"]
+
+
+@pytest.mark.parametrize("hours", [8.6, 9.5])
+def test_sleep_extension_is_exactly_zero_for_long_sleepers(
+    synthetic_snapshot, small_sims, hours
+):
+    conn, context = synthetic_snapshot
+    _set_durations(conn, hours)
+    context = replace(context, duration_burden_mode="point")
+    estimate = _estimate(_pipeline(context), SLEEP_EXTENSION_ID)
+    assert estimate["assumptions"]["sleep_component_relief"]["duration"] == 0.0
+    assert estimate["total_qaly"] == 0.0
+
+
+def test_sleep_extension_value_falls_as_baseline_duration_rises(
+    synthetic_snapshot, small_sims
+):
+    conn, context = synthetic_snapshot
+    values = []
+    for hours in (5.8, 6.2, 6.6, 7.0, 7.4, 7.8):
+        _set_durations(conn, hours)
+        values.append(_estimate(_pipeline(context), SLEEP_EXTENSION_ID)["total_qaly"])
+    assert values == sorted(values, reverse=True)
+    assert values[0] > values[-1]
+
+
+def test_sleep_extension_needs_input_without_measured_duration(
+    synthetic_snapshot, small_sims
+):
+    conn, context = synthetic_snapshot
+    _set_durations(conn, None)
+    baseline, context, specs, items = pipeline = _pipeline(context)
+    assert specs[SLEEP_EXTENSION_ID].needs_input == ("measured_sleep_duration",)
+    estimate = _estimate(pipeline, SLEEP_EXTENSION_ID)
+    assert estimate["value_status"] == "needs_input"
+    assert estimate["total_qaly"] == 0.0
+    relabeled = pg.apply_needs_input_status(
+        list(items.values()), {SLEEP_EXTENSION_ID: estimate}
+    )
+    assert SLEEP_EXTENSION_ID not in pg.optimizable_protocol_item_ids(relabeled)
+    rankings = pg.build_decision_rankings([estimate])
+    assert all(
+        row["id"] != SLEEP_EXTENSION_ID for rows in rankings.values() for row in rows
+    )
+    universe, _ = select_sleep_stack_universe(
+        relabeled, {SLEEP_EXTENSION_ID: estimate}, baseline=baseline
+    )
+    assert SLEEP_EXTENSION_ID not in universe
+
+
+def test_sleep_extension_drop_is_negated_add(synthetic_snapshot, small_sims):
+    conn, context = synthetic_snapshot
+    _set_durations(conn, 6.0)
+    baseline, context, specs, items = _pipeline(context)
+    ids = ["melatonin_300mcg", SLEEP_EXTENSION_ID]
+    estimates = {
+        item_id: pg.estimate_item(
+            items[item_id], specs[item_id], baseline, context, include_draws=True
+        )
+        for item_id in ids
+    }
+    as_candidate = [
+        {**items["melatonin_300mcg"], "status": "taking"},
+        {**items[SLEEP_EXTENSION_ID], "status": "watching"},
+    ]
+    as_current = [{**item, "status": "taking"} for item in as_candidate]
+
+    def row(protocol_items):
+        return next(
+            r
+            for r in pg.build_state_marginal_decision_table(
+                protocol_items, estimates, specs, context, baseline
+            )
+            if r["id"] == SLEEP_EXTENSION_ID
+        )
+
+    add, drop = row(as_candidate), row(as_current)
+    assert add["delta_qaly"] > 0
+    assert drop["delta_qaly"] == -add["delta_qaly"]
+    assert drop["delta_cost"] == -add["delta_cost"] == 0.0
+
+
+_SWITCHES = st.tuples(
+    st.sampled_from(["calibrated_self_report", "measured"]),
+    st.sampled_from(["duration_dependent", "flat"]),
+    st.sampled_from(["expected", "point"]),
+    st.sampled_from(["symmetric", "one_sided"]),
+)
+# Below about 5.7 measured hours the duration burden is already saturated at
+# 1, so adding 1.2 h relieves less the shorter the baseline: the engine's
+# ramp caps the burden. Monotonicity holds from there up (see the progress
+# notes; a 4 h sleeper getting less credit is a property of the burden
+# function, not of this item).
+_MONOTONE_FROM_H = 5.7
+
+
+def _duration_burden_reduction(measured, sd, switches):
+    construct, offset, mode, prior = switches
+    inputs = {
+        "metrics": {},
+        "measured_hours": measured,
+        "measured_sd_h": sd,
+        "duration_construct": construct,
+        "offset_mode": offset,
+        "duration_burden_mode": mode,
+        "duration_threshold_prior": prior,
+    }
+    from optiqal.sleep import estimate_sleep_burden
+
+    # The baseline's metrics carry the construct-scale duration of the same
+    # measured hours, as load_baseline writes them.
+    base = metrics_with_measured_duration_change(inputs, 0.0)
+    inputs["metrics"] = {
+        "duration_hours": base.duration_hours,
+        "duration_sd_hours": base.duration_sd_hours,
+    }
+    after = metrics_with_measured_duration_change(inputs, 1.2)
+    kwargs = {"duration_burden_mode": mode, "duration_threshold_prior": prior}
+    before = estimate_sleep_burden(base, **kwargs).component_burdens["duration"]
+    later = estimate_sleep_burden(after, **kwargs).component_burdens["duration"]
+    relief = sleep_extension_effect(inputs).relief["duration"]
+    return before, later, relief
+
+
+@settings(max_examples=200, deadline=None, derandomize=True, database=None)
+@given(
+    low=st.floats(_MONOTONE_FROM_H, 12.0, allow_nan=False, allow_infinity=False),
+    gap=st.floats(0.0, 4.0, allow_nan=False, allow_infinity=False),
+    sd=st.floats(0.0, 1.0, allow_nan=False, allow_infinity=False),
+    switches=_SWITCHES,
+)
+def test_sleep_extension_burden_relief_is_non_increasing_in_baseline(
+    low, gap, sd, switches
+):
+    b0, b1, r = _duration_burden_reduction(low, sd, switches)
+    c0, c1, q = _duration_burden_reduction(low + gap, sd, switches)
+    # Relief fractions are in [0, 1], and the relieved burden (what the QoL
+    # and mortality legs scale with) never rises with baseline duration.
+    assert 0.0 <= r <= 1.0 and 0.0 <= q <= 1.0
+    assert c0 * q <= b0 * r + 1e-12
+    assert b0 * r == pytest.approx(max(0.0, b0 - b1), abs=1e-12)
+
+
+def test_sleep_extension_needs_input_only_without_measured_duration():
+    assert sleep_extension_effect({"metrics": {}}).needs_input == (
+        "measured_sleep_duration",
+    )

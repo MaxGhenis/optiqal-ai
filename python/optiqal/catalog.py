@@ -71,6 +71,9 @@ from .sleep_items import (
     CBT_I_COURSE_PRICE_USD,
     CBT_I_ID,
     CBT_I_QOL_YEARS,
+    SLEEP_EXTENSION_COMPONENTS,
+    SLEEP_EXTENSION_ID,
+    SLEEP_EXTENSION_QOL_YEARS,
 )
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
 
@@ -1324,6 +1327,42 @@ _add(
             "https://www.healthcare.gov/coverage/mental-health-substance-abuse-coverage/",
         ],
         # ACP grades the CBT-I evidence moderate quality (strong recommendation).
+        evidence_quality="moderate",
+    )
+)
+_add(
+    _catalog_entry(
+        SLEEP_EXTENSION_ID,
+        "Sleep extension (earlier bedtime)",
+        "sleep_candidate",
+        hr_observed=1.0,
+        log_sd=0.05,
+        # Behavioural: no price. Optiqal does not value time, so the extra
+        # time in bed costs nothing in this model.
+        annual_cost=0.0,
+        qol_annual=0.0,
+        qol_years=SLEEP_EXTENSION_QOL_YEARS,
+        has_direct_mortality_effect=False,
+        sleep_component_relief={
+            component: 0.0 for component in SLEEP_EXTENSION_COMPONENTS
+        },
+        benefit_tags=[
+            SLEEP_COMPONENT_BENEFIT_TAGS[component]
+            for component in SLEEP_EXTENSION_COMPONENTS
+        ],
+        access_profile=AccessProfile(
+            tier="behavioral",
+            coverage_outlook="na",
+            friction="medium",
+            notes="Earlier bedtime to extend time in bed; no product or visit.",
+        ),
+        notes=(
+            "Behavioural sleep extension: an earlier bedtime aimed at 8.5 h in "
+            "bed, which added about 1.2 h of actigraphy sleep in habitual short "
+            "sleepers with overweight. Relief is computed per person by adding "
+            "that change to measured habitual duration; sources and figures are "
+            "in optiqal/sleep_items.py."
+        ),
         evidence_quality="moderate",
     )
 )
