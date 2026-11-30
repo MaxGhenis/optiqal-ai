@@ -114,11 +114,16 @@ from .sleep_items import (
     CBT_I_SOURCES,
     SLEEP_EXTENSION_ID,
     SLEEP_EXTENSION_SOURCES,
+    ZOLPIDEM_MOTN_ID,
+    ZOLPIDEM_MOTN_SOURCES,
     cbt_i_effect,
     cbt_i_personalization,
+    read_hypnotic_rescue_log,
     sleep_extension_effect,
     sleep_extension_personalization,
     sleep_metrics_inputs_payload,
+    zolpidem_motn_effect,
+    zolpidem_motn_personalization,
 )
 from .sleep_overlap import mortality_exposure_weights
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
@@ -973,6 +978,64 @@ def build_sleep_extension_spec(baseline: dict[str, Any]) -> StackSpec:
         sources=SLEEP_EXTENSION_SOURCES,
         model_details=effect.model_details,
         needs_input=effect.needs_input,
+    )
+
+
+# Home sleep test REI at or above 5/h is sleep apnea (AASM).
+SLEEP_APNEA_REI_THRESHOLD = 5.0
+
+
+def build_zolpidem_motn_spec(
+    baseline: dict[str, Any],
+    context: ProtocolContext,
+) -> StackSpec:
+    """Zolpidem SL rescue: per-night PSG effect x the logged rescue frequency."""
+    inputs = _sleep_metrics_inputs(baseline)
+    derived = baseline["derived"]
+    rescue_log = dict(derived.get("hypnotic_rescue_log") or {"status": "no_table"})
+    profile = context.profile
+    effect = zolpidem_motn_effect(
+        inputs, rescue_log, sex=profile.sex, age=float(profile.age)
+    )
+    concomitant = tuple(
+        CATALOG[str(item["id"])].name
+        for item in load_protocol_items(context)
+        if str(item.get("status", "")) in CURRENT_STACK_STATUSES
+        and str(item["id"]) != ZOLPIDEM_MOTN_ID
+        and "sedating" in CATALOG[str(item["id"])].interaction_tags
+    )
+    rei = (derived.get("sleep_study") or {}).get("rei")
+    alcohol = (baseline.get("profile_inputs") or {}).get("alcohol") or {}
+    return make_spec(
+        ZOLPIDEM_MOTN_ID,
+        # Judgment: sanity range only (no effect on the value), the APAP
+        # item's upper bound, since the duration share carries a mortality
+        # leg over a long horizon.
+        low_qaly=0.0,
+        high_qaly=0.15,
+        sleep_component_relief=effect.relief,
+        personalization=zolpidem_motn_personalization(
+            rescue_log,
+            effect,
+            sex=profile.sex,
+            age=float(profile.age),
+            concomitant_sedatives=concomitant,
+            sleep_apnea_flag=None
+            if rei is None
+            else float(rei) >= SLEEP_APNEA_REI_THRESHOLD,
+            alcohol_drinks_per_week=alcohol.get("drinks_per_week"),
+        ),
+        rationale=(
+            "Low-dose sublingual zolpidem is labelled for a middle-of-the-night "
+            "awakening with at least 4 h left in bed. In a placebo-controlled "
+            "PSG crossover it shortened the return to sleep and added sleep over "
+            "the remaining 4 h; the model applies that per rescue night, times "
+            "the rescue nights in your dose log, to your measured baseline."
+        ),
+        sources=ZOLPIDEM_MOTN_SOURCES,
+        model_details=effect.model_details,
+        needs_input=effect.needs_input,
+        annual_cost=effect.annual_cost,
     )
 
 
@@ -2581,6 +2644,18 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     )
     blood_pressure = read_blood_pressure(conn)
     alcohol_intake = read_alcohol_intake(conn)
+    # Logged zolpidem doses (counts only, never dates) for the
+    # middle-of-the-night rescue item's frequency; a product the person maps
+    # to that item counts as zolpidem too.
+    hypnotic_rescue_log = read_hypnotic_rescue_log(
+        conn,
+        anchor_date,
+        product_names=tuple(
+            name
+            for item_id, name in supplying_products.items()
+            if item_id == ZOLPIDEM_MOTN_ID
+        ),
+    )
     conn.close()
     profile_inputs = {
         "hypertension": resolve_hypertension_input(
@@ -2830,6 +2905,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
                 duration_burden_mode=context.duration_burden_mode,
                 duration_threshold_prior=context.duration_threshold_prior,
             ),
+            "hypnotic_rescue_log": hypnotic_rescue_log,
             "sleep_need": round(sleep_need, 3),
             "recovery_gap": round(recovery_gap, 3),
             "sleep_quality_gap": round(sleep_quality_gap, 3),
@@ -4781,6 +4857,7 @@ def build_additional_specs(
             # at runtime from the person's baseline (optiqal/sleep_items.py).
             CBT_I_ID: build_cbt_i_spec(baseline),
             SLEEP_EXTENSION_ID: build_sleep_extension_spec(baseline),
+            ZOLPIDEM_MOTN_ID: build_zolpidem_motn_spec(baseline, context),
             # Eight Sleep Pod 6 upgrade (added 2026-09-24). Sparse spec: the
             # provisional relief, airway weights, cost and device life all come
             # from the catalog entry, which reads optiqal/provisional_params.py.
@@ -5039,6 +5116,10 @@ ITEMS_ADDED_AFTER_RANGE_FREEZE: dict[str, str] = {
     SLEEP_EXTENSION_ID: (
         "2026-11-29: behavioural sleep extension (red-team wave B); its spec "
         "range was declared after the freeze."
+    ),
+    ZOLPIDEM_MOTN_ID: (
+        "2026-11-29: zolpidem middle-of-the-night rescue (red-team wave B); "
+        "its spec range was declared after the freeze."
     ),
 }
 

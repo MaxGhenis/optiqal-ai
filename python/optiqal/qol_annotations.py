@@ -35,7 +35,7 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_QOL_STUDY_QUALITY,
 )
 from .qol_evidence import QolEvidence
-from .sleep_items import CBT_I_ID, SLEEP_EXTENSION_ID
+from .sleep_items import CBT_I_ID, SLEEP_EXTENSION_ID, ZOLPIDEM_MOTN_ID
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
 
 # --------------------------------------------------------------------------
@@ -485,6 +485,20 @@ SLEEP_RELIEF_EVIDENCE: Dict[str, QolEvidence] = {
             "sleepers aged 21-40 with overweight, over 2 weeks; duration only."
         ),
         sources=("PMID 35129580",),
+    ),
+    # Placebo-controlled crossover with PSG endpoints after a scheduled
+    # middle-of-the-night awakening; the claim is the continuity and duration
+    # relief computed from those endpoints at runtime.
+    ZOLPIDEM_MOTN_ID: QolEvidence(
+        "rct_objective_endpoint",
+        "sleep_symptom",
+        _SLEEP,
+        note=(
+            "Roth 2008 crossover RCT, 82 adults with insomnia, PSG after a "
+            "scheduled awakening: latency to persistent sleep and total sleep "
+            "time over the remaining 4 h, per rescue night."
+        ),
+        sources=("PMID 18788653",),
     ),
     "humidifier_nightly": QolEvidence(
         "mechanistic_or_self_experiment",

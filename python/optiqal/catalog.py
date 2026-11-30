@@ -74,6 +74,9 @@ from .sleep_items import (
     SLEEP_EXTENSION_COMPONENTS,
     SLEEP_EXTENSION_ID,
     SLEEP_EXTENSION_QOL_YEARS,
+    ZOLPIDEM_MOTN_COMPONENTS,
+    ZOLPIDEM_MOTN_ID,
+    ZOLPIDEM_MOTN_QOL_YEARS,
 )
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
 
@@ -1362,6 +1365,58 @@ _add(
             "sleepers with overweight. Relief is computed per person by adding "
             "that change to measured habitual duration; sources and figures are "
             "in optiqal/sleep_items.py."
+        ),
+        evidence_quality="moderate",
+    )
+)
+_add(
+    _catalog_entry(
+        ZOLPIDEM_MOTN_ID,
+        "Zolpidem SL 1.75/3.5 mg (middle-of-the-night rescue)",
+        "sleep_candidate",
+        hr_observed=1.0,
+        log_sd=0.05,
+        # Priced per rescue night at runtime (NADAC per tablet x the logged
+        # rescue nights a year); the population catalog path has no rescue
+        # frequency, so it carries no price and no relief.
+        annual_cost=0.0,
+        qol_annual=0.0,
+        qol_years=ZOLPIDEM_MOTN_QOL_YEARS,
+        has_direct_mortality_effect=False,
+        # Label 2.3 advises against use with other sedative-hypnotics, so it
+        # shares the insomnia_rx group: the optimizers hold at most one.
+        exclusive_group="insomnia_rx",
+        # No harm_effects: the labels give no magnitude for next-day
+        # impairment, complex sleep behaviours or desaturation, and an
+        # authored size would be an unsourced harm. The unquantified label
+        # harms are listed in the spec's model_details at runtime.
+        interaction_tags=["sedating"],
+        interaction_rules=[SEDATION_STACK_RULE],
+        sleep_component_relief={
+            component: 0.0 for component in ZOLPIDEM_MOTN_COMPONENTS
+        },
+        benefit_tags=[
+            SLEEP_COMPONENT_BENEFIT_TAGS[component]
+            for component in ZOLPIDEM_MOTN_COMPONENTS
+        ],
+        access_profile=AccessProfile(
+            tier="generic_rx",
+            # Judgment: generic, but a Schedule IV hypnotic whose sublingual
+            # form plan formularies often restrict; coverage is mixed.
+            coverage_outlook="mixed",
+            friction="medium",
+            notes=(
+                "Generic Schedule IV prescription, taken in bed only after a "
+                "night awakening with at least 4 hours of bedtime left."
+            ),
+        ),
+        notes=(
+            "Low-dose sublingual zolpidem labelled for middle-of-the-night "
+            "awakenings: 1.75 mg for women and adults over 65, 3.5 mg for men, "
+            "once a night with at least 4 hours left in bed. Value scales with "
+            "the rescue nights logged in the dose log; with none logged the "
+            "item needs input. Sources and figures are in "
+            "optiqal/sleep_items.py."
         ),
         evidence_quality="moderate",
     )

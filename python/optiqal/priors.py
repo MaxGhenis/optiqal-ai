@@ -84,6 +84,7 @@ _INTERVENTION_KEYS = {
     "eight_sleep_pod6_upgrade",
     "cbt_i_course",
     "sleep_extension_nightly",
+    "zolpidem_sl_motn",
     "lemborexant_5mg",
     "lions_mane_1g",
     "lithium_1mg_orotate",

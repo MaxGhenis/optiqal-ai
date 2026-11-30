@@ -40,12 +40,22 @@ from optiqal.sleep_items import (
     CBT_I_WASO_DELTA_MIN,
     CMS_PFS_2026_CPT_90791_USD,
     CMS_PFS_2026_CPT_90834_USD,
+    NADAC_ZOLPIDEM_SL_USD_PER_TABLET,
     SLEEP_EXTENSION_ID,
     SLEEP_EXTENSION_MEASURED_DELTA_H,
     SLEEP_EXTENSION_QOL_YEARS,
+    ZOLPIDEM_MOTN_DOSE_MG,
+    ZOLPIDEM_MOTN_EFFECT_PER_NIGHT,
+    ZOLPIDEM_MOTN_ID,
+    ZOLPIDEM_MOTN_QOL_YEARS,
+    ZOLPIDEM_MOTN_REDUCED_DOSE_MG,
     cbt_i_effect,
     metrics_with_measured_duration_change,
+    read_hypnotic_rescue_log,
     sleep_extension_effect,
+    zolpidem_motn_dose_mg,
+    zolpidem_motn_effect,
+    zolpidem_motn_personalization,
 )
 from optiqal.sleep_stack import select_sleep_stack_universe
 
@@ -399,7 +409,8 @@ def test_clinician_service_patient_cost_is_bounded_by_the_sticker(
 def test_new_sleep_items_stay_off_the_public_lane():
     from optiqal.catalog import public_recommendation_lane
 
-    assert public_recommendation_lane(CATALOG[CBT_I_ID]) == "personal_only"
+    for item_id in (CBT_I_ID, SLEEP_EXTENSION_ID, ZOLPIDEM_MOTN_ID):
+        assert public_recommendation_lane(CATALOG[item_id]) == "personal_only"
 
 
 # --- Sleep extension ----------------------------------------------------------
@@ -626,3 +637,448 @@ def test_sleep_extension_needs_input_only_without_measured_duration():
     assert sleep_extension_effect({"metrics": {}}).needs_input == (
         "measured_sleep_duration",
     )
+
+
+# --- Zolpidem middle-of-the-night rescue -------------------------------------
+#
+# Dose logs below are synthetic: labels, strengths and counts are invented to
+# exercise each branch, and dates are offsets from the synthetic DB's anchor.
+
+_SUPPLEMENTS_DDL = (
+    "CREATE TABLE IF NOT EXISTS supplements "
+    "(date TEXT, name TEXT, dose_mg REAL, time_of_day TEXT)"
+)
+
+
+def _anchor(conn) -> str:
+    return conn.execute("SELECT MAX(date) FROM sleep_nights").fetchone()[0]
+
+
+def _log_doses(conn, rows) -> None:
+    """rows: (days_before_anchor, name, dose_mg, time_of_day)."""
+    from datetime import date, timedelta
+
+    end = date.fromisoformat(str(_anchor(conn))[:10])
+    conn.execute(_SUPPLEMENTS_DDL)
+    conn.executemany(
+        "INSERT INTO supplements (date, name, dose_mg, time_of_day) "
+        "VALUES (?, ?, ?, ?)",
+        [
+            ((end - timedelta(days=back)).isoformat(), name, dose, label)
+            for back, name, dose, label in rows
+        ],
+    )
+    conn.commit()
+
+
+def _rescue_rows(nights: int, dose: float = 3.5, label: str = "night_waking"):
+    return [(back, "Zolpidem SL", dose, label) for back in range(nights)]
+
+
+def _rescue_profile(conn) -> None:
+    _set_sleep(conn, eight_waso_min=70.0, eight_latency_min=50.0)
+    _set_durations(conn, 6.0)
+
+
+def test_zolpidem_catalog_entry_and_label_constants():
+    from optiqal.catalog import SEDATION_STACK_RULE
+
+    entry = CATALOG[ZOLPIDEM_MOTN_ID]
+    assert entry.category == "sleep_candidate"
+    assert entry.hr_observed == 1.0 and entry.qol_annual == 0.0
+    assert entry.annual_cost == 0.0  # priced per rescue night at runtime
+    assert entry.qol_years == ZOLPIDEM_MOTN_QOL_YEARS
+    assert entry.exclusive_group == "insomnia_rx"
+    assert entry.interaction_tags == ["sedating"]
+    assert entry.interaction_rules == [SEDATION_STACK_RULE]
+    # No authored harm sizes: the labels give none.
+    assert entry.harm_effects == []
+    assert dict(entry.sleep_component_relief) == {"continuity": 0.0, "duration": 0.0}
+    assert entry.access_profile.tier == "generic_rx"
+    other = CATEGORY_PRIORS["other"]
+    assert (entry.conf_alpha, entry.conf_beta) == (other.alpha, other.beta)
+    assert SLEEP_RELIEF_EVIDENCE[ZOLPIDEM_MOTN_ID].study_quality == (
+        "rct_objective_endpoint"
+    )
+    assert ZOLPIDEM_MOTN_ID in pg.ITEMS_ADDED_AFTER_RANGE_FREEZE
+    # PSG least-squares means minus placebo (dose-finding trial, Table 3).
+    assert ZOLPIDEM_MOTN_EFFECT_PER_NIGHT == {
+        3.5: {"waso_delta_min": -18.43, "tst_delta_min": 25.87},
+        1.75: {"waso_delta_min": -11.23, "tst_delta_min": 14.68},
+    }
+    assert NADAC_ZOLPIDEM_SL_USD_PER_TABLET == {3.5: 5.83760, 1.75: 4.80666}
+
+
+@pytest.mark.parametrize(
+    ("sex", "age", "dose"),
+    [
+        ("male", 40, ZOLPIDEM_MOTN_DOSE_MG),
+        ("male", 65, ZOLPIDEM_MOTN_DOSE_MG),
+        ("male", 66, ZOLPIDEM_MOTN_REDUCED_DOSE_MG),
+        ("female", 40, ZOLPIDEM_MOTN_REDUCED_DOSE_MG),
+        ("female", 70, ZOLPIDEM_MOTN_REDUCED_DOSE_MG),
+    ],
+)
+def test_zolpidem_dose_follows_the_label(sex, age, dose):
+    assert zolpidem_motn_dose_mg(sex, age) == dose
+
+
+def test_rescue_log_counts_nights_by_label_and_strength():
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute(_SUPPLEMENTS_DDL)
+    rows = [
+        ("2030-03-31", "Zolpidem", 10.0, "night_waking"),  # above the MOTN max
+        ("2030-03-31", "zolpidem", 3.5, "night_waking"),  # same night: one night
+        ("2030-03-20", "Zolpidem SL", 1.75, None),  # untimed: rescue night
+        ("2030-03-10", "Ambien", 10.0, "bedtime"),  # bedtime: not a rescue
+        ("2030-03-05", "zolpidem", 0.0, "morning"),  # strength not recorded
+        ("2030-03-01", "Sleepy Brand X", 3.5, "night_waking"),  # mapped product
+        ("2029-11-01", "zolpidem", 3.5, "night_waking"),  # outside the window
+        ("2030-03-15", "Melatonin", 0.3, "bedtime"),  # not zolpidem
+    ]
+    conn.executemany("INSERT INTO supplements VALUES (?, ?, ?, ?)", rows)
+    log = read_hypnotic_rescue_log(
+        conn, "2030-03-31", product_names=("Sleepy Brand X",)
+    )
+    assert log["status"] == "logged"
+    assert log["rescue_nights"] == 4
+    assert log["bedtime_doses"] == 1
+    assert log["rescue_nights_timing_not_recorded"] == 1
+    assert log["doses_above_motn_max"] == 2  # incl. the bedtime 10 mg dose
+    assert log["rescue_doses_above_motn_max"] == 1
+    assert log["rescue_above_motn_max_time_of_day_counts"] == {"night_waking": 1}
+    assert log["doses_within_motn_max"] == 3
+    assert log["doses_strength_not_recorded"] == 1
+    assert log["rows_outside_window"] == 1
+    assert log["window_nights"] == 91
+    assert log["rescue_nights_per_year"] == pytest.approx(4 * 365.25 / 91)
+    assert log["time_of_day_counts"] == {
+        "bedtime": 1,
+        "morning": 1,
+        "night_waking": 3,
+        "not_recorded": 1,
+    }
+    # Counts only: no date leaves the reader.
+    assert "2030" not in repr(log)
+
+    assert read_hypnotic_rescue_log(conn, None)["status"] == "no_window"
+    empty = sqlite3.connect(":memory:")
+    assert read_hypnotic_rescue_log(empty, "2030-03-31")["status"] == "no_table"
+    empty.execute(_SUPPLEMENTS_DDL)
+    empty.execute("INSERT INTO supplements VALUES ('2030-03-30', 'Glycine', 2, NULL)")
+    assert read_hypnotic_rescue_log(empty, "2030-03-31")["status"] == "no_rows"
+
+
+@pytest.mark.parametrize("with_table", [False, True])
+def test_zolpidem_needs_input_without_logged_doses(
+    synthetic_snapshot, small_sims, with_table
+):
+    conn, context = synthetic_snapshot
+    if with_table:
+        # A dose log with other products but no zolpidem.
+        _log_doses(conn, [(1, "Glycine", 2000.0, "bedtime")])
+    baseline, context, specs, items = pipeline = _pipeline(context)
+    status = baseline["derived"]["hypnotic_rescue_log"]["status"]
+    assert status == ("no_rows" if with_table else "no_table")
+    spec = specs[ZOLPIDEM_MOTN_ID]
+    assert spec.needs_input == ("zolpidem_rescue_frequency",)
+    assert spec.sleep_component_relief == {}
+    estimate = _estimate(pipeline, ZOLPIDEM_MOTN_ID)
+    assert estimate["value_status"] == "needs_input"
+    assert estimate["total_qaly"] == 0.0
+    assert estimate["sticker_annual_cost"] == 0.0
+    assert "Needs input" in estimate["personalization"]
+
+    relabeled = pg.apply_needs_input_status(
+        list(items.values()), {ZOLPIDEM_MOTN_ID: estimate}
+    )
+    by_id = {item["id"]: item for item in relabeled}
+    assert by_id[ZOLPIDEM_MOTN_ID]["status"] == pg.NEEDS_INPUT_STATUS
+    assert ZOLPIDEM_MOTN_ID not in pg.optimizable_protocol_item_ids(relabeled)
+    rankings = pg.build_decision_rankings([estimate])
+    assert all(
+        row["id"] != ZOLPIDEM_MOTN_ID for rows in rankings.values() for row in rows
+    )
+    universe, _ = select_sleep_stack_universe(
+        relabeled, {ZOLPIDEM_MOTN_ID: estimate}, baseline=baseline
+    )
+    assert ZOLPIDEM_MOTN_ID not in universe
+    rows = pg.build_state_marginal_decision_table(
+        [by_id[ZOLPIDEM_MOTN_ID]], {ZOLPIDEM_MOTN_ID: estimate}, specs, context
+    )
+    assert rows == []
+
+
+def test_zolpidem_with_no_rescue_night_in_the_window_is_zero(
+    synthetic_snapshot, small_sims
+):
+    conn, context = synthetic_snapshot
+    _rescue_profile(conn)
+    # Logged, but only before the window and at bedtime.
+    _log_doses(
+        conn,
+        [(200, "Zolpidem SL", 3.5, "night_waking"), (3, "zolpidem", 3.5, "bedtime")],
+    )
+    pipeline = _pipeline(context)
+    spec = pipeline[2][ZOLPIDEM_MOTN_ID]
+    assert spec.needs_input == ()
+    assert spec.annual_cost == 0.0
+    assert all(value == 0.0 for value in spec.sleep_component_relief.values())
+    estimate = _estimate(pipeline, ZOLPIDEM_MOTN_ID)
+    assert estimate["value_status"] == "estimated"
+    assert estimate["total_qaly"] == 0.0
+
+
+def test_zolpidem_value_and_cost_scale_with_logged_rescue_nights(
+    synthetic_snapshot, small_sims
+):
+    conn, context = synthetic_snapshot
+    _rescue_profile(conn)
+    _log_doses(conn, _rescue_rows(20))
+    pipeline = _pipeline(context)
+    baseline = pipeline[0]
+    assert baseline["derived"]["hypnotic_rescue_log"]["rescue_nights"] == 20
+    estimate = _estimate(pipeline, ZOLPIDEM_MOTN_ID)
+    assert estimate["value_status"] == "estimated"
+    assert math.isfinite(estimate["total_qaly"]) and estimate["total_qaly"] > 0
+    assert estimate["sleep_qol_qaly"] > 0
+    # Added sleep time lowers the duration burden, which carries mortality
+    # weight; there are no quantified harms.
+    assert estimate["mortality_qaly"] > 0
+    assert estimate["direct_harm_qaly"] == 0.0
+    assert set(estimate["assumptions"]["sleep_component_relief"]) == {
+        "continuity",
+        "duration",
+    }
+    nights_per_year = 20 * 365.25 / 91
+    expected = round(NADAC_ZOLPIDEM_SL_USD_PER_TABLET[3.5] * nights_per_year, 2)
+    assert estimate["sticker_annual_cost"] == pytest.approx(expected)
+    assert estimate["within_range"]
+    details = estimate["assumptions"]["model_details"]
+    assert details["dose_mg"] == 3.5
+    assert set(details["harms_not_quantified"]) == {
+        "next_day_impairment",
+        "complex_sleep_behaviours",
+        "sleep_apnea_desaturation",
+    }
+
+
+def test_zolpidem_insurance_reaches_the_estimate(synthetic_snapshot, small_sims):
+    conn, context = synthetic_snapshot
+    _rescue_profile(conn)
+    _log_doses(conn, _rescue_rows(12))
+    pipeline = _pipeline(context)
+    cash = _estimate(pipeline, ZOLPIDEM_MOTN_ID, insurance=UNINSURED)
+    assert cash["sticker_annual_cost"] > 0
+    assert cash["patient_annual_cost"] == cash["sticker_annual_cost"]
+    plan = InsuranceContext(name="synthetic_plan", cost_share=0.25)
+    covered = _estimate(pipeline, ZOLPIDEM_MOTN_ID, insurance=plan)
+    p_denied = plan.denial_rate[
+        CATALOG[ZOLPIDEM_MOTN_ID].access_profile.coverage_outlook
+    ]
+    assert covered["sticker_annual_cost"] == cash["sticker_annual_cost"]
+    assert covered["patient_annual_cost"] == pytest.approx(
+        cash["sticker_annual_cost"] * ((1 - p_denied) * 0.25 + p_denied), abs=0.01
+    )
+    assert covered["total_qaly"] == cash["total_qaly"]
+
+
+@pytest.mark.parametrize("mode", HARM_GUARD_MODES)
+def test_zolpidem_has_no_quantified_harm_under_any_guard(
+    synthetic_snapshot, small_sims, mode
+):
+    conn, context = synthetic_snapshot
+    _rescue_profile(conn)
+    _log_doses(conn, _rescue_rows(10))
+    estimate = _estimate(_pipeline(context), ZOLPIDEM_MOTN_ID, harm_guard=mode)
+    assert estimate["harm_evidence"] == []
+    assert estimate["direct_harm_qaly"] == 0.0
+
+
+def test_zolpidem_personalization_reports_out_of_label_use_from_the_log(
+    synthetic_snapshot,
+):
+    conn, context = synthetic_snapshot
+    _rescue_profile(conn)
+    _log_doses(
+        conn,
+        _rescue_rows(4, dose=10.0, label="pre_dawn")
+        + [(5, "zolpidem", 5.0, "bedtime"), (6, "zolpidem", None, "pre_dawn")],
+    )
+    baseline, context, specs, _ = _pipeline(context)
+    text = specs[ZOLPIDEM_MOTN_ID].personalization
+    log = baseline["derived"]["hypnotic_rescue_log"]
+    assert log["rescue_doses_above_motn_max"] == 4
+    assert log["doses_above_motn_max"] == 5  # the bedtime 5 mg dose too
+    assert "5 rescue nights" in text
+    assert "outside the labels' timing: 4 dose(s) logged at 'pre_dawn'" in text
+    assert "1 dose(s) logged at bedtime are not counted" in text
+    assert "1 logged dose(s) have no strength recorded" in text
+    assert "4-hours-remaining rule cannot be checked" in text
+    # The synthetic conftest stack holds trazodone, another sedating item.
+    assert CATALOG["trazodone_50mg"].name in text
+
+
+def test_zolpidem_personalization_is_quiet_for_label_conformant_use():
+    log = {
+        "status": "logged",
+        "window_days": 90,
+        "window_nights": 91,
+        "rescue_nights": 6,
+        "bedtime_doses": 0,
+        "rescue_nights_per_year": 6 * 365.25 / 91,
+        "time_of_day_counts": {"night_waking": 6},
+        "doses_above_motn_max": 0,
+        "rescue_doses_above_motn_max": 0,
+        "rescue_above_motn_max_time_of_day_counts": {},
+        "doses_within_motn_max": 6,
+        "doses_strength_not_recorded": 0,
+        "rescue_nights_timing_not_recorded": 0,
+        "rows_outside_window": 0,
+    }
+    inputs = {"metrics": {"waso_min": 60.0}}
+    effect = zolpidem_motn_effect(inputs, log, sex="female", age=40)
+    text = zolpidem_motn_personalization(
+        log, effect, sex="female", age=40, alcohol_drinks_per_week=0.0
+    )
+    assert "1.75 mg" in text and "women and anyone over 65" in text
+    assert "outside the labels" not in text
+    assert "no time of day recorded" not in text
+    assert "alcohol" not in text
+    assert "You also take" not in text
+    with_alcohol = zolpidem_motn_personalization(
+        log, effect, sex="female", age=40, alcohol_drinks_per_week=None
+    )
+    assert "alcohol" in with_alcohol
+
+
+def test_zolpidem_add_row_carries_the_sedation_rule_with_another_hypnotic(
+    synthetic_snapshot, small_sims
+):
+    conn, context = synthetic_snapshot
+    _rescue_profile(conn)
+    _log_doses(conn, _rescue_rows(10))
+    baseline, context, specs, items = _pipeline(context)
+    ids = ["trazodone_50mg", "glycine_2g", ZOLPIDEM_MOTN_ID]
+    estimates = {
+        item_id: pg.estimate_item(
+            items[item_id], specs[item_id], baseline, context, include_draws=True
+        )
+        for item_id in ids
+    }
+
+    def add_row(current_ids):
+        protocol_items = [
+            {**items[item_id], "status": "taking"} for item_id in current_ids
+        ] + [{**items[ZOLPIDEM_MOTN_ID], "status": "watching"}]
+        return next(
+            row
+            for row in pg.build_state_marginal_decision_table(
+                protocol_items, estimates, specs, context, baseline
+            )
+            if row["id"] == ZOLPIDEM_MOTN_ID
+        )
+
+    with_hypnotic = add_row(["trazodone_50mg", "glycine_2g"])
+    without = add_row(["glycine_2g"])
+    assert with_hypnotic["state_interaction_delta_qaly"] < 0
+    assert without["state_interaction_delta_qaly"] == 0
+    # The optimizers hold at most one insomnia_rx item.
+    assert pg.exclusive_group_by_id(["trazodone_50mg", ZOLPIDEM_MOTN_ID]) == {
+        "trazodone_50mg": "insomnia_rx",
+        ZOLPIDEM_MOTN_ID: "insomnia_rx",
+    }
+    assert pg.feasible_protocol_state(
+        ["trazodone_50mg", ZOLPIDEM_MOTN_ID],
+        pg.exclusive_group_by_id(["trazodone_50mg", ZOLPIDEM_MOTN_ID]),
+    ) in (["trazodone_50mg"], [ZOLPIDEM_MOTN_ID])
+
+
+def test_zolpidem_drop_is_negated_add(synthetic_snapshot, small_sims):
+    conn, context = synthetic_snapshot
+    _rescue_profile(conn)
+    _log_doses(conn, _rescue_rows(15))
+    baseline, context, specs, items = _pipeline(context)
+    ids = ["melatonin_300mcg", ZOLPIDEM_MOTN_ID]
+    estimates = {
+        item_id: pg.estimate_item(
+            items[item_id], specs[item_id], baseline, context, include_draws=True
+        )
+        for item_id in ids
+    }
+    as_candidate = [
+        {**items["melatonin_300mcg"], "status": "taking"},
+        {**items[ZOLPIDEM_MOTN_ID], "status": "watching"},
+    ]
+    as_current = [{**item, "status": "taking"} for item in as_candidate]
+
+    def row(protocol_items):
+        return next(
+            r
+            for r in pg.build_state_marginal_decision_table(
+                protocol_items, estimates, specs, context, baseline
+            )
+            if r["id"] == ZOLPIDEM_MOTN_ID
+        )
+
+    add, drop = row(as_candidate), row(as_current)
+    assert add["delta_qaly"] > 0
+    assert drop["delta_qaly"] == -add["delta_qaly"]
+    assert drop["delta_cost"] == -add["delta_cost"]
+    assert add["delta_cost"] > 0
+
+
+def _logged(nights: int) -> dict:
+    return {
+        "status": "logged",
+        "window_days": 90,
+        "window_nights": 91,
+        "rescue_nights": nights,
+        "rescue_nights_per_year": nights * 365.25 / 91,
+    }
+
+
+@settings(max_examples=200, deadline=None, derandomize=True, database=None)
+@given(
+    # Short-side baselines: adding at most 26 min keeps every switch's
+    # duration burden on its non-increasing branch (checked on a grid).
+    measured=st.floats(3.5, 6.0, allow_nan=False, allow_infinity=False),
+    sd=st.floats(0.0, 1.0, allow_nan=False, allow_infinity=False),
+    waso=_minutes,
+    fewer=st.integers(0, 91),
+    extra=st.integers(0, 91),
+    switches=_SWITCHES,
+    sex=st.sampled_from(["male", "female"]),
+)
+def test_zolpidem_relief_and_cost_are_monotone_in_rescue_nights(
+    measured, sd, waso, fewer, extra, switches, sex
+):
+    more = min(91, fewer + extra)
+    construct, offset, mode, prior = switches
+    inputs = {
+        "metrics": {"waso_min": waso},
+        "measured_hours": measured,
+        "measured_sd_h": sd,
+        "duration_construct": construct,
+        "offset_mode": offset,
+        "duration_burden_mode": mode,
+        "duration_threshold_prior": prior,
+    }
+    base = metrics_with_measured_duration_change(inputs, 0.0)
+    inputs["metrics"].update(
+        duration_hours=base.duration_hours, duration_sd_hours=base.duration_sd_hours
+    )
+    low = zolpidem_motn_effect(inputs, _logged(fewer), sex=sex, age=40)
+    high = zolpidem_motn_effect(inputs, _logged(more), sex=sex, age=40)
+    for component in ("continuity", "duration"):
+        assert 0.0 <= low.relief[component] <= 1.0
+        assert low.relief[component] <= high.relief[component] + 1e-9
+    if fewer == 0:
+        assert low.relief == {"continuity": 0.0, "duration": 0.0}
+        assert low.annual_cost == 0.0
+    dose = zolpidem_motn_dose_mg(sex, 40)
+    price = NADAC_ZOLPIDEM_SL_USD_PER_TABLET[dose]
+    assert low.annual_cost == round(price * fewer * 365.25 / 91, 2)
+    assert low.annual_cost <= high.annual_cost

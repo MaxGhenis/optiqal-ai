@@ -88,6 +88,7 @@ POST_FREEZE_INTERVENTION_PRIORS = frozenset(
         "eight_sleep_pod6_upgrade",
         "cbt_i_course",
         "sleep_extension_nightly",
+        "zolpidem_sl_motn",
     }
 )
 

@@ -362,3 +362,361 @@ def sleep_extension_personalization(
         f"{population} the trial's under-6.5 h inclusion range, and the trial "
         "lasted two weeks. Cost is $0 because Optiqal does not value time."
     )
+
+
+# --- Zolpidem as a middle-of-the-night rescue -------------------------------
+#
+# The candidate is the label-conformant middle-of-the-night (MOTN) product:
+# zolpidem tartrate sublingual 1.75/3.5 mg. FDA label, Intermezzo, NDA 022328
+# S-008, revised 08/2019 (INTERMEZZO_LABEL_URL below; the brand is
+# discontinued; generic sublingual labels carry the same text):
+# - 1, 2.1: taken in bed after a MOTN awakening with difficulty returning to
+#   sleep, only if at least 4 h of bedtime remain;
+# - 2.2: 1.75 mg for women, 3.5 mg for men, once per night as needed;
+# - 2.3: 1.75 mg with concomitant CNS depressants; use with other
+#   sedative-hypnotics at bedtime or the middle of the night is not
+#   recommended (hence exclusive group insomnia_rx);
+# - 2.4: 1.75 mg over 65;
+# - boxed warning and 5.1: complex sleep behaviours (sleep-walking,
+#   sleep-driving), possibly with serious injury, at recommended doses;
+# - 5.2: driving impaired with under 4 h remaining; in the driving study the
+#   4-hour condition was not significant ("cannot be completely excluded");
+# - 5.7: in mild-to-moderate sleep apnea zolpidem lowered the lowest oxygen
+#   saturation and increased time below 80% and 90% (no magnitudes given).
+# Immediate-release zolpidem, FDA label, Ambien, 2016,
+# https://www.accessdata.fda.gov/drugsatfda_docs/label/2016/019908s037lbl.pdf:
+# 2.1 once per night immediately before bedtime with at least 7-8 h
+# remaining, not readministered the same night.
+ZOLPIDEM_MOTN_ID = "zolpidem_sl_motn"
+INTERMEZZO_LABEL_URL = (
+    "https://www.accessdata.fda.gov/drugsatfda_docs/label/2019/022328s008lbl.pdf"
+)
+AMBIEN_LABEL_URL = (
+    "https://www.accessdata.fda.gov/drugsatfda_docs/label/2016/019908s037lbl.pdf"
+)
+ZOLPIDEM_MOTN_DOSE_MG = 3.5
+ZOLPIDEM_MOTN_REDUCED_DOSE_MG = 1.75
+ZOLPIDEM_MOTN_REDUCED_DOSE_OVER_AGE = 65
+ZOLPIDEM_MOTN_MIN_BEDTIME_REMAINING_H = 4.0
+ZOLPIDEM_IR_MIN_BEDTIME_REMAINING_H = 7.0
+
+# Effect per rescue night. Roth T et al., Sleep 2008;31:1277-84, PMID
+# 18788653, PMC2542968 Table 3: 82 adults with insomnia (crossover), a
+# scheduled awakening after 3.5 h then 4 h in bed, PSG least-squares means.
+# Latency to persistent sleep: placebo 28.12 min, 1.75 mg 16.89, 3.5 mg
+# 9.69. Total sleep time: placebo 183.12 min, 1.75 mg 197.80, 3.5 mg 208.99.
+# WASO after the return to sleep did not differ (15.71 / 15.81 / 15.06), and
+# next-morning DSST and sleepiness did not differ from placebo.
+# The minutes awake before falling back asleep count as wake after sleep
+# onset in a device night, so the latency change lowers WASO; the TST change
+# (PSG, a measured scale) adds to measured duration.
+_ROTH_PLACEBO_LPS_MIN = 28.12
+_ROTH_PLACEBO_TST_MIN = 183.12
+ZOLPIDEM_MOTN_EFFECT_PER_NIGHT = {
+    ZOLPIDEM_MOTN_DOSE_MG: {
+        "waso_delta_min": round(9.69 - _ROTH_PLACEBO_LPS_MIN, 2),
+        "tst_delta_min": round(208.99 - _ROTH_PLACEBO_TST_MIN, 2),
+    },
+    ZOLPIDEM_MOTN_REDUCED_DOSE_MG: {
+        "waso_delta_min": round(16.89 - _ROTH_PLACEBO_LPS_MIN, 2),
+        "tst_delta_min": round(197.80 - _ROTH_PLACEBO_TST_MIN, 2),
+    },
+}
+ZOLPIDEM_MOTN_COMPONENTS = ("continuity", "duration")
+
+# Price per tablet: CMS NADAC 2026 (data.medicaid.gov dataset
+# fbb83258-11c7-47f5-8b18-5f8e79f7e704; effective 2026-11-18, as of
+# 2026-11-25, retrieved 2026-11-29), zolpidem tartrate SL tablets: 3.5 mg
+# $5.83760, 1.75 mg $4.80666.
+# Judgment: NADAC is the pharmacy acquisition cost, a floor under the cash
+# retail price; no dispensing fee or prescriber visit is added (the catalog's
+# other prescriptions carry no visit either).
+NADAC_ZOLPIDEM_SL_USD_PER_TABLET = {
+    ZOLPIDEM_MOTN_DOSE_MG: 5.83760,
+    ZOLPIDEM_MOTN_REDUCED_DOSE_MG: 4.80666,
+}
+
+# Reading rescue nights from the dose log (health.db ``supplements``).
+ZOLPIDEM_LOG_NAMES = ("zolpidem", "ambien", "intermezzo", "edluar", "zolpimist")
+BEDTIME_TIME_OF_DAY_LABELS = frozenset({"bedtime", "before_bed"})
+# Judgment: the frequency window is the sleep baseline's 90-day window, and
+# a logged zolpidem dose not labelled bedtime marks a rescue night (a dose
+# with no label counts too, flagged as timing not recorded). A dose logged
+# with strength 0 or NULL is a dose whose strength was not recorded.
+RESCUE_LOG_WINDOW_DAYS = 90
+ZOLPIDEM_MOTN_QOL_YEARS = 40.0
+
+ZOLPIDEM_MOTN_SOURCES = (
+    INTERMEZZO_LABEL_URL,
+    AMBIEN_LABEL_URL,
+    "https://pubmed.ncbi.nlm.nih.gov/18788653/",
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC2542968/",
+    "https://data.medicaid.gov/dataset/fbb83258-11c7-47f5-8b18-5f8e79f7e704",
+)
+
+
+def read_hypnotic_rescue_log(
+    conn: Any,
+    anchor_date: Optional[str],
+    *,
+    product_names: tuple[str, ...] = (),
+    window_days: int = RESCUE_LOG_WINDOW_DAYS,
+) -> dict[str, Any]:
+    """Counts of logged zolpidem doses in the window ending at ``anchor_date``.
+
+    Reads ``supplements(date, name, dose_mg, time_of_day)``. Returns counts and
+    label flags only, never dates. ``status`` is ``"no_table"`` without the
+    table, ``"no_rows"`` when no zolpidem dose was ever logged (the rescue
+    frequency is then unknown), else ``"logged"``.
+    """
+    from datetime import date, timedelta
+
+    has_table = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'supplements'"
+    ).fetchone()
+    base = {
+        "window_days": window_days,
+        "window_nights": window_days + 1,
+        "rescue_nights": 0,
+        "bedtime_doses": 0,
+        "rescue_nights_per_year": 0.0,
+        "time_of_day_counts": {},
+        "doses_above_motn_max": 0,
+        # Doses above the MOTN maximum logged at a time other than bedtime:
+        # immediate-release zolpidem taken after going to bed.
+        "rescue_doses_above_motn_max": 0,
+        "rescue_above_motn_max_time_of_day_counts": {},
+        "doses_within_motn_max": 0,
+        "doses_strength_not_recorded": 0,
+        "rescue_nights_timing_not_recorded": 0,
+        "rows_outside_window": 0,
+    }
+    if not has_table:
+        return {"status": "no_table", **base}
+    lowered = tuple(name.lower() for name in product_names)
+    rows = []
+    for row in conn.execute("SELECT date, name, dose_mg, time_of_day FROM supplements"):
+        name = str(row[1] or "").lower()
+        if any(token in name for token in ZOLPIDEM_LOG_NAMES) or name in lowered:
+            rows.append(row)
+    if not rows:
+        return {"status": "no_rows", **base}
+    if anchor_date is None:
+        return {"status": "no_window", **base, "rows_outside_window": len(rows)}
+    end = date.fromisoformat(str(anchor_date)[:10])
+    start = end - timedelta(days=window_days)
+    in_window = [r for r in rows if start <= date.fromisoformat(str(r[0])[:10]) <= end]
+    rescue_dates: set[str] = set()
+    untimed_dates: set[str] = set()
+    labels: dict[str, int] = {}
+    above_max_labels: dict[str, int] = {}
+    counts = dict(base)
+    for day, _name, dose_mg, time_of_day in in_window:
+        label = str(time_of_day).strip() if time_of_day else ""
+        shown = label or "not_recorded"
+        labels[shown] = labels.get(shown, 0) + 1
+        at_bedtime = label in BEDTIME_TIME_OF_DAY_LABELS
+        if dose_mg is None or float(dose_mg) <= 0.0:
+            counts["doses_strength_not_recorded"] += 1
+        elif float(dose_mg) > ZOLPIDEM_MOTN_DOSE_MG:
+            counts["doses_above_motn_max"] += 1
+            if not at_bedtime:
+                counts["rescue_doses_above_motn_max"] += 1
+                above_max_labels[shown] = above_max_labels.get(shown, 0) + 1
+        else:
+            counts["doses_within_motn_max"] += 1
+        if at_bedtime:
+            counts["bedtime_doses"] += 1
+            continue
+        rescue_dates.add(str(day)[:10])
+        if not label:
+            untimed_dates.add(str(day)[:10])
+    counts["rescue_nights"] = len(rescue_dates)
+    counts["rescue_nights_timing_not_recorded"] = len(untimed_dates)
+    counts["rescue_nights_per_year"] = (
+        len(rescue_dates) * 365.25 / counts["window_nights"]
+    )
+    counts["time_of_day_counts"] = dict(sorted(labels.items()))
+    counts["rescue_above_motn_max_time_of_day_counts"] = dict(
+        sorted(above_max_labels.items())
+    )
+    counts["rows_outside_window"] = len(rows) - len(in_window)
+    return {"status": "logged", **counts}
+
+
+def zolpidem_motn_dose_mg(sex: str, age: float) -> float:
+    """Label 2.2 and 2.4: 1.75 mg for women and anyone over 65, else 3.5 mg."""
+    if sex == "female" or float(age) > ZOLPIDEM_MOTN_REDUCED_DOSE_OVER_AGE:
+        return ZOLPIDEM_MOTN_REDUCED_DOSE_MG
+    return ZOLPIDEM_MOTN_DOSE_MG
+
+
+def zolpidem_motn_effect(
+    inputs: Mapping[str, Any],
+    rescue_log: Mapping[str, Any],
+    *,
+    sex: str,
+    age: float,
+) -> SleepItemEffect:
+    """Per-rescue-night effect averaged over the logged rescue frequency."""
+    status = rescue_log.get("status")
+    if status != "logged":
+        return SleepItemEffect(
+            relief={},
+            needs_input=("zolpidem_rescue_frequency",),
+            annual_cost=0.0,
+            model_details={
+                "missing": "No zolpidem dose is logged in the supplements table, "
+                "so how many nights a rescue dose would be used is unknown.",
+                "rescue_log_status": status,
+            },
+        )
+    metrics = metrics_from_inputs(inputs)
+    if metrics.waso_min is None and inputs.get("measured_hours") is None:
+        return SleepItemEffect(
+            relief={},
+            needs_input=("sleep_continuity_and_duration_metrics",),
+            annual_cost=0.0,
+            model_details={
+                "missing": "No WASO and no measured duration in the sleep window."
+            },
+        )
+    dose = zolpidem_motn_dose_mg(sex, age)
+    per_night = ZOLPIDEM_MOTN_EFFECT_PER_NIGHT[dose]
+    nights = int(rescue_log["rescue_nights"])
+    window_nights = int(rescue_log["window_nights"])
+    share = nights / window_nights
+    counterfactual = metrics_with_measured_duration_change(
+        inputs, share * per_night["tst_delta_min"] / 60.0
+    )
+    counterfactual = replace(
+        counterfactual,
+        waso_min=_shift_minutes(metrics.waso_min, share * per_night["waso_delta_min"]),
+    )
+    relief = counterfactual_component_relief(
+        metrics, counterfactual, ZOLPIDEM_MOTN_COMPONENTS, **_burden_switches(inputs)
+    )
+    nights_per_year = float(rescue_log["rescue_nights_per_year"])
+    return SleepItemEffect(
+        relief=relief,
+        annual_cost=round(NADAC_ZOLPIDEM_SL_USD_PER_TABLET[dose] * nights_per_year, 2),
+        model_details={
+            "dose_mg": dose,
+            "rescue_nights_in_window": nights,
+            "window_nights": window_nights,
+            "rescue_nights_per_year": round(nights_per_year, 2),
+            "per_rescue_night": dict(per_night),
+            "average_waso_delta_min": round(share * per_night["waso_delta_min"], 3),
+            "average_tst_delta_min": round(share * per_night["tst_delta_min"], 3),
+            "price_per_tablet_usd": NADAC_ZOLPIDEM_SL_USD_PER_TABLET[dose],
+            "harms_not_quantified": {
+                "next_day_impairment": (
+                    "Not charged for label-conformant use: the driving study "
+                    "was not significant with 4 h remaining, and next-morning "
+                    "DSST and sleepiness did not differ from placebo in the "
+                    "dose-finding trial. Raised by under 4 h remaining, a "
+                    "higher dose, or other CNS depressants."
+                ),
+                "complex_sleep_behaviours": (
+                    "Boxed warning; the label gives no incidence, so no size "
+                    "is modeled."
+                ),
+                "sleep_apnea_desaturation": (
+                    "Label 5.7: lower oxygen saturation in mild-to-moderate "
+                    "sleep apnea; no magnitude given, so not modeled."
+                ),
+            },
+            "baseline_note": (
+                "Logged rescue nights are already part of the 90-day sleep "
+                "metrics, so for someone already using zolpidem this re-adds "
+                "their effect to a baseline that contains it."
+            ),
+        },
+    )
+
+
+def zolpidem_motn_personalization(
+    rescue_log: Mapping[str, Any],
+    effect: SleepItemEffect,
+    *,
+    sex: str,
+    age: float,
+    concomitant_sedatives: tuple[str, ...] = (),
+    sleep_apnea_flag: Optional[bool] = None,
+    alcohol_drinks_per_week: Optional[float] = None,
+) -> str:
+    """Runtime text, including where logged use falls outside the labels."""
+    if effect.needs_input:
+        return (
+            "Needs input: no zolpidem dose is logged, so the rescue frequency "
+            "this item's value scales with is unknown. Log doses (date, "
+            "strength, time of day) to get an estimate. The item stays out of "
+            "rankings and optimizers until then."
+        )
+    log = rescue_log
+    details = effect.model_details
+    dose = details["dose_mg"]
+    reason = (
+        "label 2.2/2.4: women and anyone over 65"
+        if dose == ZOLPIDEM_MOTN_REDUCED_DOSE_MG
+        else "label 2.2: men up to 65"
+    )
+    parts = [
+        f"Modeled as the label-conformant sublingual middle-of-the-night dose, "
+        f"{dose:g} mg ({reason}), on the {log['rescue_nights']} rescue nights "
+        f"logged in the last {log['window_days']} days (about "
+        f"{details['rescue_nights_per_year']:.0f} nights a year)."
+    ]
+    if log["rescue_doses_above_motn_max"]:
+        label_text = ", ".join(
+            f"'{label}'" for label in log["rescue_above_motn_max_time_of_day_counts"]
+        )
+        parts.append(
+            "Logged use outside the labels' timing: "
+            f"{log['rescue_doses_above_motn_max']} dose(s) logged at "
+            f"{label_text} exceed the 3.5 mg middle-of-the-night maximum, so "
+            "they are immediate-release zolpidem, which is labelled only for "
+            "bedtime with 7-8 h remaining and not for a dose after going to bed."
+        )
+    if log["bedtime_doses"]:
+        parts.append(
+            f"{log['bedtime_doses']} dose(s) logged at bedtime are not counted "
+            "as rescue nights."
+        )
+    if log["rescue_nights_timing_not_recorded"]:
+        parts.append(
+            f"{log['rescue_nights_timing_not_recorded']} rescue night(s) have "
+            "no time of day recorded; they are counted as rescue nights."
+        )
+    if log["doses_strength_not_recorded"]:
+        parts.append(
+            f"{log['doses_strength_not_recorded']} logged dose(s) have no "
+            "strength recorded."
+        )
+    parts.append(
+        "The log has no clock time, so the 4-hours-remaining rule cannot be "
+        "checked for any dose."
+    )
+    if concomitant_sedatives:
+        parts.append(
+            "You also take "
+            + ", ".join(concomitant_sedatives)
+            + ": label 2.3 calls for 1.75 mg with another CNS depressant and "
+            "advises against combining sedative-hypnotics at bedtime or in the "
+            "night, so the optimizers never hold both (insomnia_rx group)."
+        )
+    if sleep_apnea_flag:
+        parts.append(
+            "Your sleep study shows sleep apnea (REI 5/h or more); in "
+            "mild-to-moderate sleep apnea the label reports lower oxygen "
+            "saturation on zolpidem but gives no size, so the model does not "
+            "charge it."
+        )
+    if alcohol_drinks_per_week is None or alcohol_drinks_per_week > 0:
+        parts.append("The label warns against combining zolpidem with alcohol.")
+    parts.append(
+        "Complex sleep behaviours (boxed warning) are not charged: the label "
+        "gives no incidence. Logged rescue nights are already in your 90-day "
+        "sleep metrics, so for current use this estimate counts them twice."
+    )
+    return " ".join(parts)
