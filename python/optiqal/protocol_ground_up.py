@@ -81,6 +81,12 @@ QALY_DISCOUNT_RATE = DEFAULT_REFERENCE_CASE.health_discount_rate
 COST_DISCOUNT_RATE = DEFAULT_REFERENCE_CASE.cost_discount_rate
 ACTIONABLE_STATUSES = {"considering", "testing", "watching"}
 CURRENT_STACK_STATUSES = {"taking", "testing"}
+# What a protocol file may say about an item. Both are published, so they come
+# from fixed lists: a private note typed into one of them stops the run.
+PROTOCOL_STATUSES = frozenset(ACTIONABLE_STATUSES | CURRENT_STACK_STATUSES)
+PROTOCOL_TIMES_OF_DAY = frozenset(
+    {"anytime", "bedtime", "before_bed", "meal_1", "meal_2", "morning_mix"}
+)
 REFERENCE_CASE_SENSITIVITY_RATES = (0.0, 0.015, 0.03, 0.05)
 SEXUAL_FUNCTION_QOL = ("erectile_dysfunction_tto_utility_gain_stolk_2000",)
 HAIR_QOL = ("mild_alopecia_areata_tto_proxy_2024",)
@@ -1523,7 +1529,29 @@ def latent_protocol_item_draws(
     return draws
 
 
+def _listed_values(
+    item: dict[str, Any], key: str, allowed: frozenset[str]
+) -> list[str]:
+    """The comma-separated parts of ``item[key]``, all of them on the list.
+
+    The error leaves the value out: it may be private, and errors get logged.
+    """
+    parts = [part.strip() for part in str(item.get(key) or "").split(",")]
+    parts = [part for part in parts if part]
+    if not set(parts) <= allowed:
+        raise ValueError(
+            f"{item['id']}: the protocol file's {key} is not one of {sorted(allowed)}"
+        )
+    return parts
+
+
 def load_protocol_items(context: ProtocolContext | None = None) -> list[dict[str, Any]]:
+    """Every catalog item with its status and time of day in the protocol file.
+
+    That file is published input: which items it lists, their status and their
+    time of day appear in the output. Nothing else in it is read, so a note
+    typed there cannot reach the output.
+    """
     context = resolve_protocol_context(context)
     existing = {}
     if context.protocol_json.exists():
@@ -1533,16 +1561,19 @@ def load_protocol_items(context: ProtocolContext | None = None) -> list[dict[str
     items = []
     for entry in CATALOG.values():
         prior = existing.get(entry.id, {})
+        statuses = _listed_values(prior, "status", PROTOCOL_STATUSES)
+        if len(statuses) > 1:
+            raise ValueError(f"{entry.id}: the protocol file gives two statuses")
+        times = _listed_values(prior, "time_of_day", PROTOCOL_TIMES_OF_DAY)
         items.append(
             {
                 "id": entry.id,
                 "name": entry.name,
-                "status": prior.get("status", status_for_category(entry.category)),
+                "status": (statuses or [status_for_category(entry.category)])[0],
                 "category": entry.category,
                 "display_category": public_display_category(entry),
                 "annual_cost": entry.annual_cost,
-                "dose_notes": prior.get("dose_notes"),
-                "time_of_day": prior.get("time_of_day"),
+                "time_of_day": ",".join(times) or None,
             }
         )
     return items
@@ -4216,7 +4247,6 @@ def estimate_item(
         "cost_per_qaly": (
             None if item_cost_per_qaly is None else round(item_cost_per_qaly)
         ),
-        "dose_notes": item.get("dose_notes"),
         "time_of_day": item.get("time_of_day"),
         "mortality_qaly": round(mortality_qaly, 4),
         "direct_harm_qaly": round(direct_harm_qaly, 4),
