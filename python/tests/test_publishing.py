@@ -13,6 +13,7 @@ import pytest
 
 from optiqal import protocol_ground_up as pgu
 from optiqal.catalog import CATALOG
+from optiqal.sleep_stack import SLEEP_DOMAIN_TIMES_OF_DAY, sleep_domain_reasons
 
 
 def _written(context, folder):
@@ -64,13 +65,27 @@ def test_other_text_in_the_protocol_file_is_never_published(
 ):
     """Both files are the same, byte for byte, whatever else the file says."""
     # Every item has an entry, and every status and time of day is used, since each
-    # section of the output has its own fields.
+    # section of the output has its own fields. Only items that are about sleep
+    # anyway get a bedtime one: it makes an item part of the sleep-stack search,
+    # which stops at a set number of combinations.
+    bedtime = cycle(sorted(SLEEP_DOMAIN_TIMES_OF_DAY))
+    daytime = cycle(
+        time
+        for time in pgu.PROTOCOL_TIMES_OF_DAY
+        if time not in SLEEP_DOMAIN_TIMES_OF_DAY
+    )
     entries = [
-        {"id": item_id, "status": status, "time_of_day": time}
-        for item_id, status, time in zip(
-            CATALOG, cycle(pgu.PROTOCOL_STATUSES), cycle(pgu.PROTOCOL_TIMES_OF_DAY)
-        )
+        {
+            "id": item_id,
+            "status": pgu.status_for_category(item.category),
+            "time_of_day": next(
+                bedtime if sleep_domain_reasons({"id": item_id}) else daytime
+            ),
+        }
+        for item_id, item in CATALOG.items()
     ]
+    assert {entry["status"] for entry in entries} == set(pgu.PROTOCOL_STATUSES)
+    assert {entry["time_of_day"] for entry in entries} == set(pgu.PROTOCOL_TIMES_OF_DAY)
     context = protocol_file(*entries)
     items = pgu.load_protocol_items(context)
     assert [{key: item[key] for key in entries[0]} for item in items] == entries
