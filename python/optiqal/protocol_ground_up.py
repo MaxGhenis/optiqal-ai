@@ -81,11 +81,16 @@ QALY_DISCOUNT_RATE = DEFAULT_REFERENCE_CASE.health_discount_rate
 COST_DISCOUNT_RATE = DEFAULT_REFERENCE_CASE.cost_discount_rate
 ACTIONABLE_STATUSES = {"considering", "testing", "watching"}
 CURRENT_STACK_STATUSES = {"taking", "testing"}
-# What a protocol file may say about an item. Both are published, so they come
-# from fixed lists: a private note typed into one of them stops the run.
-PROTOCOL_STATUSES = frozenset(ACTIONABLE_STATUSES | CURRENT_STACK_STATUSES)
-PROTOCOL_TIMES_OF_DAY = frozenset(
-    {"anytime", "bedtime", "before_bed", "meal_1", "meal_2", "morning_mix"}
+# What a protocol file may say about an item. Both are published, so any other
+# value stops the run.
+PROTOCOL_STATUSES = tuple(sorted(ACTIONABLE_STATUSES | CURRENT_STACK_STATUSES))
+PROTOCOL_TIMES_OF_DAY = (
+    "anytime",
+    "bedtime",
+    "before_bed",
+    "meal_1",
+    "meal_2",
+    "morning_mix",
 )
 REFERENCE_CASE_SENSITIVITY_RATES = (0.0, 0.015, 0.03, 0.05)
 SEXUAL_FUNCTION_QOL = ("erectile_dysfunction_tto_utility_gain_stolk_2000",)
@@ -1529,51 +1534,49 @@ def latent_protocol_item_draws(
     return draws
 
 
-def _listed_values(
-    item: dict[str, Any], key: str, allowed: frozenset[str]
-) -> list[str]:
-    """The comma-separated parts of ``item[key]``, all of them on the list.
-
-    The error leaves the value out: it may be private, and errors get logged.
-    """
-    parts = [part.strip() for part in str(item.get(key) or "").split(",")]
-    parts = [part for part in parts if part]
-    if not set(parts) <= allowed:
-        raise ValueError(
-            f"{item['id']}: the protocol file's {key} is not one of {sorted(allowed)}"
-        )
-    return parts
-
-
 def load_protocol_items(context: ProtocolContext | None = None) -> list[dict[str, Any]]:
-    """Every catalog item with its status and time of day in the protocol file.
+    """Every catalog item, with the status and times of day the protocol file gives.
 
-    That file is published input: which items it lists, their status and their
-    time of day appear in the output. Nothing else in it is read, so a note
-    typed there cannot reach the output.
+    Both are published, so each must be on a fixed list; an item without a status
+    takes its category's. Nothing else in the file is kept, so no other text in it
+    can reach the output. An error names the item and the field but not the value,
+    because errors get logged.
     """
     context = resolve_protocol_context(context)
-    existing = {}
+    listed = {}
     if context.protocol_json.exists():
         data = json.loads(context.protocol_json.read_text())
-        existing = {item["id"]: item for item in data.get("supplements", [])}
+        listed = {
+            item["id"]: {k: item[k] for k in ("status", "time_of_day") if k in item}
+            for item in data.get("supplements", [])
+        }
 
     items = []
     for entry in CATALOG.values():
-        prior = existing.get(entry.id, {})
-        statuses = _listed_values(prior, "status", PROTOCOL_STATUSES)
-        if len(statuses) > 1:
-            raise ValueError(f"{entry.id}: the protocol file gives two statuses")
-        times = _listed_values(prior, "time_of_day", PROTOCOL_TIMES_OF_DAY)
+        prior = listed.get(entry.id, {})
+        status = prior.get("status", status_for_category(entry.category))
+        times = prior.get("time_of_day")
+        if status not in PROTOCOL_STATUSES:
+            raise ValueError(
+                f"{entry.id}: the protocol file's status must be one of "
+                + ", ".join(PROTOCOL_STATUSES)
+            )
+        if times is not None and any(
+            part.strip() not in PROTOCOL_TIMES_OF_DAY for part in str(times).split(",")
+        ):
+            raise ValueError(
+                f"{entry.id}: the protocol file's time_of_day must be one or more of "
+                + ", ".join(PROTOCOL_TIMES_OF_DAY)
+            )
         items.append(
             {
                 "id": entry.id,
                 "name": entry.name,
-                "status": (statuses or [status_for_category(entry.category)])[0],
+                "status": status,
                 "category": entry.category,
                 "display_category": public_display_category(entry),
                 "annual_cost": entry.annual_cost,
-                "time_of_day": ",".join(times) or None,
+                "time_of_day": times,
             }
         )
     return items
