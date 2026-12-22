@@ -42,8 +42,8 @@ harm never retains less than the mildest tier gives (x0.675 with the
 ``authored_shaded`` anchor). Under plain ``symmetric`` the weaker an item's
 benefit evidence, the harder its harms are discounted (mouth tape, BPC-157
 and TB-500 harms keep x0.225); the floor stops harms on weak-evidence items
-from being discounted harder than harms on well-evidenced ones. It is an
-option for Max's ruling, not the default.
+from being discounted harder than harms on well-evidenced ones. It is a
+sensitivity option, not the default.
 
 ``harm_guard="benefits_only"`` reproduces the previous behaviour exactly:
 every harm input is returned unchanged.

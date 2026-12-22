@@ -7,9 +7,8 @@ cohort-tier garlic and cocoa, so the stack discarded most of its benefit.
 ``overlap_order="evidence_tier"`` ranks by study-quality tier first and
 claimed value second; ``"claimed_value"`` keeps the old queue. Claimed-value
 order is the minimum-penalty order, so the tier order can only raise the
-cluster penalty; until Max rules on it, ``"claimed_value"`` is the default on
-every path (ground-up, analyzer, public frontier) and changes no published
-number.
+cluster penalty. ``"claimed_value"`` is the default on every path (ground-up,
+analyzer, public frontier).
 """
 
 from __future__ import annotations

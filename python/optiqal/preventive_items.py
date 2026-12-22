@@ -110,8 +110,7 @@ FLU_VACCINE_EFFICACY_BY_AGE: tuple[
 #   "trial_control": the control-arm lab-confirmed influenza risk of the
 #       Cochrane review for that age (2.3% below 65, 6% from 65), about a
 #       fifth of the CDC rate at 18-49. The trials' surveillance counted
-#       lab-confirmed cases only, so the two measure different things; which
-#       one an unvaccinated person faces is Max's call.
+#       lab-confirmed cases only, so the two measure different things.
 # The death leg uses the CDC death rate in both.
 FluAttackRate = Literal["cdc", "trial_control"]
 FLU_ATTACK_RATES: tuple[str, ...] = ("cdc", "trial_control")

@@ -167,7 +167,7 @@ CBT_I_COMPONENTS = ("continuity",)
 # Judgment: the posttreatment (Trauer) effect is held for the whole year,
 # which overstates the within-year decline the follow-ups show, while
 # crediting nothing after a year understates the g = 0.25 still present at
-# 12 months. Listed for Max's ruling.
+# 12 months.
 CBT_I_QOL_YEARS = 1.0
 
 # Price: CMS Physician Fee Schedule 2026, national non-facility payment
@@ -299,7 +299,7 @@ SLEEP_EXTENSION_TRIAL_MAX_HABITUAL_H = 6.5
 SLEEP_EXTENSION_COMPONENTS = ("duration",)
 # Judgment: the effect lasts as long as the habit, over the catalog's
 # default horizon for nightly behaviours (head elevation uses the same 40
-# years). The trial observed two weeks. Listed for Max's ruling.
+# years). The trial observed two weeks.
 SLEEP_EXTENSION_QOL_YEARS = 40.0
 
 SLEEP_EXTENSION_SOURCES = (

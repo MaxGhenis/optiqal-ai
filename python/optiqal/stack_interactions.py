@@ -69,8 +69,7 @@ DEFAULT_UNNAMED_CLUSTER_RETENTION: tuple[float, ...] = (1.0, 0.70, 0.50, 0.35, 0
 # member's own marginal value too: putting a small high-tier item first pushes
 # every larger member down one slot. Evidence quality already enters each item
 # once through publication-bias shrinkage, so ranking by it here uses the same
-# input twice. Kept for sensitivity runs; which order is the default is Max's
-# ruling (pending), and "claimed_value" changes no published number meanwhile.
+# input twice. Kept for sensitivity runs.
 OverlapOrder = Literal["evidence_tier", "claimed_value"]
 OVERLAP_ORDERS: tuple[str, ...] = ("evidence_tier", "claimed_value")
 DEFAULT_OVERLAP_ORDER: OverlapOrder = "claimed_value"
