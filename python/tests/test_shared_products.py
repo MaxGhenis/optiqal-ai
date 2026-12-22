@@ -242,9 +242,27 @@ def test_both_cost_columns_show_the_same_price_for_the_same_purchase(ground_up):
 def test_the_optimizer_moves_a_whole_product_at_once(ground_up):
     """No single ingredient pays for the capsule, or saves it by going."""
     context, _, specs, items = ground_up
-    estimates = _estimates(ground_up, CAPSULE_IDS)
-    pair = sorted(CAPSULE_IDS, key=lambda i: -estimates[i]["total_qaly"])[:2]
-    estimates = {i: estimates[i] for i in pair}
+    # Two of the capsule's ingredients, each given a small sure benefit here, so
+    # the test is about the moves and not about what the data say they are worth.
+    pair = ["boron_3", "nr_300"]
+    specs = {
+        **specs,
+        **{
+            i: replace(specs[i], observed_hr=0.98, log_sd=0.01, qol_annual=0.0)
+            for i in pair
+        },
+    }
+    ground_up = (context, ground_up[1], specs, items)
+    everything = _estimates(ground_up, pair)
+
+    def value(ids):
+        state = pgu.evaluate_protocol_state(list(ids), everything, specs, context)
+        return pgu.protocol_state_qaly(state)
+
+    alone = max(value([i]) for i in pair)
+    together = value(pair)
+    assert 0 < alone < together
+    estimates = {i: everything[i] for i in pair}
     cost = _cost(ground_up, pair, estimates)
     for estimate in estimates.values():
         # One price however long each is taken, so only the capsule matters.
@@ -255,14 +273,6 @@ def test_the_optimizer_moves_a_whole_product_at_once(ground_up):
         result = pgu.optimize_protocol_state(chosen, estimates, specs, context, wtp=wtp)
         return set(result["recommended_state"]["item_ids"])
 
-    qaly = {
-        ids: pgu.protocol_state_qaly(
-            pgu.evaluate_protocol_state(list(ids), estimates, specs, context)
-        )
-        for ids in ((pair[0],), (pair[1],), tuple(pair))
-    }
-    alone, together = max(qaly[(i,)] for i in pair), qaly[tuple(pair)]
-    assert 0 < alone < together
     # At this price per QALY neither ingredient is worth the capsule alone.
     between = cost / ((alone + together) / 2)
     assert alone * between < cost < together * between
