@@ -71,7 +71,7 @@ def test_duplicate_vitamin_d_penalty_uses_extra_tags():
 
 def test_stack_penalty_uses_rule_active_year_window():
     sedation_rule = InteractionRule(
-        id="sedation_stack",
+        id="full_size_rule",
         requires_tags=["sedating"],
         minimum_matches=2,
         annual_qaly_loss=Distribution(type="point", params={"value": 0.01}),

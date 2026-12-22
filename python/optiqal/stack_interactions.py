@@ -9,9 +9,11 @@ import numpy as np
 
 from .catalog import CatalogEntry
 from .defaults import DEFAULT_QALY_DISCOUNT_RATE, validate_qaly_discount_rate
+from .harm_annotations import guard_harm_effect, guard_interaction_rule
+from .intervention import HarmEffect
 from .lifecycle import get_mortality_rate
 from .profile import Profile, get_baseline_mortality_multiplier
-from .simulate import expected_event_loss
+from .simulate import expected_event_loss, expected_incident_condition_loss
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 
 SLEEP_COMPONENT_RETENTION = (1.0, 0.55, 0.30, 0.15)
@@ -286,6 +288,123 @@ def _expected_benefit_overlap_qaly(
     return total_penalty, details
 
 
+def _expected_condition_loss(
+    harm: HarmEffect,
+    yearly_excess_risk: np.ndarray,
+    profile: Profile,
+    survival: np.ndarray,
+    discount: np.ndarray,
+) -> float:
+    """Expected loss when the harm's relative risk is ``1 + yearly_excess_risk``."""
+    peak = float(np.max(yearly_excess_risk, initial=0.0))
+    if peak <= 0:
+        return 0.0
+    ages = profile.age + np.arange(len(survival))
+    return float(
+        expected_incident_condition_loss(
+            survival,
+            yearly_excess_risk / peak,
+            discount,
+            harm.baseline_incidence.rates(ages, profile.sex),
+            1.0 + peak,
+            harm.chronic_annual_qaly_loss.mean,
+        )[0]
+    )
+
+
+def _shared_exposure_risk(
+    excess_risks: List[float], active_curves: List[np.ndarray]
+) -> np.ndarray:
+    """Yearly excess risk of one exposure held at its members' highest band.
+
+    A year's curve value is the fraction of it a member is active, counted from
+    its start. While several members are active the highest band applies; for
+    the rest of the year, the highest band still running does.
+    """
+    risks = np.asarray(excess_risks, dtype=float)
+    curves = np.asarray(active_curves, dtype=float)
+    total = np.zeros(curves.shape[1])
+    for year in range(curves.shape[1]):
+        start = 0.0
+        for end in np.unique(curves[:, year]):
+            total[year] += (end - start) * np.max(
+                risks[curves[:, year] >= end], initial=0.0
+            )
+            start = end
+    return total
+
+
+def dose_band_refund_qaly(
+    item_ids: List[str],
+    catalog_entries: Dict[str, CatalogEntry],
+    profile: Profile,
+    survival: np.ndarray,
+    discount: np.ndarray,
+    item_active_years: Optional[Dict[str, float]] = None,
+    active_years: Optional[float] = None,
+) -> Tuple[float, List[dict]]:
+    """QALYs to give back when a stack holds several dose bands of one harm.
+
+    Each item's own value charges its band's full harm. Items sharing a
+    ``dose_band_group`` are one exposure, and its dose band is the highest any
+    active member carries that year. The refund is the sum of the members'
+    expected losses less the loss at that maximum, so the stack ends up charged
+    for the one band it is in.
+
+    Like the rest of this module the refund is an expected value: it uses mean
+    relative risks and survival without the items, where the items' own charges
+    average over sampled risks and the survival each item changes. For the
+    omega-3 pair the two differ by 1% to 3% of the lower band's harm (about
+    0.0001 QALY at most).
+    """
+    groups: Dict[str, List[tuple]] = defaultdict(list)
+    for item_id in dict.fromkeys(item_ids):
+        entry = catalog_entries.get(item_id)
+        for harm in getattr(entry, "harm_effects", None) or []:
+            if harm.dose_band_group is not None:
+                groups[harm.dose_band_group].append(
+                    (item_id, guard_harm_effect(item_id, harm))
+                )
+
+    total = 0.0
+    details: List[dict] = []
+    for group, members in sorted(groups.items()):
+        if len(members) < 2:
+            continue
+        risks = [max(harm.relative_risk.mean - 1.0, 0.0) for _, harm in members]
+        curves = [
+            _active_years_curve(
+                len(survival), (item_active_years or {}).get(item_id, active_years)
+            )
+            for item_id, _ in members
+        ]
+        charged = sum(
+            _expected_condition_loss(harm, risk * curve, profile, survival, discount)
+            for (_, harm), risk, curve in zip(members, risks, curves)
+        )
+        refund = charged - _expected_condition_loss(
+            members[0][1],
+            _shared_exposure_risk(risks, curves),
+            profile,
+            survival,
+            discount,
+        )
+        if refund <= 0:
+            continue
+        total += refund
+        details.append(
+            {
+                "id": f"dose_band:{group}",
+                "description": "One exposure charged once, at its highest dose band.",
+                "requires_tags": [],
+                "matched_tag_count": len(members),
+                "item_ids": sorted(item_id for item_id, _ in members),
+                "penalty_qaly": refund,
+            }
+        )
+    return total, details
+
+
 def expected_stack_interaction_qaly(
     item_ids: List[str],
     catalog_entries: Dict[str, CatalogEntry],
@@ -298,10 +417,15 @@ def expected_stack_interaction_qaly(
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
 ) -> Tuple[float, List[dict]]:
     """
-    Return expected stack-level interaction QALY penalty and triggered rule details.
+    Return expected stack-level interaction QALYs and the details behind them.
 
-    The penalty is evaluated once per triggered rule for the whole stack,
-    avoiding per-item double counting.
+    Three parts: the harm rules several items trigger together (each evaluated
+    once for the whole stack), the overlap of benefits in one domain, and the
+    refund for one exposure charged at several dose bands.
+
+    ``catalog_entries`` are the catalog's own entries: the harm guard
+    (``harm_annotations``) is applied here, as in the single-item estimates.
+    ``item_qalys`` are the items' gains, before their harms.
     """
     qaly_discount_rate = validate_qaly_discount_rate(qaly_discount_rate)
     survival = _baseline_survival(profile)
@@ -313,7 +437,7 @@ def expected_stack_interaction_qaly(
     total_penalty = 0.0
     details: List[dict] = []
 
-    for rule in triggered_rules:
+    for rule in map(guard_interaction_rule, triggered_rules):
         rule_years = _rule_active_years(
             rule,
             item_ids,
@@ -365,6 +489,18 @@ def expected_stack_interaction_qaly(
     )
     total_penalty += overlap_penalty
     details.extend(overlap_details)
+
+    refund, refund_details = dose_band_refund_qaly(
+        item_ids,
+        catalog_entries,
+        profile,
+        survival,
+        discount,
+        item_active_years=item_active_years,
+        active_years=active_years,
+    )
+    total_penalty += refund
+    details.extend(refund_details)
 
     details.sort(key=lambda d: d["penalty_qaly"])
     return total_penalty, details

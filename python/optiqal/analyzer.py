@@ -520,7 +520,7 @@ def analyze(
         catalog_entries=entries,
         profile=config.profile,
         qaly_discount_rate=config.qaly_discount_rate,
-        item_qalys=single_qalys,
+        item_qalys={r["id"]: r["benefit_qaly"] for r in item_results},
         benefit_tag_multipliers=config.sleep_overlap_multipliers,
     )
 

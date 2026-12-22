@@ -235,10 +235,17 @@ Two anchor modes prevent double-shrinking:
   sleep-derived mortality hazard multiplier, closing a previous bypass where
   relief-derived mortality benefit skipped every evidence adjustment.
 
-Claimed **harms** (negative QoL overlays) are never shrunk: conservatism cuts
-against the intervention on both sides. Per-item annotations with study
-quality, category, and rationale live in `optiqal/qol_annotations.py`; a test
-fails if any positive claim lacks one.
+**Harms** are labelled by where their size comes from, in
+`optiqal/harm_annotations.py`. A harm whose size comes from a primary source
+counts in full. One without such a source counts at 67.5% of its size: what an
+authored benefit keeps when its evidence is the best kind (90% after
+study-quality shrinkage, times the 75% mean of the authored_shaded prior). The
+share is the same for every item and applies to direct harms, stack rules and
+quality-of-life losses alike.
+
+Per-item annotations of gains, with study quality, category, and rationale, live
+in `optiqal/qol_annotations.py`. Tests fail if a gain lacks an annotation or a
+harm lacks a label.
 
 ### Predeclared range freeze
 
@@ -538,6 +545,8 @@ L \sum_t d_t \, S_t \, q_t \prod_{u<t} (1 - q_u),
 $$
 
 because a first event can only happen in a year that is still event-free. When the first $k$ events count, the product becomes the probability that fewer than $k$ events occurred in earlier years. Each Monte Carlo draw carries this expected loss given its sampled $p$, $L$ and survival curve. Stack-level interaction penalties use the same formula, evaluated once at each rule's mean $p$ and $L$ on the profile's baseline survival curve.
+
+A harm can also be a lasting condition the intervention makes more likely, such as atrial fibrillation with omega-3. In each exposed year the relative risk multiplies the yearly onset rate for that age and sex, among people still free of the condition. Only the cases beyond the baseline rate are charged, and each costs a yearly QALY loss for the rest of life. Onset doesn't change survival. When a stack holds several items that are dose bands of one exposure, it is charged for the highest band it is in, not for their sum.
 
 ## Limitations
 

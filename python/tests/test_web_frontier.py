@@ -232,6 +232,23 @@ def test_current_conservative_sleep_action_preserves_primary_osa_branch():
     } == {"apap_nightly", "oral_appliance_custom"}
 
 
+FRONTIER_REQUEST = {
+    "profile": {
+        "age": 58,
+        "sex": "male",
+        "weight_kg": 104.0,
+        "height_cm": 172.0,
+        "smoker": False,
+        "has_diabetes": False,
+        "has_hypertension": True,
+        "activity_level": "sedentary",
+        "sleep_hours_per_night": 6.5,
+    },
+    "current_stack_ids": ["hiit_2x_week"],
+    "n_simulations": 400,
+}
+
+
 def test_frontier_ranker_receives_hazard_aware_combination(monkeypatch):
     """The deployed /frontier path must pass the multiplicative-hazard combiner
     to the ranker (not silently fall back to additive QALY summing).
@@ -247,23 +264,7 @@ def test_frontier_ranker_receives_hazard_aware_combination(monkeypatch):
 
     monkeypatch.setattr(web_api, "rank_interventions_by_marginal_cost_per_qaly", spy)
 
-    web_api.build_frontier_response(
-        {
-            "profile": {
-                "age": 58,
-                "sex": "male",
-                "weight_kg": 104.0,
-                "height_cm": 172.0,
-                "smoker": False,
-                "has_diabetes": False,
-                "has_hypertension": True,
-                "activity_level": "sedentary",
-                "sleep_hours_per_night": 6.5,
-            },
-            "current_stack_ids": ["hiit_2x_week"],
-            "n_simulations": 400,
-        }
-    )
+    web_api.build_frontier_response(FRONTIER_REQUEST)
 
     assert captured.get("item_mortality_hrs"), "ranker did not receive item HRs"
     assert captured.get("preselected") == ["hiit_2x_week"]
@@ -273,6 +274,31 @@ def test_frontier_ranker_receives_hazard_aware_combination(monkeypatch):
     # The combiner integrates a joint hazard once, so two HR-0.7 effects yield
     # strictly less than twice one HR-0.7 effect (no shared-survival double-count).
     assert fn(0.7 * 0.7) < 2 * fn(0.7)
+
+
+def test_overlap_shrinks_gains_and_never_refunds_a_harm(monkeypatch):
+    """The stack rule must see each item's gain, not its gain net of harm."""
+    import optiqal.web_api as web_api
+
+    seen: dict = {}
+    for name in (
+        "build_stack_interaction_penalty_fn",
+        "rank_interventions_by_marginal_cost_per_qaly",
+    ):
+
+        def spy(*args, _original=getattr(web_api, name), **kwargs):
+            seen.update(kwargs)
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(web_api, name, spy)
+    web_api.build_frontier_response(FRONTIER_REQUEST)
+
+    harm = {
+        item_id: gain - seen["single_qalys"][item_id]
+        for item_id, gain in seen["item_qalys"].items()
+    }
+    assert min(harm.values()) >= -1e-12
+    assert harm["semaglutide"] > 0
 
 
 def test_current_stack_changes_the_next_action():

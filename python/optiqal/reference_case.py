@@ -391,6 +391,32 @@ PUBLIC_HEALTH_UTILITY_WEIGHTS: dict[str, UtilityWeight] = {
         upper=0.014,
         notes="Fallback anchor for small function, exercise tolerance, and physical-performance overlays.",
     ),
+    "atrial_fibrillation_eq5d_us_base_hvidberg_2023": UtilityWeight(
+        id="atrial_fibrillation_eq5d_us_base_hvidberg_2023",
+        label="Atrial fibrillation and flutter EQ-5D-3L decrement",
+        value=0.0159,
+        value_type="disutility",
+        instrument="eq_5d",
+        source_url="https://pmc.ncbi.nlm.nih.gov/articles/PMC10492737/",
+        citation=(
+            "Hvidberg & Hernandez Alava 2023, Catalogues of EQ-5D-3L health-related "
+            "quality of life scores for 199 chronic conditions and health risks for "
+            "use in the UK and the USA, PharmacoEconomics 41:1287, Table 6 (US base "
+            "model), row 91 (ICD-10 I48)"
+        ),
+        population=(
+            "Danish national health-survey EQ-5D-3L responses scored with the US "
+            "value set; representative 50-year-old man with no other chronic "
+            "conditions"
+        ),
+        # Marginal effect -0.0159 (SE 0.0036): bounds are +/- 1.96 SE.
+        lower=0.0088,
+        upper=0.0230,
+        notes=(
+            "Adjusted marginal disutility of AF; the same model gives -0.0147 "
+            "(SE 0.0035) for a representative 50-year-old woman."
+        ),
+    ),
 }
 
 

@@ -10,7 +10,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .intervention import Distribution, Intervention, MortalityEffect
+from .intervention import Distribution, HarmEffect, Intervention, MortalityEffect
 from .profile import (
     Profile,
     get_intervention_modifier,
@@ -182,6 +182,23 @@ def combine_intervention_effects(
 # =============================================================================
 
 
+def combined_harm_model(interventions: List[Intervention]) -> List[HarmEffect]:
+    """Every member's own harms, with one dose band per exposure."""
+    harms = [harm for member in interventions for harm in member.harm_model]
+    top_band = {
+        harm.dose_band_group: harm
+        for harm in sorted(
+            (harm for harm in harms if harm.dose_band_group is not None),
+            key=lambda harm: harm.relative_risk.mean,
+        )
+    }
+    return [
+        harm
+        for harm in harms
+        if harm.dose_band_group is None or top_band[harm.dose_band_group] is harm
+    ]
+
+
 def simulate_combined_qaly(
     interventions: List[Intervention],
     profile: Profile,
@@ -203,6 +220,8 @@ def simulate_combined_qaly(
     stack-level convention of
     :func:`optiqal.stack_interactions.expected_stack_interaction_qaly`; charging
     each carrier of a shared rule would count the one stack harm repeatedly.
+    Harms that are dose bands of one exposure (``HarmEffect.dose_band_group``)
+    are likewise charged once, at the band with the highest relative risk.
     The joint HR applies from the first year: members' onset, ramp-up and
     decay timing is not carried into the combined effect.
 
@@ -255,10 +274,7 @@ def simulate_combined_qaly(
     combined_intervention.mortality = MortalityEffect(
         hazard_ratio=Distribution(type="point", params={"value": combined.combined_hr})
     )
-    # Every member's own harms, not only the template's.
-    combined_intervention.harm_model = [
-        deepcopy(harm) for member in interventions for harm in member.harm_model
-    ]
+    combined_intervention.harm_model = deepcopy(combined_harm_model(interventions))
     # All members' tags together are the tag context each member sees inside
     # the stack. Rules are deduplicated by id so a rule several members carry
     # is charged once; the synthetic intervention stands for every contributor,

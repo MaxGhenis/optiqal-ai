@@ -1,5 +1,7 @@
 """Tests for the end-to-end analyzer."""
 
+from dataclasses import replace
+
 import pytest
 
 from optiqal import (
@@ -309,6 +311,48 @@ class TestAnalyze:
         assert result.total_annual_cost == pytest.approx(100.0)
         assert result.total_qaly > 0
         assert result.total_days == pytest.approx(result.total_qaly * 365.25)
+
+    def test_overlap_shrinks_benefits_and_never_harms(self, config):
+        """An item's harm is charged in full beside an overlapping item.
+
+        Overlap used to be taken on the net value, so a harm shrank the
+        overlap charge and could turn it into a credit.
+        """
+
+        def item(item_id, qol, harm=0.0):
+            return CatalogEntry(
+                id=item_id,
+                name=item_id,
+                category="supplement_current",
+                hr_observed=1.0,
+                log_sd=0.05,
+                conf_alpha=1.0,
+                conf_beta=1.0,
+                annual_cost=0,
+                qol_annual=qol,
+                qol_penalty_annual=harm,
+                benefit_tags=["methylation_support"],
+            )
+
+        # No ceiling: its saturation bends every total, overlap or not.
+        config = replace(config, portfolio_qaly_ceiling=None)
+
+        def stack(harm):
+            entries = {"a": item("a", 0.004), "b": item("b", 0.003, harm)}
+            result = analyze(config, current_stack=["a", "b"], catalog_entries=entries)
+            rows = {row["id"]: row for row in result.item_results}
+            singles = rows["a"]["total_qaly"] + rows["b"]["total_qaly"]
+            return rows, result.total_qaly, result.total_qaly - singles
+
+        clean, clean_total, clean_overlap = stack(0.0)
+        harmed, harmed_total, harmed_overlap = stack(0.002)
+        assert clean_overlap < 0.0
+        assert harmed["b"]["benefit_qaly"] == clean["b"]["benefit_qaly"]
+        assert harmed["b"]["total_qaly"] < clean["b"]["total_qaly"]
+        assert harmed_overlap == pytest.approx(clean_overlap, abs=1e-9)
+        assert harmed_total - clean_total == pytest.approx(
+            harmed["b"]["total_qaly"] - clean["b"]["total_qaly"], abs=1e-9
+        )
 
     def test_current_stack_rejects_unknown_and_duplicate_ids(self, config):
         custom_catalog = {
