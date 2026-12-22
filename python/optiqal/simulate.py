@@ -10,8 +10,8 @@ and :func:`simulate_qaly_profile_vectorized`) runs the one integrator in
 
 import math
 from collections import Counter
-from dataclasses import dataclass
-from typing import Iterable, Literal, Optional, Union
+from dataclasses import dataclass, field
+from typing import Iterable, Literal, Mapping, Optional, Union
 
 import numpy as np
 
@@ -88,6 +88,8 @@ class SimulationResult:
     expected_qol_weights: tuple[float, ...] = ()
     expected_harm_qalys: float = 0.0
     expected_interaction_harm_qalys: float = 0.0
+    # The part of ``expected_harm_qalys`` charged by each ``dose_band_group``.
+    expected_dose_band_harm_qalys: Mapping[str, float] = field(default_factory=dict)
 
     # Adherence / policy views
     annual_persistence: float = 1.0
@@ -139,6 +141,7 @@ def _build_simulation_result(
     expected_qol_weights: tuple[float, ...] = (),
     expected_harm_qalys: float = 0.0,
     expected_interaction_harm_qalys: float = 0.0,
+    expected_dose_band_harm_qalys: Optional[Mapping[str, float]] = None,
     annual_persistence: float = 1.0,
     continuation_adjusted_mean: float = 0.0,
     continuation_adjusted_life_years_gained: float = 0.0,
@@ -192,6 +195,7 @@ def _build_simulation_result(
         expected_qol_weights=expected_qol_weights,
         expected_harm_qalys=expected_harm_qalys,
         expected_interaction_harm_qalys=expected_interaction_harm_qalys,
+        expected_dose_band_harm_qalys=dict(expected_dose_band_harm_qalys or {}),
         annual_persistence=annual_persistence,
         continuation_adjusted_mean=continuation_adjusted_mean,
         continuation_adjusted_life_years_gained=continuation_adjusted_life_years_gained,
@@ -1127,6 +1131,17 @@ def simulate_qaly_profile_vectorized(
         )
 
     direct_harm_draws, interaction_harm_draws = _view_harms(full_survival, full_curve)
+    dose_band_harm_qalys = {
+        source.dose_band_group: float(
+            np.mean(
+                _harm_draws_for_policy(
+                    [harm], full_survival, full_curve, discount, n_simulations
+                )
+            )
+        )
+        for source, harm in zip(intervention.harm_model, direct_harms)
+        if source.dose_band_group is not None
+    }
     qaly_gains = qaly_gains + direct_harm_draws + interaction_harm_draws
 
     continuation_direct, continuation_interaction = _view_harms(
@@ -1177,6 +1192,7 @@ def simulate_qaly_profile_vectorized(
         expected_qol_weights=tuple(float(weight) for weight in full_qol_weights),
         expected_harm_qalys=float(np.mean(direct_harm_draws)),
         expected_interaction_harm_qalys=float(np.mean(interaction_harm_draws)),
+        expected_dose_band_harm_qalys=dose_band_harm_qalys,
         annual_persistence=persistence,
         continuation_adjusted_mean=float(np.mean(continuation_qaly_gains)),
         continuation_adjusted_life_years_gained=float(

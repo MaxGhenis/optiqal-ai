@@ -299,6 +299,44 @@ def test_a_negative_qol_claim_keeps_its_share_whatever_the_grade(item_id, grade)
         check(1.0)
 
 
+def test_a_component_reports_one_value_by_the_year_and_for_life():
+    """Both come from the discounted draws, so their ratio is the years."""
+    ratios = set()
+    for sign in (1, -1):
+        effects = [
+            replace(
+                effect,
+                annual_qaly=Distribution(type="point", params={"value": sign * size}),
+            )
+            for effect, size in zip(CATALOG["creatine_5g"].qol_effects, (0.002, 0.005))
+        ]
+        entry = replace(CATALOG["creatine_5g"], qol_effects=effects)
+        row, _ = simulate_catalog_entry(entry, PROFILE, n_simulations=200)
+        for component in row["qol_effects"]:
+            assert component["mean_qaly"] * sign > 0.0
+            ratios.add(round(component["mean_qaly"] / component["annual_mean_qaly"], 9))
+    assert len(ratios) == 1
+
+
+def test_a_catalog_penalty_is_guarded_apart_from_the_gain():
+    """The draws charge a penalty its share, beside a gain that has its own."""
+
+    def value(gain, penalty):
+        entry = replace(
+            CATALOG["semaglutide"],
+            qol_annual=gain,
+            qol_penalty_annual=penalty,
+            qol_effects=[],
+        )
+        return simulate_catalog_entry(entry, PROFILE, n_simulations=4000)[0]
+
+    both, gain, loss = value(0.01, 0.004), value(0.01, 0.0), value(0.0, 0.004)
+    assert loss["qol_qaly"] == pytest.approx(loss["raw_qol_qaly"] * SHARE, rel=0.02)
+    assert loss["raw_qol_qaly"] < 0.0
+    assert both["qol_qaly"] == pytest.approx(gain["qol_qaly"] + loss["qol_qaly"])
+    assert both["benefit_qaly"] == gain["benefit_qaly"]
+
+
 @pytest.mark.parametrize(
     "item_ids",
     [
@@ -364,15 +402,20 @@ def ground_up_inputs():
         "hiit_3x_week",
     ],
 )
-def test_ground_up_harms_are_charged_at_the_share(item_id, ground_up_inputs):
+@pytest.mark.parametrize("tags", [(), tuple(ALL_RULE_TAGS)])
+def test_ground_up_harms_are_charged_at_the_share(item_id, tags, ground_up_inputs):
+    """Direct harms, quality-of-life losses and, with ``tags``, stack rules."""
     context, baseline, items, specs = ground_up_inputs
 
     def run():
         simulated = simulate_structured_qaly(
-            specs[item_id], item_id, profile=context.profile
+            specs[item_id],
+            item_id,
+            profile=context.profile,
+            active_interaction_tags=tags,
         )
         return simulated, estimate_item(
-            items[item_id], specs[item_id], baseline, context
+            items[item_id], specs[item_id], baseline, context, tags
         )
 
     simulated, estimate = run()
@@ -423,5 +466,9 @@ def test_a_ground_up_item_charges_its_loss_apart_from_its_gain(ground_up_inputs)
         gain["general_qol_qaly"] + loss["general_qol_qaly"], abs=2e-4
     )
     # Overlap may shrink the gain only.
-    assert both["non_sleep_benefit_qaly"] == gain["non_sleep_benefit_qaly"]
+    for field in ("non_sleep_benefit_qaly", "legacy_benefit_qaly"):
+        assert both[field] == pytest.approx(gain[field], abs=1e-12)
+    general = both["qaly_lineage"]["components"]["general_qol"]
+    assert general["annual_utility"] == pytest.approx(0.006)
+    assert general["annual_utility_penalty"] == pytest.approx(0.004)
     assert "negative_qol_annual" in {row["id"] for row in both["harm_evidence"]}

@@ -1142,8 +1142,11 @@ def harm_utility_lineage_payload(
     for harm in harm_sources:
         weight_ids = HARM_UTILITY_WEIGHT_IDS.get(harm.id, ())
         note = (
-            "Direct-harm QALY penalty is anchored to this fallback health-state utility; "
-            "the catalog still owns the event probability or annual loss magnitude."
+            "This weight anchors the size of the loss; the catalog sets that size "
+            "and any event probability."
+            if getattr(harm, "relative_risk", None) is None
+            else "This weight is the yearly loss with the condition; the catalog "
+            "sets the extra risk and the baseline incidence."
         )
         lineage[harm.id] = {
             "id": harm.id,
@@ -1286,7 +1289,7 @@ def qaly_lineage_payload(
             },
             "direct_harm": {
                 "qaly": round(direct_harm_qaly, 6),
-                "method": "harm_model_annual_or_event_loss",
+                "method": "harm_model_expected_loss",
                 "reference_case_status": (
                     "not_applicable"
                     if abs(direct_harm_qaly) <= 1e-12
@@ -1299,6 +1302,7 @@ def qaly_lineage_payload(
                 "annual_utility": round(
                     resolved.qol_annual - resolved.qol_penalty_annual, 6
                 ),
+                "annual_utility_penalty": round(resolved.qol_penalty_annual, 6),
                 "method": "annual_utility_overlay",
                 "reference_case_status": (
                     "not_applicable"
@@ -4020,6 +4024,7 @@ def simulate_structured_qaly(
     return {
         "mortality_qaly": mortality_qaly,
         "direct_harm_qaly": direct_harm_qaly,
+        "dose_band_harm_qaly": dict(result.expected_dose_band_harm_qalys),
         "simulated_qaly": float(result.mean),
         "p_benefit": float(result.prob_positive),
         "p_harm": float(result.prob_negative),
@@ -4345,6 +4350,7 @@ def estimate_item(
         evidence=sleep_evidence if sleep_qol_qaly > 0 else None,
     )
     qol_qaly = float(np.mean(general_qol_draws + sleep_qol_draws))
+    benefit_qaly = max(mortality_qaly, 0.0) + max(qol_qaly - general_loss_qaly, 0.0)
     total_draws = simulated["qaly_draws"] + general_qol_draws + sleep_qol_draws
     total_qaly = float(np.mean(total_draws))
     p_benefit = float(np.mean(total_draws > 0))
@@ -4390,7 +4396,7 @@ def estimate_item(
         "sleep_qol_qaly": round(sleep_qol_qaly, 4),
         "sleep_overlap": sleep_overlap,
         "non_sleep_benefit_qaly": general_gain_qaly + max(direct_mortality_qaly, 0.0),
-        "legacy_benefit_qaly": max(mortality_qaly, 0.0) + max(qol_qaly, 0.0),
+        "legacy_benefit_qaly": benefit_qaly,
         "qol_qaly": round(qol_qaly, 4),
         "total_qaly": round(total_qaly, 4),
         "days": round(total_qaly * 365.25, 1),
@@ -4467,9 +4473,8 @@ def estimate_item(
         estimate["_total_draws"] = total_draws
         estimate["_sleep_overlap"] = sleep_overlap
         estimate["_non_sleep_benefit_overlap_qaly"] = estimate["non_sleep_benefit_qaly"]
-        estimate["_benefit_overlap_qaly"] = max(mortality_qaly, 0.0) + max(
-            qol_qaly, 0.0
-        )
+        estimate["_benefit_overlap_qaly"] = benefit_qaly
+        estimate["_dose_band_harm_qaly"] = simulated["dose_band_harm_qaly"]
     return estimate
 
 

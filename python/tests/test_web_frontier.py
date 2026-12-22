@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+
+from optiqal.catalog import CATALOG
 
 PYTHON_DIR = Path(__file__).resolve().parent.parent
 SCRIPT_PATH = PYTHON_DIR / "scripts" / "web_frontier.py"
@@ -291,8 +294,22 @@ def test_overlap_shrinks_gains_and_never_refunds_a_harm(monkeypatch):
             return _original(*args, **kwargs)
 
         monkeypatch.setattr(web_api, name, spy)
+    # Made up: a current item that raises mortality.
+    current = "hiit_2x_week"
+    entry = replace(
+        CATALOG[current],
+        hr_observed=1.3,
+        has_direct_mortality_effect=True,
+        qol_annual=0.0,
+    )
+    catalog = {**CATALOG, current: entry}
+    monkeypatch.setattr(web_api, "get_catalog", lambda categories=None: catalog)
     web_api.build_frontier_response(FRONTIER_REQUEST)
 
+    # A mortality loss has no hazard ratio below 1 to carry it, so it adds here.
+    assert seen["item_mortality_hrs"][current] == 1.0
+    assert seen["item_qol_qalys"][current] == seen["single_qalys"][current] < 0.0
+    assert seen["item_dose_band_harms"].keys() == seen["item_qalys"].keys()
     harm = {
         item_id: gain - seen["single_qalys"][item_id]
         for item_id, gain in seen["item_qalys"].items()

@@ -69,6 +69,16 @@ def test_duplicate_vitamin_d_penalty_uses_extra_tags():
     assert [detail["id"] for detail in details] == ["duplicate_vitamin_d"]
 
 
+def test_a_rule_set_off_outside_the_stack_is_not_its_doing():
+    penalty, details = expected_stack_interaction_qaly(
+        item_ids=["vitamin_d_2000"],
+        catalog_entries=CATALOG,
+        profile=_profile(),
+        extra_tags=["vitamin_d"] * 2,
+    )
+    assert (penalty, details) == (0.0, [])
+
+
 def test_stack_penalty_uses_rule_active_year_window():
     sedation_rule = InteractionRule(
         id="full_size_rule",

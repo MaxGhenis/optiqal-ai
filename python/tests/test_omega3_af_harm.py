@@ -9,6 +9,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import optiqal.protocol_ground_up as ground_up
 from optiqal.catalog import (
     AF_BASELINE_INCIDENCE_NORWAY_2014,
     AF_CHRONIC_ANNUAL_QALY_LOSS,
@@ -30,16 +31,19 @@ from optiqal.protocol_ground_up import (
     HARM_UTILITY_WEIGHT_IDS,
     build_additional_specs,
     build_specs,
+    direct_harm_utility_lineage,
     estimate_item,
     load_baseline,
     load_protocol_items,
     resolve_protocol_context,
+    simulate_structured_qaly,
 )
+from optiqal.protocol_overlap import ProtocolInteractionEvaluator
 from optiqal.reference_case import PUBLIC_HEALTH_UTILITY_WEIGHTS
 from optiqal.simulate import expected_incident_condition_loss
 from optiqal.stack_interactions import (
+    _baseline_survival,
     dose_band_refund_qaly,
-    expected_stack_interaction_qaly,
 )
 
 OMEGA3_IDS = sorted(item_id for item_id in CATALOG if item_id.startswith("omega3"))
@@ -152,25 +156,114 @@ def test_the_dose_band_is_exact_within_a_year(clo_years, part):
     assert both == pytest.approx(_af_loss(high, part), rel=1e-12)
 
 
-@pytest.mark.parametrize("age, sex", [(40, "male"), (70, "male"), (70, "female")])
-def test_the_refund_is_close_to_the_simulated_charge(age, sex):
-    """The refund uses mean risks; the item's own charge samples them.
+def _refund_of_charges(charges, years=None, age=70):
+    return dose_band_refund_qaly(
+        OMEGA3_IDS,
+        CATALOG,
+        _profile(age),
+        0.985 ** np.arange(100 - age),
+        0.97 ** np.arange(100 - age),
+        item_active_years=years,
+        item_dose_band_harms={
+            item_id: {OMEGA3_AF_DOSE_BAND_GROUP: charge}
+            for item_id, charge in zip(OMEGA3_IDS, charges)
+        },
+    )[0]
 
-    With both items taken for life the refund is the whole lower band, so it can
-    be compared with what the simulation charged cod liver oil on its own.
-    """
-    profile = _profile(age, sex)
-    charged = -np.mean(
-        [
-            simulate_catalog_entry(
-                CATALOG["omega3_clo"], profile, n_simulations=8_000, random_state=seed
-            )[0]["direct_harm_qaly"]
-            for seed in range(4)
-        ]
+
+@settings(max_examples=60, deadline=None)
+@given(
+    clo=st.floats(0.0, 0.01),
+    epa=st.floats(0.0, 0.04),
+    clo_years=st.floats(0.1, 30.0),
+    epa_years=st.floats(0.1, 30.0),
+)
+def test_the_refund_never_exceeds_what_the_lower_band_paid(
+    clo, epa, clo_years, epa_years
+):
+    """Whatever each item was charged, and however long each is taken."""
+    years = {"omega3_clo": clo_years, "omega3_epa_2g": epa_years}
+    refund = _refund_of_charges((-clo, -epa), years)
+    assert 0.0 <= refund <= clo
+    if clo_years <= epa_years:
+        assert refund == pytest.approx(clo)
+
+
+@pytest.mark.parametrize("sleep_signal", [0.0, 1.0])
+@pytest.mark.parametrize("age", [40, 65])
+def test_a_personal_stack_is_charged_for_the_high_band_alone(
+    age, sleep_signal, monkeypatch
+):
+    """Simulated charges less the refund, poor sleep's extra deaths included."""
+    monkeypatch.setattr(ground_up, "N_SIMULATIONS", 2_000)
+    context = resolve_protocol_context(None)
+    context = replace(context, profile=_profile(age))
+    baseline = load_baseline(context)
+    items = {item["id"]: item for item in load_protocol_items(context)}
+    spec = build_specs(baseline, context)["omega3_clo"]
+    spec = replace(spec, observed_hr=0.99, log_sd=0.08, qol_years=15)
+    sleep = replace(
+        ground_up.protocol_sleep_estimate_from_baseline_dict(baseline),
+        mortality_signal=sleep_signal,
     )
-    refund, _ = expected_stack_interaction_qaly(OMEGA3_IDS, CATALOG, profile)
-    assert charged > 0.0
-    assert refund == pytest.approx(charged, rel=0.03)
+    monkeypatch.setattr(
+        ground_up, "protocol_sleep_estimate_from_baseline_dict", lambda _: sleep
+    )
+    item = items["omega3_clo"]
+    estimates = {
+        item_id: estimate_item(
+            {**item, "id": item_id}, spec, baseline, context, include_draws=True
+        )
+        for item_id in OMEGA3_IDS
+    }
+    evaluator = ProtocolInteractionEvaluator(
+        estimates, dict.fromkeys(OMEGA3_IDS, 15.0), _profile(age), 0.03, "component"
+    )
+    rows = evaluator.evaluate(OMEGA3_IDS)[1]
+    refund = sum(
+        row["penalty_qaly"] for row in rows if row["id"].startswith("dose_band:")
+    )
+    low, high = (
+        estimates[item_id]["_dose_band_harm_qaly"][OMEGA3_AF_DOSE_BAND_GROUP]
+        for item_id in OMEGA3_IDS
+    )
+    assert high < low < 0.0
+    assert low + high + refund == pytest.approx(high, abs=1e-12)
+
+
+def test_the_personal_path_charges_the_published_risk_in_full():
+    """Against the loss worked out here, for an item with no effect on deaths."""
+    profile = _profile(65)
+    context = resolve_protocol_context(None)
+    spec = replace(
+        build_specs(load_baseline(context), context)["omega3_clo"],
+        observed_hr=1.0,
+        qol_years=15,
+    )
+    simulated = simulate_structured_qaly(spec, "omega3_clo", profile=profile)
+    survival = _baseline_survival(profile)
+    years = np.arange(len(survival))
+    risks = OMEGA3_AF_RR_UP_TO_1G.sample(4_000, random_state=np.random.default_rng(1))
+    losses = expected_incident_condition_loss(
+        survival[None, :],
+        (years < 15).astype(float),
+        1.03**-years,
+        AF_BASELINE_INCIDENCE_NORWAY_2014.rates(65 + years, "male"),
+        risks,
+        np.full(len(risks), 0.0159),
+    )
+    assert simulated["direct_harm_qaly"] == pytest.approx(-losses.mean(), rel=0.05)
+
+
+def test_the_lineage_describes_the_harm_it_belongs_to():
+    condition = direct_harm_utility_lineage("omega3_clo")["atrial_fibrillation"]
+    (weight,) = condition["utility_lineage"].values()
+    assert weight["reference_case_status"] == "reference_case"
+    assert "with the condition" in weight["lineage_note"]
+    yearly = direct_harm_utility_lineage("trazodone_50mg")["daytime_sedation"]
+    for weight in yearly["utility_lineage"].values():
+        assert weight["reference_case_status"] == "fallback"
+        assert "anchors the size" in weight["lineage_note"]
 
 
 def test_a_combined_simulation_charges_the_highest_band_once():

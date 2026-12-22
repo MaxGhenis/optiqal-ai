@@ -30,6 +30,10 @@ class ProtocolInteractionEvaluator:
         self.discount_rate = discount_rate
         self.active_years = item_active_years
         self.catalog = dict(CATALOG)
+        self.dose_band_harms = {
+            item_id: estimate.get("_dose_band_harm_qaly", {})
+            for item_id, estimate in estimates_by_id.items()
+        }
         self.item_qalys = {}
         for item_id, estimate in estimates_by_id.items():
             legacy_qaly = estimate.get(
@@ -63,8 +67,8 @@ class ProtocolInteractionEvaluator:
             }
             self.sleep = SleepOverlapEvaluator(estimates_by_id, discount_rate)
         else:
-            # B2's legacy switch restores its catalog tag edits as well as the
-            # old arithmetic. B1 sedation and B3 residuals have separate controls.
+            # The legacy switch ranks and retains whole items, on these tags. It
+            # takes an item's gains before its losses, as the default does.
             for item_id, tags in {
                 "ashwagandha_600": ["anti_inflammatory"],
                 "apigenin_50": ["anti_inflammatory", "senolytic_support"],
@@ -93,6 +97,7 @@ class ProtocolInteractionEvaluator:
             qaly_discount_rate=self.discount_rate,
             item_active_years=self.active_years,
             item_qalys=self.item_qalys,
+            item_dose_band_harms=self.dose_band_harms,
         )
         if self.sleep is not None:
             if details:

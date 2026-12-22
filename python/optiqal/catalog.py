@@ -4524,7 +4524,9 @@ def _simulate_qol_effect_draws(
         raw_qol_draws += raw_component
         qol_draws += component
         gain_qaly += max(float(np.mean(component)), 0.0)
-        annual_summary = _summarize_qaly_draws(annual_draws * evidence_multiplier)
+        annual_summary = _summarize_qaly_draws(
+            component / qol_factor if qol_factor > 0 else component
+        )
         lifetime_summary = _summarize_qaly_draws(component)
         component_summaries.append(
             {
@@ -4570,6 +4572,39 @@ def _entry_qol_rng(
             ]
         )
     )
+
+
+def total_qaly_fields(total_qaly_draws: np.ndarray) -> Dict[str, Any]:
+    """The row fields that describe an item's total-QALY draws.
+
+    ``net_qaly_ci`` is the 80% interval (p10, p90). A percentile interval need
+    not contain the mean: a skewed draw distribution, such as a rare large harm
+    event, can put the mean outside it.
+    """
+    total_qaly = float(np.mean(total_qaly_draws))
+    ci95 = (
+        float(np.percentile(total_qaly_draws, 2.5)),
+        float(np.percentile(total_qaly_draws, 97.5)),
+    )
+    return {
+        "total_qaly": total_qaly,
+        "days": total_qaly * 365.25,
+        "total_qaly_ci95": ci95,
+        "net_qaly_ci": [
+            float(np.percentile(total_qaly_draws, 10)),
+            float(np.percentile(total_qaly_draws, 90)),
+        ],
+        "ci_low": ci95[0] * 365.25,
+        "ci_high": ci95[1] * 365.25,
+        "p_benefit": float(np.mean(total_qaly_draws > 0)),
+        "p_harm": float(np.mean(total_qaly_draws < 0)),
+        "expected_upside_days": float(
+            np.mean(np.clip(total_qaly_draws, 0, None)) * 365.25
+        ),
+        "expected_downside_days": float(
+            np.mean(np.clip(total_qaly_draws, None, 0)) * 365.25
+        ),
+    }
 
 
 def simulate_catalog_entry(
@@ -4694,24 +4729,8 @@ def simulate_catalog_entry(
         raw_sleep_qol_qaly - sleep_qol_qaly
     )
     total_qaly_draws = base_qaly_draws + qol_draws + sleep_qol_qaly
-    total_qaly = float(np.mean(total_qaly_draws))
-    total_qaly_ci95 = (
-        float(np.percentile(total_qaly_draws, 2.5)),
-        float(np.percentile(total_qaly_draws, 97.5)),
-    )
-    # 80% interval (p10, p90) of the same total-QALY draws (mortality and
-    # harms + QoL + sleep QoL) whose mean is total_qaly, so the interval and
-    # the point estimate describe the same quantity. A percentile interval
-    # need not contain the mean: a skewed draw distribution, such as a rare
-    # large harm event, can put the mean outside it. Consumed by the frontend
-    # as net_qaly_ci / net_days_ci.
-    if total_qaly_draws is not None and len(total_qaly_draws) > 0:
-        net_qaly_ci = [
-            float(np.percentile(total_qaly_draws, 10)),
-            float(np.percentile(total_qaly_draws, 90)),
-        ]
-    else:
-        net_qaly_ci = [0.0, 0.0]
+    total_fields = total_qaly_fields(total_qaly_draws)
+    total_qaly = total_fields["total_qaly"]
     # Survival-weighted discounted cost. Uses effective_annual_cost so
     # bundled items (NR, ubiquinol, astaxanthin, etc.) get their allocated
     # share of the Blueprint Essentials bundle price instead of free-riding.
@@ -4776,6 +4795,7 @@ def simulate_catalog_entry(
         "harm_qaly": harm_qaly,
         "direct_harm_qaly": r.expected_harm_qalys,
         "interaction_harm_qaly": r.expected_interaction_harm_qalys,
+        "dose_band_harm_qaly": dict(r.expected_dose_band_harm_qalys),
         "raw_qol_qaly": raw_qol_qaly,
         "qol_qaly": qol_qaly,
         "residual_mode": residual_mode,
@@ -4803,12 +4823,7 @@ def simulate_catalog_entry(
         ),
         "top_positive_component": top_positive_component,
         "top_negative_component": top_negative_component,
-        "total_qaly": total_qaly,
-        "days": total_qaly * 365.25,
-        "total_qaly_ci95": total_qaly_ci95,
-        "net_qaly_ci": net_qaly_ci,
-        "ci_low": total_qaly_ci95[0] * 365.25,
-        "ci_high": total_qaly_ci95[1] * 365.25,
+        **total_fields,
         # Median QALY of the mortality arm — convexity-invariant
         # diagnostic. Do NOT substitute for total_qaly in ICER / net-
         # monetary-benefit calculations; CEA arithmetic requires expected
@@ -4818,14 +4833,6 @@ def simulate_catalog_entry(
         # Jensen-on-survival bias or heavy-tail harm exposure.
         "mortality_qaly_median": float(r.median),
         "mortality_qaly_mean": float(r.mean),
-        "p_benefit": float(np.mean(total_qaly_draws > 0)),
-        "p_harm": float(np.mean(total_qaly_draws < 0)),
-        "expected_upside_days": float(
-            np.mean(np.clip(total_qaly_draws, 0, None)) * 365.25
-        ),
-        "expected_downside_days": float(
-            np.mean(np.clip(total_qaly_draws, None, 0)) * 365.25
-        ),
         # Patient-facing price. Downstream reports read this field, so
         # insurance has to be applied here too or it never reaches the
         # published tables. A no-op when ``insurance`` is None.
