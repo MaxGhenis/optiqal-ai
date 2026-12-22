@@ -9,9 +9,9 @@ Conventions:
 - **Positive claims only here.** These annotations grade benefit claims.
   Authored *negative* qol_annual values (e.g. the lean-user GLP-1 penalty)
   and direct harm_effects are classified in ``harm_annotations``. Under the
-  default ``harm_guard="symmetric"`` an unsourced harm takes the same
-  shrinkage a benefit of the item's tier gets; a sourced harm is never
-  shrunk. ``harm_guard="benefits_only"`` restores the earlier one-sided rule.
+  default ``harm_guard="symmetric_floor"`` an unsourced harm takes the
+  shrinkage a benefit of the item's tier gets, but never below the mildest
+  tier; a sourced harm is never shrunk. ``harm_guard="benefits_only"`` restores the earlier one-sided rule.
 - **General-QoL claims default to ``authored_shaded``**: the authored means
   already embed a private severity judgment, so they take study-quality
   shrinkage plus a residual-optimism prior only. Re-anchoring one to a

@@ -83,9 +83,9 @@ class AnalysisConfig:
     # pre-2026-11-29 hinge.
     duration_burden_mode: DurationBurdenMode = DEFAULT_DURATION_BURDEN_MODE
     duration_threshold_prior: DurationThresholdPrior = DEFAULT_DURATION_THRESHOLD_PRIOR
-    # "symmetric" shrinks unsourced harms like benefits of the same evidence
-    # tier; "symmetric_floor" never below the mildest tier; "benefits_only"
-    # reproduces the earlier one-sided guard.
+    # "symmetric_floor" (default) shrinks unsourced harms like benefits of the
+    # same evidence tier, but never below the mildest tier; "symmetric" drops
+    # that floor; "benefits_only" reproduces the earlier one-sided guard.
     harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD
     # Who keeps the high-retention slots in a benefit-overlap cluster; see
     # ``stack_interactions.OverlapOrder``. "claimed_value" is the queue the

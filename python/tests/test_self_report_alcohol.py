@@ -90,7 +90,7 @@ def _daily(values, start=date(2026, 3, 1)):
     ]
 
 
-# --- precedence: self-report > logged > unknown -----------------------------
+# --- precedence: profile > self-report > logged > unknown -------------------
 
 
 def test_declared_zero_gives_no_flag_and_no_modifier(db_with):
@@ -146,7 +146,7 @@ def test_a_routine_without_alcohol_leaves_alcohol_unknown(db_with):
     assert alcohol["needs_input"] is True
 
 
-def test_profile_value_sits_between_self_report_and_log():
+def test_a_value_set_on_the_profile_wins_over_self_report_and_log():
     intake = {
         "n_days": 7,
         "drinks_per_week": 14.0,
@@ -160,8 +160,8 @@ def test_profile_value_sits_between_self_report_and_log():
         intake,
         SelfReportedRoutine(alcohol_drinks_per_week=0),
     )
-    assert declared["status"] == "self_report"
-    assert declared["drinks_per_week"] == 0.0
+    assert declared["status"] == "profile"
+    assert declared["drinks_per_week"] == 3.0
 
 
 @settings(max_examples=200, deadline=None)
@@ -171,7 +171,7 @@ def test_profile_value_sits_between_self_report_and_log():
     n_days=st.integers(min_value=0, max_value=90),
     on_profile=st.one_of(st.none(), st.floats(min_value=0.0, max_value=200.0)),
 )
-def test_a_declared_value_always_wins_and_is_never_flagged(
+def test_the_first_answer_in_the_precedence_wins_and_is_never_flagged(
     declared, logged, n_days, on_profile
 ):
     intake = {"n_days": n_days, "drinks_per_week": logged, "source": "synthetic"}
@@ -180,8 +180,12 @@ def test_a_declared_value_always_wins_and_is_never_flagged(
         intake,
         SelfReportedRoutine(alcohol_drinks_per_week=declared),
     )
-    assert resolved["status"] == "self_report"
-    assert resolved["drinks_per_week"] == declared
+    if on_profile is None:
+        assert resolved["status"] == "self_report"
+        assert resolved["drinks_per_week"] == declared
+    else:
+        assert resolved["status"] == "profile"
+        assert resolved["drinks_per_week"] == on_profile
     assert resolved["needs_input"] is False
     assert resolved["logged_drinks_per_week"] == logged
 

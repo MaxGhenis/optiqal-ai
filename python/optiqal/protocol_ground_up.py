@@ -104,6 +104,7 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_ID,
     L_THEANINE_BEDTIME_SANITY_RANGE,
 )
+from .publishing import redact_personal_inputs, without_revealing_items
 from .qol_annotations import (
     general_qol_evidence_for,
     sleep_relief_evidence_for,
@@ -313,10 +314,10 @@ class ProtocolContext:
     # tier first (see stack_interactions.OverlapOrder).
     overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER
     residual_mode: ResidualMode = "evidence_rule"
-    # "symmetric" (default) shrinks unsourced harms with the same evidence
-    # machinery benefits get; "symmetric_floor" does too but never below the
-    # mildest tier; "benefits_only" reproduces the earlier one-sided guard
-    # exactly. See optiqal/harm_annotations.py.
+    # "symmetric_floor" (default) shrinks unsourced harms with the same
+    # evidence machinery benefits get, but never below the mildest tier;
+    # "symmetric" drops that floor; "benefits_only" reproduces the earlier
+    # one-sided guard exactly. See optiqal/harm_annotations.py.
     harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD
     # "measured" gives exercise items sourced mortality legs, with strength
     # and interval doses from the declared routine and aerobic volume from
@@ -343,11 +344,15 @@ class ProtocolContext:
     # valued (needs input) and the payload is the same whatever the log
     # holds.
     publish_hypnotic_log: bool = False
+    # The declared routine, alcohol intake, BP status and medication, and the
+    # workout log's weekly summary feed the model but are not published: the
+    # output leaves them (and text quoting them) out unless this is set. See
+    # optiqal/publishing.py.
+    publish_personal_inputs: bool = False
     # The person's declared routine and inputs (strength, intervals, alcohol,
-    # BP medication; source "self_report"). The alcohol input reads
-    # ``alcohol_drinks_per_week`` from it ahead of the nutrition log; the
-    # hypertension input reads ``taking_bp_medication`` when the profile leaves
-    # it unset. None = nothing declared, so every habit is unknown.
+    # BP medication; source "self_report"). One precedence for every answer: a
+    # value set on ``profile`` in code wins, then this self-report, then
+    # health.db's log. None = nothing declared, so every habit is unknown.
     self_reported_routine: SelfReportedRoutine | None = None
     # Breathing leg of stopping alcohol (preventive_items.ALCOHOL_BREATHING_MODES):
     # "dose_scaled" (default) scales the Kolla 2018 overall effect to the
@@ -2516,30 +2521,30 @@ def resolve_alcohol_input(
 ) -> dict[str, Any]:
     """Alcohol intake for the ground-up profile; unknown is "needs_input".
 
-    Precedence: the declared self-report (``routine``, source
-    ``"self_report"``); then a value a caller set on the profile itself; then
-    logged ``nutrition.alcohol_drinks`` rows; then unknown. A declared 0 is
-    no drinking: no modifier and no needs-input flag.
+    Precedence, as for BP medication: a value a caller set on the profile
+    itself; then the declared self-report (``routine``, source
+    ``"self_report"``); then logged ``nutrition.alcohol_drinks`` rows; then
+    unknown. A declared 0 is no drinking: no modifier and no needs-input flag.
     """
     logged = {
         "logged_n_days": int(intake.get("n_days") or 0),
         "logged_drinks_per_week": intake.get("drinks_per_week"),
         "logged_source": intake.get("source"),
     }
-    if routine is not None and routine.alcohol_drinks_per_week is not None:
-        return {
-            **logged,
-            "status": "self_report",
-            "source": routine.source,
-            "drinks_per_week": float(routine.alcohol_drinks_per_week),
-            "needs_input": False,
-        }
     if profile.alcohol_drinks_per_week is not None:
         return {
             **logged,
             "status": "profile",
             "source": "profile.alcohol_drinks_per_week",
             "drinks_per_week": float(profile.alcohol_drinks_per_week),
+            "needs_input": False,
+        }
+    if routine is not None and routine.alcohol_drinks_per_week is not None:
+        return {
+            **logged,
+            "status": "self_report",
+            "source": routine.source,
+            "drinks_per_week": float(routine.alcohol_drinks_per_week),
             "needs_input": False,
         }
     if intake.get("drinks_per_week") is not None:
@@ -5868,10 +5873,10 @@ def estimate_item(
     direct_harm_qaly = simulated["direct_harm_qaly"]
 
     # General-QoL evidence guard. Positive claims take the benefit guard.
-    # Negative claims (authored harms) take the harm guard under
-    # harm_guard="symmetric": an unsourced harm is shrunk like a benefit of
-    # the item's tier, a sourced one is not. "benefits_only" leaves negative
-    # claims unshrunk, as before.
+    # Negative claims (authored harms) take the harm guard: by default an
+    # unsourced harm is shrunk like a benefit of the item's tier, but never
+    # below the mildest tier, and a sourced one is not shrunk.
+    # "benefits_only" leaves negative claims unshrunk, as before.
     general_evidence = general_qol_evidence_for(
         item["id"],
         residual_mode=context.residual_mode,
@@ -6832,6 +6837,9 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
         return []
     lines = []
     htn = inputs["hypertension"]
+    if htn.get("published") is False:
+        lines.append("- Blood pressure: status known or partly known, not published")
+        return lines + _render_alcohol_input_lines(inputs["alcohol"])
     readings = htn["readings"]
     # Say where a declared medication answer came from when it was the
     # self-report; a profile value keeps the wording it had.
@@ -6873,20 +6881,23 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
         )
     else:
         lines.append(f"- Blood pressure: {htn['status'].replace('_', ' ')} (profile)")
-    alcohol = inputs["alcohol"]
+    return lines + _render_alcohol_input_lines(inputs["alcohol"])
+
+
+def _render_alcohol_input_lines(alcohol: dict[str, Any]) -> list[str]:
     if alcohol["needs_input"]:
-        lines.append(
+        return [
             "- Alcohol intake: **needs input**; no self-report and no logged intake "
             f"({alcohol.get('source') or 'nutrition.alcohol_drinks'}: "
             f"{alcohol.get('logged_n_days', 0)} logged days), so intake is unknown "
             "(not assumed zero)"
-        )
-    else:
-        lines.append(
-            f"- Alcohol intake: {alcohol['drinks_per_week']:.1f} drinks/week "
-            f"({alcohol['status'].replace('_', ' ')})"
-        )
-    return lines
+        ]
+    if alcohol.get("published") is False:
+        return ["- Alcohol intake: known, not published"]
+    return [
+        f"- Alcohol intake: {alcohol['drinks_per_week']:.1f} drinks/week "
+        f"({alcohol['status'].replace('_', ' ')})"
+    ]
 
 
 def render_item_input_status_lines(summary: dict[str, Any]) -> list[str]:
@@ -7176,6 +7187,8 @@ def main(context: ProtocolContext | None = None) -> None:
     # An item whose personal input is missing (or shows it does not apply) is
     # valued at 0 and kept out of every ranking, decision and optimizer.
     protocol_items = apply_spec_input_statuses(protocol_items, specs)
+    if not context.publish_personal_inputs:
+        protocol_items = without_revealing_items(protocol_items, specs)
 
     internal_estimates = [
         estimate_item(
@@ -7304,6 +7317,8 @@ def main(context: ProtocolContext | None = None) -> None:
         "items": estimates,
     }
 
+    if not context.publish_personal_inputs:
+        payload = redact_personal_inputs(payload)
     context.output_json.write_text(json.dumps(payload, indent=2) + "\n")
     context.output_md.write_text(render_markdown(payload) + "\n")
 

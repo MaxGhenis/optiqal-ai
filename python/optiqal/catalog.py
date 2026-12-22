@@ -740,7 +740,7 @@ class CatalogEntry:
     ) -> float:
         # Same replacement rule as the draw path: calibrated guard for
         # annotated positive claims, legacy flat multiplier otherwise. Under
-        # harm_guard="symmetric" a classified negative claim takes the harm
+        # the default harm_guard a classified negative claim takes the harm
         # guard instead when it retains less than the legacy multiplier
         # (catalog_negative_qol_guard), so a sourced claim keeps the legacy
         # value; "benefits_only" keeps the legacy flat multiplier on every
@@ -902,8 +902,9 @@ class CatalogEntry:
     ) -> Intervention:
         """Convert to an Intervention object with publication bias correction.
 
-        ``harm_guard="symmetric"`` shrinks unsourced harm losses with the same
-        evidence machinery benefits get (``harm_annotations``);
+        ``harm_guard="symmetric_floor"`` (default) shrinks unsourced harm
+        losses with the same evidence machinery benefits get, but never below
+        the mildest tier (``harm_annotations``);
         ``"benefits_only"`` passes every harm through unchanged.
         """
         from .harm_annotations import (
@@ -4984,9 +4985,9 @@ def _simulate_qol_effect_draws(
 
     # Calibrated per-claim guard replaces the flat evidence multiplier for
     # annotated positive claims (replacement, never stacked). Negative
-    # (harm-side) components: under harm_guard="symmetric" a classified
-    # unsourced claim takes the harm guard (the same (1 - s) * theta a benefit
-    # of its tier gets) when its mean retains less than the legacy flat
+    # (harm-side) components: under the default harm_guard a classified
+    # unsourced claim takes the harm guard (the (1 - s) * theta a benefit of
+    # its tier gets, floored) when its mean retains less than the legacy flat
     # multiplier (catalog_negative_qol_guard); otherwise, for sourced and
     # unclassified claims and under "benefits_only", the legacy flat
     # multiplier applies.
@@ -5394,9 +5395,10 @@ def simulate_catalog(
     ``residual_mode="authored"`` restores duplicate sleep residuals for
     sensitivity analysis; the default uses the shared bedtime evidence rule.
 
-    ``harm_guard="symmetric"`` (default) shrinks unsourced harms (direct
+    ``harm_guard="symmetric_floor"`` (default) shrinks unsourced harms (direct
     harms, interaction rules, negative QoL claims) with the same evidence
-    machinery benefits get; ``"benefits_only"`` reproduces the earlier
+    machinery benefits get, but never below the mildest tier; ``"symmetric"``
+    drops that floor; ``"benefits_only"`` reproduces the earlier
     behaviour, where only benefits were shrunk.
 
     ``insurance`` prices coverable items (prescriptions, DME, specialist

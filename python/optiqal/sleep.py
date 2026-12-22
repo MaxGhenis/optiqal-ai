@@ -416,7 +416,8 @@ LONG_SLEEP_RAMP_H = 2.0
 # more burden than any prior inside [6, 7]. The one-sided Uniform[6, 7] prior
 # (threshold_prior="one_sided") keeps to both consensus edges but ignores the
 # median vote, so it gives less burden than a prior leaning to 7 h. The two
-# bracket the evidence; the default stays symmetric pending a ruling.
+# bracket the evidence. The default is the symmetric prior, because the 7 h
+# edge is a rounded guideline that short sleep can miss on either side.
 DURATION_THRESHOLD_SD_H = 1.0 / math.sqrt(12.0)
 # Lower end of the one-sided short-sleep threshold prior: the consensus that
 # 6 h or less is inappropriate (PMC4513271, above). Judgment: the panel gives

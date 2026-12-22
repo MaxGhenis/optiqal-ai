@@ -1,4 +1,4 @@
-"""Evidence classification and the symmetric evidence guard for harms.
+"""Evidence classification and the evidence guard for harms.
 
 Benefit claims pass through the QoL evidence guard (``qol_evidence``):
 study-quality shrinkage times a transport prior. Harm terms used to pass
@@ -22,8 +22,8 @@ Classification (``HarmEvidence.basis``):
   fallback disability weight. Unsourced.
 - ``authored_guess``: no source for the magnitude. Unsourced.
 
-Guard (``harm_guard="symmetric"``, the default): an unsourced harm's loss is
-multiplied by the mean retained fraction ``(1 - s) * theta`` of a
+Guard (``harm_guard="symmetric_floor"``, the default): an unsourced harm's
+loss is multiplied by the mean retained fraction ``(1 - s) * theta`` of a
 ``QolEvidence`` built from the item's own QoL tier and category
 (``GENERAL_QOL_EVIDENCE`` first, then ``SLEEP_RELIEF_EVIDENCE``), or from the
 harm's declared fallback tier when the item has none. Harm magnitudes are
@@ -37,13 +37,11 @@ probability, so ``max_events`` keeps its meaning and the expected loss scales
 exactly. It is deterministic and consumes no random draws: the simulator's
 harm draws become exactly ``m`` times the unguarded draws.
 
-``harm_guard="symmetric_floor"`` is ``symmetric`` with a floor: an unsourced
-harm never retains less than the mildest tier gives (x0.675 with the
-``authored_shaded`` anchor). Under plain ``symmetric`` the weaker an item's
-benefit evidence, the harder its harms are discounted (mouth tape, BPC-157
-and TB-500 harms keep x0.225); the floor stops harms on weak-evidence items
-from being discounted harder than harms on well-evidenced ones. It is a
-sensitivity option, not the default.
+The multiplier has a floor: an unsourced harm never retains less than the
+mildest tier gives (x0.675 with the ``authored_shaded`` anchor). Thin evidence
+that something works is no evidence that it is safe. Without the floor
+(``harm_guard="symmetric"``), the weaker an item's benefit evidence, the harder
+its harms are discounted: mouth tape, BPC-157 and TB-500 harms keep x0.225.
 
 ``harm_guard="benefits_only"`` reproduces the previous behaviour exactly:
 every harm input is returned unchanged.
@@ -70,7 +68,7 @@ HARM_GUARD_MODES: Tuple[HarmGuardMode, ...] = (
     "symmetric_floor",
     "benefits_only",
 )
-DEFAULT_HARM_GUARD: HarmGuardMode = "symmetric"
+DEFAULT_HARM_GUARD: HarmGuardMode = "symmetric_floor"
 
 HarmBasis = Literal[
     "primary_source_figure",
@@ -527,7 +525,7 @@ def catalog_negative_qol_guard(
     mean retained fraction is below the legacy multiplier, and otherwise
     keeps the legacy multiplier. So a sourced claim (harm multiplier 1) and
     every claim under ``benefits_only`` keep their legacy value exactly, and
-    ``symmetric`` never charges a negative claim more than ``benefits_only``.
+    no guard mode charges a negative claim more than ``benefits_only`` does.
     The two shrinkages never stack: whichever retains less applies, the way
     the benefit guard replaces the grade multiplier on positive claims.
     """
