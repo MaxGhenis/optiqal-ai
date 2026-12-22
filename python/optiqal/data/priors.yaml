@@ -356,6 +356,9 @@ confounding:
     alcohol_stop: {alpha: 1.2, beta: 4.8, source: "Category fallback ('other'), not an item judgment; inert while hr_observed is 1.0 (the ground-up spec sets its own substance/cohort prior). Added 2026-11-29 after the priors freeze."}
     home_bp_cuff_yearly: {alpha: 1.2, beta: 4.8, source: "Category fallback ('other'), not an item judgment; inert while hr_observed is 1.0 (the ground-up spec sets its own medical/RCT prior). Added 2026-11-29 after the priors freeze."}
     influenza_vaccine_annual: {alpha: 1.2, beta: 4.8, source: "Category fallback ('other'), not an item judgment; inert while hr_observed is 1.0 (the ground-up spec sets its own medical/RCT prior). Added 2026-11-29 after the priors freeze."}
+    cbt_i_course: {alpha: 1.2, beta: 4.8, source: "Category fallback ('other'), not an item judgment; inert while hr_observed is 1.0. Added 2026-11-29 after the priors freeze."}
+    sleep_extension_nightly: {alpha: 1.2, beta: 4.8, source: "Category fallback ('other'), not an item judgment; inert while hr_observed is 1.0. Added 2026-11-29 after the priors freeze."}
+    zolpidem_sl_motn: {alpha: 1.2, beta: 4.8, source: "Category fallback ('other'), not an item judgment; inert while hr_observed is 1.0. Added 2026-11-29 after the priors freeze."}
     magnesium_citrate_150: {alpha: 1.1, beta: 6.0, source: "No item-specific prior source was recorded in catalog.py."}
     zinc_carnosine_75: {alpha: 1.5, beta: 4.5, source: "No item-specific prior source was recorded in catalog.py."}
     traditional_sauna_4x_week: {alpha: 1.8, beta: 4.8, source: "No item-specific prior source was recorded in catalog.py."}

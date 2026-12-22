@@ -122,6 +122,7 @@ from .self_report import (
 )
 from .simulate import simulate_qaly_profile_vectorized
 from .sleep import (
+    COMPONENT_MAX_ANNUAL_QALY_LOSS,
     DURATION_THRESHOLD_SD_H,
     AirwayContributorEstimate,
     DurationBurdenMode,
@@ -155,6 +156,25 @@ from .sleep_baseline import (
     self_report_scale_slope,
     sleep_duration_nights,
     sleep_window,
+)
+from .sleep_items import (
+    CBT_I_COMPONENTS,
+    CBT_I_ID,
+    CBT_I_QOL_YEARS,
+    CBT_I_SOURCES,
+    SLEEP_EXTENSION_ID,
+    SLEEP_EXTENSION_SOURCES,
+    ZOLPIDEM_MOTN_ID,
+    ZOLPIDEM_MOTN_SOURCES,
+    cbt_i_effect,
+    cbt_i_personalization,
+    read_hypnotic_rescue_log,
+    sleep_extension_effect,
+    sleep_extension_personalization,
+    sleep_metrics_inputs_payload,
+    withheld_hypnotic_rescue_log,
+    zolpidem_motn_effect,
+    zolpidem_motn_personalization,
 )
 from .sleep_overlap import mortality_exposure_weights
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
@@ -313,8 +333,16 @@ class ProtocolContext:
     # The default output is the public site's data folder. Blood-pressure
     # means and reading dates are a health-data class the payload did not
     # carry before, so they stay out of it (status and day counts only)
-    # unless this is set; whether to publish them is Max's call.
+    # unless this is set.
     publish_bp_readings: bool = False
+    # Logged zolpidem doses (rescue-night counts, strengths, time-of-day
+    # labels) are a health-data class the payload did not carry before. The
+    # middle-of-the-night rescue item's value, cost and text are all
+    # functions of that log, so an output cannot use the log without
+    # revealing it: unless this is set, the log is not read, the item is not
+    # valued (needs input) and the payload is the same whatever the log
+    # holds.
+    publish_hypnotic_log: bool = False
     # The person's declared routine and inputs (strength, intervals, alcohol,
     # BP medication; source "self_report"). The alcohol input reads
     # ``alcohol_drinks_per_week`` from it ahead of the nutrition log; the
@@ -509,6 +537,9 @@ class StackSpec:
     # optimizers. ``missing_inputs`` names what a needs_input item lacks.
     input_status: ItemInputStatus | None = None
     missing_inputs: tuple[str, ...] = ()
+    # Sticker annual cost computed from runtime inputs (e.g. a per-use price
+    # times logged uses). None keeps the catalog entry's annual_cost.
+    annual_cost: float | None = None
 
 
 @dataclass(frozen=True)
@@ -534,6 +565,7 @@ class ResolvedStackSpec:
     has_direct_mortality_effect: bool | None = None
     input_status: ItemInputStatus | None = None
     missing_inputs: tuple[str, ...] = ()
+    annual_cost: float | None = None
 
 
 def _protocol_confounding_prior_values(prior_key: str) -> tuple[float, float]:
@@ -618,6 +650,7 @@ def make_spec(
     has_direct_mortality_effect: bool | None = None,
     input_status: ItemInputStatus | None = None,
     missing_inputs: tuple[str, ...] = (),
+    annual_cost: float | None = None,
 ) -> StackSpec:
     if input_status is not None and input_status not in ITEM_INPUT_STATUSES:
         raise ValueError(f"Unknown item input status: {input_status!r}")
@@ -651,6 +684,7 @@ def make_spec(
         has_direct_mortality_effect=has_direct_mortality_effect,
         input_status=input_status,
         missing_inputs=tuple(missing_inputs),
+        annual_cost=None if annual_cost is None else float(annual_cost),
     )
 
 
@@ -766,6 +800,7 @@ def resolve_stack_spec(
         has_direct_mortality_effect=spec.has_direct_mortality_effect,
         input_status=spec.input_status,
         missing_inputs=tuple(spec.missing_inputs),
+        annual_cost=spec.annual_cost,
     )
 
 
@@ -964,6 +999,129 @@ def build_glp1_phenotype_model(
         "all_cause_proxy_hr_source": GLP1_ALL_CAUSE_PROXY_HR,
         "sleep_component_relief": sleep_component_relief,
     }
+
+
+def _sleep_metrics_inputs(baseline: dict[str, Any]) -> dict[str, Any]:
+    return dict(baseline["derived"].get("sleep_metrics_inputs") or {})
+
+
+def _max_sleep_qaly(components: tuple[str, ...] | list[str], years: float) -> float:
+    """Unguarded ceiling: every listed component's whole burden relieved."""
+    return sum(COMPONENT_MAX_ANNUAL_QALY_LOSS[c] for c in components) * discount_factor(
+        years
+    )
+
+
+def build_cbt_i_spec(baseline: dict[str, Any]) -> StackSpec:
+    """CBT-I: relief computed from the pooled WASO/latency change at runtime."""
+    effect = cbt_i_effect(_sleep_metrics_inputs(baseline))
+    return make_spec(
+        CBT_I_ID,
+        # Sanity range: zero to the unguarded ceiling of the one component
+        # the item acts on over its one-year window (no mortality leg:
+        # continuity carries no mortality weight).
+        low_qaly=0.0,
+        high_qaly=_max_sleep_qaly(CBT_I_COMPONENTS, CBT_I_QOL_YEARS),
+        sleep_component_relief=effect.relief,
+        personalization=cbt_i_personalization(effect),
+        rationale=(
+            "Multicomponent CBT-I is the first-line treatment for chronic insomnia "
+            "(ACP 2016, strong; AASM 2021, strong). The model credits the pooled "
+            "change in wake after sleep onset and sleep latency (Trauer 2015) on "
+            "your measured baseline, held for one year (van der Zweerde 2019)."
+        ),
+        sources=CBT_I_SOURCES,
+        model_details=effect.model_details,
+        input_status="needs_input" if effect.needs_input else None,
+        missing_inputs=effect.needs_input,
+        annual_cost=effect.annual_cost,
+    )
+
+
+def build_sleep_extension_spec(baseline: dict[str, Any]) -> StackSpec:
+    """Sleep extension: +1.2 h measured, through the expected duration burden."""
+    inputs = _sleep_metrics_inputs(baseline)
+    effect = sleep_extension_effect(inputs)
+    return make_spec(
+        SLEEP_EXTENSION_ID,
+        # Judgment: sanity range only (no effect on the value), the APAP
+        # item's upper bound, since both carry a duration/breathing
+        # mortality leg over a long horizon.
+        low_qaly=0.0,
+        high_qaly=0.15,
+        sleep_component_relief=effect.relief,
+        personalization=sleep_extension_personalization(inputs, effect),
+        rationale=(
+            "An earlier bedtime aimed at 8.5 h in bed added 1.2 h/night of "
+            "actigraphy sleep in a 2-week RCT of short sleepers (Tasali 2022). "
+            "The model adds that change to your measured habitual duration and "
+            "reads the duration burden, and its mortality share, off the "
+            "expected-burden function."
+        ),
+        sources=SLEEP_EXTENSION_SOURCES,
+        model_details=effect.model_details,
+        input_status="needs_input" if effect.needs_input else None,
+        missing_inputs=effect.needs_input,
+    )
+
+
+# Home sleep test REI at or above 5/h is sleep apnea (AASM).
+SLEEP_APNEA_REI_THRESHOLD = 5.0
+
+
+def build_zolpidem_motn_spec(
+    baseline: dict[str, Any],
+    context: ProtocolContext,
+) -> StackSpec:
+    """Zolpidem SL rescue: per-night PSG effect x the logged rescue frequency."""
+    inputs = _sleep_metrics_inputs(baseline)
+    derived = baseline["derived"]
+    rescue_log = dict(derived.get("hypnotic_rescue_log") or {"status": "no_table"})
+    profile = context.profile
+    effect = zolpidem_motn_effect(
+        inputs, rescue_log, sex=profile.sex, age=float(profile.age)
+    )
+    concomitant = tuple(
+        CATALOG[str(item["id"])].name
+        for item in load_protocol_items(context)
+        if str(item.get("status", "")) in CURRENT_STACK_STATUSES
+        and str(item["id"]) != ZOLPIDEM_MOTN_ID
+        and "sedating" in CATALOG[str(item["id"])].interaction_tags
+    )
+    rei = (derived.get("sleep_study") or {}).get("rei")
+    alcohol = (baseline.get("profile_inputs") or {}).get("alcohol") or {}
+    return make_spec(
+        ZOLPIDEM_MOTN_ID,
+        # Judgment: sanity range only (no effect on the value), the APAP
+        # item's upper bound, since the duration share carries a mortality
+        # leg over a long horizon.
+        low_qaly=0.0,
+        high_qaly=0.15,
+        sleep_component_relief=effect.relief,
+        personalization=zolpidem_motn_personalization(
+            rescue_log,
+            effect,
+            sex=profile.sex,
+            age=float(profile.age),
+            concomitant_sedatives=concomitant,
+            sleep_apnea_flag=None
+            if rei is None
+            else float(rei) >= SLEEP_APNEA_REI_THRESHOLD,
+            alcohol_drinks_per_week=alcohol.get("drinks_per_week"),
+        ),
+        rationale=(
+            "Low-dose sublingual zolpidem is labelled for a middle-of-the-night "
+            "awakening with at least 4 h left in bed. In a placebo-controlled "
+            "PSG crossover it shortened the return to sleep and added sleep over "
+            "the remaining 4 h; the model applies that per rescue night, times "
+            "the rescue nights in your dose log, to your measured baseline."
+        ),
+        sources=ZOLPIDEM_MOTN_SOURCES,
+        model_details=effect.model_details,
+        input_status="needs_input" if effect.needs_input else None,
+        missing_inputs=effect.needs_input,
+        annual_cost=effect.annual_cost,
+    )
 
 
 def build_semaglutide_spec(
@@ -1540,6 +1698,10 @@ def status_for_category(category: str) -> str:
 
 
 def is_actionable_item(item: dict[str, Any]) -> bool:
+    # An item held by its inputs is never actionable, even before
+    # apply_spec_input_statuses() gives it that status.
+    if item.get("input_status"):
+        return False
     return str(item.get("status", "")) in ACTIONABLE_STATUSES
 
 
@@ -1550,12 +1712,17 @@ def apply_spec_input_statuses(
     """Give items whose spec sets ``input_status`` that status.
 
     The listed status (from protocol-data.json or the category) is kept as
-    ``listed_status``. Items without an input status are returned unchanged.
+    ``listed_status``. Items without an input status are returned unchanged. A
+    current item keeps its status: it is in the state whatever its inputs say.
     """
     updated: list[dict[str, Any]] = []
     for item in protocol_items:
         spec = specs.get(str(item.get("id")))
-        if spec is None or spec.input_status is None:
+        if (
+            spec is None
+            or spec.input_status is None
+            or str(item.get("status", "")) in CURRENT_STACK_STATUSES
+        ):
             updated.append(item)
             continue
         updated.append(
@@ -2618,6 +2785,26 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     )
     blood_pressure = read_blood_pressure(conn)
     alcohol_intake = read_alcohol_intake(conn)
+    # Logged zolpidem doses (counts only, never dates) for the
+    # middle-of-the-night rescue item's frequency; a product the person maps
+    # to that item counts as zolpidem too. Read only when the output may
+    # publish them (``publish_hypnotic_log``).
+    hypnotic_rescue_log = (
+        {
+            **read_hypnotic_rescue_log(
+                conn,
+                anchor_date,
+                product_names=tuple(
+                    name
+                    for item_id, name in supplying_products.items()
+                    if item_id == ZOLPIDEM_MOTN_ID
+                ),
+            ),
+            "published": True,
+        }
+        if context.publish_hypnotic_log
+        else withheld_hypnotic_rescue_log()
+    )
     conn.close()
     profile_inputs = {
         "hypertension": resolve_hypertension_input(
@@ -2857,6 +3044,18 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
                 calibrated_sd=calibrated_sleep_sd,
                 combined_sd=combined_sleep_sd,
             ),
+            # Unrounded inputs behind the sleep burden, so metric-change items
+            # (optiqal/sleep_items.py) can recompute it with a change applied.
+            "sleep_metrics_inputs": sleep_metrics_inputs_payload(
+                sleep_metrics,
+                measured_hours=measured_sleep,
+                measured_sd_h=measured_duration.sd_h,
+                duration_construct=context.duration_construct,
+                offset_mode=context.offset_mode,
+                duration_burden_mode=context.duration_burden_mode,
+                duration_threshold_prior=context.duration_threshold_prior,
+            ),
+            "hypnotic_rescue_log": hypnotic_rescue_log,
             "sleep_need": round(sleep_need, 3),
             "recovery_gap": round(recovery_gap, 3),
             "sleep_quality_gap": round(sleep_quality_gap, 3),
@@ -5198,6 +5397,11 @@ def build_additional_specs(
                 low_qaly=L_THEANINE_BEDTIME_SANITY_RANGE[0],
                 high_qaly=L_THEANINE_BEDTIME_SANITY_RANGE[1],
             ),
+            # Metric-change sleep items (added 2026-11-29): relief computed
+            # at runtime from the person's baseline (optiqal/sleep_items.py).
+            CBT_I_ID: build_cbt_i_spec(baseline),
+            SLEEP_EXTENSION_ID: build_sleep_extension_spec(baseline),
+            ZOLPIDEM_MOTN_ID: build_zolpidem_motn_spec(baseline, context),
             # Eight Sleep Pod 6 upgrade (added 2026-09-24). Sparse spec: the
             # provisional relief, airway weights, cost and device life all come
             # from the catalog entry, which reads optiqal/provisional_params.py.
@@ -5463,6 +5667,18 @@ ITEMS_ADDED_AFTER_RANGE_FREEZE: dict[str, str] = {
     ALCOHOL_STOP_ID: (
         "2026-11-29: stopping alcohol (red-team fix 8); its spec range was "
         "declared after the freeze."
+    ),
+    CBT_I_ID: (
+        "2026-11-29: CBT-I course (red-team wave B); its spec range, zero to "
+        "the unguarded continuity ceiling, was declared after the freeze."
+    ),
+    SLEEP_EXTENSION_ID: (
+        "2026-11-29: behavioural sleep extension (red-team wave B); its spec "
+        "range was declared after the freeze."
+    ),
+    ZOLPIDEM_MOTN_ID: (
+        "2026-11-29: zolpidem middle-of-the-night rescue (red-team wave B); "
+        "its spec range was declared after the freeze."
     ),
 }
 
@@ -5774,8 +5990,15 @@ def estimate_item(
     p_harm = float(np.mean(total_draws < 0))
     if p_benefit == 0.0 and p_harm == 0.0:
         p_benefit = p_harm = 0.5
+    # A spec-level sticker (computed from runtime inputs, such as a per-use
+    # price times logged uses) replaces the catalog's annual cost.
+    sticker_input = (
+        resolved.annual_cost
+        if resolved.annual_cost is not None
+        else item.get("annual_cost")
+    )
     sticker_annual_cost, patient_annual_cost = item_annual_costs(
-        item["id"], item.get("annual_cost"), context.insurance
+        item["id"], sticker_input, context.insurance
     )
     total_cost = modeled_total_cost(patient_annual_cost, resolved.qol_years)
     item_cost_per_qaly = cost_per_qaly(total_cost, total_qaly)
@@ -6902,6 +7125,12 @@ def render_markdown(payload: dict[str, Any]) -> str:
             f"sanity range [{item['range_low_qaly']:.3f}, {item['range_high_qaly']:.3f}]"
         )
         lines.append(f"- Reference-case status: {item['reference_case_status']}")
+        if item.get("input_status") == "needs_input":
+            lines.append(
+                "- Needs input: "
+                + ", ".join(item["missing_inputs"])
+                + " (value not computed; left out of rankings and optimizers)"
+            )
         if item["qaly_lineage"]["issues"]:
             lines.append(
                 "- Utility-lineage gaps: " + ", ".join(item["qaly_lineage"]["issues"])

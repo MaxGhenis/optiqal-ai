@@ -1615,6 +1615,29 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
     assert "- Alcohol intake: **needs input**" in out_md.read_text()
     assert set(sleep_stack["net_benefit"]) == {"50000", "100000", "150000", "200000"}
     assert "## Sleep stack (exhaustive search)" in out_md.read_text()
+    # The zolpidem rescue item needs input here (no dose log, and the log is
+    # withheld by default). Only main()'s relabel keeps it out of the add/drop
+    # table, the protocol optimizers and the sleep-stack universe, so check
+    # every section.
+    zolpidem = next(
+        item for item in payload["items"] if item["id"] == "zolpidem_sl_motn"
+    )
+    assert zolpidem["input_status"] == "needs_input"
+    assert zolpidem["status"] == "needs_input"
+    assert {
+        "id": "zolpidem_sl_motn",
+        "missing_inputs": ["zolpidem_rescue_frequency"],
+    } in payload["summary"]["item_input_status"]["needs_input"]
+    assert "zolpidem_sl_motn" not in {row["id"] for row in sleep_stack["universe"]}
+    for section in (
+        "rankings",
+        "state_marginal_decisions",
+        "protocol_optimizers",
+        "sleep_stack",
+        "current_stack_drop_table",
+        "current_state",
+    ):
+        assert "zolpidem_sl_motn" not in json.dumps(payload[section]), section
     return payload
 
 

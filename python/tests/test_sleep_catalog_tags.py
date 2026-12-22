@@ -13,6 +13,7 @@ HYPNOTIC_IDS = frozenset(
         "daridorexant_25mg",
         "lemborexant_5mg",
         "suvorexant_10mg",
+        "zolpidem_sl_motn",
     }
 )
 SUPPLEMENT_IDS = (

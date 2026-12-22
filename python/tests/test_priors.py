@@ -89,6 +89,9 @@ POST_FREEZE_INTERVENTION_PRIORS = frozenset(
         "influenza_vaccine_annual",
         "home_bp_cuff_yearly",
         "alcohol_stop",
+        "cbt_i_course",
+        "sleep_extension_nightly",
+        "zolpidem_sl_motn",
     }
 )
 

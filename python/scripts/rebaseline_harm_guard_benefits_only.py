@@ -69,8 +69,8 @@ FIELDS = (
 POST_BASE_HARM_IDS = ("atrial_fibrillation",)
 # Catalog items added after the base commit: the base code has no row for
 # them, so they cannot be in a fixture it generated. Their harms are tested
-# where the item is (tests/test_preventive_items.py).
-POST_BASE_ITEM_IDS = ("influenza_vaccine_annual",)
+# where the item is (tests/test_preventive_items.py, tests/test_sleep_items.py).
+POST_BASE_ITEM_IDS = ("influenza_vaccine_annual", "zolpidem_sl_motn")
 
 
 def harmed_item_ids() -> list[str]:
