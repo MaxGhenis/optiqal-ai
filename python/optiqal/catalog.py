@@ -39,6 +39,21 @@ from .intervention import (
     InterventionLineage,
     MortalityEffect,
 )
+from .preventive_items import (
+    ALCOHOL_STOP_ID,
+    ALCOHOL_STOP_YEARS,
+    BP_CUFF_ANNUAL_COST,
+    BP_CUFF_ID,
+    BP_CUFF_LEAD_TIME_YEARS,
+    CDC_ADULT_SCHEDULE_URL,
+    CDC_FLU_BURDEN_URL,
+    FLU_VACCINE_ANNUAL_COST,
+    FLU_VACCINE_FEVER_ANNUAL_QALY_LOSS,
+    FLU_VACCINE_FEVER_ANNUAL_QALY_LOSS_SD,
+    FLU_VACCINE_HORIZON_YEARS,
+    FLU_VACCINE_ID,
+    USPSTF_HYPERTENSION_URL,
+)
 from .priors import load_priors
 from .profile import Profile
 from .provisional_params import (
@@ -122,6 +137,13 @@ class AccessProfile:
     coverage_outlook: Literal["na", "likely", "mixed", "unlikely"] = "na"
     friction: Literal["low", "medium", "high"] = "medium"
     notes: str = ""
+    # A preventive service that ACA-compliant plans must cover without a
+    # copayment or coinsurance when delivered in network (HealthCare.gov,
+    # https://www.healthcare.gov/preventive-care-adults/, read 2026-11-29; the
+    # list includes the influenza vaccine and blood pressure screening). It
+    # changes the price only under an ``InsuranceContext`` with
+    # ``covers_aca_preventive=True``.
+    aca_preventive: bool = False
 
 
 # Access tiers a payer can plausibly cover. Behavioral interventions cost
@@ -170,6 +192,12 @@ class InsuranceContext:
             "na": 1.00,
         }
     )
+    # An ACA-compliant plan: a covered claim for an ``aca_preventive`` item
+    # costs nothing, whatever ``cost_share`` is. HealthCare.gov notes "$0 cost
+    # isn't guaranteed in all cases" (out of network, a visit billed for
+    # something else); the item's ``denial_rate`` stands for that. False keeps
+    # the plain cost-share formula, so ``UNINSURED`` stays at sticker.
+    covers_aca_preventive: bool = False
 
     def patient_cost(self, sticker: float, access: AccessProfile) -> float:
         """Expected annual out-of-pocket cost for an item at ``sticker``."""
@@ -179,7 +207,12 @@ class InsuranceContext:
             return float(sticker)
         p_denied = float(self.denial_rate.get(access.coverage_outlook, 1.0))
         p_denied = min(max(p_denied, 0.0), 1.0)
-        share = (1.0 - p_denied) * float(self.cost_share) + p_denied
+        covered_share = (
+            0.0
+            if access.aca_preventive and self.covers_aca_preventive
+            else float(self.cost_share)
+        )
+        share = (1.0 - p_denied) * covered_share + p_denied
         return float(sticker) * share
 
 
@@ -614,6 +647,13 @@ class CatalogEntry:
     public_lane: PublicRecommendationLane = "personal_only"
     public_condition: Optional[PublicCondition] = None
     public_display_category_override: Optional[PublicDisplayCategory] = None
+    # Valued only in the ground-up path: the generic entry is a null shell
+    # (no benefit) and a ground-up spec computes the personal value from
+    # runtime inputs. ``get_catalog`` leaves these entries out unless asked,
+    # so ``analyze``, ``simulate_catalog`` and the web API, and any page built
+    # from them, never list the shell as if it were the item's value. The
+    # ground-up path reads ``CATALOG`` directly and keeps them.
+    ground_up_only: bool = False
 
     def profile_effect_multiplier(self, profile: Optional[Profile]) -> float:
         """Transport-study effects into the user profile with explicit shrinkage rules.
@@ -3392,6 +3432,140 @@ _add(
     )
 )
 
+# ---------------------------------------------------------------------------
+# Preventive items (added 2026-11-29, red-team fix 8). Each generic entry is a
+# null-effect shell: the personal value is computed at runtime by the
+# ground-up spec (protocol_ground_up.build_preventive_specs) from sourced
+# inputs in optiqal/preventive_items.py. The citations live there and in the
+# spec, not here, until study rows with an independent verifier back them.
+# They are ground_up_only, so the generic analysis (and the protocol page
+# generator, which lists analyze()'s item_results) never shows the shell.
+# ---------------------------------------------------------------------------
+_add(
+    _catalog_entry(
+        FLU_VACCINE_ID,
+        "Annual influenza vaccine",
+        "rx_candidate",
+        hr_observed=1.0,
+        log_sd=0.05,
+        annual_cost=FLU_VACCINE_ANNUAL_COST,
+        qol_annual=0.0,
+        qol_years=float(FLU_VACCINE_HORIZON_YEARS),
+        has_direct_mortality_effect=False,
+        harm_effects=[
+            HarmEffect(
+                id="post_vaccination_fever",
+                description=(
+                    "Excess fever after vaccination (Cochrane review of healthy "
+                    "adults: 2.3% vaccinated vs 1.5% placebo), costed as one "
+                    "adult acute respiratory illness episode."
+                ),
+                annual_qaly_loss=Distribution(
+                    type="normal",
+                    params={
+                        "mean": FLU_VACCINE_FEVER_ANNUAL_QALY_LOSS,
+                        "sd": FLU_VACCINE_FEVER_ANNUAL_QALY_LOSS_SD,
+                    },
+                ),
+                source="optiqal/preventive_items.py",
+            ),
+        ],
+        access_profile=AccessProfile(
+            tier="generic_rx",
+            coverage_outlook="likely",
+            friction="low",
+            notes=(
+                "Pharmacy or clinic vaccination. An ACA preventive service: $0 "
+                "in network under a plan that covers it."
+            ),
+            aca_preventive=True,
+        ),
+        notes=(
+            "One dose of any age-appropriate influenza vaccine every season, "
+            "as the CDC adult schedule recommends for ages 19 and up. The "
+            "value is the value if not already vaccinated yearly: averted "
+            "influenza illness and deaths at the person's age each season. "
+            "Price: CDC private-sector dose price plus the CMS fee-schedule "
+            "administration amount."
+        ),
+        sources=[CDC_ADULT_SCHEDULE_URL, CDC_FLU_BURDEN_URL],
+        evidence_quality="moderate",
+        public_display_category_override="service",
+        ground_up_only=True,
+    )
+)
+
+_add(
+    _catalog_entry(
+        BP_CUFF_ID,
+        "Home blood-pressure cuff, yearly check",
+        "rx_candidate",
+        hr_observed=1.0,
+        log_sd=0.05,
+        annual_cost=BP_CUFF_ANNUAL_COST,
+        qol_annual=0.0,
+        qol_years=BP_CUFF_LEAD_TIME_YEARS,
+        has_direct_mortality_effect=False,
+        access_profile=AccessProfile(
+            tier="otc",
+            coverage_outlook="na",
+            friction="low",
+            notes=(
+                "A validated upper-arm cuff bought over the counter. ACA plans "
+                "cover blood pressure screening visits, not the cuff."
+            ),
+        ),
+        notes=(
+            "A validated home cuff and a reading at least once a year, as USPSTF "
+            "recommends for adults 40 and up (grade A), with out-of-office "
+            "readings to confirm before treatment. The value is earlier detection "
+            "of hypertension that would otherwise go undetected, and the "
+            "treatment that follows. A reading also resolves the unknown "
+            "hypertension status other items use. The price is spread over the "
+            "detection window so the cuff costs its price once."
+        ),
+        sources=[USPSTF_HYPERTENSION_URL],
+        evidence_quality="moderate",
+        public_display_category_override="service",
+        ground_up_only=True,
+    )
+)
+
+_add(
+    _catalog_entry(
+        ALCOHOL_STOP_ID,
+        "Stop drinking alcohol",
+        "supplement_candidate",
+        hr_observed=1.0,
+        log_sd=0.05,
+        annual_cost=0,
+        qol_annual=0.0,
+        qol_years=ALCOHOL_STOP_YEARS,
+        has_direct_mortality_effect=False,
+        access_profile=AccessProfile(
+            tier="behavioral",
+            coverage_outlook="na",
+            friction="medium",
+            notes="A behavior change; no purchase or prescription.",
+        ),
+        notes=(
+            "Stop drinking alcohol. The value is the value if the person drinks "
+            "now: all-cause mortality by daily intake against lifetime "
+            "nondrinkers and, with a home sleep study on file, the effect of "
+            "alcohol on breathing during sleep. It needs the person's intake in "
+            "drinks per week (declared, or logged in health.db); at 0 it does not "
+            "apply. Money no longer spent on alcohol and any enjoyment given up "
+            "are not counted."
+        ),
+        sources=[
+            "https://www.niaaa.nih.gov/alcohols-effects-health/what-standard-drink"
+        ],
+        evidence_quality="moderate",
+        public_display_category_override="service",
+        ground_up_only=True,
+    )
+)
+
 missing_public_policy_items = sorted(
     item_id for item_id in PUBLIC_ITEM_POLICY_SPECS if item_id not in CATALOG
 )
@@ -4577,19 +4751,26 @@ def get_catalog(
     categories: Optional[List[str]] = None,
     *,
     exercise_model: str = "measured",
+    include_ground_up_only: bool = False,
 ) -> Dict[str, CatalogEntry]:
     """Get catalog entries, optionally filtered by category.
 
     ``exercise_model="legacy"`` swaps in the QoL-only exercise entries
     (``legacy_exercise_catalog_entries``); the default keeps the entries with
-    sourced mortality legs.
+    sourced mortality legs. Entries marked ``ground_up_only`` (null generic
+    shells valued only by a ground-up spec) are left out unless
+    ``include_ground_up_only`` is set.
     """
     if exercise_model not in CATALOG_EXERCISE_MODELS:
         raise ValueError(
             f"exercise_model must be one of {CATALOG_EXERCISE_MODELS}, "
             f"got {exercise_model!r}"
         )
-    entries = dict(CATALOG)
+    entries = {
+        item_id: entry
+        for item_id, entry in CATALOG.items()
+        if include_ground_up_only or not entry.ground_up_only
+    }
     if exercise_model == "legacy":
         entries.update(legacy_exercise_catalog_entries())
     if categories is None:

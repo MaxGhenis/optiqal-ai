@@ -136,6 +136,9 @@ def protocol_metadata_from_specs(
             "personalization": resolved.personalization,
             "ground_up_sources": list(resolved.sources),
         }
+        if resolved.input_status is not None:
+            metadata[item_id]["input_status"] = resolved.input_status
+            metadata[item_id]["missing_inputs"] = list(resolved.missing_inputs)
     return metadata
 
 

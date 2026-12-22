@@ -26,6 +26,19 @@ from __future__ import annotations
 
 from typing import Dict, Optional
 
+from .preventive_items import (
+    ALCOHOL_SLEEP_APNEA_URL,
+    ALCOHOL_SLEEP_QOL_CATEGORY,
+    ALCOHOL_SLEEP_QOL_STUDY_QUALITY,
+    ALCOHOL_STOP_ID,
+    CDC_FLU_BURDEN_URL,
+    FLU_QALD_URL,
+    FLU_VACCINE_ELDERLY_REVIEW_URL,
+    FLU_VACCINE_ID,
+    FLU_VACCINE_QOL_CATEGORY,
+    FLU_VACCINE_QOL_STUDY_QUALITY,
+    FLU_VACCINE_REVIEW_URL,
+)
 from .provisional_params import (
     EIGHT_SLEEP_POD6_QOL_CATEGORY,
     EIGHT_SLEEP_POD6_QOL_STUDY_QUALITY,
@@ -395,6 +408,26 @@ GENERAL_QOL_EVIDENCE: Dict[str, QolEvidence] = {
         "pain_joint",
         note="Animal-only evidence; no human RCTs.",
     ),
+    # Published delta: the claim is the Cochrane placebo-controlled RR on
+    # lab-confirmed influenza times CDC age-band illness rates times the
+    # Fragaszy community-cohort QALD per case, with no authored shading.
+    FLU_VACCINE_ID: QolEvidence(
+        FLU_VACCINE_QOL_STUDY_QUALITY,
+        FLU_VACCINE_QOL_CATEGORY,
+        "published_delta",
+        note=(
+            "Averted influenza illness: placebo-controlled RCT meta-analyses on "
+            "an objective endpoint (lab-confirmed influenza; healthy adults "
+            "below 65, adults 65 and older from 65), CDC age-band burden and a "
+            "measured EQ-5D loss per case."
+        ),
+        sources=(
+            FLU_VACCINE_REVIEW_URL,
+            FLU_VACCINE_ELDERLY_REVIEW_URL,
+            CDC_FLU_BURDEN_URL,
+            FLU_QALD_URL,
+        ),
+    ),
 }
 
 # --------------------------------------------------------------------------
@@ -540,6 +573,19 @@ SLEEP_RELIEF_EVIDENCE: Dict[str, QolEvidence] = {
         "sleep_symptom",
         _SLEEP,
         note="PSG WASO endpoints in registered trials.",
+    ),
+    # Breathing relief of stopping alcohol (set by the ground-up spec only
+    # when intake is positive and a home sleep study is on file).
+    ALCOHOL_STOP_ID: QolEvidence(
+        ALCOHOL_SLEEP_QOL_STUDY_QUALITY,
+        ALCOHOL_SLEEP_QOL_CATEGORY,
+        _SLEEP,
+        note=(
+            "Meta-analysis of 14 RCTs of alcohol before sleep with objective "
+            "AHI and SpO2 endpoints, scaled to the weekly intake from the "
+            "trials' median dose (alcohol_breathing='dose_scaled')."
+        ),
+        sources=(ALCOHOL_SLEEP_APNEA_URL,),
     ),
 }
 

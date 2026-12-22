@@ -124,8 +124,10 @@ def test_unknown_exercise_model_is_rejected():
 
 
 def test_get_catalog_switch_swaps_only_the_exercise_entries():
-    legacy = get_catalog(exercise_model="legacy")
-    measured = get_catalog()
+    # Ground-up-only shells are left out of the generic catalog by default
+    # (test_preventive_items); include them to compare against all of CATALOG.
+    legacy = get_catalog(exercise_model="legacy", include_ground_up_only=True)
+    measured = get_catalog(include_ground_up_only=True)
     swapped = legacy_exercise_catalog_entries()
     assert set(legacy) == set(measured) == set(CATALOG)
     for item_id in CATALOG:

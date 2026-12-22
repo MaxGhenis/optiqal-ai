@@ -29,7 +29,12 @@ from .catalog import (
     InsuranceContext,
     public_display_category,
 )
-from .confounding import CATEGORY_PRIORS, ConfoundingPrior
+from .confounding import (
+    CATEGORY_PRIORS,
+    ConfoundingPrior,
+    get_confounding_prior,
+    publication_bias_correct,
+)
 from .exercise import ExerciseModel
 from .harm_annotations import (
     DEFAULT_HARM_GUARD,
@@ -44,6 +49,51 @@ from .intervention import (
     Intervention,
     MortalityEffect,
     allocate_interaction_rule,
+)
+from .preventive_items import (
+    ALCOHOL_AHI_INCREASE,
+    ALCOHOL_BREATHING_MODES,
+    ALCOHOL_MORTALITY_STUDY_QUALITY,
+    ALCOHOL_MORTALITY_URL,
+    ALCOHOL_SLEEP_APNEA_FULL_TEXT_URL,
+    ALCOHOL_SLEEP_APNEA_URL,
+    ALCOHOL_STOP_ID,
+    ALCOHOL_STOP_SANITY_RANGE,
+    ALCOHOL_STOP_YEARS,
+    ALCOHOL_TRIAL_DRINKS_PER_NIGHT,
+    BP_CUFF_ID,
+    BP_CUFF_LEAD_TIME_YEARS,
+    BP_CUFF_MORTALITY_STUDY_QUALITY,
+    BP_CUFF_PRICE_USD,
+    BP_CUFF_SANITY_RANGE,
+    BP_TREATMENT_SBP_REDUCTION_MMHG,
+    CDC_ADULT_SCHEDULE_URL,
+    CDC_FLU_BURDEN_URL,
+    CDC_FLU_PRICE_LIST_URL,
+    CMS_PFS_URL,
+    DEFAULT_ALCOHOL_BREATHING_MODE,
+    DEFAULT_FLU_ATTACK_RATE,
+    FLU_QALD_URL,
+    FLU_VACCINE_ELDERLY_REVIEW_URL,
+    FLU_VACCINE_FEVER_CONTROL,
+    FLU_VACCINE_FEVER_VACCINATED,
+    FLU_VACCINE_HORIZON_YEARS,
+    FLU_VACCINE_ID,
+    FLU_VACCINE_MORTALITY_STUDY_QUALITY,
+    FLU_VACCINE_REVIEW_URL,
+    FLU_VACCINE_RR,
+    FLU_VACCINE_RR_65_PLUS,
+    FLU_VACCINE_SANITY_RANGE,
+    USPSTF_HYPERTENSION_URL,
+    AlcoholBreathingMode,
+    FluAttackRate,
+    alcohol_band_label,
+    alcohol_breathing_relief,
+    alcohol_change_hazard_ratio,
+    alcohol_change_log_sd,
+    alcohol_excess_rr,
+    bp_cuff_parameters,
+    flu_vaccine_parameters,
 )
 from .priors import load_priors
 from .profile import Profile
@@ -116,6 +166,12 @@ QALY_DISCOUNT_RATE = DEFAULT_REFERENCE_CASE.health_discount_rate
 COST_DISCOUNT_RATE = DEFAULT_REFERENCE_CASE.cost_discount_rate
 ACTIONABLE_STATUSES = {"considering", "testing", "watching"}
 CURRENT_STACK_STATUSES = {"taking", "testing"}
+# Item statuses set from the spec when a personal input is missing or shows the
+# item does not apply; both lie outside ACTIONABLE_STATUSES and
+# CURRENT_STACK_STATUSES, so the item is valued (at 0) but never ranked,
+# added, dropped or optimized.
+ItemInputStatus = Literal["needs_input", "not_applicable"]
+ITEM_INPUT_STATUSES: tuple[ItemInputStatus, ...] = ("needs_input", "not_applicable")
 REFERENCE_CASE_SENSITIVITY_RATES = (0.0, 0.015, 0.03, 0.05)
 SEXUAL_FUNCTION_QOL = ("erectile_dysfunction_tto_utility_gain_stolk_2000",)
 HAIR_QOL = ("mild_alopecia_areata_tto_proxy_2024",)
@@ -265,6 +321,17 @@ class ProtocolContext:
     # hypertension input reads ``taking_bp_medication`` when the profile leaves
     # it unset. None = nothing declared, so every habit is unknown.
     self_reported_routine: SelfReportedRoutine | None = None
+    # Breathing leg of stopping alcohol (preventive_items.ALCOHOL_BREATHING_MODES):
+    # "dose_scaled" (default) scales the Kolla 2018 overall effect to the
+    # weekly intake on a study-burden curve without the engine's REI-5 jump;
+    # "off" drops the leg; "per_drink_night" is the first form (full trial
+    # effect per drink, OSA-subgroup effect at REI >= 5), kept for comparison.
+    alcohol_breathing: AlcoholBreathingMode = DEFAULT_ALCOHOL_BREATHING_MODE
+    # Influenza illness rate for the flu vaccine's QoL leg
+    # (preventive_items.FLU_ATTACK_RATES): "cdc" (default) is the CDC 2023-24
+    # symptomatic illness rate; "trial_control" the Cochrane control-arm
+    # lab-confirmed risk (about a fifth of it at 18-49).
+    flu_attack_rate: FluAttackRate = DEFAULT_FLU_ATTACK_RATE
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -435,6 +502,13 @@ class StackSpec:
     # None keeps the catalog entry's flag; True lets a personalized overlay
     # carry a mortality leg the generic entry lacks (still null at HR 1.0).
     has_direct_mortality_effect: bool | None = None
+    # "needs_input": a personal input the value depends on is missing;
+    # "not_applicable": the inputs show the item does not apply. Either way the
+    # spec is null (value 0) and apply_spec_input_statuses gives the item that
+    # status, which keeps it out of rankings, the add/drop table and the
+    # optimizers. ``missing_inputs`` names what a needs_input item lacks.
+    input_status: ItemInputStatus | None = None
+    missing_inputs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -458,6 +532,8 @@ class ResolvedStackSpec:
     apply_profile_effect_rules: bool = True
     model_details: dict[str, Any] | None = None
     has_direct_mortality_effect: bool | None = None
+    input_status: ItemInputStatus | None = None
+    missing_inputs: tuple[str, ...] = ()
 
 
 def _protocol_confounding_prior_values(prior_key: str) -> tuple[float, float]:
@@ -540,7 +616,11 @@ def make_spec(
     apply_profile_effect_rules: bool = True,
     model_details: dict[str, Any] | None = None,
     has_direct_mortality_effect: bool | None = None,
+    input_status: ItemInputStatus | None = None,
+    missing_inputs: tuple[str, ...] = (),
 ) -> StackSpec:
+    if input_status is not None and input_status not in ITEM_INPUT_STATUSES:
+        raise ValueError(f"Unknown item input status: {input_status!r}")
     return StackSpec(
         item_id=item_id,
         observed_hr=observed_hr,
@@ -569,6 +649,8 @@ def make_spec(
         apply_profile_effect_rules=apply_profile_effect_rules,
         model_details=None if model_details is None else dict(model_details),
         has_direct_mortality_effect=has_direct_mortality_effect,
+        input_status=input_status,
+        missing_inputs=tuple(missing_inputs),
     )
 
 
@@ -682,6 +764,8 @@ def resolve_stack_spec(
         apply_profile_effect_rules=spec.apply_profile_effect_rules,
         model_details=None if spec.model_details is None else dict(spec.model_details),
         has_direct_mortality_effect=spec.has_direct_mortality_effect,
+        input_status=spec.input_status,
+        missing_inputs=tuple(spec.missing_inputs),
     )
 
 
@@ -1047,9 +1131,10 @@ def is_sticker_perspective(insurance: InsuranceContext) -> bool:
     """True when the context leaves every price at sticker (no payer share).
 
     With ``cost_share >= 1`` a covered claim and a denied one both cost the
-    full sticker, so ``patient_cost`` returns the sticker for every item.
+    full sticker, so ``patient_cost`` returns the sticker for every item,
+    unless the context covers ACA preventive services at $0.
     """
-    return float(insurance.cost_share) >= 1.0
+    return float(insurance.cost_share) >= 1.0 and not insurance.covers_aca_preventive
 
 
 def item_annual_costs(
@@ -1080,6 +1165,7 @@ def cost_perspective_payload(insurance: InsuranceContext) -> dict[str, Any]:
         "perspective": "sticker" if sticker else "patient_out_of_pocket",
         "cost_share": float(insurance.cost_share),
         "denial_rate": dict(insurance.denial_rate),
+        "covers_aca_preventive": bool(insurance.covers_aca_preventive),
         "note": (
             "Every item is priced at its cash retail sticker."
             if sticker
@@ -1455,6 +1541,48 @@ def status_for_category(category: str) -> str:
 
 def is_actionable_item(item: dict[str, Any]) -> bool:
     return str(item.get("status", "")) in ACTIONABLE_STATUSES
+
+
+def apply_spec_input_statuses(
+    protocol_items: list[dict[str, Any]],
+    specs: dict[str, StackSpec],
+) -> list[dict[str, Any]]:
+    """Give items whose spec sets ``input_status`` that status.
+
+    The listed status (from protocol-data.json or the category) is kept as
+    ``listed_status``. Items without an input status are returned unchanged.
+    """
+    updated: list[dict[str, Any]] = []
+    for item in protocol_items:
+        spec = specs.get(str(item.get("id")))
+        if spec is None or spec.input_status is None:
+            updated.append(item)
+            continue
+        updated.append(
+            {
+                **item,
+                "status": spec.input_status,
+                "listed_status": item.get("status"),
+                "missing_inputs": list(spec.missing_inputs),
+            }
+        )
+    return updated
+
+
+def item_input_status_summary(estimates: list[dict[str, Any]]) -> dict[str, Any]:
+    """Items valued at 0 because an input is missing or shows they do not apply."""
+    return {
+        "needs_input": [
+            {"id": item["id"], "missing_inputs": list(item.get("missing_inputs", []))}
+            for item in estimates
+            if item.get("input_status") == "needs_input"
+        ],
+        "not_applicable": [
+            item["id"]
+            for item in estimates
+            if item.get("input_status") == "not_applicable"
+        ],
+    }
 
 
 def current_stack_interaction_tags(
@@ -3941,6 +4069,400 @@ def build_exercise_specs(
     return specs
 
 
+# Judgment: the preventive items' mortality legs rest on RCT evidence (or a
+# cohort meta-analysis for alcohol), so their confounding prior is the
+# calibrated category prior adjusted for that evidence type
+# (confounding.get_confounding_prior), not an item-level number.
+PREVENTIVE_RCT_CONFOUNDING_PRIOR = get_confounding_prior("medical", "rct")
+
+
+def build_flu_vaccine_spec(
+    baseline: dict[str, Any],
+    context: ProtocolContext,
+    *,
+    burden_multiplier: float = 1.0,
+    vaccine_rr: float | None = None,
+    attack_rate: str | None = None,
+) -> StackSpec:
+    """Annual influenza vaccine, valued if not already vaccinated yearly.
+
+    Age-banded CDC 2023-24 illness and death rates, the age band's Cochrane
+    RR on lab-confirmed influenza (healthy adults below 65, the elderly review
+    from 65) and the Flu Watch QALD per case give a yearly QoL gain and hazard
+    ratio at the person's age in each season of the horizon
+    (``preventive_items.flu_vaccine_parameters``). The derived HR takes the
+    mortality study-quality shrinkage of its tier; the QoL claim takes the QoL
+    evidence guard in ``estimate_item``; the confounding prior acts in the
+    simulator. ``burden_multiplier`` (a heavier or milder season) and
+    ``vaccine_rr`` (one RR at every age) are sensitivity inputs; the defaults
+    are the sourced values. ``attack_rate`` overrides
+    ``context.flu_attack_rate`` (``preventive_items.FLU_ATTACK_RATES``).
+    """
+    profile = context.profile
+    attack_rate = context.flu_attack_rate if attack_rate is None else attack_rate
+    sleep_estimate = protocol_sleep_estimate_from_baseline_dict(baseline)
+    params = flu_vaccine_parameters(
+        profile,
+        horizon_years=FLU_VACCINE_HORIZON_YEARS,
+        discount_rate=QALY_DISCOUNT_RATE,
+        baseline_hazard_multiplier=sleep_baseline_mortality_multiplier(sleep_estimate),
+        burden_multiplier=burden_multiplier,
+        vaccine_rr=vaccine_rr,
+        attack_rate=attack_rate,
+    )
+    observed_hr = publication_bias_correct(
+        params.observed_hr, study_quality=FLU_VACCINE_MORTALITY_STUDY_QUALITY
+    )
+    first = params.years[0]
+    averted_cases = first.illness_per_100k / 1e5 * (1.0 - first.vaccine_rr) * 100.0
+    averted_deaths = first.deaths_per_100k * (1.0 - first.vaccine_rr)
+    illness_text = (
+        "CDC 2023-24 rates for your age band give"
+        if attack_rate == "cdc"
+        else "the trials' control-arm influenza risk for your age and CDC 2023-24 "
+        "death rates give"
+    )
+    ages_65 = [row.age for row in params.years if row.age >= 65]
+    rr_text = (
+        f" From age {ages_65[0]:g} the elderly-trial RR ({FLU_VACCINE_RR_65_PLUS}, "
+        "low certainty) applies."
+        if ages_65 and params.vaccine_rr_override is None and profile.age < 65
+        else ""
+    )
+    personalization = (
+        f"Valued as if you are not already vaccinated every season (health.db has no "
+        f"vaccination record). At age {profile.age}, {illness_text} about "
+        f"{averted_cases:.1f} averted influenza illnesses per 100 "
+        f"vaccinated adults a season and {averted_deaths:.1f} averted deaths per "
+        f"100,000; the {params.horizon_years}-season horizon follows your age "
+        f"bands.{rr_text}"
+    )
+    return make_spec(
+        FLU_VACCINE_ID,
+        observed_hr=observed_hr,
+        log_sd=params.log_sd,
+        conf_alpha=PREVENTIVE_RCT_CONFOUNDING_PRIOR.alpha,
+        conf_beta=PREVENTIVE_RCT_CONFOUNDING_PRIOR.beta,
+        qol_annual=params.qol_annual,
+        qol_years=float(params.horizon_years),
+        low_qaly=FLU_VACCINE_SANITY_RANGE[0],
+        high_qaly=FLU_VACCINE_SANITY_RANGE[1],
+        personalization=personalization,
+        rationale=(
+            "ACIP recommends one dose every season for adults 19 and up. In "
+            f"placebo-controlled trials of healthy adults the vaccine cut "
+            f"lab-confirmed influenza by {1.0 - FLU_VACCINE_RR:.0%} (RR "
+            f"{FLU_VACCINE_RR}), and in adults 65 and older by "
+            f"{1.0 - FLU_VACCINE_RR_65_PLUS:.0%} (RR {FLU_VACCINE_RR_65_PLUS}, low "
+            "certainty); deaths are assumed to fall by the same share. "
+            f"Fever after vaccination rises from {FLU_VACCINE_FEVER_CONTROL:.1%} to "
+            f"{FLU_VACCINE_FEVER_VACCINATED:.1%} and is charged as a sourced harm."
+        ),
+        sources=(
+            FLU_VACCINE_REVIEW_URL,
+            FLU_VACCINE_ELDERLY_REVIEW_URL,
+            CDC_FLU_BURDEN_URL,
+            FLU_QALD_URL,
+            CDC_ADULT_SCHEDULE_URL,
+            CDC_FLU_PRICE_LIST_URL,
+            CMS_PFS_URL,
+        ),
+        has_direct_mortality_effect=True,
+        model_details={
+            "flu_vaccine": params.payload(),
+            "mortality_study_quality": FLU_VACCINE_MORTALITY_STUDY_QUALITY,
+            "confounding_prior": "medical category prior adjusted for RCT evidence",
+        },
+    )
+
+
+def _resolved_hypertension_input(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> dict[str, Any]:
+    """The hypertension input load_baseline resolved, else from the profile."""
+    inputs = baseline.get("profile_inputs") or {}
+    if inputs.get("hypertension"):
+        return inputs["hypertension"]
+    return resolve_hypertension_input(context.profile, {}, context.unknown_hypertension)
+
+
+def hypertension_dependent_item_ids() -> list[str]:
+    """Catalog items whose effect depends on the hypertension status."""
+    return sorted(
+        item_id
+        for item_id, entry in CATALOG.items()
+        if any(rule.has_hypertension is not None for rule in entry.profile_effect_rules)
+    )
+
+
+def build_bp_cuff_spec(baseline: dict[str, Any], context: ProtocolContext) -> StackSpec:
+    """Home BP cuff with a yearly check, from the resolved hypertension input.
+
+    The cuff is valued by the treatment that follows detecting hypertension
+    that would otherwise go undetected within the lead time
+    (``preventive_items.bp_cuff_parameters``). A known status (declared,
+    treated, or classified from health.db readings) leaves nothing to detect:
+    the item does not apply. An unknown status without a prior
+    (``unknown_hypertension="assume_false"``) needs the BP input.
+    """
+    profile = context.profile
+    hypertension = _resolved_hypertension_input(baseline, context)
+    treated_share = _age_band(
+        NCHS_DB511_HYPERTENSION_TREATMENT[profile.sex], profile.age
+    )[2]
+    params = bp_cuff_parameters(hypertension, profile.age, profile.sex, treated_share)
+    dependents = hypertension_dependent_item_ids()
+    resolves = (
+        "A reading also settles the hypertension status that "
+        + (", ".join(dependents) if dependents else "no other item")
+        + " use."
+    )
+    sources = (
+        USPSTF_HYPERTENSION_URL,
+        NCHS_DB511_URL,
+        "https://pubmed.ncbi.nlm.nih.gov/33933205/",
+        "https://pubmed.ncbi.nlm.nih.gov/26724178/",
+    )
+    rationale = (
+        "USPSTF (grade A) recommends yearly screening at 40 and up, confirmed with "
+        "out-of-office readings. Treatment lowers systolic BP by "
+        f"{BP_TREATMENT_SBP_REDUCTION_MMHG} mm Hg on average in trials (BPLTTC 2021), "
+        f"worth an all-cause HR of {params.treatment_hr:.3f} (Ettehad 2016, RR 0.87 "
+        f"per 10 mm Hg). The cuff (about ${BP_CUFF_PRICE_USD:.0f}) brings detection "
+        f"forward by {BP_CUFF_LEAD_TIME_YEARS:g} years."
+    )
+    status = str(hypertension.get("status"))
+    model_details = {
+        "bp_cuff": params.payload(),
+        "hypertension_status": status,
+        "hypertension_dependent_items": dependents,
+        "mortality_study_quality": BP_CUFF_MORTALITY_STUDY_QUALITY,
+    }
+    if not params.applies:
+        known = status in ("declared_hypertensive", "treated_hypertensive") or (
+            status.startswith("measured")
+        )
+        personalization = (
+            f"Does not apply now: your hypertension status is already known "
+            f"({GARLIC_BP_STATUS_TEXT.get(status, status)}), so a cuff detects nothing "
+            "new (value 0). Re-checking yearly for new hypertension is not modeled."
+            if known
+            else "Needs your blood pressure: health.db has no usable readings and the "
+            "model is set not to use a prevalence prior "
+            "(unknown_hypertension='assume_false')."
+        )
+        return make_spec(
+            BP_CUFF_ID,
+            observed_hr=1.0,
+            log_sd=0.0,
+            qol_annual=0.0,
+            qol_years=BP_CUFF_LEAD_TIME_YEARS,
+            low_qaly=BP_CUFF_SANITY_RANGE[0],
+            high_qaly=BP_CUFF_SANITY_RANGE[1],
+            personalization=personalization + " " + resolves,
+            rationale=rationale,
+            sources=sources,
+            model_details=model_details,
+            input_status="not_applicable" if known else "needs_input",
+            missing_inputs=() if known else ("blood_pressure",),
+        )
+    prior = hypertension.get("prior") or {}
+    personalization = (
+        f"Your hypertension status is {GARLIC_BP_STATUS_TEXT.get(status, status)}. "
+        f"For {profile.sex} {prior.get('age_band', profile.age)} (NCHS Data Brief 511) "
+        f"the chance of hypertension you are unaware of is "
+        f"{params.p_undetected_hypertension:.1%}, and "
+        f"{params.treatment_uptake:.0%} of aware adults like you are treated, so the "
+        f"check leads to new treatment with probability {params.effective_exponent:.1%}. "
+        + resolves
+    )
+    return make_spec(
+        BP_CUFF_ID,
+        observed_hr=publication_bias_correct(
+            params.observed_hr, study_quality=BP_CUFF_MORTALITY_STUDY_QUALITY
+        ),
+        log_sd=params.log_sd,
+        conf_alpha=PREVENTIVE_RCT_CONFOUNDING_PRIOR.alpha,
+        conf_beta=PREVENTIVE_RCT_CONFOUNDING_PRIOR.beta,
+        qol_annual=0.0,
+        qol_years=BP_CUFF_LEAD_TIME_YEARS,
+        low_qaly=BP_CUFF_SANITY_RANGE[0],
+        high_qaly=BP_CUFF_SANITY_RANGE[1],
+        personalization=personalization,
+        rationale=rationale,
+        sources=sources,
+        has_direct_mortality_effect=True,
+        model_details=model_details,
+    )
+
+
+# Judgment: the alcohol mortality leg rests on a meta-analysis of cohorts, so
+# its confounding prior is the calibrated substance prior adjusted for cohort
+# evidence (confounding.get_confounding_prior), not an item-level number.
+ALCOHOL_COHORT_CONFOUNDING_PRIOR = get_confounding_prior("substance", "cohort")
+
+
+def _resolved_alcohol_input(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> dict[str, Any]:
+    """The alcohol input load_baseline resolved, else from profile and routine."""
+    inputs = baseline.get("profile_inputs") or {}
+    if inputs.get("alcohol"):
+        return inputs["alcohol"]
+    return resolve_alcohol_input(context.profile, {}, context.self_reported_routine)
+
+
+def build_alcohol_stop_spec(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> StackSpec:
+    """Stop drinking alcohol, from the resolved alcohol-intake input.
+
+    Unknown intake needs input; a known intake of 0 has nothing to stop (the
+    item does not apply). A positive intake gives the all-cause HR of moving
+    to the lifetime-nondrinker level (Zhao 2023 bands, floored at RR 1) and,
+    when a home sleep study is on file, the breathing relief of removing the
+    Kolla 2018 alcohol effect, computed as ``context.alcohol_breathing`` says
+    (``preventive_items.ALCOHOL_BREATHING_MODES``).
+    """
+    if context.alcohol_breathing not in ALCOHOL_BREATHING_MODES:
+        raise ValueError(
+            f"alcohol_breathing must be one of {ALCOHOL_BREATHING_MODES}, "
+            f"got {context.alcohol_breathing!r}"
+        )
+    alcohol = _resolved_alcohol_input(baseline, context)
+    drinks = alcohol.get("drinks_per_week")
+    source = str(alcohol.get("source") or alcohol.get("status") or "unknown")
+    sources = (
+        ALCOHOL_MORTALITY_URL,
+        ALCOHOL_SLEEP_APNEA_URL,
+        ALCOHOL_SLEEP_APNEA_FULL_TEXT_URL,
+    )
+    rationale = (
+        "All-cause mortality by mean daily intake vs lifetime nondrinkers comes "
+        "from a meta-analysis of 107 cohorts adjusted for former-drinker bias "
+        "(Zhao 2023); bands with RR below 1 count as no excess. Alcohol before "
+        "sleep raised AHI by 2.33/h overall and 7.10/h in OSA in a meta-analysis "
+        "of 14 RCTs (Kolla 2018)."
+    )
+    null_kwargs = dict(
+        observed_hr=1.0,
+        log_sd=0.0,
+        qol_annual=0.0,
+        qol_years=ALCOHOL_STOP_YEARS,
+        low_qaly=ALCOHOL_STOP_SANITY_RANGE[0],
+        high_qaly=ALCOHOL_STOP_SANITY_RANGE[1],
+        rationale=rationale,
+        sources=sources,
+    )
+    if drinks is None:
+        return make_spec(
+            ALCOHOL_STOP_ID,
+            personalization=(
+                "Needs your alcohol intake: none declared (alcohol_drinks_per_week "
+                f"in {alcohol.get('declared_input_env') or SELF_REPORT_ENV}) and none "
+                f"logged ({alcohol.get('logged_n_days') or 0} days; "
+                f"{alcohol.get('logged_source') or 'nutrition.alcohol_drinks'}), so "
+                "the item is not valued."
+            ),
+            model_details={"alcohol_input": dict(alcohol)},
+            input_status="needs_input",
+            missing_inputs=("alcohol_drinks_per_week",),
+            **null_kwargs,
+        )
+    drinks = float(drinks)
+    if drinks <= 0:
+        return make_spec(
+            ALCOHOL_STOP_ID,
+            personalization=(
+                f"Does not apply: your alcohol intake is 0 drinks/week ({source}), "
+                "so there is nothing to stop (value 0)."
+            ),
+            model_details={"alcohol_input": dict(alcohol)},
+            input_status="not_applicable",
+            **null_kwargs,
+        )
+    hr = alcohol_change_hazard_ratio(drinks)
+    sleep_estimate = protocol_sleep_estimate_from_baseline_dict(baseline)
+    breathing = (
+        float(sleep_estimate.component_burdens.get("breathing", 0.0))
+        if sleep_estimate is not None
+        else 0.0
+    )
+    relief = alcohol_breathing_relief(
+        context.home_sleep_study,
+        breathing,
+        drinks,
+        mode=context.alcohol_breathing,
+    )
+    rr = alcohol_excess_rr(drinks)
+    mortality_text = (
+        f"stopping moves you to the lifetime-nondrinker level (HR {hr:.3f} before "
+        "the engine's evidence adjustments)"
+        if hr < 1.0
+        else "that band carries no excess all-cause risk, so stopping has no "
+        "mortality effect here"
+    )
+    if relief > 0 and context.alcohol_breathing == "dose_scaled":
+        sleep_text = (
+            f" On your home sleep study, the trial effect on breathing (AHI "
+            f"+{ALCOHOL_AHI_INCREASE}/h per {ALCOHOL_TRIAL_DRINKS_PER_NIGHT:g}-drink "
+            f"night), scaled to {drinks:.1f} drinks/week, is {relief:.1%} of your "
+            "modeled breathing burden."
+        )
+    elif relief > 0:
+        sleep_text = (
+            f" Removing alcohol from drinking nights lowers your modeled breathing "
+            f"burden by {relief:.1%}."
+        )
+    else:
+        sleep_text = ""
+    personalization = (
+        f"You drink about {drinks:.1f} drinks/week ({source}), "
+        f"{alcohol_band_label(drinks)} (RR {rr:.2f} vs lifetime nondrinkers): "
+        f"{mortality_text}.{sleep_text}"
+    )
+    return make_spec(
+        ALCOHOL_STOP_ID,
+        observed_hr=publication_bias_correct(
+            hr, study_quality=ALCOHOL_MORTALITY_STUDY_QUALITY
+        ),
+        log_sd=alcohol_change_log_sd(drinks),
+        conf_alpha=ALCOHOL_COHORT_CONFOUNDING_PRIOR.alpha,
+        conf_beta=ALCOHOL_COHORT_CONFOUNDING_PRIOR.beta,
+        qol_annual=0.0,
+        qol_years=ALCOHOL_STOP_YEARS,
+        low_qaly=ALCOHOL_STOP_SANITY_RANGE[0],
+        high_qaly=ALCOHOL_STOP_SANITY_RANGE[1],
+        personalization=personalization,
+        rationale=rationale,
+        sources=sources,
+        sleep_component_relief={"breathing": relief} if relief > 0 else {},
+        has_direct_mortality_effect=hr < 1.0,
+        model_details={
+            "alcohol_input": dict(alcohol),
+            "drinks_per_week": drinks,
+            "band": alcohol_band_label(drinks),
+            "band_rr": rr,
+            "hazard_ratio_before_shrinkage": hr,
+            "mortality_study_quality": ALCOHOL_MORTALITY_STUDY_QUALITY,
+            "breathing_burden": breathing,
+            "breathing_relief": relief,
+            "breathing_mode": context.alcohol_breathing,
+        },
+    )
+
+
+def build_preventive_specs(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> dict[str, StackSpec]:
+    """Ground-up specs for the preventive items (preventive_items.py)."""
+    return {
+        FLU_VACCINE_ID: build_flu_vaccine_spec(baseline, context),
+        BP_CUFF_ID: build_bp_cuff_spec(baseline, context),
+        ALCOHOL_STOP_ID: build_alcohol_stop_spec(baseline, context),
+    }
+
+
 def build_additional_specs(
     baseline: dict[str, Any],
     context: ProtocolContext | None = None,
@@ -4684,6 +5206,9 @@ def build_additional_specs(
                 low_qaly=EIGHT_SLEEP_POD6_SANITY_RANGE[0],
                 high_qaly=EIGHT_SLEEP_POD6_SANITY_RANGE[1],
             ),
+            # Preventive items (added 2026-11-29): flu vaccine, home BP cuff,
+            # stopping alcohol. Personal inputs are read at runtime.
+            **build_preventive_specs(baseline, context),
         }
     )
 
@@ -4926,6 +5451,18 @@ ITEMS_ADDED_AFTER_RANGE_FREEZE: dict[str, str] = {
     EIGHT_SLEEP_POD6_UPGRADE_ID: (
         "2026-09-24: Eight Sleep Pod 6 upgrade with provisional parameters; "
         "its spec range was declared after the freeze."
+    ),
+    FLU_VACCINE_ID: (
+        "2026-11-29: annual influenza vaccine (red-team fix 8); its spec range "
+        "was declared after the freeze."
+    ),
+    BP_CUFF_ID: (
+        "2026-11-29: home blood-pressure cuff with a yearly check (red-team fix "
+        "8); its spec range was declared after the freeze."
+    ),
+    ALCOHOL_STOP_ID: (
+        "2026-11-29: stopping alcohol (red-team fix 8); its spec range was "
+        "declared after the freeze."
     ),
 }
 
@@ -5366,6 +5903,9 @@ def estimate_item(
     }
     if resolved.model_details is not None:
         estimate["assumptions"]["model_details"] = resolved.model_details
+    if resolved.input_status is not None:
+        estimate["input_status"] = resolved.input_status
+        estimate["missing_inputs"] = list(resolved.missing_inputs)
     if include_draws:
         estimate["_total_draws"] = total_draws
         estimate["_sleep_overlap"] = sleep_overlap
@@ -6126,6 +6666,20 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
     return lines
 
 
+def render_item_input_status_lines(summary: dict[str, Any]) -> list[str]:
+    """Markdown lines for items left unranked by a missing or ruling-out input."""
+    status = summary.get("item_input_status") or {}
+    lines = []
+    for row in status.get("needs_input", []):
+        lines.append(
+            f"- {row['id']}: **needs input** ({', '.join(row['missing_inputs'])}); "
+            "valued at 0 and left out of rankings and optimizers"
+        )
+    for item_id in status.get("not_applicable", []):
+        lines.append(f"- {item_id}: does not apply on current inputs (value 0)")
+    return lines
+
+
 def render_markdown(payload: dict[str, Any]) -> str:
     lines: list[str] = []
     lines.append("# Protocol Ground-Up Estimates")
@@ -6211,6 +6765,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"eGFR {payload['baseline']['labs']['eGFR']}, creatinine {payload['baseline']['labs']['Creatinine']}"
     )
     lines.extend(render_profile_input_lines(payload["baseline"].get("profile_inputs")))
+    lines.extend(render_item_input_status_lines(payload["summary"]))
     lines.append("")
     lines.append(
         f"- Reference-case audit: {payload['summary']['items_needing_utility_lineage']} "
@@ -6389,6 +6944,9 @@ def main(context: ProtocolContext | None = None) -> None:
     missing = [item["id"] for item in protocol_items if item["id"] not in specs]
     if missing:
         raise RuntimeError(f"Missing specs for protocol items: {missing}")
+    # An item whose personal input is missing (or shows it does not apply) is
+    # valued at 0 and kept out of every ranking, decision and optimizer.
+    protocol_items = apply_spec_input_statuses(protocol_items, specs)
 
     internal_estimates = [
         estimate_item(
@@ -6481,6 +7039,7 @@ def main(context: ProtocolContext | None = None) -> None:
         "baseline": baseline,
         "summary": {
             "needs_input": needs_input_flags(baseline),
+            "item_input_status": item_input_status_summary(estimates),
             "n_items": len(estimates),
             "total_stack_qaly": current_state["total_qaly"],
             "total_stack_days": current_state["total_days"],

@@ -55,6 +55,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from .intervention import HarmEffect, InteractionRule, scale_distribution
+from .preventive_items import FLU_QALD_URL, FLU_VACCINE_ID, FLU_VACCINE_REVIEW_URL
 from .qol_annotations import GENERAL_QOL_EVIDENCE, SLEEP_RELIEF_EVIDENCE
 from .qol_evidence import (
     QOL_STUDY_QUALITY_SHRINKAGE,
@@ -255,6 +256,17 @@ DIRECT_HARM_EVIDENCE: Dict[Tuple[str, str], HarmEvidence] = {
         " 1.03-1.22) to the >1 g/d band (HR 1.49, 1.04-2.15), i.e. RR 1.49 / 1.12"
         " on the incidence on CLO.",
         sources=_OMEGA3_AF_SOURCES,
+    ),
+    (FLU_VACCINE_ID, "post_vaccination_fever"): HarmEvidence(
+        basis="primary_source_figure",
+        note=(
+            "Both magnitudes are primary-source figures: excess fever per "
+            "vaccination 2.3% - 1.5% from the Demicheli 2018 Cochrane review of "
+            "healthy adults, and 0.34 QALD per adult acute respiratory illness "
+            "episode from the Fragaszy 2018 Flu Watch EQ-5D table. Judgment: a "
+            "post-vaccination fever costs one ARI episode (likely an overstatement)."
+        ),
+        sources=(FLU_VACCINE_REVIEW_URL, FLU_QALD_URL),
     ),
 }
 

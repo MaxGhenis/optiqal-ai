@@ -36,6 +36,7 @@ _AUTHORED_INTERVENTION_KEYS = {
 _INTERVENTION_KEYS = {
     "17a_estradiol",
     "acarbose_50mg",
+    "alcohol_stop",
     "alpha_lipoic_acid_300",
     "apap_nightly",
     "apigenin_50",
@@ -76,7 +77,9 @@ _INTERVENTION_KEYS = {
     "hiit_2x_week",
     "hiit_3x_week",
     "humidifier_nightly",
+    "home_bp_cuff_yearly",
     "hyaluronic_acid_120",
+    "influenza_vaccine_annual",
     "infrared_sauna_4x_week",
     "l_lysine_1000",
     "l_theanine_200",

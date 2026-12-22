@@ -214,7 +214,12 @@ def test_benefits_only_fixture_was_recorded_before_the_harm_guard():
         for item_id in script.harmed_item_ids()
     }
     assert set(BENEFITS_ONLY_FIXTURE["rows"]) == expected_keys
-    assert set(HARMED_IDS) <= set(script.harmed_item_ids())
+    # Items added after the base commit are declared in the script; every
+    # other harmed item must be in the fixture.
+    assert set(script.POST_BASE_ITEM_IDS) <= set(CATALOG)
+    assert set(HARMED_IDS) - set(script.POST_BASE_ITEM_IDS) <= set(
+        script.harmed_item_ids()
+    )
     triggered = {
         key.split("::")[1]
         for key, row in BENEFITS_ONLY_FIXTURE["rows"].items()
