@@ -40,10 +40,10 @@ def _profile() -> Profile:
 
 
 def test_no_insurance_context_leaves_every_price_at_retail():
-    """Omitting insurance must reproduce the pre-insurance behaviour exactly."""
+    """Retail is the item's own price, or its share of the product it comes in."""
     for entry in get_catalog().values():
         assert entry.effective_annual_cost(None) == pytest.approx(
-            float(entry.annual_cost) + float(entry.bundle_cost_share)
+            float(entry.annual_cost or entry.bundle_cost_share)
         )
 
 
