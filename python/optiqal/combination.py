@@ -6,7 +6,7 @@ Uses multiplicative hazard ratio model with overlap corrections.
 """
 
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 import numpy as np
 
@@ -500,6 +500,7 @@ def find_optimal_portfolio_with_costs(
     item_qol_qalys: Optional[Dict[str, float]] = None,
     mortality_qaly_fn: Optional[Callable[[float], float]] = None,
     exclusive_groups: Optional[Dict[str, str]] = None,
+    products: Optional[Mapping[str, str]] = None,
 ) -> List[Dict]:
     """
     Find optimal portfolio using cost-aware greedy selection.
@@ -516,8 +517,12 @@ def find_optimal_portfolio_with_costs(
     - Explicit stack interaction penalties on the QALY side
     - Monetary cost vs willingness-to-pay
 
-    Stops when no intervention has positive marginal net value. Exact ties in
-    marginal net value go to the first id in sorted order.
+    When no single intervention has positive marginal net value, the ones that
+    come in one of ``products`` are tried together: a product's first item pays
+    for all of it, so each can lose alone while the product is worth buying.
+    Stops when nothing on offer, one item or one product's items, has positive
+    marginal net value. Exact ties in marginal net value go to the first id in
+    sorted order. The search is greedy, so another stack may still be better.
 
     Args:
         single_qalys: Dict mapping intervention ID to single QALY gain
@@ -527,7 +532,7 @@ def find_optimal_portfolio_with_costs(
             annual_cost * horizon_years for backward compatibility.
         wtp: Willingness-to-pay per QALY ($/QALY)
         horizon_years: Planning horizon in years
-        max_interventions: Maximum portfolio size
+        max_interventions: Maximum number of interventions added
         exclude: Intervention IDs to exclude
         preselected: Intervention IDs already selected before greedy ranking
         marginal_cost_value_fn: Optional callback returning the incremental cost
@@ -539,10 +544,13 @@ def find_optimal_portfolio_with_costs(
         exclusive_groups: Optional map from intervention ID to a mutually
             exclusive group. A candidate is skipped while another member of
             its group is selected, preselected members included.
+        products: Optional map from intervention ID to the product it can only
+            be bought in. Price the product once in ``marginal_cost_value_fn``.
 
     Returns:
-        List of dicts with step, added_intervention, marginal_qaly,
-        marginal_net_value, total_qaly, total_cost, interaction_penalty_qaly
+        List of dicts with step, added_intervention (the step's first item),
+        added_interventions (all of them), marginal_qaly, marginal_net_value,
+        total_qaly, total_cost, interaction_penalty_qaly
     """
     preselected = [
         item_id for item_id in (preselected or []) if item_id in single_qalys
@@ -595,78 +603,91 @@ def find_optimal_portfolio_with_costs(
             return float(total_annual_cost_fn(item_ids))
         return float(sum(annual_costs.get(item_id, 0.0) for item_id in item_ids))
 
-    while available and len(portfolio_path) < max_interventions:
-        best_id = None
-        best_marginal_net = -float("inf")
-        best_marginal_qaly = 0.0
-        best_total_qaly = 0.0
-        best_total_raw_qaly = 0.0
-        best_interaction_penalty = 0.0
-        best_marginal_interaction = 0.0
-        best_total_cost_value = 0.0
-        best_marginal_cost_value = 0.0
-        current_raw_total_qaly = _base_total_qaly(selected) + _interaction_penalty(
-            selected
-        )
-        current_total_qaly = _saturate_total_qaly(
-            current_raw_total_qaly, portfolio_qaly_ceiling
-        )
-        current_interaction_penalty = _interaction_penalty(selected)
-        current_total_cost_value = _total_cost_value(selected)
-        taken_groups = _taken_exclusive_groups(selected, exclusive_groups)
+    def _state(item_ids: List[str]) -> Dict[str, float]:
+        interaction = _interaction_penalty(item_ids)
+        raw_qaly = _base_total_qaly(item_ids) + interaction
+        return {
+            "interaction": interaction,
+            "raw_qaly": raw_qaly,
+            "qaly": _saturate_total_qaly(raw_qaly, portfolio_qaly_ceiling),
+            "cost": _total_cost_value(item_ids),
+        }
 
-        for int_id in sorted(available):
-            if _blocked_by_exclusive_group(int_id, taken_groups, exclusive_groups):
+    def _net_gain(state: Dict[str, float], current: Dict[str, float]) -> float:
+        return (state["qaly"] - current["qaly"]) * wtp - (
+            state["cost"] - current["cost"]
+        )
+
+    def _best_addition(
+        candidates: Iterable[str], added: List[str], current: Dict[str, float]
+    ) -> Optional[Tuple[float, List[str], Dict[str, float]]]:
+        """The candidate that leaves the most net value over ``current``."""
+        held = selected + added
+        taken_groups = _taken_exclusive_groups(held, exclusive_groups)
+        best = None
+        for item_id in sorted(candidates):
+            if _blocked_by_exclusive_group(item_id, taken_groups, exclusive_groups):
                 continue
-            candidate_selected = selected + [int_id]
-            candidate_base_total_qaly = _base_total_qaly(candidate_selected)
-            candidate_interaction_penalty = _interaction_penalty(candidate_selected)
-            candidate_raw_total_qaly = (
-                candidate_base_total_qaly + candidate_interaction_penalty
+            state = _state(held + [item_id])
+            net = _net_gain(state, current)
+            if best is None or net > best[0]:
+                best = (net, added + [item_id], state)
+        return best
+
+    def _best_product(
+        current: Dict[str, float], room: int
+    ) -> Optional[Tuple[float, List[str], Dict[str, float]]]:
+        """The product items most worth buying together.
+
+        Adds each product's items one by one, best first, and keeps the best
+        point on the way, so an item that would only take value away is left
+        out.
+        """
+        best = None
+        for product in sorted({products[i] for i in available if i in products}):
+            left = {i for i in available if products.get(i) == product}
+            added: List[str] = []
+            while left and len(added) < room:
+                addition = _best_addition(left, added, current)
+                if addition is None:
+                    break
+                added = addition[1]
+                left.remove(added[-1])
+                if best is None or addition[0] > best[0]:
+                    best = addition
+        return best
+
+    while available and len(selected) - len(preselected) < max_interventions:
+        current = _state(selected)
+        best = _best_addition(available, [], current)
+        if products and (best is None or best[0] <= 0):
+            best = _best_product(
+                current, max_interventions - (len(selected) - len(preselected))
             )
-            candidate_total_qaly = _saturate_total_qaly(
-                candidate_raw_total_qaly,
-                portfolio_qaly_ceiling,
-            )
-            marginal_qaly = candidate_total_qaly - current_total_qaly
-
-            candidate_total_cost_value = _total_cost_value(candidate_selected)
-            marginal_cost_value = candidate_total_cost_value - current_total_cost_value
-            marginal_net = marginal_qaly * wtp - marginal_cost_value
-
-            if marginal_net > best_marginal_net:
-                best_marginal_net = marginal_net
-                best_id = int_id
-                best_marginal_qaly = marginal_qaly
-                best_total_qaly = candidate_total_qaly
-                best_total_raw_qaly = candidate_raw_total_qaly
-                best_interaction_penalty = candidate_interaction_penalty
-                best_marginal_interaction = (
-                    candidate_interaction_penalty - current_interaction_penalty
-                )
-                best_total_cost_value = candidate_total_cost_value
-                best_marginal_cost_value = marginal_cost_value
-
-        if best_id is None or best_marginal_net <= 0:
+        if best is None or best[0] <= 0:
             break
+        marginal_net, added, state = best
 
-        selected.append(best_id)
-        available.remove(best_id)
+        selected.extend(added)
+        available.difference_update(added)
 
         portfolio_path.append(
             {
                 "step": len(portfolio_path) + 1,
-                "added_intervention": best_id,
-                "marginal_qaly": best_marginal_qaly,
-                "marginal_net_value": best_marginal_net,
-                "marginal_interaction_qaly": best_marginal_interaction,
-                "interaction_penalty_qaly": best_interaction_penalty,
-                "total_qaly": best_total_qaly,
-                "total_raw_qaly": best_total_raw_qaly,
+                "added_intervention": added[0],
+                "added_interventions": added,
+                "marginal_qaly": state["qaly"] - current["qaly"],
+                "marginal_net_value": marginal_net,
+                "marginal_interaction_qaly": (
+                    state["interaction"] - current["interaction"]
+                ),
+                "interaction_penalty_qaly": state["interaction"],
+                "total_qaly": state["qaly"],
+                "total_raw_qaly": state["raw_qaly"],
                 "portfolio_qaly_ceiling": portfolio_qaly_ceiling,
                 "total_base_qaly": _base_total_qaly(selected),
-                "marginal_cost_value": best_marginal_cost_value,
-                "total_cost_value": best_total_cost_value,
+                "marginal_cost_value": state["cost"] - current["cost"],
+                "total_cost_value": state["cost"],
                 "total_annual_cost": _total_annual_cost(selected),
                 "preselected_interventions": preselected.copy(),
                 "selected_interventions": selected.copy(),

@@ -8,18 +8,25 @@ once, for as long as any of its items is taken.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from optiqal import protocol_ground_up as pgu
-from optiqal.analyzer import AnalysisConfig, analyze
+from optiqal.analyzer import AnalysisConfig, Decision, analyze, evaluate_decisions
 from optiqal.bundles import BUNDLES, marginal_purchase_cost, purchase_cost
-from optiqal.catalog import BUNDLE_ALLOCATIONS, CATALOG
+from optiqal.catalog import (
+    BUNDLE_ALLOCATIONS,
+    CATALOG,
+    CatalogEntry,
+    blank_entry,
+    simulate_catalog,
+)
 from optiqal.profile import Profile
 from optiqal.protocol_overlap import ProtocolInteractionEvaluator
+from optiqal.report import format_full_report
 from optiqal.sleep_stack import SleepStackEvaluator
 
 CAPSULE = "Blueprint Essential Capsules"
@@ -133,6 +140,7 @@ def test_an_item_bought_on_its_own_pays_its_own_price_and_no_capsule(ground_up):
             "creatine_5g"
         ]
         assert estimate["shared_product"] is None
+        assert estimate["_supplying_product"] == mapping.get("creatine_5g")
         assert estimate["sticker_annual_cost"] == CATALOG["creatine_5g"].annual_cost
     # Mapped to the mix, it is an ingredient and pays through the mix.
     mapped = _estimates(
@@ -216,6 +224,67 @@ def test_the_standalone_column_is_the_item_on_its_own(ground_up):
         ) == pgu.value_of_keeping(qaly, cost)
 
 
+def test_both_cost_columns_show_the_same_price_for_the_same_purchase(ground_up):
+    """One column was a difference of rounded totals, so they could be $1 apart."""
+    context, _, specs, items = ground_up
+    ids = [i for i in items if i in specs and not specs[i].input_status][:40]
+    estimates = _estimates(ground_up, ids)
+    shared = pgu.co_packaged_item_ids(ids, estimates)
+    rows = pgu.build_state_marginal_decision_table(
+        [{**items[i], "status": "taking"} for i in ids], estimates, specs, context
+    )
+    bought_alone = [row for row in rows if row["id"] not in shared]
+    assert len(bought_alone) > 10
+    for row in bought_alone:
+        assert row["continue_in_stack_cost"] == row["modeled_total_cost"], row["id"]
+
+
+def test_the_optimizer_moves_a_whole_product_at_once(ground_up):
+    """No single ingredient pays for the capsule, or saves it by going."""
+    context, _, specs, items = ground_up
+    pair = ["vitamin_d_2000", "nr_300"]
+    estimates = _estimates(ground_up, pair)
+    cost = _cost(ground_up, pair, estimates)
+    for estimate in estimates.values():
+        # One price however long each is taken, so only the capsule matters.
+        estimate["shared_product"]["modeled_total_cost"] = cost
+
+    def states(status, wtp):
+        chosen = [{**items[i], "status": status} for i in pair]
+        result = pgu.optimize_protocol_state(chosen, estimates, specs, context, wtp=wtp)
+        return set(result["recommended_state"]["item_ids"])
+
+    qaly = {
+        ids: pgu.protocol_state_qaly(
+            pgu.evaluate_protocol_state(list(ids), estimates, specs, context)
+        )
+        for ids in ((pair[0],), (pair[1],), tuple(pair))
+    }
+    alone, together = max(qaly[(i,)] for i in pair), qaly[tuple(pair)]
+    assert 0 < alone < together
+    # At this price per QALY neither ingredient is worth the capsule alone.
+    between = cost / ((alone + together) / 2)
+    assert alone * between < cost < together * between
+    for status in ("considering", "taking"):
+        assert states(status, between) == set(pair)
+        assert states(status, 1.0) == set()
+
+
+def test_whole_product_moves_keep_held_items_and_one_per_group():
+    neighbors = pgu.protocol_optimizer_neighbors(
+        ["a", "held", "x"],
+        ["a", "b", "c", "d", "x"],
+        {"x": "group", "d": "group"},
+        products={"Capsule": ["a", "held", "b", "c", "d"], "Bottle": ["x"]},
+        worth_adding={"b", "d"},
+    )
+    assert ["held", "x"] in neighbors
+    assert ["a", "held", "x", "b"] in neighbors
+    assert all("held" in state for state in neighbors)
+    assert not any({"b", "c"} <= set(state) for state in neighbors)
+    assert not any({"x", "d"} <= set(state) for state in neighbors)
+
+
 @pytest.mark.parametrize("price", [0.0, 25.0])
 def test_a_price_on_the_overlay_replaces_the_product(ground_up, price):
     """A bundled item priced by its spec is bought on its own at that price."""
@@ -223,6 +292,7 @@ def test_a_price_on_the_overlay_replaces_the_product(ground_up, price):
     spec = replace(specs["nr_300"], annual_cost=price)
     estimate = pgu.estimate_item(items["nr_300"], spec, baseline, context)
     assert estimate["shared_product"] is None
+    assert estimate["_supplying_product"] is None
     assert estimate["sticker_annual_cost"] == price
     entry = pgu.apply_spec_to_catalog_entry(CATALOG["nr_300"], spec)
     assert entry.effective_annual_cost() == price
@@ -267,6 +337,142 @@ def test_public_rows_show_a_share_or_a_price_never_both():
         own, share = entry.annual_cost, entry.bundle_cost_share
         assert row["effective_annual_cost"] == pytest.approx(own or share), item_id
         assert (row["shared_product"] is None) == (own > 0 or not share), item_id
+
+
+def _config(**changes):
+    profile = Profile(
+        age=40,
+        sex="male",
+        bmi_category="normal",
+        smoking_status="never",
+        has_diabetes=False,
+        has_hypertension=False,
+    )
+    options = {"n_simulations": 200, "random_state": 3, **changes}
+    return AnalysisConfig(profile=profile, **options)
+
+
+@pytest.mark.parametrize(
+    "stack, buys_the_capsule",
+    [
+        ([], True),
+        (["vitamin_k2", "creatine_5g"], True),
+        (["nr_300"], True),
+        (["boron_3"], False),
+        (["nr_300", "boron_3"], False),
+    ],
+)
+def test_a_decision_costs_what_it_adds_to_the_stack(stack, buys_the_capsule):
+    """ADD NR was DO IT at a ninth of the price anyone could buy it for."""
+    config = _config()
+    add, drop = (
+        evaluate_decisions([Decision(kind, "nr_300", "NR")], config, stack)[0]
+        for kind in ("add", "drop")
+    )
+    capsule = BUNDLES["blueprint_essential_capsules"].annual_cost
+    assert add["annual_cost"] == (capsule if buys_the_capsule else 0.0)
+    if buys_the_capsule:
+        assert add["total_cost"] > 10 * capsule
+        assert add["verdict"] == "SKIP"
+        assert drop["verdict"] == "DO IT"
+    else:
+        # The capsule is bought for a slightly longer life, and no more a year.
+        assert 0.0 <= add["total_cost"] < capsule / 10
+        assert drop["verdict"] != "DO IT"
+    assert add["net_value"] == pytest.approx(
+        add["total_qaly"] * config.wtp - add["total_cost"]
+    )
+    for key in ("annual_cost", "total_cost", "net_value", "total_qaly"):
+        assert drop[key] == -add[key]
+
+
+def test_a_decision_and_a_stack_pay_the_same_for_the_same_change():
+    """Over every item: ADD costs C(stack with it) - C(stack without it)."""
+    config = _config(n_simulations=16)
+    stack = ["boron_3", "vitamin_k2", "creatine_5g"]
+    ids = sorted({i for b in BUNDLES.values() for i in b.item_ids} | {"trazodone_50mg"})
+    rows = {
+        row["id"]: row
+        for row in simulate_catalog(
+            config.profile,
+            n_simulations=16,
+            random_state=3,
+            catalog_entries={i: CATALOG[i] for i in ids},
+        )
+    }
+    decisions = [Decision("add", i, i) for i in ids]
+    priced = evaluate_decisions(decisions, config, stack)
+    result = analyze(
+        config,
+        current_stack=stack,
+        decisions=decisions,
+        catalog_entries={i: CATALOG[i] for i in stack},
+    )
+    assert result.decisions == priced and len(priced) == len(ids)
+    for row in priced:
+        rest = [i for i in stack if i != row["item_id"]]
+        for key, column in (
+            ("annual_cost", "effective_annual_cost"),
+            ("total_cost", "total_cost"),
+        ):
+            whole = purchase_cost([*rest, row["item_id"]], rows, column)
+            assert row[key] == pytest.approx(
+                whole - purchase_cost(rest, rows, column), abs=1e-6
+            ), row["item_id"]
+
+
+def test_the_portfolio_buys_a_product_no_single_item_pays_for():
+    """Vitamin D and NR each lose alone at the capsule's price."""
+    pair = ["vitamin_d_2000", "nr_300"]
+    entries = {item_id: CATALOG[item_id] for item_id in pair}
+    for item_id in pair:
+        alone = analyze(_config(), catalog_entries={item_id: CATALOG[item_id]})
+        assert alone.selected_ids == []
+    result = analyze(_config(), catalog_entries=entries)
+    (step,) = result.portfolio
+    assert sorted(step["added_interventions"]) == sorted(pair)
+    assert step["marginal_net_value"] > 0
+    assert (
+        result.total_annual_cost == BUNDLES["blueprint_essential_capsules"].annual_cost
+    )
+    (advice,) = result.bundle_recommendations
+    assert advice["worth_it"] and advice["n_selected"] == 2
+    assert advice["net_value"] == pytest.approx(step["marginal_net_value"])
+    report = format_full_report(result)
+    assert "STOPPED at 2 items" in report
+
+
+@pytest.mark.parametrize("wtp", [50_000, 250_000])
+@pytest.mark.parametrize("stack", [[], ["vitamin_d_2000", "creatine_5g"]])
+def test_bundle_advice_is_the_value_the_stack_gives_the_product(wtp, stack):
+    """It used 40 undiscounted years of price, so it disagreed with the portfolio."""
+    ids = [*CAPSULE_IDS, "vitamin_k2", "creatine_5g", "glycine_2g"]
+    entries = {item_id: CATALOG[item_id] for item_id in ids}
+    result = analyze(_config(wtp=wtp), current_stack=stack, catalog_entries=entries)
+    rows = result.item_results_by_id
+    supplied = defaultdict(list)
+    for item_id in result.selected_ids:
+        if product := rows[item_id]["shared_product"]:
+            supplied[product["name"]].append(item_id)
+    advice = {row["bundle_name"]: row for row in result.bundle_recommendations}
+    assert advice.keys() == supplied.keys()
+    for name, row in advice.items():
+        # creatine and glycine have prices of their own: no product supplies them.
+        assert sorted(row["selected_items"]) == sorted(supplied[name])
+        rest = [i for i in result.selected_ids if i not in supplied[name]]
+        without = analyze(
+            _config(wtp=wtp),
+            current_stack=rest,
+            catalog_entries={i: entries[i] for i in rest},
+        )
+        assert row["combined_value"] == pytest.approx(
+            (result.total_qaly - without.current_stack_total_qaly) * wtp
+        )
+        assert row["total_cost"] == pytest.approx(
+            purchase_cost(result.selected_ids, rows, "total_cost")
+            - purchase_cost(rest, rows, "total_cost")
+        )
+        assert row["worth_it"] is (row["net_value"] > 0)
 
 
 @given(
@@ -342,9 +548,75 @@ def test_a_held_item_adds_exactly_nothing(ground_up, item_id):
         without = pgu.evaluate_protocol_state(["glycine_2g"], estimates, specs, read)
         assert (whole["_draws"] == without["_draws"]).all()
         assert whole["modeled_total_cost"] == without["modeled_total_cost"]
-    entry = pgu.apply_spec_to_catalog_entry(CATALOG[item_id], specs[item_id])
-    assert entry.harm_effects == entry.interaction_rules == []
-    assert entry.interaction_tags == entry.benefit_tags == []
+
+
+KEPT_WHEN_HELD = {
+    "id",
+    "name",
+    "category",
+    "log_sd",
+    "conf_alpha",
+    "conf_beta",
+    "exclusive_group",
+    "study_ids",
+    "evidence_quality",
+    "study_quality",
+    "public_lane",
+    "public_condition",
+    "public_display_category_override",
+    "ground_up_only",
+}
+
+
+@pytest.mark.parametrize("item_id", sorted(CATALOG))
+def test_a_held_item_is_a_blank_entry_with_its_name(ground_up, item_id):
+    """Clearing fields one by one missed ``qol_effects``: held creatine kept a gain.
+
+    Every field is either listed above, with the reason that it only identifies
+    the item, or is what an entry with no effect and no price has.
+    """
+    base = CATALOG[item_id]
+    spec = pgu.StackSpec(
+        item_id,
+        observed_hr=0.7,
+        qol_annual=0.02,
+        qol_penalty_annual=0.01,
+        rationale="why",
+        sources=("https://example.org",),
+        sleep_component_relief={"duration": 0.5},
+        airway_target_weights={"airway": 1.0},
+        annual_cost=99.0,
+        input_status="needs_input",
+    )
+    held = pgu.apply_spec_to_catalog_entry(base, spec)
+    empty = CatalogEntry(
+        "empty",
+        "Empty",
+        "supplement_candidate",
+        hr_observed=1.0,
+        log_sd=0.1,
+        conf_alpha=1.0,
+        conf_beta=1.0,
+        annual_cost=0.0,
+        has_direct_mortality_effect=False,
+        notes="why",
+        sources=["https://example.org"],
+    )
+    for field in fields(CatalogEntry):
+        kept_from = base if field.name in KEPT_WHEN_HELD else empty
+        assert getattr(held, field.name) == getattr(kept_from, field.name), field.name
+
+
+def test_blank_entries_are_worth_and_cost_nothing():
+    entries = {item_id: blank_entry(entry) for item_id, entry in CATALOG.items()}
+    rows = simulate_catalog(
+        _config().profile, n_simulations=16, catalog_entries=entries
+    )
+    assert len(rows) == len(entries)
+    for row in rows:
+        for key in ("total_qaly", "harm_qaly", "benefit_qaly", "total_cost"):
+            assert row[key] == 0.0, (row["id"], key)
+        assert row["shared_product"] is None and row["effective_annual_cost"] == 0.0
 
 
 def test_the_evaluator_keeps_its_own_copy_of_the_durations(ground_up):

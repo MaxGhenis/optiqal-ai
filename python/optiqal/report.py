@@ -44,6 +44,11 @@ def format_item_table(item_results: List[dict]) -> str:
     return "\n".join(lines)
 
 
+def step_item_ids(step: Mapping[str, Any]) -> List[str]:
+    """The items one step adds: usually one, several when they share a product."""
+    return list(step.get("added_interventions") or [step["added_intervention"]])
+
+
 def format_portfolio_table(portfolio: List[dict]) -> str:
     """Greedy portfolio construction steps."""
     lines = [
@@ -54,7 +59,7 @@ def format_portfolio_table(portfolio: List[dict]) -> str:
     ]
     for step in portfolio:
         lines.append(
-            f"  {step['step']:>2}. {step['added_intervention']:<30} "
+            f"  {step['step']:>2}. {' + '.join(step_item_ids(step)):<30} "
             f"+{step['marginal_qaly'] * 365.25:>5.1f}d  "
             f"${step.get('total_annual_cost', 0) - sum(0 for _ in []):>6}/yr  "
             f"marginal=${step['marginal_net_value']:>+8,.0f}"
@@ -66,7 +71,8 @@ def format_portfolio_table(portfolio: List[dict]) -> str:
         total_cost = last["total_annual_cost"]
         lines.extend(
             [
-                f"\n  --- STOPPED at {len(portfolio)} items ---",
+                f"\n  --- STOPPED at {sum(len(step_item_ids(s)) for s in portfolio)} "
+                "items ---",
                 f"\n  Total E[days]: {total_days:.0f}",
                 f"  Total cost: ${total_cost:,.0f}/yr",
             ]
@@ -228,11 +234,14 @@ def serialize_ranked_steps(
     """Serialize ranked intervention steps for JSON/report output."""
     rows: List[dict[str, Any]] = []
     for step in ranking:
-        item_id = step["added_intervention"]
+        item_ids = step_item_ids(step)
         row = {
             "step": step["step"],
-            "id": item_id,
-            "name": item_name_by_id.get(item_id, item_id),
+            "id": item_ids[0],
+            "ids": item_ids,
+            "name": " + ".join(
+                item_name_by_id.get(item_id, item_id) for item_id in item_ids
+            ),
             "marginal_qaly": round(step["marginal_qaly"], 4),
             "marginal_days": round(step["marginal_qaly"] * DAYS_PER_QALY, 1),
             "marginal_cost_per_qaly": round_cost_per_qaly(

@@ -954,7 +954,12 @@ def build_frontier_response_with_policy(
     ]
 
     frontier_rows = []
+    # Each step's cost is the difference of the totals shown, so the column adds
+    # up to the last total to the cent.
+    shown_cost_value = round(total_cost_value(current_stack_ids), 2)
     for step in frontier:
+        previous_cost_value = shown_cost_value
+        shown_cost_value = round(float(step["total_cost_value"]), 2)
         item_id = step["added_intervention"]
         item = items_by_id[item_id]
         frontier_rows.append(
@@ -967,7 +972,7 @@ def build_frontier_response_with_policy(
                 "marginal_cost_per_qaly": _round_or_none(
                     step["marginal_cost_per_qaly"], 0
                 ),
-                "marginal_cost_value": round(float(step["marginal_cost_value"]), 2),
+                "marginal_cost_value": round(shown_cost_value - previous_cost_value, 2),
                 "marginal_interaction_qaly": round(
                     float(step["marginal_interaction_qaly"]), 4
                 ),
@@ -979,7 +984,7 @@ def build_frontier_response_with_policy(
                 "interaction_penalty_days": round(
                     float(step["interaction_penalty_qaly"]) * 365.25, 1
                 ),
-                "total_cost_value": round(float(step["total_cost_value"]), 2),
+                "total_cost_value": shown_cost_value,
                 "total_annual_cost": round(float(step["total_annual_cost"]), 2),
                 "selected_interventions": list(step["selected_interventions"]),
             }

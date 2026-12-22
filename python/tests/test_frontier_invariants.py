@@ -142,6 +142,18 @@ def test_frontier_adds_only_helpful_items_and_respects_exclusivity(responses, na
         assert len(groups) == len(set(groups)), selected
 
 
+@pytest.mark.parametrize("name", sorted(REQUESTS))
+def test_the_cost_column_adds_up_to_the_total_shown(responses, name):
+    """To the cent: each step shows the difference of the two totals it shows."""
+    steps = responses[name]["frontier"]
+    for previous, step in zip(steps, steps[1:]):
+        assert step["marginal_cost_value"] == round(
+            step["total_cost_value"] - previous["total_cost_value"], 2
+        )
+    if steps and not REQUESTS[name].get("current_stack_ids"):
+        assert steps[0]["marginal_cost_value"] == steps[0]["total_cost_value"]
+
+
 def test_one_remaining_year_bounds_every_effect(responses):
     """Age 99 leaves one modeled year (the engine integrates to age 100).
 

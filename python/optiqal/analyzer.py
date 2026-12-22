@@ -6,7 +6,7 @@ and decision evaluation into a single `analyze()` call.
 """
 
 from dataclasses import dataclass, field, replace
-from typing import Callable, Dict, List, Literal, Optional, Tuple
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 
@@ -240,9 +240,8 @@ def _decision_row(label: str, row: dict) -> dict:
 
     Every probability and interval here comes from the row, which computes
     them from the same total-QALY draws whose mean is ``total_qaly``.
-    ``annual_cost`` is the effective annual cost that prices ``total_cost``
-    (it includes any bundle allocation), and ``net_value`` is the row's
-    ``gross_value``.
+    ``annual_cost`` is the yearly price behind ``total_cost``, and ``net_value``
+    is the row's ``gross_value``.
     """
     posterior_hr = row["hr_posterior_mean"]
     return {
@@ -328,15 +327,82 @@ def _decision_verdict(net_value: float) -> str:
     return "SKIP"
 
 
+def _simulate_entry(
+    entry: CatalogEntry, config: AnalysisConfig, **overrides: Any
+) -> Tuple[dict, np.ndarray]:
+    return simulate_catalog_entry(
+        entry,
+        config.profile,
+        n_simulations=config.n_simulations,
+        random_state=config.random_state,
+        pub_bias_shrinkage=config.pub_bias_shrinkage,
+        horizon_years=config.horizon_years,
+        qaly_discount_rate=config.qaly_discount_rate,
+        cost_discount_rate=config.cost_discount_rate,
+        wtp=config.wtp,
+        active_interaction_tags=config.active_interaction_tags,
+        sleep_estimate=config.sleep_estimate,
+        harm_guard=config.harm_guard,
+        **overrides,
+    )
+
+
+def _product_mates(
+    decisions: List[Decision], current_stack: List[str], config: AnalysisConfig
+) -> Dict[str, dict]:
+    """Rows of the stack's items that come in a product a decision is about."""
+
+    def product_name(item_id: str) -> Optional[str]:
+        entry = CATALOG.get(item_id)
+        product = None if entry is None else entry.shared_product()
+        return None if product is None else product.name
+
+    decided = {product_name(decision.item_id) for decision in decisions} - {None}
+    return {
+        item_id: _simulate_entry(CATALOG[item_id], config)[0]
+        for item_id in current_stack
+        if product_name(item_id) in decided
+    }
+
+
+def _price_as_purchase(row: dict, mates: Dict[str, dict], wtp: float) -> dict:
+    """Charge what buying the item adds to the cost of the rest of the stack.
+
+    A catalog row prices an item sold only inside a product at its share of the
+    product. Nobody can buy the share: the first item of a product costs the
+    whole product, and the next one costs nothing more a year.
+    """
+    if row["shared_product"] is None:
+        return row
+    others = [item_id for item_id in mates if item_id != row["id"]]
+    rows = {**mates, row["id"]: row}
+    annual_cost = marginal_purchase_cost(
+        others, row["id"], rows, "effective_annual_cost"
+    )
+    total_cost = marginal_purchase_cost(others, row["id"], rows, "total_cost")
+    total_qaly = row["total_qaly"]
+    return {
+        **row,
+        "effective_annual_cost": annual_cost,
+        "total_cost": total_cost,
+        "cost_per_qaly": (
+            total_cost / total_qaly if total_qaly > 0 and total_cost > 0 else None
+        ),
+        "gross_value": total_qaly * wtp - total_cost,
+    }
+
+
 def _evaluate_decision(
     decision: Decision,
     config: AnalysisConfig,
+    mates: Optional[Dict[str, dict]] = None,
 ) -> Tuple[dict, np.ndarray]:
     """Evaluate one decision; return its row and its total-QALY draws.
 
     The draws are the per-simulation change in total QALYs the decision
     causes (negated for DROP); the row's point estimate is their mean and its
-    probabilities and intervals describe them.
+    probabilities and intervals describe them. ``mates`` are the rows of the
+    current stack's items that may already pay for the item's product.
     """
     entry = CATALOG.get(decision.item_id)
     if entry is None:
@@ -354,24 +420,16 @@ def _evaluate_decision(
     else:
         raise ValueError(f"Unknown decision type: {decision.type}")
 
-    catalog_row, draws = simulate_catalog_entry(
+    catalog_row, draws = _simulate_entry(
         entry,
-        config.profile,
-        n_simulations=config.n_simulations,
-        random_state=config.random_state,
-        pub_bias_shrinkage=config.pub_bias_shrinkage,
-        horizon_years=config.horizon_years,
-        qaly_discount_rate=config.qaly_discount_rate,
-        cost_discount_rate=config.cost_discount_rate,
-        wtp=config.wtp,
-        active_interaction_tags=config.active_interaction_tags,
-        sleep_estimate=config.sleep_estimate,
+        config,
         intervention=_decision_intervention(entry, decision, config),
         annual_qol_override=qol_override,
         annual_cost_override=cost_override,
-        harm_guard=config.harm_guard,
     )
-    row = _decision_row(decision.label, catalog_row)
+    row = _decision_row(
+        decision.label, _price_as_purchase(catalog_row, mates or {}, config.wtp)
+    )
     if decision.type == "drop":
         row = _negate_for_drop(row)
         draws = -draws
@@ -392,19 +450,27 @@ def _require_catalog_decisions(decisions: List[Decision]) -> None:
 def evaluate_decisions(
     decisions: List[Decision],
     config: AnalysisConfig,
+    current_stack: Optional[List[str]] = None,
 ) -> List[dict]:
     """
     Evaluate specific add/drop/adjust decisions.
 
     ADD: Simulate the item exactly as ``simulate_catalog`` does (same draws,
     harm model and interaction rules), with any overrides applied on top, and
-    compute net value. With no overrides the row matches, field for field,
+    compute net value. With no overrides the effects match, field for field,
     the row ``simulate_catalog`` gives for the item's entry in the shipped
     ``CATALOG`` (decisions always read that catalog, not a custom
     ``catalog_entries`` passed to ``analyze``).
     DROP: The exact negation of the ADD with the same overrides: the item's
     effect is negated and cost becomes savings.
     ADJUST: Simulate with overridden parameters.
+
+    The cost is what the purchase adds to ``current_stack`` without the item.
+    For an item sold on its own that is its price, as in its catalog row. An
+    item sold only inside a product costs the whole product, or nothing more a
+    year when the stack already buys the product for another item.
+    ``override_cost`` is the item's own yearly price and replaces both. The
+    effect is the item's own: overlap with the rest of the stack is not in it.
 
     Point estimates, P(benefit), P(harm), the 95% interval (``ci_low``,
     ``ci_high``, in days), the 80% ``net_qaly_ci`` and the expected upside and
@@ -416,7 +482,8 @@ def evaluate_decisions(
     even full ingredient removal needs a separately validated effect mapping.
     """
     _require_catalog_decisions(decisions)
-    results = [_evaluate_decision(d, config)[0] for d in decisions]
+    mates = _product_mates(decisions, current_stack or [], config)
+    results = [_evaluate_decision(d, config, mates)[0] for d in decisions]
     results.sort(key=lambda x: x["net_value"], reverse=True)
     return results
 
@@ -441,7 +508,8 @@ def analyze(
     Args:
         config: Analysis parameters (profile, WTP, horizon, etc.)
         current_stack: Optional list of catalog IDs currently being taken.
-            Used as the baseline for portfolio selection.
+            Used as the baseline for portfolio selection and for what a
+            decision costs.
         decisions: Optional specific add/drop/adjust decisions to evaluate.
         catalog_entries: Optional custom catalog (default: full CATALOG).
 
@@ -577,18 +645,24 @@ def analyze(
         overlap_order=config.overlap_order,
     )
 
-    baseline_combined_hr = 1.0
-    for item_id in baseline_stack:
-        baseline_combined_hr *= item_mortality_hrs[item_id]
-    baseline_raw_qaly = (
-        _stack_mortality_qaly(baseline_combined_hr)
-        + sum(item_qol_qalys[item_id] for item_id in baseline_stack)
-        + float(penalty_fn(baseline_stack))
-    )
-    baseline_total_qaly = _saturate_total_qaly(
-        baseline_raw_qaly,
-        config.portfolio_qaly_ceiling,
-    )
+    def stack_qaly(item_ids: List[str]) -> float:
+        combined_hr = 1.0
+        for item_id in item_ids:
+            combined_hr *= item_mortality_hrs[item_id]
+        raw_qaly = (
+            _stack_mortality_qaly(combined_hr)
+            + sum(item_qol_qalys[item_id] for item_id in item_ids)
+            + float(penalty_fn(item_ids))
+        )
+        return _saturate_total_qaly(raw_qaly, config.portfolio_qaly_ceiling)
+
+    def stack_cost(item_ids: List[str]) -> float:
+        return sum(
+            float(marginal_cost_value_fn(item_ids[:index], item_id))
+            for index, item_id in enumerate(item_ids)
+        )
+
+    baseline_total_qaly = stack_qaly(baseline_stack)
 
     portfolio = find_optimal_portfolio_with_costs(
         single_qalys=single_qalys,
@@ -605,6 +679,11 @@ def analyze(
         item_qol_qalys=item_qol_qalys,
         mortality_qaly_fn=_stack_mortality_qaly,
         exclusive_groups=exclusive_groups,
+        products={
+            r["id"]: r["shared_product"]["name"]
+            for r in item_results
+            if r["shared_product"]
+        },
     )
 
     # 3. Bundle recommendations
@@ -614,13 +693,15 @@ def analyze(
     bundle_recs = recommend_bundles(
         selected_ids=selected_ids,
         item_results=item_results_by_id,
-        horizon_years=config.horizon_years,
+        stack_qaly_fn=stack_qaly,
+        stack_cost_fn=stack_cost,
+        wtp=config.wtp,
     )
 
     # 4. Decision analysis
     decision_results = None
     if decisions:
-        decision_results = evaluate_decisions(decisions, config)
+        decision_results = evaluate_decisions(decisions, config, baseline_stack)
 
     return AnalysisResult(
         config=config,

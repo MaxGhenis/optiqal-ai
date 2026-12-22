@@ -604,3 +604,52 @@ def test_the_semaglutide_note_matches_the_person(db_with, changes, glycemic):
     assert ("glycemic gain of" in spec.personalization) is glycemic
     assert (spec.qol_annual > 0.0) is glycemic
     assert spec.qol_penalty_annual > 0.0
+
+
+# --- changing one answer keeps everything else that is known ----------------
+
+
+@pytest.mark.parametrize("reading", [None, (151, 96), (114, 72)])
+@pytest.mark.parametrize(
+    "declared",
+    [
+        {},
+        {"has_hypertension": True},
+        {"hypertension_probability": 0.0},
+        {"hypertension_probability": 0.3},
+    ],
+)
+def test_a_new_medication_answer_reads_as_if_it_had_been_the_first(
+    db_with, declared, reading
+):
+    """Yes, then no: the readings on file count again.
+
+    The stored status used to stand in for the answers behind it, so "treated"
+    hid a week of high readings from every later reader.
+    """
+    file = db_with(bp_rows=_bp_rows([reading] * 7 if reading else []))
+    file = replace(file, profile=_profile(**declared))
+
+    def answered(routine):
+        return replace(file, self_reported_routine=routine)
+
+    for first in (None, _ON_MEDS, _NO_MEDS):
+        older = load_baseline(answered(first))
+        for then in (_ON_MEDS, _NO_MEDS):
+            context = answered(then)
+            # Whether the diagnosis is said again or left to the baseline.
+            for read in (context, replace(context, profile=_profile())):
+                assert pgu.hypertension_input_for(
+                    older, read
+                ) == pgu.hypertension_input_for(load_baseline(context), context)
+
+
+def test_high_readings_rule_out_the_cuff_after_medication_stops(db_with):
+    file = db_with(bp_rows=_bp_rows([(151, 96)] * 7))
+    older = load_baseline(replace(file, self_reported_routine=_ON_MEDS))
+    assert older["profile_inputs"]["hypertension"]["status"] == "treated_hypertensive"
+    context = replace(file, self_reported_routine=_NO_MEDS)
+    bp = pgu.hypertension_input_for(older, context)
+    assert bp["status"] == "measured_hypertensive"
+    spec = pgu.build_preventive_specs(older, context)[pgu.BP_CUFF_ID]
+    assert spec.input_status == "not_applicable"

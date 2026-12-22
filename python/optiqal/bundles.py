@@ -5,7 +5,7 @@ Maps catalog item IDs to purchasable products, enabling bundle-vs-separate
 cost analysis. Items with annual_cost=0 in the catalog are typically bundled.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
@@ -167,54 +167,54 @@ def get_item_to_bundle_map() -> Dict[str, str]:
 def recommend_bundles(
     selected_ids: List[str],
     item_results: Dict[str, dict],
-    horizon_years: float = 40,
+    stack_qaly_fn: Callable[[List[str]], float],
+    stack_cost_fn: Callable[[List[str]], float],
+    wtp: float = 200_000,
 ) -> List[dict]:
     """
-    Analyze which bundles are worth buying given selected items.
+    Say whether each product the selected items need is worth its price.
 
-    For each bundle, computes:
-    - Which selected items it contains
-    - Combined value of those items before any price: the bundle's own price
-      is what is weighed against it
-    - Whether the bundle is worth buying vs cost
+    A product is weighed the way the portfolio weighs any purchase: the value
+    of the whole selection, less the value of the selection without the items
+    the product supplies, against the cost the same change saves. An item with
+    a price of its own is bought on its own, so no product supplies it.
 
     Args:
         selected_ids: IDs of items selected by portfolio optimizer
         item_results: Per-item simulation results keyed by ID
-        horizon_years: Planning horizon for total cost
+        stack_qaly_fn: Total QALYs of a set of items
+        stack_cost_fn: Discounted lifetime cost of a set of items
+        wtp: Willingness-to-pay per QALY ($/QALY)
 
     Returns:
         List of dicts with bundle analysis, sorted by net value
     """
-    selected_set = set(selected_ids)
     results = []
-
     for bundle in BUNDLES.values():
-        overlap = [iid for iid in bundle.item_ids if iid in selected_set]
-        if not overlap:
+        supplied = [
+            item_id
+            for item_id in selected_ids
+            if (item_results[item_id].get("shared_product") or {}).get("name")
+            == bundle.name
+        ]
+        if not supplied:
             continue
-
-        value_sum = sum(
-            item_results[iid]["gross_value"] + item_results[iid]["total_cost"]
-            for iid in overlap
-            if iid in item_results
-        )
-        total_cost = bundle.annual_cost * horizon_years
-        net = value_sum - total_cost
-        worth_it = value_sum > total_cost
-
+        rest = [item_id for item_id in selected_ids if item_id not in supplied]
+        value = (stack_qaly_fn(list(selected_ids)) - stack_qaly_fn(rest)) * wtp
+        total_cost = stack_cost_fn(list(selected_ids)) - stack_cost_fn(rest)
+        net = value - total_cost
         results.append(
             {
                 "bundle_id": bundle.id,
                 "bundle_name": bundle.name,
                 "annual_cost": bundle.annual_cost,
                 "total_cost": total_cost,
-                "selected_items": overlap,
-                "n_selected": len(overlap),
+                "selected_items": supplied,
+                "n_selected": len(supplied),
                 "n_total": len(bundle.item_ids),
-                "combined_value": value_sum,
+                "combined_value": value,
                 "net_value": net,
-                "worth_it": worth_it,
+                "worth_it": net > 0,
             }
         )
 

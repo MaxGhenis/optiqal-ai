@@ -4910,6 +4910,36 @@ def build_public_policy_spec(
     }
 
 
+def blank_entry(entry: CatalogEntry) -> CatalogEntry:
+    """``entry`` with nothing left but what identifies it.
+
+    For an item that can't be valued yet. It has no effect, no harm and no
+    price, and it interacts with nothing. Every field not named here takes its
+    empty default, so a field added to the record later is blank as well.
+    """
+    return CatalogEntry(
+        id=entry.id,
+        name=entry.name,
+        category=entry.category,
+        hr_observed=1.0,
+        log_sd=entry.log_sd,
+        conf_alpha=entry.conf_alpha,
+        conf_beta=entry.conf_beta,
+        annual_cost=0.0,
+        has_direct_mortality_effect=False,
+        exclusive_group=entry.exclusive_group,
+        notes=entry.notes,
+        sources=list(entry.sources),
+        study_ids=list(entry.study_ids),
+        evidence_quality=entry.evidence_quality,
+        study_quality=entry.study_quality,
+        public_lane=entry.public_lane,
+        public_condition=entry.public_condition,
+        public_display_category_override=entry.public_display_category_override,
+        ground_up_only=entry.ground_up_only,
+    )
+
+
 CATALOG_EXERCISE_MODELS = ("measured", "legacy")
 
 
@@ -5127,8 +5157,8 @@ def simulate_catalog_entry(
     """Simulate one catalog entry and return its row and its total-QALY draws.
 
     This is the per-entry body of ``simulate_catalog``, and the decision
-    analyzer calls it too, so a decision without overrides reproduces the
-    catalog row exactly. The returned draws are the per-simulation total QALY
+    analyzer calls it too, so a decision without overrides has the catalog
+    row's effects exactly. The returned draws are the per-simulation total QALY
     change: the mortality-and-harm draws of the vectorized simulation plus the
     QoL-effect draws plus the (deterministic) sleep QoL. ``total_qaly`` is
     their mean, and ``p_benefit``, ``p_harm``, the 95% interval (``ci_low``,
@@ -5257,8 +5287,9 @@ def simulate_catalog_entry(
         net_qaly_ci = [0.0, 0.0]
     # Survival-weighted discounted cost. An item sold only inside a product
     # (NR, ubiquinol, astaxanthin, etc.) shows its share of the product's
-    # price here; a set of items pays for the whole product once, through
-    # ``shared_product`` (``bundles.purchase_cost``).
+    # price here, for comparing items. No purchase costs that share: anything
+    # that prices a choice (a decision, a stack, a portfolio step) charges the
+    # whole product once, through ``shared_product`` (``bundles.purchase_cost``).
     effective_cost = (
         entry.effective_annual_cost(insurance)
         if annual_cost_override is None

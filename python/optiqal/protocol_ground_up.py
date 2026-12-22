@@ -13,7 +13,7 @@ import os
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import date
 from pathlib import Path
@@ -28,6 +28,7 @@ from .catalog import (
     UNINSURED,
     CatalogEntry,
     InsuranceContext,
+    blank_entry,
     public_display_category,
 )
 from .confounding import (
@@ -108,9 +109,9 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_SANITY_RANGE,
 )
 from .publishing import (
+    LOG_NOT_READ,
     PRIVATE_INPUTS_NOTE,
-    redact_personal_inputs,
-    without_revealing_items,
+    without_private_inputs,
 )
 from .qol_annotations import (
     general_qol_evidence_for,
@@ -351,11 +352,13 @@ class ProtocolContext:
     # valued (needs input) and the payload is the same whatever the log
     # holds.
     publish_hypnotic_log: bool = False
-    # The declared routine, alcohol intake, BP status and medication, and the
-    # workout log's weekly summary feed the model but are not published: the
-    # output leaves them (and text quoting them) out unless this is set. See
-    # optiqal/publishing.py.
+    # The declared routine, alcohol intake, blood pressure and workout log are
+    # private. Unless this is set, ``main`` values its output without them, so
+    # the output cannot depend on them. See optiqal/publishing.py.
     publish_personal_inputs: bool = False
+    # Off: ``load_baseline`` leaves the workout, blood-pressure and alcohol logs
+    # closed. ``publishing.without_private_inputs`` turns it off.
+    read_private_logs: bool = True
     # The person's declared routine and inputs (strength, intervals, alcohol,
     # BP medication; source "self_report"). One precedence for every answer: a
     # value set on ``profile`` in code wins, then this self-report, then
@@ -864,22 +867,20 @@ def apply_spec_to_catalog_entry(
 
     The price is ``annual_cost`` when given, else the spec's own, and then the
     item is bought on its own at that price; else the entry keeps its price or
-    its share of a product. An item its inputs hold back carries no harms and
-    interacts with nothing.
+    its share of a product. An item its inputs hold back is a blank entry: only
+    what identifies it is kept.
     """
     resolved = resolve_stack_spec(spec, base_entry)
+    if resolved.input_status is not None:
+        return replace(
+            blank_entry(base_entry),
+            notes=resolved.rationale or base_entry.notes,
+            sources=list(resolved.sources or base_entry.sources),
+        )
     if annual_cost is None:
         annual_cost = resolved.annual_cost
     if annual_cost is not None:
         base_entry = replace(base_entry, bundle_id=None, bundle_cost_share=0.0)
-    if resolved.input_status is not None:
-        base_entry = replace(
-            base_entry,
-            harm_effects=[],
-            interaction_tags=[],
-            interaction_rules=[],
-            benefit_tags=[],
-        )
     return replace(
         base_entry,
         hr_observed=resolved.observed_hr,
@@ -2563,6 +2564,14 @@ def resolve_hypertension_input(
     probability = profile.hypertension_probability
     if measured is None:
         measured = classify_blood_pressure(blood_pressure)
+    # What was said and measured, kept apart from the status it adds up to: one
+    # of them decides the status and hides the others, and a later reader may
+    # change that one.
+    result["answers"] = {
+        "diagnosed": profile.has_hypertension,
+        "probability": probability,
+        "measured": measured,
+    }
 
     if profile.has_hypertension:
         status = "declared_hypertensive"
@@ -2700,7 +2709,7 @@ def hypertension_input_for(
     """
     profile = declared_profile(context)
     stored = (baseline.get("profile_inputs") or {}).get("hypertension") or {}
-    status = stored.get("status")
+    answers = stored.get("answers") or {}
     medication, source = resolve_bp_medication(
         profile, self_report_for(baseline, context)
     )
@@ -2710,19 +2719,14 @@ def hypertension_input_for(
     if not profile.has_hypertension and profile.hypertension_probability is None:
         profile = replace(
             profile,
-            has_hypertension=status == "declared_hypertensive",
-            hypertension_probability={
-                "declared_normotensive": 0.0,
-                "declared_probability": stored.get("probability"),
-            }.get(status),
+            has_hypertension=bool(answers.get("diagnosed")),
+            hypertension_probability=answers.get("probability"),
         )
     resolved = resolve_hypertension_input(
         replace(profile, taking_bp_medication=medication),
         {},
         context.unknown_hypertension,
-        measured={"measured_hypertensive": True, "measured_normotensive": False}.get(
-            status
-        ),
+        measured=answers.get("measured"),
     )
     resolved["taking_bp_medication_source"] = source
     if "readings" in stored:
@@ -2979,11 +2983,16 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         if has_product_mappings
         else {}
     )
-    exercise_baseline = ex.load_exercise_baseline(
-        conn, anchor_date, context.self_reported_routine
-    )
-    blood_pressure = read_blood_pressure(conn)
-    alcohol_intake = read_alcohol_intake(conn)
+    if context.read_private_logs:
+        exercise_baseline = ex.load_exercise_baseline(
+            conn, anchor_date, context.self_reported_routine
+        )
+        blood_pressure = read_blood_pressure(conn)
+        alcohol_intake = read_alcohol_intake(conn)
+    else:
+        exercise_baseline = ex.unknown_exercise_baseline(LOG_NOT_READ, anchor_date)
+        blood_pressure = {"n_days": 0, "source": LOG_NOT_READ}
+        alcohol_intake = {"n_days": 0, "source": LOG_NOT_READ}
     # Logged zolpidem doses (counts only, never dates) for the
     # middle-of-the-night rescue item's frequency; a product the person maps
     # to that item counts as zolpidem too. Read only when the output may
@@ -3011,7 +3020,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             blood_pressure,
             context.unknown_hypertension,
             publish_readings=(
-                context.publish_bp_readings and context.publish_personal_inputs
+                context.publish_bp_readings and context.read_private_logs
             ),
             routine=context.self_reported_routine,
         ),
@@ -6206,8 +6215,11 @@ def estimate_item(
         # Its price is not in the item's own cost: a state pays it once.
         "shared_product": shared_product,
         # What the item is bought as, for labels only: nothing is priced by it.
-        "_supplying_product": resolve_supplying_products(baseline, [item["id"]]).get(
-            item["id"]
+        # An overlay's own price is for the item alone, whatever it came in.
+        "_supplying_product": (
+            None
+            if resolved.annual_cost is not None
+            else resolve_supplying_products(baseline, [item["id"]]).get(item["id"])
         ),
         "cost_per_qaly": (
             None if item_cost_per_qaly is None else round(item_cost_per_qaly)
@@ -6534,6 +6546,19 @@ def item_price(
     return own_price, None
 
 
+def items_by_product(
+    item_ids: Iterable[str],
+    estimates_by_id: Mapping[str, Mapping[str, Any]],
+) -> dict[str, list[str]]:
+    """The listed items each shared product supplies, by the product's name."""
+    by_product: dict[str, list[str]] = {}
+    for item_id in _ordered_state_ids(list(item_ids)):
+        product = (estimates_by_id.get(item_id) or {}).get("shared_product")
+        if product:
+            by_product.setdefault(str(product["name"]), []).append(item_id)
+    return by_product
+
+
 def co_packaged_item_ids(
     item_ids: Iterable[str],
     estimates_by_id: Mapping[str, Mapping[str, Any]],
@@ -6545,14 +6570,9 @@ def co_packaged_item_ids(
     keep taking" is not an executable action, so drop rows carry this so the
     report can say which drops only work at product granularity.
     """
-    by_product: dict[str, list[str]] = {}
-    for item_id in _ordered_state_ids(list(item_ids)):
-        product = (estimates_by_id.get(item_id) or {}).get("shared_product")
-        if product:
-            by_product.setdefault(str(product["name"]), []).append(item_id)
     return {
         item_id: [sibling for sibling in members if sibling != item_id]
-        for members in by_product.values()
+        for members in items_by_product(item_ids, estimates_by_id).values()
         if len(members) > 1
         for item_id in members
     }
@@ -6570,7 +6590,7 @@ def build_state_marginal_decision_table(
         current_ids, estimates_by_id, specs, context
     )
     current_draws = current_state["_draws"]
-    current_cost = float(current_state["modeled_total_cost"])
+    current_cost = protocol_state_cost(current_state)
     co_packaged = co_packaged_item_ids(current_ids, estimates_by_id)
 
     rows: list[dict[str, Any]] = []
@@ -6592,7 +6612,7 @@ def build_state_marginal_decision_table(
         new_draws = new_state["_draws"]
         delta_draws = new_draws - current_draws
         delta_qaly = float(np.mean(delta_draws))
-        delta_cost = float(new_state["modeled_total_cost"]) - current_cost
+        delta_cost = protocol_state_cost(new_state) - current_cost
         paired_state_correlation = draw_correlation(current_draws, new_draws)
         independent_delta_sd = math.sqrt(
             float(np.var(current_draws)) + float(np.var(new_draws)),
@@ -6775,11 +6795,16 @@ def protocol_optimizer_neighbors(
     state_ids: list[str],
     universe_ids: list[str],
     exclusive_groups: dict[str, str],
+    products: Mapping[str, Collection[str]] | None = None,
+    worth_adding: Collection[str] = (),
 ) -> list[list[str]]:
     """Generate add/drop/swap neighbors for local full-state search.
 
     A current item outside ``universe_ids`` is held: it is never dropped, nor
-    swapped out for another member of its exclusive group.
+    swapped out for another member of its exclusive group. A product costs the
+    same with one of its items taken as with all, so each of ``products`` (its
+    items by name) is also dropped whole, and added with all of its items that
+    are ``worth_adding``.
     """
     selected = set(state_ids)
     held = selected - set(universe_ids)
@@ -6823,6 +6848,17 @@ def protocol_optimizer_neighbors(
                 )
                 continue
         add_neighbor(state_ids + [item_id])
+
+    for members in (products or {}).values():
+        add_neighbor([i for i in state_ids if i in held or i not in members])
+        add_neighbor(
+            state_ids
+            + [
+                i
+                for i in universe_ids
+                if i in members and i in worth_adding and i not in selected
+            ]
+        )
 
     return neighbors
 
@@ -6902,6 +6938,12 @@ def optimize_protocol_state(
     initial_ids = feasible_protocol_state(
         active_ids, exclusive_groups, set(active_ids) - set(universe_ids)
     )
+    products = items_by_product(universe_ids, estimates_by_id)
+    worth_adding = {
+        item_id
+        for item_id in universe_ids
+        if estimates_by_id[item_id]["total_qaly"] > 0
+    }
     state_cache: dict[tuple[str, ...], dict[str, Any]] = {}
 
     def evaluate_ids(item_ids: list[str]) -> dict[str, Any]:
@@ -6929,6 +6971,8 @@ def optimize_protocol_state(
             current_ids,
             universe_ids,
             exclusive_groups,
+            products,
+            worth_adding,
         ):
             neighbor_state = evaluate_ids(neighbor_ids)
             neighbor_objective_value = state_objective_value(
@@ -7078,9 +7122,6 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
         return []
     lines = []
     htn = inputs["hypertension"]
-    if htn.get("published") is False:
-        lines.append("- Blood pressure: answered or measured, not published")
-        return lines + _render_alcohol_input_lines(inputs["alcohol"])
     readings = htn["readings"]
     # Say where a declared medication answer came from when it was the
     # self-report; a profile value keeps the wording it had.
@@ -7101,9 +7142,14 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
                 f"modeled as the expectation over a {htn['probability']:.1%} prevalence prior "
                 f"(NCHS Data Brief 511, {prior['sex']} {prior['age_band']}{conditioned})"
             )
+        why = (
+            f"{LOG_NOT_READ}, so"
+            if readings["source"] == LOG_NOT_READ
+            else f"{readings['n_days']} reading days in health.db, so"
+        )
         lines.append(
-            f"- Blood pressure: **needs input**; {readings['n_days']} reading days in "
-            f"health.db, so hypertension status is unknown and {treatment}"
+            f"- Blood pressure: **needs input**; {why} hypertension status is "
+            f"unknown and {treatment}"
         )
     elif htn["status"].startswith("measured"):
         means = (
@@ -7126,6 +7172,11 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
 
 
 def _render_alcohol_input_lines(alcohol: dict[str, Any]) -> list[str]:
+    if alcohol["needs_input"] and alcohol.get("source") == LOG_NOT_READ:
+        return [
+            f"- Alcohol intake: **needs input**; {LOG_NOT_READ}, so intake is unknown "
+            "(not assumed zero)"
+        ]
     if alcohol["needs_input"]:
         return [
             "- Alcohol intake: **needs input**; no self-report and no logged intake "
@@ -7133,8 +7184,6 @@ def _render_alcohol_input_lines(alcohol: dict[str, Any]) -> list[str]:
             f"{alcohol.get('logged_n_days', 0)} logged days), so intake is unknown "
             "(not assumed zero)"
         ]
-    if alcohol.get("published") is False:
-        return ["- Alcohol intake: known, not published"]
     return [
         f"- Alcohol intake: {alcohol['drinks_per_week']:.1f} drinks/week "
         f"({alcohol['status'].replace('_', ' ')})"
@@ -7418,6 +7467,8 @@ def render_markdown(payload: dict[str, Any]) -> str:
 
 def main(context: ProtocolContext | None = None) -> None:
     context = resolve_protocol_context(context)
+    if not context.publish_personal_inputs:
+        context = without_private_inputs(context)
     baseline = load_baseline(context)
     # Blood-pressure and alcohol inputs come from health.db; an unknown status
     # becomes a prior expectation (or needs-input flag), never a silent "no".
@@ -7432,8 +7483,6 @@ def main(context: ProtocolContext | None = None) -> None:
     # An item whose personal input is missing (or shows it does not apply) is
     # valued at 0 and kept out of every ranking, decision and optimizer.
     protocol_items = apply_spec_input_statuses(protocol_items, specs)
-    if not context.publish_personal_inputs:
-        protocol_items = without_revealing_items(protocol_items, baseline)
 
     internal_estimates = [
         estimate_item(
@@ -7563,8 +7612,6 @@ def main(context: ProtocolContext | None = None) -> None:
         "items": estimates,
     }
 
-    if not context.publish_personal_inputs:
-        payload = redact_personal_inputs(payload)
     context.output_json.write_text(json.dumps(payload, indent=2) + "\n")
     context.output_md.write_text(render_markdown(payload) + "\n")
 
