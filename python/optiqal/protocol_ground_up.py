@@ -2703,8 +2703,8 @@ def hypertension_input_for(
 
     Answer by answer, what the context declares wins, and the baseline supplies
     what the context leaves open: what was measured, or answered when it was
-    loaded. The status is then resolved once from the answers together, as if
-    they had all been there from the start. The one reader of this input on the
+    loaded. The status is then resolved once, as if each question had had only
+    its latest answer from the start. The one reader of this input on the
     ground-up path, so a new declaration is never overwritten by an older
     baseline.
 
@@ -2803,7 +2803,7 @@ def apply_profile_inputs(
 
 
 def needs_input_flags(baseline: dict[str, Any]) -> list[str]:
-    """Profile inputs the model had to assume because health.db lacks them."""
+    """Profile inputs the model had to assume: not on record, or not read."""
     inputs = baseline.get("profile_inputs") or {}
     flags = []
     if (inputs.get("hypertension") or {}).get("needs_input"):
@@ -3341,7 +3341,7 @@ BP_STATUS_TEXT = {
     "measured_normotensive": "measured normotensive from health.db readings",
     "declared_normotensive": "declared not hypertensive",
     "declared_probability": "not known (a declared probability)",
-    "unknown": "not known (no diagnosis or readings to go on)",
+    "unknown": "not known (no diagnosis and no usable readings)",
 }
 
 
@@ -4660,7 +4660,7 @@ def build_bp_cuff_spec(baseline: dict[str, Any], context: ProtocolContext) -> St
             f"({BP_STATUS_TEXT[status]}), so a cuff detects nothing "
             "new (value 0). Re-checking yearly for new hypertension is not modeled."
             if known
-            else "Needs your blood pressure: there is no diagnosis or reading to go on, "
+            else "Needs your blood pressure: there is no diagnosis and no usable reading, "
             "and the model is set not to use a prevalence prior "
             "(unknown_hypertension='assume_false')."
         )

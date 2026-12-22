@@ -524,8 +524,8 @@ def find_optimal_portfolio_with_costs(
     ``max_interventions``, or when neither a single item nor a product tried
     this way has positive marginal net value. Exact ties in marginal net value
     go to the first id in sorted order. The search is greedy, so another stack
-    may still be better, and where items interact, so may a set of one product's
-    items that this order skips.
+    may still be better. So may a set of one product's items that this order
+    skips, where items interact, or harm, or need the product for longer.
 
     Args:
         single_qalys: Dict mapping intervention ID to single QALY gain

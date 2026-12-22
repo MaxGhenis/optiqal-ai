@@ -26,12 +26,33 @@ def format_header(config) -> str:
     return "\n".join(lines)
 
 
+SHARE_NOTE = (
+    "* Sold only inside a product. This row counts its share of that product's "
+    "price; the portfolio charges the whole product."
+)
+
+
+def _item_price(row: Mapping[str, Any]) -> str:
+    """An item's price a year, the one its gross value counts."""
+    if row.get("shared_product"):
+        return f"{row['effective_annual_cost']:.0f}"
+    return f"{row['annual_cost']}"
+
+
+def _share_mark(row: Mapping[str, Any]) -> str:
+    return " *" if row.get("shared_product") else ""
+
+
+def _share_note(rows: Sequence[Mapping[str, Any]]) -> List[str]:
+    return [SHARE_NOTE] if any(row.get("shared_product") for row in rows) else []
+
+
 def format_item_table(item_results: List[dict]) -> str:
     """Every item on its own, by gross value.
 
-    An item sold only inside a product is shown, and placed, at its share of the
-    product's price: a comparison, not an offer. The portfolio, bundle and
-    decision sections charge the whole product.
+    An item sold only inside a product is priced, and placed, at its share of
+    the product's price: a comparison, not an offer. The portfolio, bundle and
+    decision sections charge what a choice adds to the stack.
     """
     lines = [
         "",
@@ -44,15 +65,9 @@ def format_item_table(item_results: List[dict]) -> str:
             f"{i:<3} {r['name']:<30} {r['category']:<20} "
             f"{r['hr_observed']:.2f}→{r['hr_corrected']:.3f} "
             f"{r['days']:>+7.1f} {r['p_benefit']:>4.0%} "
-            f"${r['annual_cost']:>6} ${r['gross_value']:>+9,.0f}"
-            f"{' *' if r.get('shared_product') else ''}"
+            f"${_item_price(r):>6} ${r['gross_value']:>+9,.0f}{_share_mark(r)}"
         )
-    if any(r.get("shared_product") for r in item_results):
-        lines.append(
-            "* Sold only inside a product. Its gross value here counts its share of "
-            "that product's price; the portfolio charges the whole product."
-        )
-    return "\n".join(lines)
+    return "\n".join([*lines, *_share_note(item_results)])
 
 
 def step_item_ids(step: Mapping[str, Any]) -> List[str]:
@@ -109,10 +124,10 @@ def format_excluded(
     for r in excluded:
         lines.append(
             f"  {r['name']:<30} [{r['category']:<20}] "
-            f"{r['days']:>+6.1f}d ${r['annual_cost']:>6}/yr "
-            f"gross=${r['gross_value']:>+8,.0f}"
+            f"{r['days']:>+6.1f}d ${_item_price(r):>6}/yr "
+            f"gross=${r['gross_value']:>+8,.0f}{_share_mark(r)}"
         )
-    return "\n".join(lines)
+    return "\n".join([*lines, *_share_note(excluded)])
 
 
 def format_category_summary(

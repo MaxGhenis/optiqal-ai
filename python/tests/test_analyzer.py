@@ -560,7 +560,18 @@ class TestReport:
         assert "EXCLUDED" in report
         assert "BY CATEGORY" in report
         assert "BUNDLE" in report
-        assert "* Sold only inside a product." in report
+        # The item table and the excluded list price an ingredient at the share
+        # its gross value counts, and both say so.
+        assert report.count("* Sold only inside a product.") == 2
+        for row in result.item_results:
+            if row["shared_product"]:
+                price = f"{row['effective_annual_cost']:.0f}"
+                lines = [
+                    line
+                    for line in report.splitlines()
+                    if f" {row['name']} " in line and line.endswith(" *")
+                ]
+                assert lines and all(f"{price:>6}" in line for line in lines)
 
     def test_report_with_decisions(self, config):
         result = analyze(

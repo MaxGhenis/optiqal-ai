@@ -610,10 +610,12 @@ def test_the_semaglutide_note_matches_the_person(db_with, changes, glycemic):
 
 
 def _in_each_place(field, *values):
-    """An answer to one question: none, or a value on the profile or routine."""
+    """Answers to one question: none, one on the profile or routine, or both."""
+    on_profile, on_routine = ("profile", field), ("routine", field)
     return [
         {},
-        *({(place, field): v} for place in ("profile", "routine") for v in values),
+        *({place: v} for place in (on_profile, on_routine) for v in values),
+        *({on_profile: v, on_routine: w} for v in values for w in values if v != w),
     ]
 
 
