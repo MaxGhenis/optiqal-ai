@@ -26,6 +26,7 @@ from optiqal.catalog import (
 from optiqal.harm_annotations import DIRECT_HARM_EVIDENCE
 from optiqal.profile import Profile
 from optiqal.qol_annotations import GENERAL_QOL_EVIDENCE
+from optiqal.sleep_items import CBT_I_ID, SLEEP_EXTENSION_ID, ZOLPIDEM_MOTN_ID
 
 FLU = pi.FLU_VACCINE_ID
 SYNTHETIC_PROFILE = Profile(40, "male", "normal", "never", False)
@@ -89,10 +90,21 @@ def test_fever_harm_is_the_cochrane_excess_times_the_ari_qald():
 CATALOG_CATEGORIES = sorted({entry.category for entry in CATALOG.values()})
 
 
-def test_preventive_items_are_the_only_ground_up_only_entries():
-    assert {
-        item_id for item_id, entry in CATALOG.items() if entry.ground_up_only
-    } == set(pi.PREVENTIVE_ITEM_IDS)
+SHELL_IDS = {
+    *pi.PREVENTIVE_ITEM_IDS,
+    CBT_I_ID,
+    SLEEP_EXTENSION_ID,
+    ZOLPIDEM_MOTN_ID,
+}
+
+
+def test_ground_up_only_entries_are_exactly_the_null_shells():
+    shells = {item_id for item_id, e in CATALOG.items() if e.ground_up_only}
+    assert shells == SHELL_IDS
+    for item_id in shells:
+        entry = CATALOG[item_id]
+        assert entry.hr_observed == 1.0 and entry.qol_annual == 0.0
+        assert not any((entry.sleep_component_relief or {}).values())
 
 
 @settings(max_examples=60, deadline=None)
@@ -128,7 +140,7 @@ def test_generic_analysis_never_lists_the_null_shells():
     from optiqal.analyzer import AnalysisConfig, analyze
     from optiqal.catalog import simulate_catalog
 
-    ids = set(pi.PREVENTIVE_ITEM_IDS)
+    ids = SHELL_IDS
     categories = sorted({CATALOG[item_id].category for item_id in ids})
     result = analyze(
         AnalysisConfig(

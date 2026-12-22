@@ -1329,9 +1329,10 @@ _add(
 # Metric-change sleep items (added 2026-11-29). Their relief fractions are
 # personal: the ground-up spec computes them at runtime from the person's
 # baseline sleep metrics (optiqal/sleep_items.py). The catalog lists the
-# components each item acts on at relief 0.0, so the sleep-stack search and
-# the overlap tags see them while the population catalog path, which has no
-# personal baseline to compute a counterfactual on, credits nothing.
+# components each item acts on at relief 0.0, so the ground-up sleep-stack
+# search and overlap tags see them. They are ground_up_only: a population path
+# has no personal baseline to compute a counterfactual on, and listing the
+# shell there would show the item as worth nothing.
 _add(
     _catalog_entry(
         CBT_I_ID,
@@ -1372,6 +1373,7 @@ _add(
         ],
         # ACP grades the CBT-I evidence moderate quality (strong recommendation).
         evidence_quality="moderate",
+        ground_up_only=True,
     )
 )
 _add(
@@ -1408,6 +1410,7 @@ _add(
             "in optiqal/sleep_items.py."
         ),
         evidence_quality="moderate",
+        ground_up_only=True,
     )
 )
 _add(
@@ -1460,6 +1463,7 @@ _add(
             "optiqal/sleep_items.py."
         ),
         evidence_quality="moderate",
+        ground_up_only=True,
     )
 )
 _add(

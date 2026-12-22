@@ -127,20 +127,20 @@
    "rx_after_apap_if_needed": {
     "daridorexant_25mg": {
      "marginal_qaly": [
-      -0.0012,
-      0.0018
+      -0.0014,
+      0.0016
      ]
     },
     "trazodone_50mg": {
      "marginal_qaly": [
-      -0.015,
-      -0.0116
+      -0.0153,
+      -0.0113
      ]
     },
     "doxepin_3mg": {
      "marginal_qaly": [
-      -0.0039,
-      -0.0009
+      -0.0046,
+      -0.0016
      ]
     }
    }
