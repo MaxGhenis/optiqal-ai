@@ -409,7 +409,9 @@ def test_fast_path_cost_overrides_equal_overridden_estimates(real_inputs):
     )
     overridden = {
         item_id: (
-            estimate | {"modeled_total_cost": overrides[item_id]}
+            # An override is the item's whole cost, its share of a product too.
+            estimate
+            | {"modeled_total_cost": overrides[item_id], "shared_product": None}
             if item_id in overrides
             else estimate
         )

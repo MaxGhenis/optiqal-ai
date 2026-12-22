@@ -74,6 +74,8 @@ def sleep_domain_reasons(item: Mapping[str, Any]) -> list[str]:
 
 
 def _is_candidate(item: Mapping[str, Any]) -> bool:
+    if item.get("input_status"):
+        return False  # held by its inputs: no value to search over
     return str(
         item.get("status", "")
     ) in pgu.CURRENT_STACK_STATUSES or pgu.is_actionable_item(dict(item))
@@ -247,6 +249,15 @@ class SleepStackEvaluator:
             float(np.mean(self.draws[item_id])) for item_id in self.universe_ids
         ]
         self.universe_cost = [self.cost[item_id] for item_id in self.universe_ids]
+        # An overridden cost is the whole cost, so its product is not added.
+        priced = {i: estimates_by_id[i] for i in all_ids if i not in overrides}
+        self.base_products = pgu.shared_product_costs(
+            [i for i in self.base_ids if i in priced], priced
+        )
+        self.universe_products = [
+            pgu.shared_product_costs([i], priced) if i in priced else {}
+            for i in self.universe_ids
+        ]
 
     def state_ids(self, subset: Sequence[int]) -> list[str]:
         return self.base_ids + [self.universe_ids[index] for index in subset]
@@ -264,7 +275,15 @@ class SleepStackEvaluator:
         )
 
     def total_cost(self, subset: Sequence[int]) -> float:
-        return self.base_cost + sum(self.universe_cost[index] for index in subset)
+        products = dict(self.base_products)
+        for index in subset:
+            for name, cost in self.universe_products[index].items():
+                products[name] = max(products.get(name, 0.0), cost)
+        return (
+            self.base_cost
+            + sum(self.universe_cost[index] for index in subset)
+            + sum(products.values())
+        )
 
     def state_draws(self, subset: Sequence[int]) -> np.ndarray:
         draws = self.base_draws.copy()

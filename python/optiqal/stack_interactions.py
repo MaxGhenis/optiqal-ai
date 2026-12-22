@@ -14,9 +14,10 @@ from .harm_annotations import (
     HarmGuardMode,
     guard_catalog_entries,
 )
+from .intervention import HarmEffect
 from .lifecycle import get_mortality_rate
 from .profile import Profile, get_baseline_mortality_multiplier
-from .simulate import expected_event_loss
+from .simulate import expected_event_loss, expected_incident_condition_loss
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 
 SLEEP_COMPONENT_RETENTION = (1.0, 0.55, 0.30, 0.15)
@@ -348,6 +349,90 @@ def _expected_benefit_overlap_qaly(
     return total_penalty, details
 
 
+def _expected_condition_loss(
+    harm: HarmEffect,
+    yearly_excess_risk: np.ndarray,
+    profile: Profile,
+    survival: np.ndarray,
+    discount: np.ndarray,
+) -> float:
+    """Expected loss when the harm's relative risk is ``1 + yearly_excess_risk``."""
+    peak = float(np.max(yearly_excess_risk, initial=0.0))
+    if peak <= 0:
+        return 0.0
+    ages = profile.age + np.arange(len(survival))
+    return float(
+        expected_incident_condition_loss(
+            survival,
+            yearly_excess_risk / peak,
+            discount,
+            harm.baseline_incidence.rates(ages, profile.sex),
+            1.0 + peak,
+            harm.chronic_annual_qaly_loss.mean,
+        )[0]
+    )
+
+
+def dose_band_refund_qaly(
+    item_ids: List[str],
+    catalog_entries: Dict[str, CatalogEntry],
+    profile: Profile,
+    survival: np.ndarray,
+    discount: np.ndarray,
+    item_active_years: Optional[Dict[str, float]] = None,
+    active_years: Optional[float] = None,
+) -> Tuple[float, List[dict]]:
+    """QALYs to give back when a stack holds several dose bands of one harm.
+
+    Each item's own value charges its band's full harm. Items sharing a
+    ``dose_band_group`` are one exposure, and its dose band is the highest any
+    active member carries that year. The refund is the sum of the members'
+    expected losses less the loss at that yearly maximum, so the stack ends up
+    charged for the one band it is in.
+    """
+    groups: Dict[str, List[tuple]] = defaultdict(list)
+    for item_id in dict.fromkeys(item_ids):
+        entry = catalog_entries.get(item_id)
+        for harm in getattr(entry, "harm_effects", None) or []:
+            if harm.dose_band_group is not None:
+                groups[harm.dose_band_group].append((item_id, harm))
+
+    total = 0.0
+    details: List[dict] = []
+    for group, members in sorted(groups.items()):
+        if len(members) < 2:
+            continue
+        excess_risk = [
+            max(harm.relative_risk.mean - 1.0, 0.0)
+            * _active_years_curve(
+                len(survival), (item_active_years or {}).get(item_id, active_years)
+            )
+            for item_id, harm in members
+        ]
+
+        charged = sum(
+            _expected_condition_loss(harm, risk, profile, survival, discount)
+            for (_, harm), risk in zip(members, excess_risk)
+        )
+        refund = charged - _expected_condition_loss(
+            members[0][1], np.max(excess_risk, axis=0), profile, survival, discount
+        )
+        if refund <= 0:
+            continue
+        total += refund
+        details.append(
+            {
+                "id": f"dose_band:{group}",
+                "description": "One exposure charged once, at its highest dose band.",
+                "requires_tags": [],
+                "matched_tag_count": len(members),
+                "item_ids": sorted(item_id for item_id, _ in members),
+                "penalty_qaly": refund,
+            }
+        )
+    return total, details
+
+
 def expected_stack_interaction_qaly(
     item_ids: List[str],
     catalog_entries: Dict[str, CatalogEntry],
@@ -359,16 +444,26 @@ def expected_stack_interaction_qaly(
     item_qalys: Optional[Dict[str, float]] = None,
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
     overlap_order: OverlapOrder = DEFAULT_OVERLAP_ORDER,
+    harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
 ) -> Tuple[float, List[dict]]:
     """
-    Return expected stack-level interaction QALY penalty and triggered rule details.
+    Return expected stack-level interaction QALYs and the details behind them.
 
-    The penalty is evaluated once per triggered rule for the whole stack,
-    avoiding per-item double counting. ``overlap_order`` ranks members of a
-    benefit cluster by claimed value alone (default, the minimum-penalty
-    queue) or by evidence tier then claimed value.
+    Three parts: the harm rules several items trigger together (each evaluated
+    once for the whole stack), the overlap of benefits in one domain, and the
+    refund for one exposure charged at several dose bands. ``overlap_order``
+    ranks members of a benefit cluster by claimed value alone (default, the
+    minimum-penalty queue) or by evidence tier then claimed value.
+
+    ``catalog_entries`` are raw entries; ``harm_guard`` is applied to their
+    harms here, as in the single-item estimates. Pass entries that were
+    already guarded with ``harm_guard="benefits_only"``. ``item_qalys`` are
+    the items' gains, before their harms.
     """
     _validate_overlap_order(overlap_order)
+    catalog_entries = guard_catalog_entries(
+        {i: catalog_entries[i] for i in item_ids if i in catalog_entries}, harm_guard
+    )
     qaly_discount_rate = validate_qaly_discount_rate(qaly_discount_rate)
     survival = _baseline_survival(profile)
     discount = (1 / (1 + qaly_discount_rate)) ** np.arange(len(survival))
@@ -433,6 +528,18 @@ def expected_stack_interaction_qaly(
     total_penalty += overlap_penalty
     details.extend(overlap_details)
 
+    refund, refund_details = dose_band_refund_qaly(
+        item_ids,
+        catalog_entries,
+        profile,
+        survival,
+        discount,
+        item_active_years=item_active_years,
+        active_years=active_years,
+    )
+    total_penalty += refund
+    details.extend(refund_details)
+
     details.sort(key=lambda d: d["penalty_qaly"])
     return total_penalty, details
 
@@ -472,6 +579,7 @@ def build_stack_interaction_penalty_fn(
             item_qalys=item_qalys,
             benefit_tag_multipliers=benefit_tag_multipliers,
             overlap_order=overlap_order,
+            harm_guard="benefits_only",
         )
         return penalty
 

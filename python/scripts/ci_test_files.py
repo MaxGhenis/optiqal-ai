@@ -31,13 +31,13 @@ LOCAL_ONLY = (
 
 
 def files_for(part: str) -> list[str]:
-    """The test file names of ``part``, sorted."""
+    """The test files of ``part``, as sorted paths under ``tests``."""
     if part in SLOW_PARTS:
         return sorted(SLOW_PARTS[part])
     if part != "rest":
         raise ValueError(f"part must be one of {PARTS}, got {part!r}")
     named = {name for names in SLOW_PARTS.values() for name in names}
-    every = {path.name for path in TESTS.glob("test_*.py")}
+    every = {path.relative_to(TESTS).as_posix() for path in TESTS.rglob("test_*.py")}
     return sorted(every - named - set(LOCAL_ONLY))
 
 

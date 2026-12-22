@@ -799,10 +799,7 @@ def expected_incident_condition_loss(
 
         loss * sum_u discount[u] * survival[u] * (S0[u] - S1[u])
 
-    Because the relative risk multiplies the hazard, increments telescope: a
-    harm at RR ``a`` plus a second harm at RR ``b / a`` on the baseline
-    incidence ``a * h`` charges exactly what one harm at RR ``b`` charges on
-    ``h``. A relative risk at or below 1 gives no excess onset (never a
+    A relative risk at or below 1 gives no excess onset (never a
     benefit). Returns the nonnegative expected loss per draw, shape
     ``(n_draws,)``.
     """

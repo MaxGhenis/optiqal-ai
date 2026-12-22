@@ -288,7 +288,11 @@ def test_needs_input_relabel_keeps_current_items_current():
         missing_inputs=("something",),
     )
     item = {"id": CBT_I_ID, "status": "taking"}
-    assert pg.apply_spec_input_statuses([item], {CBT_I_ID: held}) == [item]
+    (updated,) = pg.apply_spec_input_statuses([item], {CBT_I_ID: held})
+    assert updated["status"] == updated["listed_status"] == "taking"
+    assert updated["input_status"] == "needs_input"
+    assert pg.active_state_item_ids([updated]) == [CBT_I_ID]
+    assert pg.optimizable_protocol_item_ids([updated]) == []
 
 
 # --- DROP = -ADD --------------------------------------------------------------
@@ -824,9 +828,7 @@ def _text_for(log):
     effect = zolpidem_motn_effect(
         {"metrics": {"waso_min": 60.0}}, log, sex="male", age=40
     )
-    return zolpidem_motn_personalization(
-        log, effect, sex="male", age=40, alcohol_drinks_per_week=0.0
-    )
+    return zolpidem_motn_personalization(log, effect, sex="male", age=40)
 
 
 def test_an_evening_dose_is_not_a_rescue_night_and_not_called_off_label():
@@ -1120,6 +1122,50 @@ def test_zolpidem_value_and_cost_scale_with_logged_rescue_nights(
     }
 
 
+def test_zolpidem_relief_is_what_the_logged_doses_are_already_buying():
+    """The measured nights include the doses, so relief looks back, not ahead."""
+    log = _memory_log(
+        [
+            (f"2030-03-{day:02d}", "zolpidem", 3.5, "night_waking")
+            for day in range(1, 26)
+        ]
+    )
+    share = log["rescue_nights_per_year"] / 365.25
+    measured = {"waso_min": 32.0, "latency_min": 20.0}
+    effect = zolpidem_motn_effect({"metrics": measured}, log, sex="male", age=40)
+    per_night = ZOLPIDEM_MOTN_EFFECT_PER_NIGHT[3.5]["waso_delta_min"]
+    now = _continuity_burden(32.0, 20.0)
+    without = _continuity_burden(32.0 - share * per_night, 20.0)
+    assert without > now > 0.0
+    assert effect.relief["continuity"] == pytest.approx((without - now) / now)
+    assert "sleep you would lose without them" in _text_for(log)
+
+
+def test_zolpidem_says_when_the_measured_burden_is_too_small_to_hold_the_gain():
+    log = _memory_log(
+        [
+            (f"2030-03-{day:02d}", "zolpidem", 3.5, "night_waking")
+            for day in range(1, 31)
+        ]
+    )
+    effect = zolpidem_motn_effect(
+        {"metrics": {"waso_min": 20.1, "latency_min": 20.0}}, log, sex="male", age=40
+    )
+    assert effect.relief["continuity"] == 1.0
+    assert effect.model_details["understated_components"] == ["continuity"]
+    text = zolpidem_motn_personalization(log, effect, sex="male", age=40)
+    assert "too low for sleep continuity" in text
+
+
+def test_zolpidem_tells_a_missing_measurement_from_a_missing_dose_log():
+    log = _memory_log([("2030-03-20", "zolpidem", 3.5, "night_waking")])
+    effect = zolpidem_motn_effect({"metrics": {}}, log, sex="male", age=40)
+    assert effect.needs_input == ("sleep_continuity_and_duration_metrics",)
+    text = zolpidem_motn_personalization(log, effect, sex="male", age=40)
+    assert "doses are logged" in text
+    assert "no zolpidem dose is logged" not in text
+
+
 def test_zolpidem_insurance_reaches_the_estimate(synthetic_snapshot, small_sims):
     conn, context = _publishing(synthetic_snapshot)
     _rescue_profile(conn)
@@ -1197,18 +1243,13 @@ def test_zolpidem_personalization_is_quiet_for_label_conformant_use():
     }
     inputs = {"metrics": {"waso_min": 60.0}}
     effect = zolpidem_motn_effect(inputs, log, sex="female", age=40)
-    text = zolpidem_motn_personalization(
-        log, effect, sex="female", age=40, alcohol_drinks_per_week=0.0
-    )
+    text = zolpidem_motn_personalization(log, effect, sex="female", age=40)
     assert "1.75 mg" in text and "for women and anyone over 65" in text
     assert "outside the labels" not in text
     assert "no time of day recorded" not in text
-    assert "alcohol" not in text
     assert "You also take" not in text
-    with_alcohol = zolpidem_motn_personalization(
-        log, effect, sex="female", age=40, alcohol_drinks_per_week=None
-    )
-    assert "alcohol" in with_alcohol
+    # The label's alcohol warning goes to everyone, so it reveals no answer.
+    assert "combining zolpidem with alcohol" in text
 
 
 def test_zolpidem_add_row_carries_the_sedation_rule_with_another_hypnotic(

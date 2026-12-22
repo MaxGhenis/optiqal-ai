@@ -252,25 +252,6 @@ class AgeBandedIncidence:
             if any(not 0 <= float(rate) <= 1 for _, rate in bands):
                 raise ValueError(f"{sex} incidence rates must be in [0, 1]")
 
-    def scaled(
-        self, factor: float, source: Optional[str] = None
-    ) -> "AgeBandedIncidence":
-        """The same bands with every rate multiplied by ``factor``.
-
-        Used for an intervention modeled as an increment over another one
-        that already multiplies the hazard by ``factor``.
-        """
-        factor = float(factor)
-        if not np.isfinite(factor) or factor < 0:
-            raise ValueError(
-                f"Incidence scale factor must be nonnegative, got {factor}"
-            )
-        return AgeBandedIncidence(
-            male=tuple((lower, rate * factor) for lower, rate in self.male),
-            female=tuple((lower, rate * factor) for lower, rate in self.female),
-            source=self.source if source is None else source,
-        )
-
     def rates(self, ages: Any, sex: str) -> np.ndarray:
         """Baseline annual incidence at each age for ``sex``."""
         if sex not in ("male", "female"):
@@ -308,6 +289,10 @@ class HarmEffect:
     baseline_incidence: Optional[AgeBandedIncidence] = None
     relative_risk: Optional[Distribution] = None
     chronic_annual_qaly_loss: Optional[Distribution] = None
+    # Incident-condition harms with the same group are dose bands of one
+    # exposure: a stack takes the highest band, not the sum
+    # (``stack_interactions.dose_band_refund_qaly``).
+    dose_band_group: Optional[str] = None
 
     def __post_init__(self) -> None:
         incident_fields = (
@@ -321,6 +306,10 @@ class HarmEffect:
             raise ValueError(
                 f"Harm {self.id}: baseline_incidence, relative_risk and "
                 "chronic_annual_qaly_loss must be set together"
+            )
+        if self.dose_band_group is not None and self.relative_risk is None:
+            raise ValueError(
+                f"Harm {self.id}: dose_band_group needs an incident-condition harm"
             )
 
 

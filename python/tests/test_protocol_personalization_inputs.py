@@ -42,11 +42,10 @@ def test_build_protocol_specs_matches_the_pipeline_profile():
     unresolved = dict(build_specs(legacy_baseline, legacy))
     unresolved.update(build_additional_specs(legacy_baseline, legacy))
     assert legacy_specs == unresolved
-    # The prior reaches the specs: the semaglutide note says BP is unknown.
-    assert (
-        build_protocol_specs(baseline, context)["semaglutide"].personalization
-        != legacy_specs["semaglutide"].personalization
-    )
+    # The prior reaches the specs: without one the cuff has nothing to go on.
+    with_prior = build_protocol_specs(baseline, context)["home_bp_cuff_yearly"]
+    assert with_prior.input_status is None
+    assert legacy_specs["home_bp_cuff_yearly"].input_status == "needs_input"
 
 
 def test_resolve_protocol_profile_carries_the_resolved_inputs():

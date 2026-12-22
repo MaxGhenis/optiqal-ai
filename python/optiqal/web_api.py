@@ -829,7 +829,10 @@ def build_frontier_response_with_policy(
         catalog_entries=entries,
         profile=config.profile,
         qaly_discount_rate=config.qaly_discount_rate,
-        item_qalys=single_qalys,
+        item_qalys={
+            item_id: analysis.item_results_by_id[item_id]["benefit_qaly"]
+            for item_id in single_qalys
+        },
         benefit_tag_multipliers=config.sleep_overlap_multipliers,
         harm_guard=config.harm_guard,
         overlap_order=config.overlap_order,

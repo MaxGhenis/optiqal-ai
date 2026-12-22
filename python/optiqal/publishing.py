@@ -26,6 +26,13 @@ NOT_PUBLISHED_TEXT = (
     "Personalized from declared or logged inputs that this output does not publish."
 )
 
+# Said whenever the gate is closed, whether or not anything was left out: a note
+# that appeared only then would itself give the answer away.
+PRIVATE_INPUTS_NOTE = (
+    "Private inputs are not published. An item that would state a private answer "
+    "is left out of this output, including the current stack and its totals."
+)
+
 # Items whose text or model details quote the workout log or declared routine.
 ROUTINE_TEXT_ITEM_IDS = frozenset(
     {
@@ -41,6 +48,9 @@ ROUTINE_TEXT_ITEM_IDS = frozenset(
 # Items whose text or model details quote blood-pressure status or medication.
 BP_TEXT_ITEM_IDS = frozenset({"garlic_1200", "semaglutide", BP_CUFF_ID})
 
+_BP_READING_FIELDS = ("mean_systolic", "mean_diastolic", "first_date", "last_date")
+# Each is a direct function of the declared or logged weekly dose.
+_ROUTINE_DERIVED_FIELDS = ("strength_headroom", "zone2_headroom")
 _PRIVATE_PROFILE_FIELDS = (
     "has_hypertension",
     "hypertension_probability",
@@ -89,9 +99,20 @@ def redact_personal_inputs(payload: dict[str, Any]) -> dict[str, Any]:
     routine_known = bool(exercise.get("known")) or (
         baseline.get("self_reported_routine") is not None
     )
-    for key in ("exercise_90d", "self_reported_routine", "exercise_doses"):
+    for key in ("exercise_90d", "self_reported_routine"):
         if baseline.get(key) is not None:
             baseline[key] = dict(NOT_PUBLISHED)
+    if baseline.get("exercise_doses") is not None:
+        baseline["exercise_doses"] = {
+            **NOT_PUBLISHED,
+            "needs_input": list(baseline["exercise_doses"].get("needs_input") or []),
+        }
+    if routine_known and "derived" in baseline:
+        baseline["derived"] = {
+            key: value
+            for key, value in baseline["derived"].items()
+            if key not in _ROUTINE_DERIVED_FIELDS
+        }
 
     inputs = dict(baseline.get("profile_inputs") or {})
     bp_known = _bp_answer_known(inputs.get("hypertension") or {"status": "unknown"})
@@ -99,6 +120,16 @@ def redact_personal_inputs(payload: dict[str, Any]) -> dict[str, Any]:
         inputs["hypertension"] = {
             **NOT_PUBLISHED,
             "needs_input": inputs["hypertension"]["needs_input"],
+        }
+    elif (inputs.get("hypertension") or {}).get("readings"):
+        # Too few readings to settle the status are still readings.
+        readings = inputs["hypertension"]["readings"]
+        inputs["hypertension"] = {
+            **inputs["hypertension"],
+            "readings": {
+                **{k: v for k, v in readings.items() if k not in _BP_READING_FIELDS},
+                "published": False,
+            },
         }
     alcohol = inputs.get("alcohol")
     if alcohol and not alcohol["needs_input"]:

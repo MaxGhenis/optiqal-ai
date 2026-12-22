@@ -297,8 +297,8 @@ INTERACTION_RULE_EVIDENCE: Dict[str, HarmEvidence] = {
 
 # --------------------------------------------------------------------------
 # Negative quality-of-life claims: item_id -> evidence. Covers every catalog
-# entry with qol_annual < 0 and every ground-up spec whose net QoL can be
-# negative.
+# entry with qol_annual < 0 and every ground-up spec with a QoL loss, netted
+# or carried in ``qol_penalty_annual``.
 # --------------------------------------------------------------------------
 NEGATIVE_QOL_EVIDENCE: Dict[str, HarmEvidence] = {
     "rapamycin_5mg_wk": _authored(
@@ -330,8 +330,12 @@ NEGATIVE_QOL_EVIDENCE: Dict[str, HarmEvidence] = {
         ),
     ),
     "semaglutide": _authored(
-        "Ground-up net QoL subtracts authored lean-mass and off-label penalty "
-        "rates from the weight-loss gain; it is negative only in some phenotypes."
+        "Ground-up spec charges authored lean-mass and off-label penalty rates; "
+        "no cited source gives their magnitude."
+    ),
+    "hiit_3x_week": _authored(
+        "Ground-up spec charges an authored recovery loss for the sessions "
+        "added while sleep is poor; no cited source gives the magnitude."
     ),
 }
 

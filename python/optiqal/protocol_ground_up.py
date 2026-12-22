@@ -13,6 +13,7 @@ import os
 import sqlite3
 import time
 from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from pathlib import Path
@@ -21,7 +22,7 @@ from typing import Any, Literal
 import numpy as np
 
 from . import exercise as ex
-from .bundles import BUNDLES
+from .bundles import BUNDLES, Bundle
 from .catalog import (
     CATALOG,
     UNINSURED,
@@ -104,7 +105,11 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_ID,
     L_THEANINE_BEDTIME_SANITY_RANGE,
 )
-from .publishing import redact_personal_inputs, without_revealing_items
+from .publishing import (
+    PRIVATE_INPUTS_NOTE,
+    redact_personal_inputs,
+    without_revealing_items,
+)
 from .qol_annotations import (
     general_qol_evidence_for,
     sleep_relief_evidence_for,
@@ -354,6 +359,11 @@ class ProtocolContext:
     # value set on ``profile`` in code wins, then this self-report, then
     # health.db's log. None = nothing declared, so every habit is unknown.
     self_reported_routine: SelfReportedRoutine | None = None
+    # ``(declared, resolved)`` profiles, kept by ``apply_profile_inputs`` when it
+    # writes the resolved blood-pressure and alcohol inputs into ``profile``.
+    # Those are not declarations; ``declared_profile`` uses the pair to tell them
+    # apart. None = ``profile`` is still as declared.
+    profile_resolution: tuple[Profile, Profile] | None = None
     # Breathing leg of stopping alcohol (preventive_items.ALCOHOL_BREATHING_MODES):
     # "dose_scaled" (default) scales the Kolla 2018 overall effect to the
     # weekly intake on a study-burden curve without the engine's REI-5 jump;
@@ -545,6 +555,15 @@ class StackSpec:
     # Sticker annual cost computed from runtime inputs (e.g. a per-use price
     # times logged uses). None keeps the catalog entry's annual_cost.
     annual_cost: float | None = None
+    # An authored yearly quality-of-life loss (>= 0) that comes with the gain in
+    # ``qol_annual``. Kept apart so the gain takes the benefit guard and the
+    # loss takes the harm guard; netting them first would hand the loss the
+    # gain's multiplier.
+    qol_penalty_annual: float = 0.0
+    # False when the item's hazard ratio is already for death from any cause,
+    # so its sleep relief must not add a second mortality gain. The relief
+    # still counts for quality of life.
+    sleep_relief_adds_mortality: bool = True
 
 
 @dataclass(frozen=True)
@@ -571,6 +590,8 @@ class ResolvedStackSpec:
     input_status: ItemInputStatus | None = None
     missing_inputs: tuple[str, ...] = ()
     annual_cost: float | None = None
+    qol_penalty_annual: float = 0.0
+    sleep_relief_adds_mortality: bool = True
 
 
 def _protocol_confounding_prior_values(prior_key: str) -> tuple[float, float]:
@@ -656,9 +677,15 @@ def make_spec(
     input_status: ItemInputStatus | None = None,
     missing_inputs: tuple[str, ...] = (),
     annual_cost: float | None = None,
+    qol_penalty_annual: float = 0.0,
+    sleep_relief_adds_mortality: bool = True,
 ) -> StackSpec:
     if input_status is not None and input_status not in ITEM_INPUT_STATUSES:
         raise ValueError(f"Unknown item input status: {input_status!r}")
+    if not qol_penalty_annual >= 0.0:
+        raise ValueError(
+            f"qol_penalty_annual is a loss, so it must be >= 0: {qol_penalty_annual}"
+        )
     return StackSpec(
         item_id=item_id,
         observed_hr=observed_hr,
@@ -690,6 +717,8 @@ def make_spec(
         input_status=input_status,
         missing_inputs=tuple(missing_inputs),
         annual_cost=None if annual_cost is None else float(annual_cost),
+        qol_penalty_annual=float(qol_penalty_annual),
+        sleep_relief_adds_mortality=sleep_relief_adds_mortality,
     )
 
 
@@ -805,7 +834,10 @@ def resolve_stack_spec(
         has_direct_mortality_effect=spec.has_direct_mortality_effect,
         input_status=spec.input_status,
         missing_inputs=tuple(spec.missing_inputs),
-        annual_cost=spec.annual_cost,
+        # An item its inputs hold back is not valued, so it is not priced.
+        annual_cost=0.0 if spec.input_status is not None else spec.annual_cost,
+        qol_penalty_annual=spec.qol_penalty_annual,
+        sleep_relief_adds_mortality=spec.sleep_relief_adds_mortality,
     )
 
 
@@ -815,8 +847,14 @@ def apply_spec_to_catalog_entry(
     *,
     annual_cost: float | None = None,
 ) -> CatalogEntry:
-    """Apply a protocol overlay spec onto a canonical catalog entry."""
+    """Apply a protocol overlay spec onto a canonical catalog entry.
+
+    The price is ``annual_cost`` when given, else the spec's own, else the
+    entry's.
+    """
     resolved = resolve_stack_spec(spec, base_entry)
+    if annual_cost is None:
+        annual_cost = resolved.annual_cost
     return replace(
         base_entry,
         hr_observed=resolved.observed_hr,
@@ -827,7 +865,11 @@ def apply_spec_to_catalog_entry(
             base_entry.annual_cost if annual_cost is None else annual_cost
         ),
         qol_annual=resolved.qol_annual,
+        qol_penalty_annual=resolved.qol_penalty_annual,
+        sleep_relief_adds_mortality=resolved.sleep_relief_adds_mortality,
         qol_years=resolved.qol_years,
+        sleep_component_relief=dict(resolved.sleep_component_relief),
+        airway_target_weights=dict(resolved.airway_target_weights),
         has_direct_mortality_effect=(
             (
                 base_entry.has_direct_mortality_effect
@@ -1094,7 +1136,6 @@ def build_zolpidem_motn_spec(
         and "sedating" in CATALOG[str(item["id"])].interaction_tags
     )
     rei = (derived.get("sleep_study") or {}).get("rei")
-    alcohol = (baseline.get("profile_inputs") or {}).get("alcohol") or {}
     return make_spec(
         ZOLPIDEM_MOTN_ID,
         # Judgment: sanity range only (no effect on the value), the APAP
@@ -1112,14 +1153,13 @@ def build_zolpidem_motn_spec(
             sleep_apnea_flag=None
             if rei is None
             else float(rei) >= SLEEP_APNEA_REI_THRESHOLD,
-            alcohol_drinks_per_week=alcohol.get("drinks_per_week"),
         ),
         rationale=(
             "Low-dose sublingual zolpidem is labelled for a middle-of-the-night "
             "awakening with at least 4 h left in bed. In a placebo-controlled "
             "PSG crossover it shortened the return to sleep and added sleep over "
             "the remaining 4 h; the model applies that per rescue night, times "
-            "the rescue nights in your dose log, to your measured baseline."
+            "the rescue nights in your dose log, against your measured sleep."
         ),
         sources=ZOLPIDEM_MOTN_SOURCES,
         model_details=effect.model_details,
@@ -1141,15 +1181,20 @@ def build_semaglutide_spec(
         else SEMAGLUTIDE_NOT_WEIGHT_INDICATED_PRIOR_KEY
     )
     conf_alpha, conf_beta = _protocol_confounding_prior_values(prior_key)
-    no_signal = (
-        "No obesity, diabetes, or strong cardiometabolic signal is present and BP "
-        "status is unknown (no readings), "
-        if profile.hypertension_probability is not None and not profile.has_hypertension
-        else "No obesity, diabetes, hypertension, or strong cardiometabolic signal is present, "
+    glycemic_gain = float(model["annual_glycemic_qol_gain"])
+    normal_weight_note = (
+        "Your BMI is in the normal range, so there is no weight or cardiovascular "
+        "benefit to carry over, and a small off-label lean-mass/appetite loss is "
+        "charged. "
+        + (
+            f"Raised blood sugar gives a glycemic gain of {glycemic_gain:.4f} "
+            "QALY/year before the evidence guard."
+            if glycemic_gain > 0
+            else "No raised blood sugar is on record, so there is no glycemic gain."
+        )
     )
     phenotype_note = (
-        no_signal
-        + "so benefits are zeroed except for a small off-label lean-mass/appetite downside."
+        normal_weight_note
         if not is_weight_indicated
         else (
             f"Modeled durable weight loss of "
@@ -1163,7 +1208,9 @@ def build_semaglutide_spec(
         log_sd=0.10,
         conf_alpha=conf_alpha,
         conf_beta=conf_beta,
-        qol_annual=float(model["net_qol_annual"]),
+        qol_annual=float(model["annual_weight_qol_gain"]) + glycemic_gain,
+        qol_penalty_annual=float(model["annual_lean_mass_penalty"])
+        + float(model["annual_off_label_penalty"]),
         qol_years=10,
         low_qaly=-0.12,
         high_qaly=0.16 if is_weight_indicated else 0.01,
@@ -1719,22 +1766,26 @@ def apply_spec_input_statuses(
     The listed status (from protocol-data.json or the category) is kept as
     ``listed_status``. Items without an input status are returned unchanged. A
     current item keeps its status: it is in the state whatever its inputs say.
+    It is still held (``input_status``): with no value there is no case for
+    dropping it, so the drop table and the optimizers leave it where it is.
     """
     updated: list[dict[str, Any]] = []
     for item in protocol_items:
         spec = specs.get(str(item.get("id")))
-        if (
-            spec is None
-            or spec.input_status is None
-            or str(item.get("status", "")) in CURRENT_STACK_STATUSES
-        ):
+        if spec is None or spec.input_status is None:
             updated.append(item)
             continue
+        listed_status = item.get("status")
         updated.append(
             {
                 **item,
-                "status": spec.input_status,
-                "listed_status": item.get("status"),
+                "status": (
+                    listed_status
+                    if str(listed_status or "") in CURRENT_STACK_STATUSES
+                    else spec.input_status
+                ),
+                "listed_status": listed_status,
+                "input_status": spec.input_status,
                 "missing_inputs": list(spec.missing_inputs),
             }
         )
@@ -2020,6 +2071,9 @@ def cost_effectiveness_sort_key(item: dict[str, Any]) -> tuple[float, float]:
     """
     if item["total_qaly"] <= 0:
         return (math.inf, math.inf)
+    if item.get("shared_product"):
+        # Priced with its product, in the add/drop table, not on its own.
+        return (math.inf, -item["total_qaly"])
     if item["modeled_total_cost"] <= 0:
         return (-1.0, -item["total_qaly"])
     cost_per = item["cost_per_qaly"]
@@ -2039,6 +2093,7 @@ def ranking_projection(item: dict[str, Any]) -> dict[str, Any]:
         "sticker_annual_cost",
         "patient_annual_cost",
         "modeled_total_cost",
+        "shared_product",
         "cost_per_qaly",
         "total_qaly",
         "days",
@@ -2060,7 +2115,9 @@ def build_decision_rankings(
         item for item in positive_actionable if item["display_category"] == "supplement"
     ]
     free_positive_actionable = [
-        item for item in positive_actionable if item["modeled_total_cost"] <= 0
+        item
+        for item in positive_actionable
+        if item["modeled_total_cost"] <= 0 and not item.get("shared_product")
     ]
     negative_actionable = [item for item in actionable if item["total_qaly"] < 0]
 
@@ -2451,7 +2508,11 @@ def resolve_hypertension_input(
     Precedence: a declared diagnosis (``profile.has_hypertension``); declared
     BP medication (``True``: treated, so hypertensive whatever the readings
     say); an explicit ``profile.hypertension_probability``; then BP readings;
-    then unknown. The medication answer is ``profile.taking_bp_medication``
+    then unknown. ``has_hypertension=False`` says only that no diagnosis is
+    declared. It does not outrank high readings, and without readings the
+    prior applies, because the survey behind it counts undiagnosed cases. To
+    state that the person does not have hypertension, set
+    ``hypertension_probability=0``. The medication answer is ``profile.taking_bp_medication``
     when set, else the self-report's (``routine``); see
     :func:`resolve_bp_medication`. An unknown status under ``"prior"`` takes
     the NCHS 511 prevalence, and when no BP medication is declared, the
@@ -2494,7 +2555,8 @@ def resolve_hypertension_input(
             "status": "declared_probability",
             "has_hypertension": False,
             "probability": float(profile.hypertension_probability),
-            "needs_input": True,
+            # 0 and 1 are answers; anything between is still a guess.
+            "needs_input": 0.0 < float(profile.hypertension_probability) < 1.0,
         }
     measured = classify_blood_pressure(blood_pressure)
     if measured is not None:
@@ -2565,34 +2627,116 @@ def resolve_alcohol_input(
     }
 
 
+RESOLVED_PROFILE_FIELDS = (
+    "has_hypertension",
+    "hypertension_probability",
+    "taking_bp_medication",
+    "alcohol_drinks_per_week",
+)
+
+
+def declared_profile(context: ProtocolContext) -> Profile:
+    """``context.profile`` without what ``apply_profile_inputs`` wrote to it.
+
+    A resolved field still holding the resolved value goes back to what was
+    declared; one changed since then is a new declaration and stays.
+    """
+    if context.profile_resolution is None:
+        return context.profile
+    declared, resolved = context.profile_resolution
+    return replace(
+        context.profile,
+        **{
+            name: getattr(declared, name)
+            for name in RESOLVED_PROFILE_FIELDS
+            if getattr(context.profile, name) == getattr(resolved, name)
+        },
+    )
+
+
+def hypertension_input_for(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> dict[str, Any]:
+    """The hypertension input for ``context`` on ``baseline``.
+
+    What the context declares wins; the baseline supplies what was measured
+    (or resolved when it was loaded) for anything the context leaves open. The
+    one reader of this input on the ground-up path, so a new declaration is
+    never overwritten by an older baseline.
+    """
+    declared = resolve_hypertension_input(
+        declared_profile(context),
+        {},
+        context.unknown_hypertension,
+        routine=context.self_reported_routine,
+    )
+    stored = (baseline.get("profile_inputs") or {}).get("hypertension") or {}
+    if "readings" in stored:
+        declared = {**declared, "readings": stored["readings"]}
+    if declared["status"] != "unknown" or stored.get("status", "unknown") == "unknown":
+        return declared
+    if declared["taking_bp_medication"] is None:
+        return stored
+    if stored["status"] == "treated_hypertensive":
+        # The context says no medication; the older answer said yes.
+        return declared
+    return {
+        **stored,
+        "taking_bp_medication": declared["taking_bp_medication"],
+        "taking_bp_medication_source": declared["taking_bp_medication_source"],
+    }
+
+
+def alcohol_input_for(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> dict[str, Any]:
+    """The alcohol input for ``context`` on ``baseline``; see
+    :func:`hypertension_input_for`."""
+    stored = (baseline.get("profile_inputs") or {}).get("alcohol") or {}
+    declared = resolve_alcohol_input(
+        declared_profile(context),
+        {
+            "n_days": stored.get("logged_n_days"),
+            "drinks_per_week": stored.get("logged_drinks_per_week"),
+            "source": stored.get("logged_source"),
+        },
+        context.self_reported_routine,
+    )
+    if declared["needs_input"] and stored.get("drinks_per_week") is not None:
+        return stored
+    return declared
+
+
 def apply_profile_inputs(
     context: ProtocolContext,
     baseline: dict[str, Any],
 ) -> ProtocolContext:
-    """Return ``context`` with the profile inputs ``load_baseline`` resolved.
+    """``context`` with the resolved profile inputs written into its profile.
 
-    Without a ``profile_inputs`` block (a hand-built baseline) the context is
-    returned unchanged.
+    The declared profile is kept beside it (``context.profile_resolution``), so
+    resolving again never reads a resolved value as a declaration. Without a
+    ``profile_inputs`` block (a hand-built baseline) the context is returned
+    unchanged.
     """
-    inputs = baseline.get("profile_inputs")
-    if not inputs:
+    if not baseline.get("profile_inputs"):
         return context
-    hypertension = inputs["hypertension"]
-    alcohol = inputs["alcohol"]
+    hypertension = hypertension_input_for(baseline, context)
+    alcohol = alcohol_input_for(baseline, context)
+    declared = declared_profile(context)
     profile = replace(
-        context.profile,
+        declared,
         has_hypertension=bool(hypertension["has_hypertension"]),
         hypertension_probability=hypertension["probability"],
         # The resolved medication answer (profile, else self-report), so the
         # profile payload and later readers carry the value the status used.
         taking_bp_medication=hypertension.get(
-            "taking_bp_medication", context.profile.taking_bp_medication
+            "taking_bp_medication", declared.taking_bp_medication
         ),
         alcohol_drinks_per_week=alcohol["drinks_per_week"],
     )
     if profile == context.profile:
         return context
-    return replace(context, profile=profile)
+    return replace(context, profile=profile, profile_resolution=(declared, profile))
 
 
 def needs_input_flags(baseline: dict[str, Any]) -> list[str]:
@@ -2603,6 +2747,10 @@ def needs_input_flags(baseline: dict[str, Any]) -> list[str]:
         flags.append("blood_pressure")
     if (inputs.get("alcohol") or {}).get("needs_input"):
         flags.append("alcohol_intake")
+    habits = (baseline.get("exercise_doses") or {}).get("needs_input") or []
+    flags.extend(f"{habit}_routine" for habit in habits)
+    if (baseline.get("exercise_90d") or {}).get("known") is False:
+        flags.append("workout_log")
     return flags
 
 
@@ -2813,14 +2961,16 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     conn.close()
     profile_inputs = {
         "hypertension": resolve_hypertension_input(
-            context.profile,
+            declared_profile(context),
             blood_pressure,
             context.unknown_hypertension,
-            publish_readings=context.publish_bp_readings,
+            publish_readings=(
+                context.publish_bp_readings and context.publish_personal_inputs
+            ),
             routine=context.self_reported_routine,
         ),
         "alcohol": resolve_alcohol_input(
-            context.profile, alcohol_intake, context.self_reported_routine
+            declared_profile(context), alcohol_intake, context.self_reported_routine
         ),
     }
 
@@ -4022,13 +4172,13 @@ ZONE2_QOL_PER_HEADROOM = 0.0018
 HIIT_3X_RECOVERY_PENALTY_PER_SLEEP_NEED = 0.0008
 
 
-def hiit_3x_qol_annual(
-    hiit_headroom: float, sleep_need: float, unmet_share: float = 1.0
-) -> float:
-    return (
-        HIIT_QOL_PER_HEADROOM["hiit_3x_week"] * hiit_headroom * unmet_share
-        - HIIT_3X_RECOVERY_PENALTY_PER_SLEEP_NEED * sleep_need
-    )
+def hiit_3x_recovery_penalty(sleep_need: float, unmet_share: float = 1.0) -> float:
+    """Yearly recovery loss of the sessions the item adds.
+
+    Someone already doing three sessions a week changes nothing, so they lose
+    nothing.
+    """
+    return HIIT_3X_RECOVERY_PENALTY_PER_SLEEP_NEED * sleep_need * unmet_share
 
 
 # The exercise items' rationale and citations before they carried mortality
@@ -4077,10 +4227,18 @@ LEGACY_EXERCISE_TEXT: dict[str, tuple[str, tuple[str, ...]]] = {
 
 def exercise_inputs_from_baseline(
     baseline: dict[str, Any],
+    context: ProtocolContext | None = None,
 ) -> tuple[ex.ExerciseBaseline, ex.ResolvedDose, ex.ResolvedDose]:
-    """The workout log and the declared strength and interval doses."""
+    """The workout log and the declared strength and interval doses.
+
+    A routine the context declares wins over the one the baseline recorded.
+    """
     log = ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
-    routine = self_reported_routine_from_payload(baseline.get("self_reported_routine"))
+    routine = context.self_reported_routine if context is not None else None
+    if routine is None:
+        routine = self_reported_routine_from_payload(
+            baseline.get("self_reported_routine")
+        )
     return (
         log,
         ex.resolve_strength_dose(routine, log),
@@ -4109,7 +4267,7 @@ def build_exercise_specs(
     sleep_need = float(derived["sleep_need"])
     hiit_headroom = float(derived["hiit_headroom"])
     training_180 = baseline.get("training_180d", {})
-    log, strength_dose, interval_dose = exercise_inputs_from_baseline(baseline)
+    log, strength_dose, interval_dose = exercise_inputs_from_baseline(baseline, context)
     legacy = context.exercise_model == "legacy"
     current_intervals = ex.interval_current_sessions(interval_dose)
     strain_sentence = (
@@ -4188,15 +4346,15 @@ def build_exercise_specs(
         unmet = (
             1.0 if legacy else ex.interval_item_unmet_share(item_id, current_intervals)
         )
-        qol_annual = (
-            hiit_3x_qol_annual(hiit_headroom, sleep_need, unmet)
-            if item_id == "hiit_3x_week"
-            else HIIT_QOL_PER_HEADROOM[item_id] * hiit_headroom * unmet
-        )
         specs[item_id] = make_spec(
             item_id,
             **leg(item_id, observed_hr, base_log_sd, ex.crf_log_sd_extra(gain)),
-            qol_annual=qol_annual,
+            qol_annual=HIIT_QOL_PER_HEADROOM[item_id] * hiit_headroom * unmet,
+            qol_penalty_annual=(
+                hiit_3x_recovery_penalty(sleep_need, unmet)
+                if item_id == "hiit_3x_week"
+                else 0.0
+            ),
             qol_years=12,
             general_qol_utility_weight_ids=FUNCTION_QOL,
             general_qol_lineage_note=function_lineage,
@@ -4317,6 +4475,21 @@ def build_flu_vaccine_spec(
     observed_hr = publication_bias_correct(
         params.observed_hr, study_quality=FLU_VACCINE_MORTALITY_STUDY_QUALITY
     )
+    if not params.years:
+        return make_spec(
+            FLU_VACCINE_ID,
+            observed_hr=1.0,
+            log_sd=0.0,
+            qol_annual=0.0,
+            qol_years=0.0,
+            low_qaly=FLU_VACCINE_SANITY_RANGE[0],
+            high_qaly=FLU_VACCINE_SANITY_RANGE[1],
+            personalization=(
+                f"Not valued: at age {profile.age} the model has no years left to "
+                "count. This says nothing about whether to get the vaccine."
+            ),
+            input_status="not_applicable",
+        )
     first = params.years[0]
     averted_cases = first.illness_per_100k / 1e5 * (1.0 - first.vaccine_rr) * 100.0
     averted_deaths = first.deaths_per_100k * (1.0 - first.vaccine_rr)
@@ -4338,7 +4511,8 @@ def build_flu_vaccine_spec(
         f"vaccination record). At age {profile.age}, {illness_text} about "
         f"{averted_cases:.1f} averted influenza illnesses per 100 "
         f"vaccinated adults a season and {averted_deaths:.1f} averted deaths per "
-        f"100,000; the {params.horizon_years}-season horizon follows your age "
+        f"100,000 at the average death risk for your age and sex, scaled by how "
+        f"yours compares; the {params.horizon_years}-season horizon follows your age "
         f"bands.{rr_text}"
     )
     return make_spec(
@@ -4380,16 +4554,6 @@ def build_flu_vaccine_spec(
     )
 
 
-def _resolved_hypertension_input(
-    baseline: dict[str, Any], context: ProtocolContext
-) -> dict[str, Any]:
-    """The hypertension input load_baseline resolved, else from the profile."""
-    inputs = baseline.get("profile_inputs") or {}
-    if inputs.get("hypertension"):
-        return inputs["hypertension"]
-    return resolve_hypertension_input(context.profile, {}, context.unknown_hypertension)
-
-
 def hypertension_dependent_item_ids() -> list[str]:
     """Catalog items whose effect depends on the hypertension status."""
     return sorted(
@@ -4410,7 +4574,7 @@ def build_bp_cuff_spec(baseline: dict[str, Any], context: ProtocolContext) -> St
     (``unknown_hypertension="assume_false"``) needs the BP input.
     """
     profile = context.profile
-    hypertension = _resolved_hypertension_input(baseline, context)
+    hypertension = hypertension_input_for(baseline, context)
     treated_share = _age_band(
         NCHS_DB511_HYPERTENSION_TREATMENT[profile.sex], profile.age
     )[2]
@@ -4506,16 +4670,6 @@ def build_bp_cuff_spec(baseline: dict[str, Any], context: ProtocolContext) -> St
 ALCOHOL_COHORT_CONFOUNDING_PRIOR = get_confounding_prior("substance", "cohort")
 
 
-def _resolved_alcohol_input(
-    baseline: dict[str, Any], context: ProtocolContext
-) -> dict[str, Any]:
-    """The alcohol input load_baseline resolved, else from profile and routine."""
-    inputs = baseline.get("profile_inputs") or {}
-    if inputs.get("alcohol"):
-        return inputs["alcohol"]
-    return resolve_alcohol_input(context.profile, {}, context.self_reported_routine)
-
-
 def build_alcohol_stop_spec(
     baseline: dict[str, Any], context: ProtocolContext
 ) -> StackSpec:
@@ -4533,7 +4687,7 @@ def build_alcohol_stop_spec(
             f"alcohol_breathing must be one of {ALCOHOL_BREATHING_MODES}, "
             f"got {context.alcohol_breathing!r}"
         )
-    alcohol = _resolved_alcohol_input(baseline, context)
+    alcohol = alcohol_input_for(baseline, context)
     drinks = alcohol.get("drinks_per_week")
     source = str(alcohol.get("source") or alcohol.get("status") or "unknown")
     sources = (
@@ -4641,6 +4795,8 @@ def build_alcohol_stop_spec(
         rationale=rationale,
         sources=sources,
         sleep_component_relief={"breathing": relief} if relief > 0 else {},
+        # Zhao's RR is for death from any cause, breathing included.
+        sleep_relief_adds_mortality=False,
         has_direct_mortality_effect=hr < 1.0,
         model_details={
             "alcohol_input": dict(alcohol),
@@ -5281,7 +5437,7 @@ def build_additional_specs(
                 high_qaly=0.03,
                 personalization=(
                     ex.exercise_routine_summary(
-                        *exercise_inputs_from_baseline(baseline)
+                        *exercise_inputs_from_baseline(baseline, context)
                     )
                     + " I treat sauna as a modest relaxation/recovery and BP-surrogate intervention rather than as a real direct-longevity claim."
                 ),
@@ -5422,9 +5578,17 @@ def build_additional_specs(
     )
 
 
+def format_item_cost(item: dict[str, Any]) -> str:
+    """The item's own cost, or the shared product that carries it."""
+    shared = item.get("shared_product")
+    return f"in {shared['name']}" if shared else f"${item['modeled_total_cost']:,.0f}"
+
+
 def format_cost_per_qaly(item: dict[str, Any]) -> str:
     if item["total_qaly"] <= 0:
         return "net negative"
+    if item.get("shared_product"):
+        return "—"
     if item["modeled_total_cost"] <= 0:
         return "dominant"
     cost_per = item["cost_per_qaly"]
@@ -5442,7 +5606,7 @@ def render_ranking_table(items: list[dict[str, Any]]) -> list[str]:
         lines.append(
             f"| {item['name']} | {item['status']} | {item['display_category']} | "
             f"{item['total_qaly']:.4f} | {item['days']:.1f} | "
-            f"${item['modeled_total_cost']:,.0f} | {format_cost_per_qaly(item)} | "
+            f"{format_item_cost(item)} | {format_cost_per_qaly(item)} | "
             f"{item['p_harm']:.1%} |"
         )
     return lines
@@ -5454,7 +5618,7 @@ def build_current_stack_drop_table(
     """Rank current-stack items by the modeled effect of dropping each one."""
     rows: list[dict[str, Any]] = []
     for item in estimates:
-        if item.get("status") not in CURRENT_STACK_STATUSES:
+        if item.get("status") not in CURRENT_STACK_STATUSES or item.get("input_status"):
             continue
         drop_qaly = -float(item["total_qaly"])
         rows.append(
@@ -5500,16 +5664,25 @@ def format_in_stack_cost_per_qaly_for_drop(row: dict[str, Any]) -> str:
     rest of the stack is already charged; the in-stack cost is what dropping
     saves. Non-positive in-stack QALY gets a label instead of a ratio.
     """
-    qaly = row["continue_in_stack_qaly"]
-    cost = row["continue_in_stack_cost"]
+    label = row.get("in_stack_cost_label") or in_stack_cost_label(
+        row["continue_in_stack_qaly"], row["continue_in_stack_cost"]
+    )
+    if label != "priced":
+        return label
+    cost_per = row.get("in_stack_cost_per_qaly")
+    return "—" if cost_per is None else f"${cost_per:,}"
+
+
+def in_stack_cost_label(qaly: float, cost: float) -> str:
+    """What the in-stack ratio is, or why there is none ("priced": there is).
+
+    Give it unrounded values: a gain too small to print is still a gain.
+    """
     if qaly < 0:
         return "net negative"
     if qaly == 0:
         return "cost, no gain" if cost > 0 else "flat"
-    if cost <= 0:
-        return "free/bundled"
-    cost_per = row.get("in_stack_cost_per_qaly")
-    return "—" if cost_per is None else f"${cost_per:,}"
+    return "priced" if cost > 0 else "free/bundled"
 
 
 def format_drop_granularity(row: dict[str, Any]) -> str:
@@ -5615,7 +5788,7 @@ def simulate_structured_qaly(
         ),
         sleep_relief_evidence_for(item_id),
     )
-    if not include_sleep_relief:
+    if not include_sleep_relief or not resolved.sleep_relief_adds_mortality:
         scaled_sleep_relief = {}
     result, qaly_draws = simulate_qaly_profile_vectorized(
         intervention,
@@ -5872,32 +6045,35 @@ def estimate_item(
     mortality_qaly = simulated["mortality_qaly"]
     direct_harm_qaly = simulated["direct_harm_qaly"]
 
-    # General-QoL evidence guard. Positive claims take the benefit guard.
-    # Negative claims (authored harms) take the harm guard: by default an
-    # unsourced harm is shrunk like a benefit of the item's tier, but never
-    # below the mildest tier, and a sourced one is not shrunk.
-    # "benefits_only" leaves negative claims unshrunk, as before.
+    # General-QoL evidence guard. Gains take the benefit guard. Losses
+    # (authored harms) take the harm guard: by default an unsourced harm is
+    # shrunk like a benefit of the item's tier, but never below the mildest
+    # tier, and a sourced one is not shrunk. "benefits_only" leaves losses
+    # unshrunk, as before. An item with both is guarded part by part.
     general_evidence = general_qol_evidence_for(
         item["id"],
         residual_mode=context.residual_mode,
         sleep_component_relief=resolved.sleep_component_relief,
     )
-    general_qol_claimed_qaly = resolved.qol_annual * discount_factor(resolved.qol_years)
-    apply_general_guard = general_evidence is not None and general_qol_claimed_qaly > 0
-    negative_guard_applies, negative_qol_harm_evidence = (
-        negative_qol_guard(item["id"], context.harm_guard)
-        if general_qol_claimed_qaly < 0
-        else (False, None)
+    qol_factor = discount_factor(resolved.qol_years)
+    claimed_gain_qaly = max(resolved.qol_annual, 0.0) * qol_factor
+    claimed_loss_qaly = (
+        min(resolved.qol_annual, 0.0) - resolved.qol_penalty_annual
+    ) * qol_factor
+    general_qol_claimed_qaly = claimed_gain_qaly + claimed_loss_qaly
+    gain_evidence = general_evidence if claimed_gain_qaly > 0 else None
+    loss_evidence = (
+        negative_qol_guard(item["id"], context.harm_guard)[1]
+        if claimed_loss_qaly < 0
+        else None
     )
-    apply_negative_guard = negative_qol_harm_evidence is not None
-    if apply_general_guard:
-        general_qol_qaly = general_qol_claimed_qaly * general_evidence.multiplier_mean
-    elif apply_negative_guard:
-        general_qol_qaly = (
-            general_qol_claimed_qaly * negative_qol_harm_evidence.multiplier_mean
-        )
-    else:
-        general_qol_qaly = general_qol_claimed_qaly
+    general_gain_qaly = claimed_gain_qaly * (
+        1.0 if gain_evidence is None else gain_evidence.multiplier_mean
+    )
+    general_loss_qaly = claimed_loss_qaly * (
+        1.0 if loss_evidence is None else loss_evidence.multiplier_mean
+    )
+    general_qol_qaly = general_gain_qaly + general_loss_qaly
 
     # Sleep-relief evidence guard: relief fractions are pure evidence claims
     # (personal severity is measured upstream), so they take the full
@@ -5925,9 +6101,10 @@ def estimate_item(
     sleep_baseline_hazard_multiplier = sleep_baseline_mortality_multiplier(
         sleep_estimate
     )
-    sleep_mortality_hr_multiplier = sleep_intervention_mortality_hr_multiplier(
-        sleep_estimate,
-        scaled_sleep_relief,
+    sleep_mortality_hr_multiplier = (
+        sleep_intervention_mortality_hr_multiplier(sleep_estimate, scaled_sleep_relief)
+        if resolved.sleep_relief_adds_mortality
+        else 1.0
     )
     # Paired same-seed counterfactual isolates the direct-HR mortality leg.
     # Harms and baseline sleep hazard are unchanged. Avoid a second simulation
@@ -5968,19 +6145,23 @@ def estimate_item(
         if sleep_mortality_qaly > 0
         else [],
     }
-    general_qol_draws = _evidence_scaled_draws(
-        general_qol_qaly,
-        item_id=item["id"],
-        component="general_qol",
-        evidence_quality=CATALOG[item["id"]].evidence_quality,
-        evidence=(
-            general_evidence
-            if apply_general_guard
-            else negative_qol_harm_evidence
-            if apply_negative_guard
-            else None
+    general_qol_draws = np.zeros(N_SIMULATIONS)
+    for component, part_qaly, evidence in (
+        ("general_qol", general_gain_qaly, gain_evidence),
+        (
+            "general_qol_penalty" if general_gain_qaly > 0 else "general_qol",
+            general_loss_qaly,
+            loss_evidence,
         ),
-    )
+    ):
+        if part_qaly != 0:
+            general_qol_draws = general_qol_draws + _evidence_scaled_draws(
+                part_qaly,
+                item_id=item["id"],
+                component=component,
+                evidence_quality=CATALOG[item["id"]].evidence_quality,
+                evidence=evidence,
+            )
     sleep_qol_draws = _evidence_scaled_draws(
         sleep_qol_qaly,
         item_id=item["id"],
@@ -6002,10 +6183,24 @@ def estimate_item(
         if resolved.annual_cost is not None
         else item.get("annual_cost")
     )
+    shared_product = None
+    if resolved.annual_cost is None:
+        sticker_input, shared_product = item_price(item["id"], sticker_input, baseline)
     sticker_annual_cost, patient_annual_cost = item_annual_costs(
         item["id"], sticker_input, context.insurance
     )
     total_cost = modeled_total_cost(patient_annual_cost, resolved.qol_years)
+    if shared_product is not None:
+        product_annual_cost = item_annual_costs(
+            item["id"], shared_product.annual_cost, context.insurance
+        )[1]
+        shared_product = {
+            "name": shared_product.name,
+            "annual_cost": product_annual_cost,
+            "modeled_total_cost": modeled_total_cost(
+                product_annual_cost, resolved.qol_years
+            ),
+        }
     item_cost_per_qaly = cost_per_qaly(total_cost, total_qaly)
     qaly_lineage = qaly_lineage_payload(
         resolved=resolved,
@@ -6023,7 +6218,7 @@ def estimate_item(
         item["id"],
         CATALOG[item["id"]].harm_effects,
         triggered_interaction_rules(item["id"], active_interaction_tags),
-        negative_qol_claimed=general_qol_claimed_qaly < 0,
+        negative_qol_claimed=claimed_loss_qaly < 0,
         harm_guard=context.harm_guard,
     )
     estimate = {
@@ -6040,6 +6235,9 @@ def estimate_item(
         "patient_annual_cost": patient_annual_cost,
         "insurance_context": context.insurance.name,
         "modeled_total_cost": round(total_cost, 2),
+        # The capsule or powder this ingredient comes in, if others share it.
+        # Its price is not in the item's own cost: a state pays it once.
+        "shared_product": shared_product,
         "cost_per_qaly": (
             None if item_cost_per_qaly is None else round(item_cost_per_qaly)
         ),
@@ -6048,10 +6246,10 @@ def estimate_item(
         "mortality_qaly": round(mortality_qaly, 4),
         "direct_harm_qaly": round(direct_harm_qaly, 4),
         "general_qol_qaly": round(general_qol_qaly, 4),
+        "general_qol_loss_qaly": round(general_loss_qaly, 4),
         "sleep_qol_qaly": round(sleep_qol_qaly, 4),
         "sleep_overlap": sleep_overlap,
-        "non_sleep_benefit_qaly": max(general_qol_qaly, 0.0)
-        + max(direct_mortality_qaly, 0.0),
+        "non_sleep_benefit_qaly": general_gain_qaly + max(direct_mortality_qaly, 0.0),
         "legacy_benefit_qaly": max(mortality_qaly, 0.0) + max(qol_qaly, 0.0),
         "qol_qaly": round(qol_qaly, 4),
         "total_qaly": round(total_qaly, 4),
@@ -6065,9 +6263,9 @@ def estimate_item(
         "qaly_lineage": qaly_lineage,
         "qol_evidence": {
             "general_qol": (
-                general_evidence.lineage(general_qol_claimed_qaly)
-                if apply_general_guard
-                else None
+                None
+                if gain_evidence is None
+                else gain_evidence.lineage(claimed_gain_qaly)
             ),
             "general_qol_claimed_qaly": round(general_qol_claimed_qaly, 4),
             "sleep_relief": (
@@ -6081,9 +6279,9 @@ def estimate_item(
                 sleep_qol_claimed_annual * discount_factor(resolved.qol_years), 4
             ),
             "negative_general_qol": (
-                negative_qol_harm_evidence.lineage(general_qol_claimed_qaly)
-                if apply_negative_guard
-                else None
+                None
+                if loss_evidence is None
+                else loss_evidence.lineage(claimed_loss_qaly)
             ),
         },
         "harm_guard": context.harm_guard,
@@ -6105,6 +6303,7 @@ def estimate_item(
                 "beta": resolved.conf_beta,
             },
             "qol_annual": round(resolved.qol_annual, 6),
+            "qol_penalty_annual": round(resolved.qol_penalty_annual, 6),
             "residual_mode": context.residual_mode,
             "harm_guard": context.harm_guard,
             "sleep_qol_annual": round(sleep_qol_annual, 6),
@@ -6198,6 +6397,26 @@ def _state_item_qalys(
     }
 
 
+def shared_product_costs(
+    item_ids: Iterable[str],
+    estimates_by_id: Mapping[str, Mapping[str, Any]],
+) -> dict[str, float]:
+    """Cost of each shared product a set of items needs, charged once.
+
+    A product is bought for as long as the longest-modeled item it supplies, so
+    dropping one ingredient saves nothing while another still needs it.
+    """
+    costs: dict[str, float] = {}
+    for item_id in item_ids:
+        product = estimates_by_id[item_id].get("shared_product")
+        if product:
+            name = str(product["name"])
+            costs[name] = max(
+                costs.get(name, 0.0), float(product["modeled_total_cost"])
+            )
+    return costs
+
+
 def evaluate_protocol_state(
     item_ids: list[str],
     estimates_by_id: dict[str, dict[str, Any]],
@@ -6231,6 +6450,8 @@ def evaluate_protocol_state(
         )
         additive_qaly += float(estimate["total_qaly"])
         total_cost += float(estimate.get("modeled_total_cost") or 0.0)
+    product_costs = shared_product_costs(state_ids, estimates_by_id)
+    total_cost += sum(product_costs.values())
 
     interaction_qaly, interaction_details = interactions.evaluate(state_ids)
     state_draws = draws + interaction_qaly
@@ -6243,6 +6464,9 @@ def evaluate_protocol_state(
         "total_qaly": round(total_qaly, 4),
         "total_days": round(total_qaly * 365.25, 1),
         "modeled_total_cost": round(total_cost, 2),
+        "shared_product_costs": {
+            name: round(cost, 2) for name, cost in sorted(product_costs.items())
+        },
         "p_positive": round(float(np.mean(state_draws > 0)), 4),
         "interaction_details": interaction_details,
         "draw_model": "paired_latent_rank_copula",
@@ -6296,16 +6520,46 @@ def resolve_supplying_products(
     health.db maps most items to their product by name; the catalog knows bundle
     membership by id. Resolve missing mappings through the explicit bundle
     catalog: a standalone product supplying one member cannot rename a bundle.
+    An unmapped item with a price of its own is bought on its own, so it gets
+    no bundle.
     """
     supplying = dict(baseline.get("supplying_products") or {})
     bundle_product_names = {
         bundle_id: bundle.name for bundle_id, bundle in BUNDLES.items()
     }
     for item_id in state_ids:
-        bundle_id = getattr(CATALOG.get(item_id), "bundle_id", None)
-        if item_id not in supplying and bundle_id:
-            supplying[item_id] = bundle_product_names.get(bundle_id, bundle_id)
+        entry = CATALOG.get(item_id)
+        if item_id in supplying or entry is None or not entry.bundle_id:
+            continue
+        if entry.annual_cost <= 0:
+            supplying[item_id] = bundle_product_names.get(
+                entry.bundle_id, entry.bundle_id
+            )
     return supplying
+
+
+def item_price(
+    item_id: str,
+    own_price: float | None,
+    baseline: dict[str, Any],
+) -> tuple[float | None, Bundle | None]:
+    """``(yearly price of the item itself, shared product that supplies it)``.
+
+    An ingredient of a shared product has no price of its own: the state pays
+    for the product (:func:`shared_product_costs`).
+    """
+    entry = CATALOG[item_id]
+    bundle = BUNDLES.get(entry.bundle_id or "")
+    if bundle is None:
+        return own_price, None
+    product = resolve_supplying_products(baseline, [item_id]).get(item_id)
+    if product == bundle.name:
+        return 0.0, bundle
+    if own_price == 0:
+        # Bought as another product whose price the catalog lacks. The
+        # ingredient's share of the bundle price stands in, so it is not free.
+        return entry.bundle_cost_share, None
+    return own_price, None
 
 
 def co_packaged_item_ids(
@@ -6359,6 +6613,8 @@ def build_state_marginal_decision_table(
     for item in protocol_items:
         item_id = str(item["id"])
         status = str(item.get("status", ""))
+        if item.get("input_status"):
+            continue
         if status in CURRENT_STACK_STATUSES:
             action = "drop"
             new_ids = [state_id for state_id in current_ids if state_id != item_id]
@@ -6416,7 +6672,8 @@ def build_state_marginal_decision_table(
             # -delta_cost that dropping would save. That is its in-stack
             # $/QALY; the standalone figure values the item outside the stack
             # and sits next to it under its own name.
-            in_stack_qaly = -delta_qaly
+            # Below 1e-9 QALY (a thirtieth of a second) is simulation noise.
+            in_stack_qaly = 0.0 if abs(delta_qaly) < 1e-9 else -delta_qaly
             in_stack_cost = -delta_cost
             in_stack_cost_per_qaly = marginal_cost_per_qaly(
                 in_stack_cost, in_stack_qaly
@@ -6430,6 +6687,9 @@ def build_state_marginal_decision_table(
                     "continue_in_stack_qaly": round(in_stack_qaly, 4),
                     "continue_in_stack_cost": round(in_stack_cost, 2),
                     "in_stack_cost_per_qaly": in_stack_cost_per_qaly,
+                    "in_stack_cost_label": in_stack_cost_label(
+                        in_stack_qaly, in_stack_cost
+                    ),
                     "standalone_cost_per_qaly": estimate.get("cost_per_qaly"),
                     "continue_cost_per_qaly": in_stack_cost_per_qaly,
                     "modeled_total_cost": estimate.get("modeled_total_cost"),
@@ -6454,7 +6714,8 @@ def optimizable_protocol_item_ids(protocol_items: list[dict[str, Any]]) -> list[
         [
             str(item["id"])
             for item in protocol_items
-            if (
+            if not item.get("input_status")
+            and (
                 str(item.get("status", "")) in CURRENT_STACK_STATUSES
                 or is_actionable_item(item)
             )
@@ -6544,8 +6805,13 @@ def protocol_optimizer_neighbors(
     universe_ids: list[str],
     exclusive_groups: dict[str, str],
 ) -> list[list[str]]:
-    """Generate add/drop/swap neighbors for local full-state search."""
+    """Generate add/drop/swap neighbors for local full-state search.
+
+    A current item outside ``universe_ids`` is held: it is never dropped, nor
+    swapped out for another member of its exclusive group.
+    """
     selected = set(state_ids)
+    held = selected - set(universe_ids)
     neighbors: list[list[str]] = []
     seen: set[tuple[str, ...]] = set()
 
@@ -6558,9 +6824,10 @@ def protocol_optimizer_neighbors(
         neighbors.append(feasible_ids)
 
     for item_id in state_ids:
-        add_neighbor(
-            [selected_id for selected_id in state_ids if selected_id != item_id]
-        )
+        if item_id not in held:
+            add_neighbor(
+                [selected_id for selected_id in state_ids if selected_id != item_id]
+            )
 
     for item_id in universe_ids:
         if item_id in selected:
@@ -6572,6 +6839,8 @@ def protocol_optimizer_neighbors(
                 for selected_id in state_ids
                 if exclusive_groups.get(selected_id) == group
             ]
+            if held.intersection(conflicting_ids):
+                continue
             if conflicting_ids:
                 add_neighbor(
                     [
@@ -6657,10 +6926,9 @@ def optimize_protocol_state(
 ) -> dict[str, Any]:
     """Greedy local search over full protocol states with exclusivity constraints."""
     universe_ids = optimizable_protocol_item_ids(protocol_items)
-    exclusive_groups = exclusive_group_by_id(universe_ids)
-    initial_ids = feasible_protocol_state(
-        active_state_item_ids(protocol_items), exclusive_groups
-    )
+    active_ids = active_state_item_ids(protocol_items)
+    exclusive_groups = exclusive_group_by_id([*active_ids, *universe_ids])
+    initial_ids = feasible_protocol_state(active_ids, exclusive_groups)
     state_cache: dict[tuple[str, ...], dict[str, Any]] = {}
 
     def evaluate_ids(item_ids: list[str]) -> dict[str, Any]:
@@ -7000,6 +7268,8 @@ def render_markdown(payload: dict[str, Any]) -> str:
     )
     lines.extend(render_profile_input_lines(payload["baseline"].get("profile_inputs")))
     lines.extend(render_item_input_status_lines(payload["summary"]))
+    if payload["summary"].get("private_inputs_note"):
+        lines.append(f"- {payload['summary']['private_inputs_note']}")
     lines.append("")
     lines.append(
         f"- Reference-case audit: {payload['summary']['items_needing_utility_lineage']} "
@@ -7108,12 +7378,14 @@ def render_markdown(payload: dict[str, Any]) -> str:
     )
     lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for item in payload["items"]:
+        if item.get("input_status"):
+            continue  # not valued; listed above with what it needs
         cpq = "—" if item["cost_per_qaly"] is None else f"${item['cost_per_qaly']:,}"
         harm_mark, qol_mark = _unsourced_harm_marks(item)
         lines.append(
             f"| {item['name']} | {item['status']} | {item['display_category']} | "
             f"{item['total_qaly']:.4f} | {item['days']:.1f} | "
-            f"${item['modeled_total_cost']:,.0f} | {cpq} | "
+            f"{format_item_cost(item)} | {cpq} | "
             f"{item['mortality_qaly']:.4f} | {item['direct_harm_qaly']:.4f}{harm_mark} | "
             f"{item['qol_qaly']:.4f}{qol_mark} |"
         )
@@ -7282,6 +7554,9 @@ def main(context: ProtocolContext | None = None) -> None:
         "summary": {
             "needs_input": needs_input_flags(baseline),
             "item_input_status": item_input_status_summary(estimates),
+            "private_inputs_note": (
+                None if context.publish_personal_inputs else PRIVATE_INPUTS_NOTE
+            ),
             "n_items": len(estimates),
             "total_stack_qaly": current_state["total_qaly"],
             "total_stack_days": current_state["total_days"],

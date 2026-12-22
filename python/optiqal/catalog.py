@@ -223,6 +223,19 @@ class InsuranceContext:
     # the plain cost-share formula, so ``UNINSURED`` stays at sticker.
     covers_aca_preventive: bool = False
 
+    def __post_init__(self) -> None:
+        shares = {"cost_share": self.cost_share}
+        shares.update(
+            {f"denial_rate[{key!r}]": rate for key, rate in self.denial_rate.items()}
+        )
+        for name, value in shares.items():
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not 0.0 <= value <= 1.0
+            ):
+                raise ValueError(f"{name} must be a share from 0 to 1, got {value!r}")
+
     def patient_cost(self, sticker: float, access: AccessProfile) -> float:
         """Expected annual out-of-pocket cost for an item at ``sticker``."""
         if sticker <= 0:
@@ -668,6 +681,12 @@ class CatalogEntry:
     # ``effective_annual_cost()`` so $0 bundled items no longer free-ride.
     bundle_cost_share: float = 0.0
     bundle_id: Optional[str] = None
+    # Two switches the protocol overlay sets (``apply_spec_to_catalog_entry``):
+    # a yearly quality-of-life loss kept apart from ``qol_annual`` so it takes
+    # the harm guard, and whether sleep relief may add a mortality gain on top
+    # of ``hr_observed``.
+    qol_penalty_annual: float = 0.0
+    sleep_relief_adds_mortality: bool = True
     public_lane: PublicRecommendationLane = "personal_only"
     public_condition: Optional[PublicCondition] = None
     public_display_category_override: Optional[PublicDisplayCategory] = None
@@ -887,7 +906,11 @@ class CatalogEntry:
         sleep_estimate: Optional[SleepBurdenEstimate],
     ) -> float:
         """Relative HR improvement from reducing the user's sleep-related mortality burden."""
-        if sleep_estimate is None or not self.sleep_component_relief:
+        if (
+            sleep_estimate is None
+            or not self.sleep_component_relief
+            or not self.sleep_relief_adds_mortality
+        ):
             return 1.0
         return sleep_intervention_mortality_hr_multiplier(
             sleep_estimate,
@@ -2184,34 +2207,13 @@ OMEGA3_AF_RR_UP_TO_1G = _lognormal_ratio_from_ci(1.12, 1.03, 1.22)
 OMEGA3_AF_RR_OVER_1G = _lognormal_ratio_from_ci(1.49, 1.04, 2.15)
 
 
-def _lognormal_quotient(
-    numerator: Distribution, denominator: Distribution
-) -> Distribution:
-    """Lognormal for ``numerator / denominator`` of two independent lognormals."""
-    return Distribution(
-        type="lognormal",
-        params={
-            "log_mean": numerator.params["log_mean"] - denominator.params["log_mean"],
-            "log_sd": float(
-                np.hypot(numerator.params["log_sd"], denominator.params["log_sd"])
-            ),
-        },
-    )
-
-
-# omega3_epa_2g is modeled as an increment over omega3_clo: its benefit HR is
-# the increment over CLO's. Its AF harm is the increment too. On CLO the AF
-# hazard is already the <=1 g/d band's HR 1.12 times baseline; adding 2 g/d
-# moves the total into the >1 g/d band, HR 1.49. So the increment's relative
-# risk is the band ratio 1.49 / 1.12 (median 1.33), applied to the incidence
-# on CLO (1.12 times the registry rate). Each Gencer trial tested one dose, so
-# the two band estimates come from disjoint trials and their log-SDs add in
-# quadrature. Because the engine multiplies the hazard, the CLO harm plus this
-# increment charge exactly what the >1 g/d band charges from no omega-3.
-# Judgment: incremental framing, matching the item's benefit.
-OMEGA3_AF_RR_OVER_1G_VS_UP_TO_1G = _lognormal_quotient(
-    OMEGA3_AF_RR_OVER_1G, OMEGA3_AF_RR_UP_TO_1G
-)
+# Each omega-3 item carries its own dose band's full relative risk against no
+# omega-3: <=1 g/d for omega3_clo, >1 g/d for omega3_epa_2g. A stack holding
+# both is in the >1 g/d band, so it is charged that band once, not the sum: the
+# harms share ``dose_band_group``, and
+# ``stack_interactions.dose_band_refund_qaly`` returns the rest. That holds in
+# every state and year, including after one of the two stops.
+OMEGA3_AF_DOSE_BAND_GROUP = "omega3_atrial_fibrillation"
 
 # Baseline incidence: Kjerpeseth et al. 2021, Heart 107:201 (PMID 32820014),
 # Table 1: age-standardised incidence of inpatient admission or death from AF
@@ -2223,10 +2225,6 @@ AF_BASELINE_INCIDENCE_NORWAY_2014 = AgeBandedIncidence(
     male=((18, 35e-5), (45, 291e-5), (65, 2125e-5), (85, 6195e-5)),
     female=((18, 9e-5), (45, 105e-5), (65, 1231e-5), (85, 4066e-5)),
     source="https://pubmed.ncbi.nlm.nih.gov/32820014/",
-)
-# The same rates on CLO: the <=1 g/d band's median HR (1.12) times baseline.
-AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G = AF_BASELINE_INCIDENCE_NORWAY_2014.scaled(
-    float(np.exp(OMEGA3_AF_RR_UP_TO_1G.params["log_mean"]))
 )
 
 # Utility loss with AF: Hvidberg & Hernandez Alava 2023, PharmacoEconomics
@@ -2247,10 +2245,7 @@ OMEGA3_AF_SOURCES = (
 )
 
 
-def omega3_atrial_fibrillation_harm(
-    relative_risk: Distribution,
-    baseline_incidence: AgeBandedIncidence = AF_BASELINE_INCIDENCE_NORWAY_2014,
-) -> HarmEffect:
+def omega3_atrial_fibrillation_harm(relative_risk: Distribution) -> HarmEffect:
     """Excess incident AF from omega-3 at the item's EPA+DHA dose band."""
     return HarmEffect(
         id="atrial_fibrillation",
@@ -2259,9 +2254,10 @@ def omega3_atrial_fibrillation_harm(
             "EQ-5D utility loss of AF for life."
         ),
         source="https://pubmed.ncbi.nlm.nih.gov/34612056/",
-        baseline_incidence=baseline_incidence,
+        baseline_incidence=AF_BASELINE_INCIDENCE_NORWAY_2014,
         relative_risk=relative_risk,
         chronic_annual_qaly_loss=AF_CHRONIC_ANNUAL_QALY_LOSS,
+        dose_band_group=OMEGA3_AF_DOSE_BAND_GROUP,
     )
 
 
@@ -2879,14 +2875,8 @@ _add(
         log_sd=0.10,
         annual_cost=227,  # $27.95 / 90 softgels * 2/day = 45 days, * 365/45
         qol_annual=0.002,
-        # +2 g/d on top of CLO (product label, not verified here): the step
-        # from Gencer 2021's <=1 g/d band to its >1 g/d band.
-        harm_effects=[
-            omega3_atrial_fibrillation_harm(
-                OMEGA3_AF_RR_OVER_1G_VS_UP_TO_1G,
-                AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G,
-            )
-        ],
+        # 2 g/d (product label, not verified here): Gencer 2021's >1 g/d band.
+        harm_effects=[omega3_atrial_fibrillation_harm(OMEGA3_AF_RR_OVER_1G)],
         interaction_tags=["bleeding_stack"],
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
@@ -3876,28 +3866,27 @@ STUDY_IDS_BY_ID: Dict[str, List[str]] = {
 }
 
 # Bundle cost allocation. Each tuple is (bundle_id, annual_dollar_share).
-# Prices approximate current Blueprint subscription pricing, allocated evenly
-# across the Optiqal-tracked constituent ingredients. Prior to this
+# Each product's shares sum to its price in ``bundles.BUNDLES``. Prior to this
 # annotation, bundled items had annual_cost=0 and inflated their $/QALY.
 BUNDLE_ALLOCATIONS: Dict[str, tuple[str, float]] = {
-    # Blueprint Essential Capsules subscription: ~$480/yr across 9 tracked
-    # constituents → ~$53.33/yr each. Vitamin D belongs here (2000 IU per
+    # Blueprint Essential Capsules: $596/yr split evenly across 9 tracked
+    # constituents → $66.24/yr each. Vitamin D belongs here (2000 IU per
     # serving) rather than carrying a standalone bottle cost.
-    "fisetin_100": ("blueprint_essential_capsules", 53.33),
-    "spermidine_10": ("blueprint_essential_capsules", 53.33),
-    "nr_300": ("blueprint_essential_capsules", 53.33),
-    "ubiquinol_50": ("blueprint_essential_capsules", 53.33),
-    "lithium_1mg_orotate": ("blueprint_essential_capsules", 53.33),
-    "boron_3": ("blueprint_essential_capsules", 53.33),
-    "broccoli_seed_200": ("blueprint_essential_capsules", 53.33),
-    "luteolin_100": ("blueprint_essential_capsules", 53.33),
-    "vitamin_d_2000": ("blueprint_essential_capsules", 53.33),
-    # Blueprint Advanced Antioxidants: ~$180/yr across 4 tracked items → $45
+    "fisetin_100": ("blueprint_essential_capsules", 66.24),
+    "spermidine_10": ("blueprint_essential_capsules", 66.24),
+    "nr_300": ("blueprint_essential_capsules", 66.24),
+    "ubiquinol_50": ("blueprint_essential_capsules", 66.24),
+    "lithium_1mg_orotate": ("blueprint_essential_capsules", 66.24),
+    "boron_3": ("blueprint_essential_capsules", 66.24),
+    "broccoli_seed_200": ("blueprint_essential_capsules", 66.24),
+    "luteolin_100": ("blueprint_essential_capsules", 66.24),
+    "vitamin_d_2000": ("blueprint_essential_capsules", 66.24),
+    # Blueprint Advanced Antioxidants: $596/yr across 4 tracked items → $149.04
     # each. K2 (MK-4 5mg + MK-7 0.6mg per serving) is in this capsule too.
-    "astaxanthin_12": ("blueprint_advanced_antioxidants", 45.0),
-    "lutein_zeaxanthin": ("blueprint_advanced_antioxidants", 45.0),
-    "lycopene_15": ("blueprint_advanced_antioxidants", 45.0),
-    "vitamin_k2": ("blueprint_advanced_antioxidants", 45.0),
+    "astaxanthin_12": ("blueprint_advanced_antioxidants", 149.04),
+    "lutein_zeaxanthin": ("blueprint_advanced_antioxidants", 149.04),
+    "lycopene_15": ("blueprint_advanced_antioxidants", 149.04),
+    "vitamin_k2": ("blueprint_advanced_antioxidants", 149.04),
     # Blueprint Longevity Mix: 1 scoop (14.8 g) = ~$537/yr across 11 actives.
     # Shares are allocated in proportion to each active's dose (mg) so they sum
     # to the real $537 retail price (total dose 9920 mg). Reused items
@@ -4977,8 +4966,12 @@ def _simulate_qol_effect_draws(
     rng: np.random.Generator,
     residual_mode: ResidualMode = "evidence_rule",
     harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
-) -> tuple[np.ndarray, np.ndarray, List[Dict[str, Any]]]:
-    """Sample named QoL components and preserve the legacy scalar component."""
+) -> tuple[np.ndarray, np.ndarray, float, List[Dict[str, Any]]]:
+    """Sample named QoL components and preserve the legacy scalar component.
+
+    Returns the raw draws, the guarded draws, the guarded mean of the gains
+    alone, and the component summaries.
+    """
     from .harm_annotations import catalog_negative_qol_guard
     from .qol_annotations import general_qol_evidence_for
     from .qol_evidence import stable_seed
@@ -5027,11 +5020,18 @@ def _simulate_qol_effect_draws(
         )
         return raw_component * (1.0 - general_evidence.shrinkage) * theta
 
-    if residual != 0:
-        raw_component = np.full(n_simulations, residual * qol_factor)
-        component = _guard(raw_component, "qol_annual")
+    gain_qaly = 0.0
+    for name, annual in (
+        ("qol_annual", residual),
+        ("qol_penalty_annual", -entry.qol_penalty_annual),
+    ):
+        if annual == 0:
+            continue
+        raw_component = np.full(n_simulations, annual * qol_factor)
+        component = _guard(raw_component, name)
         raw_qol_draws += raw_component
         qol_draws += component
+        gain_qaly += max(float(np.mean(component)), 0.0)
 
     for effect in entry.qol_effects:
         annual_draws = _sample_catalog_distribution(
@@ -5043,6 +5043,7 @@ def _simulate_qol_effect_draws(
         component = _guard(raw_component, effect.id)
         raw_qol_draws += raw_component
         qol_draws += component
+        gain_qaly += max(float(np.mean(component)), 0.0)
         annual_summary = _summarize_qaly_draws(annual_draws * evidence_multiplier)
         lifetime_summary = _summarize_qaly_draws(component)
         component_summaries.append(
@@ -5064,7 +5065,7 @@ def _simulate_qol_effect_draws(
             }
         )
 
-    return raw_qol_draws, qol_draws, component_summaries
+    return raw_qol_draws, qol_draws, gain_qaly, component_summaries
 
 
 def _entry_qol_rng(
@@ -5195,7 +5196,12 @@ def simulate_catalog_entry(
         r.expected_qol_factor,
     )
     if annual_qol_override is None:
-        raw_qol_draws, qol_draws, qol_effect_summaries = _simulate_qol_effect_draws(
+        (
+            raw_qol_draws,
+            qol_draws,
+            qol_gain_qaly,
+            qol_effect_summaries,
+        ) = _simulate_qol_effect_draws(
             entry,
             qol_factor=qol_factor,
             evidence_multiplier=evidence_multiplier,
@@ -5207,6 +5213,7 @@ def simulate_catalog_entry(
     else:
         raw_qol_draws = np.full(n_simulations, float(annual_qol_override) * qol_factor)
         qol_draws = raw_qol_draws.copy()
+        qol_gain_qaly = max(float(np.mean(qol_draws)), 0.0)
         qol_effect_summaries = []
     raw_qol_qaly = float(np.mean(raw_qol_draws))
     qol_qaly = float(np.mean(qol_draws))
@@ -5309,7 +5316,11 @@ def simulate_catalog_entry(
             entry.harm_effects,
             _triggered_interaction_rules(intervention, active_interaction_tags),
             negative_qol_claimed=(
-                annual_qol_override is None and entry.raw_qol_annual(residual_mode) < 0
+                annual_qol_override is None
+                and (
+                    entry.raw_qol_annual(residual_mode) < 0
+                    or entry.qol_penalty_annual > 0
+                )
             ),
             harm_guard=harm_guard,
             negative_qol_legacy_multiplier=evidence_multiplier,
@@ -5322,6 +5333,11 @@ def simulate_catalog_entry(
         "sleep_qol_qaly": sleep_qol_qaly,
         "evidence_discount_qaly": evidence_discount_qaly,
         "component_breakdown": component_breakdown,
+        # What overlap with other items can shrink: the gains alone. Harms
+        # and negative quality of life stay whole in ``total_qaly``.
+        "benefit_qaly": (
+            max(mort_qaly, 0.0) + qol_gain_qaly + max(sleep_qol_qaly, 0.0)
+        ),
         "top_positive_component": top_positive_component,
         "top_negative_component": top_negative_component,
         "total_qaly": total_qaly,

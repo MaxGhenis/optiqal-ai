@@ -6,8 +6,12 @@ import pytest
 
 from optiqal import CATALOG, Profile
 from optiqal.catalog import CatalogEntry
+from optiqal.harm_annotations import DEFAULT_HARM_GUARD, guard_catalog_entries
 from optiqal.intervention import Distribution, InteractionRule
-from optiqal.stack_interactions import expected_stack_interaction_qaly
+from optiqal.stack_interactions import (
+    build_stack_interaction_penalty_fn,
+    expected_stack_interaction_qaly,
+)
 
 
 def _profile() -> Profile:
@@ -108,6 +112,7 @@ def test_stack_penalty_uses_rule_active_year_window():
         catalog_entries=catalog,
         profile=_profile(),
         item_active_years={"a": 1.0, "b": 4.0},
+        harm_guard="benefits_only",
     )
 
     assert details[0]["active_years"] == 1.0
@@ -357,3 +362,24 @@ class TestMechanismClusters:
             entry = CATALOG.get(item_id)
             assert entry is not None, item_id
             assert "nad_precursor" in entry.benefit_tags, item_id
+
+
+def test_the_stack_penalty_takes_the_harm_guard_itself():
+    """Raw catalog entries used to be charged unguarded by this export."""
+    items = {
+        "item_ids": ["omega3_clo", "garlic_1200", "ginger_400"],
+        "profile": _profile(),
+    }
+    raw = expected_stack_interaction_qaly(
+        **items, catalog_entries=CATALOG, harm_guard="benefits_only"
+    )[0]
+    default = expected_stack_interaction_qaly(**items, catalog_entries=CATALOG)[0]
+    guarded = expected_stack_interaction_qaly(
+        **items,
+        catalog_entries=guard_catalog_entries(CATALOG, DEFAULT_HARM_GUARD),
+        harm_guard="benefits_only",
+    )[0]
+    assert default == guarded
+    assert raw <= default < 0
+    function = build_stack_interaction_penalty_fn(CATALOG, _profile())
+    assert function(items["item_ids"]) == default

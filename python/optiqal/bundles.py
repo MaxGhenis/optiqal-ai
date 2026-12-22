@@ -8,6 +8,14 @@ cost analysis. Items with annual_cost=0 in the catalog are typically bundled.
 from dataclasses import dataclass
 from typing import Dict, List
 
+# Yearly price of a daily serving: package price / 30 servings * 365, rounded.
+# Package prices, US store, checked 2026-12-22
+# (https://blueprint.bryanjohnson.com/collections/all-products): Essential
+# Capsules $49, Advanced Antioxidants $49, Longevity Mix $49 ($44.10 with 10%
+# off for autoship, the price used here). NAC+Ginger+Curcumin $27 is the price
+# this file already carried. ``catalog.BUNDLE_ALLOCATIONS`` splits the same
+# yearly prices across the ingredients.
+
 
 @dataclass(frozen=True)
 class Bundle:
@@ -34,7 +42,7 @@ _add(
     Bundle(
         "blueprint_essential_capsules",
         "Blueprint Essential Capsules",
-        588,  # $49/mo
+        596,
         (
             "vitamin_d_2000",
             "nr_300",
@@ -52,7 +60,7 @@ _add(
     Bundle(
         "blueprint_advanced_antioxidants",
         "Blueprint Advanced Antioxidants",
-        588,  # $49/mo
+        596,
         (
             "vitamin_k2",
             "lutein_zeaxanthin",
@@ -65,7 +73,7 @@ _add(
     Bundle(
         "blueprint_longevity_mix",
         "Blueprint Longevity Mix",
-        588,  # $49/mo
+        537,
         (
             "creatine_5g",
             "magnesium_200",
@@ -80,7 +88,7 @@ _add(
     Bundle(
         "blueprint_nac_ginger_curcumin",
         "Blueprint NAC+Ginger+Curcumin",
-        324,  # $27/mo
+        329,
         (
             "nac_1200",
             "ginger_400",

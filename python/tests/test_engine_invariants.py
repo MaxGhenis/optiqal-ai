@@ -1301,7 +1301,9 @@ def test_shared_interaction_rule_is_charged_once_for_the_stack(allocation):
     assert stack.expected_interaction_harm_qalys == pytest.approx(-once, rel=1e-12)
     # The stack-level penalty function agrees for the same pair.
     catalog = {item.id: _catalog_entry_with_rule(item.id, rule) for item in (a, b)}
-    penalty, _ = expected_stack_interaction_qaly(["a", "b"], catalog, profile)
+    penalty, _ = expected_stack_interaction_qaly(
+        ["a", "b"], catalog, profile, harm_guard="benefits_only"
+    )
     assert penalty == pytest.approx(-once, rel=1e-12)
 
 

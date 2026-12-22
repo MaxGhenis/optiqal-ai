@@ -736,13 +736,9 @@ def test_interval_specs_are_flat_at_or_above_the_declared_dose(item_id, extra):
     baseline = {**_fixture_baseline(), "self_reported_routine": routine.payload()}
     spec = pg.build_exercise_specs(baseline)[item_id]
     assert spec.observed_hr == 1.0
-    sleep_need = float(baseline["derived"]["sleep_need"])
-    expected_qol = (
-        -pg.HIIT_3X_RECOVERY_PENALTY_PER_SLEEP_NEED * sleep_need
-        if item_id == "hiit_3x_week"
-        else 0.0
-    )
-    assert spec.qol_annual == pytest.approx(expected_qol, abs=1e-15)
+    # Nothing changes, so there is no gain and no recovery to lose.
+    assert float(baseline["derived"]["sleep_need"]) > 0.0
+    assert spec.qol_annual == spec.qol_penalty_annual == 0.0
     entry = pg.apply_spec_to_catalog_entry(CATALOG[item_id], spec)
     assert not entry.has_direct_mortality_effect
 
@@ -763,26 +759,16 @@ def test_interval_qol_scales_with_the_unmet_share():
 # HIIT 3x recovery penalty
 # ---------------------------------------------------------------------------
 @PROPERTY
-@given(
-    headroom=st.floats(0, 1),
-    a=st.floats(0, 1),
-    b=st.floats(0, 1),
-    unmet=st.floats(0, 1),
-)
-def test_hiit_3x_penalty_grows_with_sleep_need(headroom, a, b, unmet):
+@given(a=st.floats(0, 1), b=st.floats(0, 1), u=st.floats(0, 1), v=st.floats(0, 1))
+def test_hiit_3x_penalty_grows_with_sleep_need_and_added_sessions(a, b, u, v):
     low, high = sorted((a, b))
-    assert pg.hiit_3x_qol_annual(headroom, low, unmet) >= pg.hiit_3x_qol_annual(
-        headroom, high, unmet
-    )
-    penalty = pg.hiit_3x_qol_annual(headroom, 0.0, unmet) - pg.hiit_3x_qol_annual(
-        headroom, high, unmet
-    )
-    assert penalty == pytest.approx(
-        pg.HIIT_3X_RECOVERY_PENALTY_PER_SLEEP_NEED * high, abs=1e-15
-    )
-    assert pg.hiit_3x_qol_annual(headroom, low, unmet) <= (
-        pg.HIIT_QOL_PER_HEADROOM["hiit_2x_week"] * headroom + 1e-15
-    )
+    fewer, more = sorted((u, v))
+    penalty = pg.hiit_3x_recovery_penalty
+    assert 0.0 <= penalty(low, more) <= penalty(high, more)
+    assert penalty(high, fewer) <= penalty(high, more)
+    assert penalty(high, 0.0) == penalty(0.0, more) == 0.0
+    # From no sessions, or without a declared dose, the whole loss applies.
+    assert penalty(high) == pg.HIIT_3X_RECOVERY_PENALTY_PER_SLEEP_NEED * high
 
 
 @SLOW_PROPERTY
@@ -799,7 +785,8 @@ def test_hiit_3x_spec_penalty_grows_with_sleep_need(a, b, model):
     def qol(sleep_need):
         derived = {**baseline["derived"], "sleep_need": sleep_need}
         specs = pg.build_exercise_specs({**baseline, "derived": derived}, context)
-        return specs["hiit_3x_week"].qol_annual
+        spec = specs["hiit_3x_week"]
+        return spec.qol_annual - spec.qol_penalty_annual
 
     assert qol(low) >= qol(high)
 
@@ -933,7 +920,7 @@ def test_legacy_protocol_specs_reproduce_the_qol_only_model():
         "hiit_1x_week": (0.06, 0.0028 * h, 0.0, 0.04),
         "hiit_2x_week": (0.07, 0.0045 * h, 0.0, 0.06),
         # Same as before except the corrected recovery-penalty sign.
-        "hiit_3x_week": (0.08, 0.0038 * h - 0.0008 * s, -0.005, 0.05),
+        "hiit_3x_week": (0.08, 0.0038 * h, -0.005, 0.05),
         "zone2_cardio_2x_week": (0.05, 0.0018 * h, 0.0, 0.025),
         "tempo_run_1x_week": (0.06, 0.0034 * h, 0.0, 0.045),
         "strength_maintenance": (0.04, 0.0003, 0.0, 0.01),
@@ -943,6 +930,9 @@ def test_legacy_protocol_specs_reproduce_the_qol_only_model():
         assert spec.observed_hr == 1.0, item_id
         assert spec.log_sd == log_sd, item_id
         assert spec.qol_annual == pytest.approx(qol, rel=1e-15, abs=1e-18), item_id
+        assert spec.qol_penalty_annual == pytest.approx(
+            0.0008 * s if item_id == "hiit_3x_week" else 0.0
+        )
         assert (spec.low_qaly, spec.high_qaly) == (low, high), item_id
         assert spec.qol_years == 12
         assert spec.has_direct_mortality_effect is None
@@ -1071,3 +1061,67 @@ def test_drop_is_negated_add_for_exercise_mortality_legs(item_id):
     assert drop["mort_qaly"] == -add["mort_qaly"]
     assert drop["total_qaly"] == -add["total_qaly"]
     np.testing.assert_array_equal(drop_draws, -add_draws)
+
+
+# ---------------------------------------------------------------------------
+# Declared shares, ranges and who the routine is read from
+# ---------------------------------------------------------------------------
+def test_a_zero_share_is_zero_sessions_even_without_a_log():
+    no_log = ex.unknown_exercise_baseline("no workouts are logged")
+    dose = ex.resolve_declared_dose(
+        "strength", sr.DeclaredDose(share_of_workouts=0.0), no_log
+    )
+    assert dose.known
+    assert dose.sessions_per_week == 0.0
+    # A positive share still needs workouts to be a share of.
+    assert not ex.resolve_declared_dose(
+        "strength", sr.DeclaredDose(share_of_workouts=0.5), no_log
+    ).known
+
+
+@pytest.mark.parametrize("low, high", [(0.0, 1200.0), (100.0, 400.0), (0.0, 30.0)])
+def test_a_range_is_averaged_over_the_whole_range(low, high):
+    """Against fine numerical integration of the same kinked dose response."""
+
+    def response(x):
+        return max(0.9, 1.0 - x / 1000.0)
+
+    grid = low + (high - low) * (np.arange(400_000) + 0.5) / 400_000
+    values = np.maximum(0.9, 1.0 - grid / 1000.0)
+    mean, sd = ex.range_mean_and_sd(response, low, high)
+    assert mean == pytest.approx(values.mean(), abs=1e-6)
+    assert sd == pytest.approx(values.std(), abs=1e-5)
+
+
+def test_a_routine_in_the_context_wins_over_the_baselines():
+    baseline = _baseline_for(LOW_ROUTINE)
+    routine = sr.SelfReportedRoutine(intervals=sr.DeclaredDose(sessions_per_week=5.0))
+    declared = pg.build_exercise_specs(
+        baseline, _context(self_reported_routine=routine)
+    )
+    for item_id in CARDIO_IDS:
+        assert declared[item_id].observed_hr == 1.0, item_id
+        assert pg.build_exercise_specs(baseline)[item_id].observed_hr < 1.0, item_id
+
+
+def test_hiit_3x_charges_its_loss_apart_from_its_gain():
+    """Netting first would shrink the recovery loss with the benefit's guard."""
+    context = _context(self_reported_routine=LOW_ROUTINE)
+    baseline = pg.load_baseline(context)
+    baseline["derived"]["sleep_need"] = 1.0
+    spec = pg.build_exercise_specs(baseline, context)["hiit_3x_week"]
+    assert spec.qol_annual > 0.0 and spec.qol_penalty_annual > 0.0
+    item = next(i for i in pg.load_protocol_items(context) if i["id"] == "hiit_3x_week")
+
+    def value(**changes):
+        return pg.estimate_item(item, replace(spec, **changes), baseline, context)
+
+    both = value()
+    gain, loss = value(qol_penalty_annual=0.0), value(qol_annual=0.0)
+    assert loss["general_qol_qaly"] < 0.0 < gain["general_qol_qaly"]
+    assert both["general_qol_qaly"] == pytest.approx(
+        gain["general_qol_qaly"] + loss["general_qol_qaly"], abs=2e-4
+    )
+    # Overlap may shrink the gain only.
+    assert both["non_sleep_benefit_qaly"] == gain["non_sleep_benefit_qaly"]
+    assert [row["id"] for row in both["harm_evidence"]] == ["negative_qol_annual"]

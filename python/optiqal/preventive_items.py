@@ -180,6 +180,9 @@ FLU_VACCINE_ANNUAL_COST = round(
 # Fragaszy QALD of an adult ARI episode.
 # Judgment: a post-vaccination fever costs what an average adult ARI episode
 # costs (an ARI lasts longer, so this likely overstates the loss).
+# Judgment: the healthy-adult excess applies at every age. The elderly review's
+# is 0.9 points (1.6% -> 2.5%) against 0.8 here, so from 65 the loss is about an
+# eighth too low, about a millionth of a QALY a year.
 FLU_VACCINE_FEVER_ANNUAL_QALY_LOSS = (
     (FLU_VACCINE_FEVER_VACCINATED - FLU_VACCINE_FEVER_CONTROL)
     * ARI_QALD_PER_EPISODE
@@ -313,6 +316,13 @@ def flu_vaccine_parameters(
     elderly review's mortality RR 1.02 rests on 4 deaths), and the CDC
     population rates, which include vaccinated people, stand in for an
     unvaccinated person's risk (this understates that risk).
+    Judgment: influenza deaths are the same share of a person's all-cause death
+    risk as of the population's at that age and sex. The engine applies the
+    hazard ratio to the person's own hazard, so someone at twice the average
+    risk of death averts twice the population's influenza deaths. The usual
+    drivers of a higher risk (age, heart and lung disease, diabetes, smoking)
+    raise influenza deaths too, but no source here gives their ratio, so the
+    share is held constant.
     Judgment: the uncertainty (``log_sd``) comes from the death UI and the RR
     CI of the person's current age band, even where later seasons fall in the
     next band.
@@ -329,6 +339,18 @@ def flu_vaccine_parameters(
         profile, baseline_hazard_multiplier, discount_rate
     )
     n_years = min(int(horizon_years), len(weights))
+    if n_years == 0:
+        # The life table ends at this age: there is no season left to value.
+        return FluVaccineParameters(
+            qol_annual=0.0,
+            observed_hr=1.0,
+            log_sd=0.0,
+            horizon_years=0,
+            burden_multiplier=float(burden_multiplier),
+            years=(),
+            attack_rate=attack_rate,
+            vaccine_rr_override=None if vaccine_rr is None else float(vaccine_rr),
+        )
     years: list[FluVaccineYear] = []
     for t in range(n_years):
         age = float(profile.age + t)

@@ -45,7 +45,9 @@ class ProtocolInteractionEvaluator:
         self.active_years = item_active_years
         # Stack interaction rules carry the same harm guard as item harms.
         self.harm_guard = harm_guard
-        self.catalog = guard_catalog_entries(dict(CATALOG), harm_guard)
+        self.catalog = guard_catalog_entries(
+            {i: CATALOG[i] for i in estimates_by_id if i in CATALOG}, harm_guard
+        )
         self.item_qalys = {}
         for item_id, estimate in estimates_by_id.items():
             legacy_qaly = estimate.get(
@@ -85,24 +87,37 @@ class ProtocolInteractionEvaluator:
                 "ashwagandha_600": ["anti_inflammatory"],
                 "apigenin_50": ["anti_inflammatory", "senolytic_support"],
             }.items():
-                entry = self.catalog[item_id]
-                self.catalog[item_id] = replace(
+                entry = self.catalog.get(item_id)
+                if entry is not None:
+                    self.catalog[item_id] = replace(
+                        entry,
+                        benefit_tags=list(dict.fromkeys([*entry.benefit_tags, *tags])),
+                    )
+            entry = self.catalog.get("nac_1200")
+            if entry is not None:
+                self.catalog["nac_1200"] = replace(
                     entry,
-                    benefit_tags=list(dict.fromkeys([*entry.benefit_tags, *tags])),
+                    benefit_tags=[
+                        tag
+                        for tag in entry.benefit_tags
+                        if tag != "sleep_quality_support"
+                    ],
                 )
-            entry = self.catalog["nac_1200"]
-            self.catalog["nac_1200"] = replace(
-                entry,
-                benefit_tags=[
-                    tag for tag in entry.benefit_tags if tag != "sleep_quality_support"
-                ],
-            )
             self.sleep = None
+        # The non-sleep part depends only on the items that can take part in it,
+        # so a search over many states reuses it (``_non_sleep_qaly``).
+        self._interacting = {
+            item_id
+            for item_id, entry in self.catalog.items()
+            if entry.interaction_tags
+            or entry.interaction_rules
+            or (entry.benefit_tags and self.item_qalys[item_id] > 0)
+            or any(harm.dose_band_group for harm in entry.harm_effects)
+        }
+        self._non_sleep_values: dict[tuple[str, ...], float] = {}
 
-    def evaluate(
-        self, item_ids: list[str], *, details: bool = True
-    ) -> tuple[float, list[dict]]:
-        value, rows = expected_stack_interaction_qaly(
+    def _non_sleep(self, item_ids: list[str]) -> tuple[float, list[dict]]:
+        return expected_stack_interaction_qaly(
             item_ids=item_ids,
             catalog_entries=self.catalog,
             profile=self.profile,
@@ -110,13 +125,27 @@ class ProtocolInteractionEvaluator:
             item_active_years=self.active_years,
             item_qalys=self.item_qalys,
             overlap_order=self.overlap_order,
+            harm_guard="benefits_only",  # self.catalog is already guarded
         )
+
+    def _non_sleep_qaly(self, item_ids: list[str]) -> float:
+        key = tuple(i for i in item_ids if i in self._interacting)
+        if key not in self._non_sleep_values:
+            self._non_sleep_values[key] = self._non_sleep(list(key))[0]
+        return self._non_sleep_values[key]
+
+    def evaluate(
+        self, item_ids: list[str], *, details: bool = True
+    ) -> tuple[float, list[dict]]:
+        if not details:
+            value = self._non_sleep_qaly(item_ids)
+            if self.sleep is not None:
+                value += self.sleep.interaction_qaly(item_ids)
+            return value, []
+        value, rows = self._non_sleep(item_ids)
         if self.sleep is not None:
-            if details:
-                sleep_value, sleep_rows = self.sleep.evaluate(item_ids)
-                rows.extend(sleep_rows)
-            else:
-                sleep_value = self.sleep.interaction_qaly(item_ids)
+            sleep_value, sleep_rows = self.sleep.evaluate(item_ids)
+            rows.extend(sleep_rows)
             value += sleep_value
         rows.sort(key=lambda row: row["penalty_qaly"])
-        return value, rows if details else []
+        return value, rows

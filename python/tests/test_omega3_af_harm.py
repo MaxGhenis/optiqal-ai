@@ -11,11 +11,10 @@ from hypothesis import strategies as st
 
 from optiqal.catalog import (
     AF_BASELINE_INCIDENCE_NORWAY_2014,
-    AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G,
     AF_CHRONIC_ANNUAL_QALY_LOSS,
     CATALOG,
+    OMEGA3_AF_DOSE_BAND_GROUP,
     OMEGA3_AF_RR_OVER_1G,
-    OMEGA3_AF_RR_OVER_1G_VS_UP_TO_1G,
     OMEGA3_AF_RR_UP_TO_1G,
     simulate_catalog_entry,
 )
@@ -38,6 +37,7 @@ from optiqal.protocol_ground_up import (
 )
 from optiqal.reference_case import PUBLIC_HEALTH_UTILITY_WEIGHTS
 from optiqal.simulate import expected_incident_condition_loss
+from optiqal.stack_interactions import dose_band_refund_qaly
 
 OMEGA3_IDS = sorted(item_id for item_id in CATALOG if item_id.startswith("omega3"))
 
@@ -65,54 +65,69 @@ def _af_harm(item_id: str) -> HarmEffect:
 # ---------------------------------------------------------------------------
 
 
-def test_every_omega3_item_carries_the_af_harm_at_its_dose_band():
+def test_every_omega3_item_carries_its_dose_band_against_no_omega3():
     assert OMEGA3_IDS == ["omega3_clo", "omega3_epa_2g"]
     clo, epa = _af_harm("omega3_clo"), _af_harm("omega3_epa_2g")
     assert clo.relative_risk is OMEGA3_AF_RR_UP_TO_1G
-    assert clo.baseline_incidence is AF_BASELINE_INCIDENCE_NORWAY_2014
-    # High-EPA is an increment over CLO, for its harm as for its benefit.
-    assert "Incremental over CLO" in CATALOG["omega3_epa_2g"].notes
-    assert epa.relative_risk is OMEGA3_AF_RR_OVER_1G_VS_UP_TO_1G
-    assert epa.baseline_incidence is AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G
+    assert epa.relative_risk is OMEGA3_AF_RR_OVER_1G
+    for harm in (clo, epa):
+        assert harm.baseline_incidence is AF_BASELINE_INCIDENCE_NORWAY_2014
+        assert harm.dose_band_group == OMEGA3_AF_DOSE_BAND_GROUP
 
 
-def test_high_epa_increment_is_the_step_between_the_dose_bands():
-    """RR 1.49 / 1.12 on the incidence on CLO; log-SDs add in quadrature."""
-    ratio = OMEGA3_AF_RR_OVER_1G_VS_UP_TO_1G.params
-    over = OMEGA3_AF_RR_OVER_1G.params
-    under = OMEGA3_AF_RR_UP_TO_1G.params
-    assert np.exp(ratio["log_mean"]) == pytest.approx(1.49 / 1.12)
-    assert ratio["log_sd"] == pytest.approx(np.hypot(over["log_sd"], under["log_sd"]))
-    ages = np.array([18, 45, 65, 85])
-    for sex in ("male", "female"):
-        np.testing.assert_allclose(
-            AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G.rates(ages, sex),
-            1.12 * AF_BASELINE_INCIDENCE_NORWAY_2014.rates(ages, sex),
-        )
+def _af_loss(relative_risk: float, years: float, n: int = 60) -> float:
+    """Independent loss at a constant dose band for the first ``years`` years."""
+    survival = 0.985 ** np.arange(n)
+    exposure = (np.arange(n) < years).astype(float)
+    return expected_incident_condition_loss(
+        survival[None, :],
+        exposure,
+        0.97 ** np.arange(n),
+        AF_BASELINE_INCIDENCE_NORWAY_2014.rates(40 + np.arange(n), "male"),
+        np.array([relative_risk]),
+        np.array([0.0159]),
+    )[0]
 
 
-def test_clo_plus_high_epa_charge_the_over_1g_band_once():
-    """Taking both items is charged as the >1 g/d band, not 0.12 + 0.49."""
-    n = 60
-    ages = 40 + np.arange(n)
-    incidence = AF_BASELINE_INCIDENCE_NORWAY_2014.rates(ages, "male")
-    on_clo = AF_BASELINE_INCIDENCE_ON_OMEGA3_UP_TO_1G.rates(ages, "male")
-    survival = np.cumprod(np.full(n, 0.985))[None, :]
-    exposure = np.ones(n)
-    discount = 0.97 ** np.arange(n)
-    loss = np.array([0.0159])
+def _refund(item_ids, years=None, n: int = 60) -> float:
+    value, _ = dose_band_refund_qaly(
+        item_ids,
+        CATALOG,
+        _profile(40),
+        0.985 ** np.arange(n),
+        0.97 ** np.arange(n),
+        item_active_years=years,
+    )
+    return value
 
-    def charge(rates, rr):
-        return expected_incident_condition_loss(
-            survival, exposure, discount, rates, np.array([rr]), loss
-        )[0]
 
-    clo = charge(incidence, 1.12)
-    epa_increment = charge(on_clo, 1.49 / 1.12)
-    band = charge(incidence, 1.49)
-    assert clo + epa_increment == pytest.approx(band, rel=1e-12)
-    # The old framing (each item from no omega-3) over-counted the band.
-    assert clo + charge(incidence, 1.49) > 1.2 * band
+def test_a_stack_pays_for_its_highest_omega3_dose_band_once():
+    """Own harms less the refund equal the band the stack is in, in any state."""
+    low, high = (_af_harm(i).relative_risk.mean for i in OMEGA3_IDS)
+    assert high > low > 1.0
+    assert _refund(["omega3_clo"]) == _refund(["omega3_epa_2g"]) == 0.0
+    both = _af_loss(low, 60) + _af_loss(high, 60) - _refund(OMEGA3_IDS)
+    assert both == pytest.approx(_af_loss(high, 60), rel=1e-12)
+    # High-EPA alone carries the whole >1 g/d band, not the step from CLO's.
+    assert _af_loss(high, 60) > 1.2 * (_af_loss(high, 60) - _af_loss(low, 60))
+
+
+def test_the_dose_band_follows_who_is_still_taking_what():
+    """High-EPA for 10 years beside CLO for 60: high band, then low band."""
+    low, high = (_af_harm(i).relative_risk.mean for i in OMEGA3_IDS)
+    years = {"omega3_clo": 60.0, "omega3_epa_2g": 10.0}
+    net = _af_loss(low, 60) + _af_loss(high, 10) - _refund(OMEGA3_IDS, years)
+    # More than ten years of the high band alone, less than sixty.
+    assert _af_loss(high, 10) < net < _af_loss(high, 60)
+    # Where the longer course is also the higher band, the shorter adds nothing.
+    years = {"omega3_clo": 10.0, "omega3_epa_2g": 60.0}
+    net = _af_loss(low, 10) + _af_loss(high, 60) - _refund(OMEGA3_IDS, years)
+    assert net == pytest.approx(_af_loss(high, 60), rel=1e-12)
+
+
+def test_a_dose_band_group_needs_an_incident_condition():
+    with pytest.raises(ValueError, match="dose_band_group"):
+        HarmEffect(id="x", dose_band_group="g")
 
 
 def test_af_relative_risks_reproduce_gencer_2021():

@@ -27,8 +27,9 @@ from optiqal.web_api import build_baseline_response, build_frontier_response
 FIXTURES = json.loads(
     (Path(__file__).parent / "fixtures" / "model_regression.json").read_text()
 )
-# The fixture recorded before the symmetric harm guard (2026-11-29). The
-# benefits_only mode must keep reproducing it.
+# Item rows recorded before the symmetric harm guard (2026-11-29), which the
+# benefits_only mode must keep reproducing. Its decision states were refreshed
+# when overlap stopped shrinking harms, a change with no switch.
 BENEFITS_ONLY_FIXTURES = json.loads(
     (
         Path(__file__).parent / "fixtures" / "model_regression_benefits_only.json"
@@ -280,7 +281,10 @@ def _assert_decision_states_match_golden_ranges(analysis, fixtures=FIXTURES):
         entries,
         analysis.config.profile,
         analysis.config.qaly_discount_rate,
-        item_qalys=single_qalys,
+        item_qalys={
+            item_id: row["benefit_qaly"]
+            for item_id, row in analysis.item_results_by_id.items()
+        },
         benefit_tag_multipliers=analysis.config.sleep_overlap_multipliers,
         harm_guard=analysis.config.harm_guard,
     )

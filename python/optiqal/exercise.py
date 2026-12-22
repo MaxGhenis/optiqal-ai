@@ -440,7 +440,8 @@ def resolve_declared_dose(
 
     A share of workouts uses the count of every logged session, whatever its
     label, so a mislabelled session still counts. Nothing declared, or a
-    share with no workout log to count, is unknown.
+    positive share with no workout log to count, is unknown; a share of zero
+    is zero sessions with or without a log.
     """
     rate = baseline.workout_sessions_per_week
     if declared is None:
@@ -456,6 +457,9 @@ def resolve_declared_dose(
         )
     if declared.sessions_per_week is not None:
         sessions = declared.sessions_per_week
+    elif float(declared.share_of_workouts) == 0.0:
+        # None of the workouts is none, however many there were.
+        sessions = 0.0
     elif rate is None:
         return ResolvedDose(
             habit=habit,
@@ -494,15 +498,20 @@ def resolve_declared_dose(
 # ---------------------------------------------------------------------------
 # Uncertainty over an ambiguous range
 # ---------------------------------------------------------------------------
-RANGE_QUADRATURE_POINTS = 9
+RANGE_QUADRATURE_POINTS = 2000
 
 
 def range_mean_and_sd(function, low: float, high: float) -> tuple[float, float]:
-    """Mean and SD of ``function`` over a uniform range of the input."""
+    """Mean and SD of ``function`` over a uniform range of the input.
+
+    A midpoint rule: every point stands for an equal slice of the range, so
+    neither endpoint counts for more than its share.
+    """
     if high <= low:
         value = float(function(low))
         return value, 0.0
-    grid = np.linspace(low, high, RANGE_QUADRATURE_POINTS)
+    step = (high - low) / RANGE_QUADRATURE_POINTS
+    grid = low + step * (np.arange(RANGE_QUADRATURE_POINTS) + 0.5)
     values = np.array([float(function(x)) for x in grid])
     return float(values.mean()), float(values.std())
 
@@ -936,8 +945,8 @@ def zone2_personalization(
     volume = baseline.aerobic_equivalent_minutes_range
     caveat = (
         " Running-labelled sessions can include lifting, so the low end removes "
-        f"~{baseline.lift_minutes_per_running_session:.0f} declared lifting minutes "
-        "from each."
+        f"up to {baseline.lift_minutes_per_running_session:.0f} declared lifting "
+        "minutes from each, and never more than the session's length."
         if baseline.lift_minutes_per_running_session > 0
         else " Running-labelled sessions can include lifting, which would make "
         "these minutes overstate aerobic volume."

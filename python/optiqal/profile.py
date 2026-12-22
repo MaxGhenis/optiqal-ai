@@ -34,11 +34,13 @@ class Profile:
     # at call sites.
     genetic_profile: Optional[Any] = None
     # Probability of hypertension when the status is not known. ``None`` means
-    # ``has_hypertension`` is the status. When set, every hypertension-
-    # dependent branch (intervention modifiers, catalog transport rules, the
-    # GLP-1 need score) takes the expectation over the two statuses instead of
-    # reading an unrecorded blood pressure as normotensive. The public/web
-    # profile never sets it, so its default stays ``has_hypertension=False``.
+    # ``has_hypertension`` is the status, except that the ground-up path reads a
+    # bare False there as "no diagnosis declared"; 0 here states "does not have
+    # it". When set, every hypertension-dependent branch (intervention
+    # modifiers, catalog transport rules, the GLP-1 need score) takes the
+    # expectation over the two statuses instead of reading an unrecorded blood
+    # pressure as normotensive. The public/web profile never sets it, so its
+    # default stays ``has_hypertension=False``.
     hypertension_probability: Optional[float] = None
     # Usual alcohol intake in US standard drinks per week. ``None`` is unknown
     # ("needs input"), never zero drinking.

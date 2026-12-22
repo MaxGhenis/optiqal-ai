@@ -179,7 +179,8 @@ def test_hiit_three_times_weekly_recovery_penalty_grows_with_sleep_need():
     def hiit_3_qol(sleep_need: float) -> float:
         derived = {**baseline["derived"], "sleep_need": sleep_need}
         specs = build_additional_specs({**baseline, "derived": derived})
-        return specs["hiit_3x_week"].qol_annual
+        spec = specs["hiit_3x_week"]
+        return spec.qol_annual - spec.qol_penalty_annual
 
     assert hiit_3_qol(0.0) > hiit_3_qol(0.5) > hiit_3_qol(1.0)
     assert hiit_3_qol(0.0) - hiit_3_qol(1.0) == pytest.approx(0.0008)
@@ -1608,8 +1609,14 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
     for item in payload["items"]:
         assert item["sticker_annual_cost"] == item["patient_annual_cost"]
         assert item["annual_cost"] == item["sticker_annual_cost"]
-    # The synthetic DB has no BP or alcohol rows: both surface as needing input.
-    assert payload["summary"]["needs_input"] == ["blood_pressure", "alcohol_intake"]
+    # The synthetic DB has no BP or alcohol rows and no declared routine: each
+    # missing answer surfaces as needing input.
+    assert payload["summary"]["needs_input"] == [
+        "blood_pressure",
+        "alcohol_intake",
+        "strength_routine",
+        "interval_routine",
+    ]
     assert payload["baseline"]["profile_inputs"]["hypertension"]["status"] == "unknown"
     assert "- Blood pressure: **needs input**" in out_md.read_text()
     assert "- Alcohol intake: **needs input**" in out_md.read_text()

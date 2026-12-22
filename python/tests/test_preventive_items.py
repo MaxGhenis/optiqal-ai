@@ -790,6 +790,7 @@ def test_apply_spec_input_statuses_sets_status_and_keeps_the_listed_one():
         "id": BP,
         "status": "needs_input",
         "listed_status": "considering",
+        "input_status": "needs_input",
         "missing_inputs": ["blood_pressure"],
     }
     assert updated[1:] == items[1:]
@@ -1348,3 +1349,80 @@ def test_alcohol_drop_is_negated_add(ground_up):
     assert drop["delta_qaly"] == -add["delta_qaly"]
     assert drop["delta_cost"] == -add["delta_cost"] == 0.0
     assert add["delta_qaly"] > 0
+
+
+# --- review fixes -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("age", [99, 100, 105])
+def test_flu_vaccine_past_the_life_table_is_not_valued(ground_up, age):
+    context, baseline, _, items = ground_up
+    context = replace(context, profile=replace(SYNTHETIC_PROFILE, age=age))
+    spec = pgu.build_flu_vaccine_spec(baseline, context)
+    params = pi.flu_vaccine_parameters(context.profile)
+    if params.horizon_years:
+        assert spec.input_status is None
+        return
+    assert params.observed_hr == 1.0 and params.qol_annual == 0.0
+    assert spec.input_status == "not_applicable"
+    estimate = pgu.estimate_item(items[FLU], spec, baseline, context)
+    assert estimate["modeled_total_cost"] == 0.0
+
+
+def test_flu_deaths_scale_with_the_persons_own_risk(ground_up):
+    """The hazard ratio transports proportionally: twice the risk, twice the
+    averted deaths. A smoker and a never-smoker of one age share the ratio."""
+    context, baseline, _, _ = ground_up
+    smoker = replace(SYNTHETIC_PROFILE, smoking_status="current")
+    specs = [
+        pgu.build_flu_vaccine_spec(baseline, replace(context, profile=profile))
+        for profile in (SYNTHETIC_PROFILE, smoker)
+    ]
+    assert specs[0].observed_hr == pytest.approx(specs[1].observed_hr, rel=2e-3)
+    values = [
+        pgu.simulate_structured_qaly(spec, FLU, profile=profile)["mortality_qaly"]
+        for spec, profile in zip(specs, (SYNTHETIC_PROFILE, smoker))
+    ]
+    assert values[1] > 1.3 * values[0] > 0.0
+    assert "scaled by how yours compares" in specs[0].personalization
+
+
+@pytest.mark.parametrize("status", ["needs_input", "not_applicable"])
+def test_an_item_held_by_its_inputs_costs_nothing(ground_up, status):
+    """The cuff kept its price when it did not apply."""
+    context, baseline, specs, items = ground_up
+    assert _estimate(ground_up, BP)["modeled_total_cost"] > 0.0
+    held = replace(specs[BP], input_status=status, annual_cost=None)
+    estimate = pgu.estimate_item(items[BP], held, baseline, context)
+    for key in ("modeled_total_cost", "annual_cost", "sticker_annual_cost"):
+        assert estimate[key] == 0.0
+    entry = pgu.apply_spec_to_catalog_entry(CATALOG[BP], held)
+    assert entry.annual_cost == 0.0
+
+
+def test_stopping_alcohol_counts_its_mortality_once(ground_up):
+    """Zhao's ratio is for all-cause death, so the breathing relief adds
+    quality of life but no second mortality gain."""
+    context, baseline, _, items = ground_up
+    drinker = replace(SYNTHETIC_PROFILE, alcohol_drinks_per_week=30.0)
+    context = replace(context, profile=drinker)
+    baseline = {**baseline, "derived": dict(baseline["derived"])}
+    burdens = dict(baseline["derived"]["sleep_component_burdens"])
+    baseline["derived"]["sleep_component_burdens"] = {**burdens, "breathing": 0.6}
+    losses = dict(baseline["derived"]["sleep_component_losses"])
+    baseline["derived"]["sleep_component_losses"] = {**losses, "breathing": 0.02}
+    spec = pgu.build_alcohol_stop_spec(baseline, context)
+    assert spec.sleep_relief_adds_mortality is False
+    relieved = replace(spec, sleep_component_relief={"breathing": 0.5})
+    item = items[pi.ALCOHOL_STOP_ID]
+
+    def value(chosen):
+        return pgu.estimate_item(item, chosen, baseline, context)
+
+    plain = value(replace(spec, sleep_component_relief={}))
+    once = value(relieved)
+    twice = value(replace(relieved, sleep_relief_adds_mortality=True))
+    assert once["mortality_qaly"] == plain["mortality_qaly"]
+    assert twice["mortality_qaly"] >= once["mortality_qaly"]
+    assert once["sleep_qol_qaly"] > plain["sleep_qol_qaly"] == 0.0
+    assert once["assumptions"]["sleep_mortality_hr_multiplier"] == 1.0

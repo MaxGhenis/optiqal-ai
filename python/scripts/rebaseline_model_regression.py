@@ -40,6 +40,11 @@ from optiqal import (  # noqa: E402
 )
 
 FIXTURE_PATH = REPO_PYTHON / "tests" / "fixtures" / "model_regression.json"
+# Item rows recorded before the harm guard, which ``benefits_only`` must keep
+# reproducing, so this script never touches them. Its decision states also depend
+# on the overlap rule, which has no switch, so they are refreshed.
+BENEFITS_ONLY_PATH = FIXTURE_PATH.with_name("model_regression_benefits_only.json")
+DECISION_STATES = "public_sleep_decision_states_confirmed_mild_osa"
 
 
 def bounds(value: float) -> list[float]:
@@ -62,8 +67,10 @@ def subset_fixture(sleep_estimate, tracked: dict[str, list[str]]) -> dict:
     return {"ordered_ids_prefix": ordered[:5], "items": items}
 
 
-def decision_states_fixture() -> dict:
-    analysis = run_subset_analysis(canonical_confirmed_mild_osa_estimate())
+def decision_states_fixture(prior: dict, **config_overrides) -> dict:
+    analysis = run_subset_analysis(
+        canonical_confirmed_mild_osa_estimate(), **config_overrides
+    )
     single_qalys = {
         item_id: row["total_qaly"]
         for item_id, row in analysis.item_results_by_id.items()
@@ -86,7 +93,10 @@ def decision_states_fixture() -> dict:
         entries,
         analysis.config.profile,
         analysis.config.qaly_discount_rate,
-        item_qalys=single_qalys,
+        item_qalys={
+            item_id: row["benefit_qaly"]
+            for item_id, row in analysis.item_results_by_id.items()
+        },
         benefit_tag_multipliers=analysis.config.sleep_overlap_multipliers,
         harm_guard=analysis.config.harm_guard,
     )
@@ -106,9 +116,6 @@ def decision_states_fixture() -> dict:
         item_name_by_id={item_id: entry.name for item_id, entry in entries.items()},
     )
 
-    prior = json.loads(FIXTURE_PATH.read_text())[
-        "public_sleep_decision_states_confirmed_mild_osa"
-    ]
     ordered_prefixes = {}
     ranges: dict[str, dict] = {}
     for state_id in prior["ordered_option_prefix_by_state"]:
@@ -151,10 +158,15 @@ def main() -> None:
         "confirmed_mild_osa_subset": subset_fixture(
             canonical_confirmed_mild_osa_estimate(), tracked_confirmed
         ),
-        "public_sleep_decision_states_confirmed_mild_osa": decision_states_fixture(),
+        DECISION_STATES: decision_states_fixture(prior[DECISION_STATES]),
     }
     FIXTURE_PATH.write_text(json.dumps(fixture, indent=1) + "\n")
     print(f"Rebaselined {FIXTURE_PATH}")
+    unguarded = json.loads(BENEFITS_ONLY_PATH.read_text())
+    unguarded[DECISION_STATES] = decision_states_fixture(
+        unguarded[DECISION_STATES], harm_guard="benefits_only"
+    )
+    BENEFITS_ONLY_PATH.write_text(json.dumps(unguarded, indent=1) + "\n")
     for scenario in ("wearable_only_subset", "confirmed_mild_osa_subset"):
         print(f"  {scenario}: {fixture[scenario]['ordered_ids_prefix']}")
 

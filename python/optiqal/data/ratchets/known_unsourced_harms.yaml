@@ -91,13 +91,17 @@
   reason: 'fallback_disability_weight: Negative utility is an authored fraction of an IBS fallback disability
     weight for GI burden.'
   since: '2026-11-29'
+- id: negative_qol:hiit_3x_week
+  reason: 'authored_guess: Ground-up spec charges an authored recovery loss for the sessions added while
+    sleep is poor; no cited source gives the magnitude.'
+  since: '2026-12-22'
 - id: negative_qol:rapamycin_5mg_wk
   reason: 'authored_guess: Authored annual disutility for immunosuppression and side effects; no cited
     source gives the magnitude.'
   since: '2026-11-29'
 - id: negative_qol:semaglutide
-  reason: 'authored_guess: Ground-up net QoL subtracts authored lean-mass and off-label penalty rates
-    from the weight-loss gain; it is negative only in some phenotypes.'
+  reason: 'authored_guess: Ground-up spec charges authored lean-mass and off-label penalty rates; no cited
+    source gives their magnitude.'
   since: '2026-11-29'
 - id: negative_qol:statin_5mg
   reason: 'authored_guess: Authored annual disutility for statin side effects; no cited source gives the

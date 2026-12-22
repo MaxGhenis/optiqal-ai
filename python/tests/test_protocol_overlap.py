@@ -297,3 +297,21 @@ def test_non_sleep_retention_only_penalizes_non_sleep_and_only_largest_tag(
     assert value == pytest.approx(
         expected_nonsleep - 0.02 * 0.3 * 0.4 * discount, abs=1e-12
     )
+
+
+def test_the_search_path_reuses_the_non_sleep_part_exactly(real_estimates):
+    """The value-only path caches by the items that can interact at all."""
+    estimates, specs, context, _ = real_estimates
+    evaluator = ProtocolInteractionEvaluator(
+        estimates,
+        pgu._state_item_active_years(list(estimates), specs),
+        context.profile,
+        pgu.QALY_DISCOUNT_RATE,
+        context.overlap_mode,
+    )
+    subsets = enumerate_feasible_subsets(UNIVERSE_IDS)
+    for subset in subsets:
+        ids = BASE_IDS + [UNIVERSE_IDS[index] for index in subset]
+        value, rows = evaluator.evaluate(ids)
+        assert evaluator.evaluate(ids, details=False) == (value, [])
+    assert len(evaluator._non_sleep_values) < len(subsets)

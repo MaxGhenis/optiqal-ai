@@ -690,16 +690,24 @@ def zolpidem_motn_effect(
     nights = int(rescue_log["rescue_nights"])
     window_nights = int(rescue_log["window_nights"])
     share = nights / window_nights
-    counterfactual = metrics_with_measured_duration_change(
-        inputs, share * per_night["tst_delta_min"] / 60.0
+    # The logged rescue nights are inside the measured sleep window, so the
+    # measured metrics already carry the doses' effect. Take it back out to get
+    # the sleep without them; the gain is the burden that would return, as a
+    # share of the measured burden (the scale of every relief fraction).
+    without_doses = replace(
+        metrics_with_measured_duration_change(
+            inputs, -share * per_night["tst_delta_min"] / 60.0
+        ),
+        waso_min=_shift_minutes(metrics.waso_min, -share * per_night["waso_delta_min"]),
     )
-    counterfactual = replace(
-        counterfactual,
-        waso_min=_shift_minutes(metrics.waso_min, share * per_night["waso_delta_min"]),
+    avoided = counterfactual_component_relief(
+        without_doses, metrics, ZOLPIDEM_MOTN_COMPONENTS, **_burden_switches(inputs)
     )
-    relief = counterfactual_component_relief(
-        metrics, counterfactual, ZOLPIDEM_MOTN_COMPONENTS, **_burden_switches(inputs)
-    )
+    relief = {
+        component: 1.0 if part >= 0.5 else part / (1.0 - part)
+        for component, part in avoided.items()
+    }
+    understated = sorted(c for c, part in avoided.items() if part > 0.5)
     nights_per_year = float(rescue_log["rescue_nights_per_year"])
     return SleepItemEffect(
         relief=relief,
@@ -738,9 +746,12 @@ def zolpidem_motn_effect(
             },
             "baseline_note": (
                 "Logged rescue nights are already part of the 90-day sleep "
-                "metrics, so for someone already using zolpidem this re-adds "
-                "their effect to a baseline that contains it."
+                "metrics, so the gain is measured against the same metrics "
+                "with the doses' effect taken out."
             ),
+            # A relief fraction cannot exceed the burden still measured, so a
+            # component the doses more than halve is valued too low.
+            "understated_components": understated,
         },
     )
 
@@ -753,7 +764,6 @@ def zolpidem_motn_personalization(
     age: float,
     concomitant_sedatives: tuple[str, ...] = (),
     sleep_apnea_flag: Optional[bool] = None,
-    alcohol_drinks_per_week: Optional[float] = None,
 ) -> str:
     """Runtime text, including where logged use falls outside the labels."""
     if rescue_log.get("status") == RESCUE_LOG_WITHHELD:
@@ -764,6 +774,13 @@ def zolpidem_motn_personalization(
             f"only when {PUBLISH_HYPNOTIC_LOG_SWITCH} is set, because the value, "
             "cost and this text would reveal the logged doses. The item stays "
             "out of rankings and optimizers."
+        )
+    if effect.needs_input == ("sleep_continuity_and_duration_metrics",):
+        return (
+            "Needs input: zolpidem doses are logged, but the sleep window has no "
+            "minutes awake after sleep onset and no measured duration, so there "
+            "is no sleep to value them against. The item stays out of rankings "
+            "and optimizers until then."
         )
     if effect.needs_input:
         return (
@@ -847,11 +864,18 @@ def zolpidem_motn_personalization(
             "saturation on zolpidem but gives no size, so the model does not "
             "charge it."
         )
-    if alcohol_drinks_per_week is None or alcohol_drinks_per_week > 0:
-        parts.append("The label warns against combining zolpidem with alcohol.")
+    # Said to everyone: a sentence that depended on the declared intake would
+    # reveal it.
+    parts.append("The label warns against combining zolpidem with alcohol.")
     parts.append(
         "Complex sleep behaviours (boxed warning) are not charged: the label "
         "gives no incidence. Logged rescue nights are already in your 90-day "
-        "sleep metrics, so for current use this estimate counts them twice."
+        "sleep metrics, so the estimate is the sleep you would lose without them."
     )
+    if details["understated_components"]:
+        parts.append(
+            "It is too low for sleep "
+            + " and ".join(details["understated_components"])
+            + ": the doses remove more of that burden than is still measured."
+        )
     return " ".join(parts)

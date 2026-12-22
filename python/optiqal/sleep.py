@@ -48,11 +48,6 @@ def _clamp(value: float, lo: float = 0.0, hi: float = 1.0) -> float:
 @dataclass(frozen=True)
 class SleepMetrics:
     duration_hours: Optional[float] = None
-    # Standard deviation of ``duration_hours`` as an estimate of habitual
-    # duration on the scale of the 7 h threshold (measurement, sampling and
-    # construct-calibration error). None means no measurement uncertainty is
-    # known: the expected burden then carries only the threshold uncertainty.
-    duration_sd_hours: Optional[float] = None
     recovery_score: Optional[float] = None
     sleep_quality_score: Optional[float] = None
     waso_min: Optional[float] = None
@@ -66,6 +61,11 @@ class SleepMetrics:
     snore_pct: Optional[float] = None
     sleep_debt_min: Optional[float] = None
     airway_response_signal: Optional[float] = None
+    # Standard deviation of ``duration_hours`` as an estimate of habitual
+    # duration on the scale of the 7 h threshold (measurement, sampling and
+    # construct-calibration error). None means no measurement uncertainty is
+    # known: the expected burden then carries only the threshold uncertainty.
+    duration_sd_hours: Optional[float] = None
 
 
 @dataclass(frozen=True)

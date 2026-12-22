@@ -426,3 +426,99 @@ def test_default_protocol_context_uses_the_prior():
         ).has_hypertension
         is False
     )
+
+
+# --- a declaration is never confused with a resolved value ------------------
+
+
+def test_a_new_declaration_wins_over_an_older_baseline(db_with):
+    """The reader used to take whatever the baseline had resolved first."""
+    context = db_with()
+    baseline = load_baseline(context)
+    declared = replace(
+        context,
+        profile=replace(
+            context.profile, has_hypertension=True, alcohol_drinks_per_week=9.0
+        ),
+    )
+    hypertension = pgu.hypertension_input_for(baseline, declared)
+    assert hypertension["status"] == "declared_hypertensive"
+    alcohol = pgu.alcohol_input_for(baseline, declared)
+    assert alcohol["drinks_per_week"] == 9.0 and not alcohol["needs_input"]
+    specs = build_specs(baseline, declared)
+    specs.update(pgu.build_additional_specs(baseline, declared))
+    assert specs["home_bp_cuff_yearly"].input_status == "not_applicable"
+    assert specs["alcohol_stop"].input_status is None
+
+
+def test_resolving_twice_does_not_turn_a_prior_into_a_declaration(db_with):
+    context = db_with()
+    baseline = load_baseline(context)
+    once = apply_profile_inputs(context, baseline)
+    assert once.profile.hypertension_probability is not None
+    assert pgu.declared_profile(once) == context.profile
+    assert pgu.hypertension_input_for(baseline, once)["status"] == "unknown"
+    assert apply_profile_inputs(once, baseline).profile == once.profile
+    # Reloading with the resolved context must not declare the prior either.
+    assert load_baseline(once)["profile_inputs"] == baseline["profile_inputs"]
+
+
+def test_a_profile_changed_after_resolving_is_a_new_declaration(db_with):
+    context = db_with()
+    baseline = load_baseline(context)
+    once = apply_profile_inputs(context, baseline)
+    changed = replace(
+        once, profile=replace(once.profile, has_hypertension=True, age=61)
+    )
+    declared = pgu.declared_profile(changed)
+    assert declared.has_hypertension is True and declared.age == 61
+    assert declared.hypertension_probability is None
+    assert (
+        pgu.hypertension_input_for(baseline, changed)["status"]
+        == "declared_hypertensive"
+    )
+
+
+def test_readings_still_decide_when_nothing_is_declared(db_with):
+    context = db_with(bp_rows=_bp_rows([(128, 82), (126, 81)]))
+    baseline = load_baseline(context)
+    assert (
+        pgu.hypertension_input_for(baseline, context)["status"]
+        == "measured_hypertensive"
+    )
+    # A bare False says "no diagnosis declared"; it does not outrank readings.
+    assert context.profile.has_hypertension is False
+
+
+@pytest.mark.parametrize("probability, asks", [(0.0, False), (0.4, True), (1.0, False)])
+def test_a_certain_probability_is_an_answer(probability, asks):
+    result = resolve_hypertension_input(
+        _profile(hypertension_probability=probability), {}, "prior"
+    )
+    assert result["status"] == "declared_probability"
+    assert result["needs_input"] is asks
+    # It outranks readings, so 0.0 is how a caller says "no hypertension".
+    readings = {"n_days": 5, "mean_systolic": 150.0, "mean_diastolic": 95.0}
+    assert (
+        resolve_hypertension_input(
+            _profile(hypertension_probability=probability), readings, "prior"
+        )["status"]
+        == "declared_probability"
+    )
+
+
+@pytest.mark.parametrize(
+    "changes, glycemic",
+    [({"has_diabetes": True}, True), ({"has_hypertension": True}, False)],
+)
+def test_the_semaglutide_note_matches_the_person(db_with, changes, glycemic):
+    """A diabetic was told that no diabetes signal is present."""
+    context = db_with()
+    context = replace(context, profile=_profile(**changes))
+    baseline = load_baseline(context)
+    spec = pgu.build_semaglutide_spec(baseline, context.profile)
+    assert "benefits are zeroed" not in spec.personalization
+    assert "is present" not in spec.personalization
+    assert ("glycemic gain of" in spec.personalization) is glycemic
+    assert (spec.qol_annual > 0.0) is glycemic
+    assert spec.qol_penalty_annual > 0.0

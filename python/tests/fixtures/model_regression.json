@@ -91,13 +91,13 @@
     "status_quo"
    ],
    "rx_after_apap_if_needed": [
-    "daridorexant_25mg",
     "no_insomnia_rx",
+    "daridorexant_25mg",
     "lemborexant_5mg"
    ],
    "rx_after_oral_appliance_if_needed": [
-    "daridorexant_25mg",
     "no_insomnia_rx",
+    "daridorexant_25mg",
     "lemborexant_5mg"
    ]
   },
@@ -127,20 +127,20 @@
    "rx_after_apap_if_needed": {
     "daridorexant_25mg": {
      "marginal_qaly": [
-      -0.0014,
-      0.0016
+      -0.003,
+      0.0
      ]
     },
     "trazodone_50mg": {
      "marginal_qaly": [
-      -0.0153,
-      -0.0113
+      -0.0182,
+      -0.0134
      ]
     },
     "doxepin_3mg": {
      "marginal_qaly": [
-      -0.0046,
-      -0.0016
+      -0.0057,
+      -0.0027
      ]
     }
    }

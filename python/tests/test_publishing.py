@@ -116,8 +116,12 @@ def test_the_run_held_the_answers_and_the_output_does_not(runs):
 def test_the_written_payload_marks_what_it_withholds(runs):
     payload = json.loads(runs["json"])
     baseline = payload["baseline"]
-    for key in ("exercise_90d", "self_reported_routine", "exercise_doses"):
+    for key in ("exercise_90d", "self_reported_routine"):
         assert baseline[key] == {"published": False}
+    assert baseline["exercise_doses"] == {"published": False, "needs_input": []}
+    for key in ("strength_headroom", "zone2_headroom"):
+        assert key in runs["raw"]["baseline"]["derived"]
+        assert key not in baseline["derived"]
     assert baseline["profile_inputs"] == {
         "hypertension": {"published": False, "needs_input": False},
         "alcohol": {"published": False, "needs_input": False},
@@ -138,6 +142,8 @@ def test_the_written_payload_marks_what_it_withholds(runs):
         assert items[item_id]["total_qaly"] == raw_items[item_id]["total_qaly"]
     assert "- Blood pressure: status known or partly known, not published" in runs["md"]
     assert "- Alcohol intake: known, not published" in runs["md"]
+    assert payload["summary"]["private_inputs_note"] == pub.PRIVATE_INPUTS_NOTE
+    assert f"- {pub.PRIVATE_INPUTS_NOTE}" in runs["md"]
 
 
 def test_items_that_state_an_answer_are_left_out_of_every_section(runs):
@@ -154,3 +160,61 @@ def test_missing_inputs_stay_visible():
     items = [{"id": ALCOHOL_STOP_ID}, {"id": BP_CUFF_ID}, {"id": "garlic_1200"}]
     assert specs[ALCOHOL_STOP_ID].input_status == "needs_input"
     assert pub.without_revealing_items(items, specs) == items
+
+
+def _payload(context):
+    baseline = pgu.load_baseline(context)
+    return {
+        "baseline": baseline,
+        "profile": pgu.profile_payload(context.profile),
+        "items": [],
+    }
+
+
+def test_too_few_readings_to_classify_are_still_private(monkeypatch):
+    """An unknown status keeps its flag but not the readings behind it."""
+    readings = {
+        "n_days": 1,
+        "n_systolic_days": 1,
+        "n_diastolic_days": 1,
+        "mean_systolic": 141.5,
+        "mean_diastolic": 88.5,
+        "first_date": "2001-02-03",
+        "last_date": "2001-02-03",
+        "source": "synthetic",
+    }
+    monkeypatch.setattr(pgu, "read_blood_pressure", lambda conn: dict(readings))
+    context = replace(pgu.resolve_protocol_context(None), publish_bp_readings=True)
+    # The readings switch alone publishes nothing: it needs the personal one too.
+    loaded = pgu.load_baseline(context)["profile_inputs"]["hypertension"]
+    assert loaded["status"] == "unknown"
+    assert "mean_systolic" not in loaded["readings"]
+    # Nor does a payload built with them survive the gate.
+    both = replace(context, publish_personal_inputs=True)
+    payload = _payload(both)
+    raw = payload["baseline"]["profile_inputs"]["hypertension"]["readings"]
+    assert raw["mean_systolic"] == 141.5
+    written = pub.redact_personal_inputs(payload)
+    block = written["baseline"]["profile_inputs"]["hypertension"]
+    assert block["needs_input"] is True
+    assert block["readings"]["n_days"] == 1
+    for leak in ("141.5", "88.5", "2001-02-03"):
+        assert leak not in json.dumps(written)
+
+
+def test_the_missing_routine_is_flagged_through_the_gate():
+    payload = _payload(pgu.resolve_protocol_context(None))
+    flags = pgu.needs_input_flags(payload["baseline"])
+    assert {"strength_routine", "interval_routine"} <= set(flags)
+    doses = pub.redact_personal_inputs(payload)["baseline"]["exercise_doses"]
+    assert doses["published"] is False
+    assert doses["needs_input"] == ["strength", "interval"]
+
+
+@pytest.mark.parametrize("name", ["no_alcohol", "alcohol"])
+def test_the_zolpidem_text_does_not_depend_on_declared_drinking(name):
+    before, after = _specs(None), _specs(DECLARATIONS[name])
+    assert (
+        before["zolpidem_sl_motn"].personalization
+        == after["zolpidem_sl_motn"].personalization
+    )

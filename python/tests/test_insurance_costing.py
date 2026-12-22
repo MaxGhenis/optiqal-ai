@@ -93,17 +93,13 @@ def test_zero_and_free_items_stay_free():
     assert DC_MEDICAID_MANAGED_CARE.patient_cost(0.0, access) == 0.0
 
 
-def test_denial_probabilities_are_clamped():
-    """A malformed prior must not produce a negative or inflated cost."""
-    wild = InsuranceContext(
-        name="wild",
-        cost_share=0.0,
-        denial_rate={"likely": -5.0, "mixed": 42.0},
-    )
-    lo = wild.patient_cost(100.0, AccessProfile("dme_rx", "likely"))
-    hi = wild.patient_cost(100.0, AccessProfile("dme_rx", "mixed"))
-    assert lo == pytest.approx(0.0)
-    assert hi == pytest.approx(100.0)
+@pytest.mark.parametrize("bad", [-0.1, 1.2, float("nan"), float("inf"), "0.2", None])
+def test_a_share_outside_0_to_1_is_refused(bad):
+    """A malformed share must not produce a negative or inflated cost."""
+    with pytest.raises(ValueError, match="cost_share must be a share"):
+        InsuranceContext(name="wild", cost_share=bad)
+    with pytest.raises(ValueError, match=r"denial_rate\['likely'\] must be a share"):
+        InsuranceContext(name="wild", cost_share=0.2, denial_rate={"likely": bad})
 
 
 # --- effect on the ranking -------------------------------------------------
