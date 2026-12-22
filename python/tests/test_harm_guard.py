@@ -1,4 +1,4 @@
-"""The symmetric harm guard: unsourced harms are shrunk like benefits."""
+"""The harm guard: unsourced harms are shrunk like benefits, with a floor."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from optiqal.catalog import (
     simulate_catalog_entry,
 )
 from optiqal.harm_annotations import (
+    DEFAULT_HARM_GUARD,
     DIRECT_HARM_EVIDENCE,
     HARM_GUARD_MODES,
     INTERACTION_RULE_EVIDENCE,
@@ -356,11 +357,15 @@ def test_symmetric_ground_up_shrinks_unsourced_harms(item_id, ground_up_inputs):
 def test_trazodone_harm_takes_its_own_qol_tier():
     """Trazodone's general-QoL tier is placebo-controlled patient-reported."""
     evidence = DIRECT_HARM_EVIDENCE[("trazodone_50mg", "daytime_sedation")]
-    guard = harm_qol_evidence("trazodone_50mg", evidence)
+    guard = harm_qol_evidence("trazodone_50mg", evidence, "symmetric")
     assert guard.study_quality == "rct_placebo_patient_reported"
     assert guard.anchor == "authored_shaded"
+    assert harm_guard_multiplier(
+        "trazodone_50mg", evidence, "symmetric"
+    ) == pytest.approx(0.80 * 0.75)
+    # The default floor lifts that to what the mildest tier retains.
     assert harm_guard_multiplier("trazodone_50mg", evidence) == pytest.approx(
-        0.80 * 0.75
+        0.90 * 0.75
     )
 
 
@@ -610,16 +615,18 @@ def test_floor_mode_never_retains_less_than_the_mildest_tier():
             assert symmetric == floor == 1.0
         else:
             assert floor == pytest.approx(max(symmetric, mildest)), item_id
-    # The weak-evidence items' harms are no longer discounted hardest.
+    # The weak-evidence items' harms are no longer discounted hardest, and the
+    # floor is what every caller gets unless it asks for something else.
+    assert DEFAULT_HARM_GUARD == "symmetric_floor"
     mouth_tape = DIRECT_HARM_EVIDENCE[
         ("mouth_tape_nightly", "mouth_tape_irritation_or_fragmentation")
     ]
-    assert harm_guard_multiplier("mouth_tape_nightly", mouth_tape) == pytest.approx(
-        0.225
-    )
     assert harm_guard_multiplier(
-        "mouth_tape_nightly", mouth_tape, "symmetric_floor"
-    ) == pytest.approx(mildest)
+        "mouth_tape_nightly", mouth_tape, "symmetric"
+    ) == pytest.approx(0.225)
+    assert harm_guard_multiplier("mouth_tape_nightly", mouth_tape) == pytest.approx(
+        mildest
+    )
     assert mildest == pytest.approx(0.675)
 
 
@@ -755,7 +762,7 @@ def test_shrinkage_is_monotone_in_tier(tier_a, tier_b, loss):
         evidence = HarmEvidence(
             basis="authored_guess", note="x", fallback_study_quality=tier
         )
-        return loss * harm_guard_multiplier(None, evidence)
+        return loss * harm_guard_multiplier(None, evidence, "symmetric")
 
     retention_a = 1.0 - QOL_STUDY_QUALITY_SHRINKAGE[tier_a]
     retention_b = 1.0 - QOL_STUDY_QUALITY_SHRINKAGE[tier_b]

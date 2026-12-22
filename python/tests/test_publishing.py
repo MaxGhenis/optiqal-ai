@@ -7,6 +7,7 @@ weekly summary. All values here are synthetic.
 
 import copy
 import json
+import re
 from dataclasses import replace
 
 import pytest
@@ -24,6 +25,13 @@ ROUTINE = SelfReportedRoutine(
     taking_bp_medication=True,
 )
 LEAKS = ("1.375", "37.5", "0.4375", "4.625", "4.6 drinks", "on BP medication")
+
+
+def _states(text, value):
+    """Whether ``text`` holds ``value`` as a whole number or phrase."""
+    return re.search(rf"(?<![\d.]){re.escape(value)}(?!\d)", text) is not None
+
+
 # Every declared answer, alone and at a second value.
 DECLARATIONS = {
     "strength": SelfReportedRoutine(strength=DeclaredDose(sessions_per_week=3)),
@@ -99,10 +107,10 @@ def runs(tmp_path_factory):
 def test_the_run_held_the_answers_and_the_output_does_not(runs):
     raw = json.dumps(runs["raw"])
     for leak in ("1.375", "37.5", "0.4375", "4.625", "on BP medication"):
-        assert leak in raw, f"{leak} never reached the payload; the test is vacuous"
+        assert _states(raw, leak), f"{leak} never reached the payload"
     for leak in LEAKS:
-        assert leak not in runs["json"]
-        assert leak not in runs["md"]
+        assert not _states(runs["json"], leak), leak
+        assert not _states(runs["md"], leak), leak
 
 
 def test_the_written_payload_marks_what_it_withholds(runs):

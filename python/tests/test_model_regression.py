@@ -15,6 +15,7 @@ from optiqal import (
     evaluate_decision_states,
     serialize_decision_state_evaluations,
 )
+from optiqal.harm_annotations import HARM_GUARD_MODES
 from optiqal.sleep import (
     SleepMetrics,
     SleepStudyResult,
@@ -242,10 +243,11 @@ def test_decision_state_stack_penalty_takes_the_analysis_harm_guard():
             analysis.config.qaly_discount_rate,
             harm_guard=mode,
         )(sedation_stack)
-        for mode in ("symmetric", "benefits_only")
+        for mode in HARM_GUARD_MODES
     }
     # Penalties are QALY changes (negative); the guard shrinks them toward 0.
-    assert penalties["benefits_only"] < penalties["symmetric"] < 0
+    assert penalties["benefits_only"] < penalties["symmetric_floor"]
+    assert penalties["symmetric_floor"] <= penalties["symmetric"] < 0
     default = build_stack_interaction_penalty_fn(
         subset_entries(),
         analysis.config.profile,

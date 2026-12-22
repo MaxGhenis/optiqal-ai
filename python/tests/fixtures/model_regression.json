@@ -5,17 +5,17 @@
    "oral_appliance_custom",
    "nasacort_nightly",
    "nasal_strips_nightly",
-   "daridorexant_25mg"
+   "head_elevation_nightly"
   ],
   "items": {
    "daridorexant_25mg": {
     "total_qaly": [
-     -0.0009,
-     0.0021
+     -0.0013,
+     0.0017
     ],
     "p_harm": [
-     0.2954,
-     0.3996
+     0.3834,
+     0.5187
     ]
    },
    "apap_nightly": {
@@ -32,8 +32,8 @@
    },
    "mouth_tape_nightly": {
     "total_qaly": [
-     -0.002,
-     0.001
+     -0.0039,
+     -0.0009
     ]
    }
   }
@@ -71,8 +71,8 @@
    },
    "mouth_tape_nightly": {
     "total_qaly": [
-     0.0002,
-     0.0032
+     -0.0017,
+     0.0013
     ]
    }
   }
@@ -133,8 +133,8 @@
     },
     "trazodone_50mg": {
      "marginal_qaly": [
-      -0.0129,
-      -0.0095
+      -0.015,
+      -0.0116
      ]
     },
     "doxepin_3mg": {
