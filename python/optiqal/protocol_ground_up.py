@@ -81,8 +81,8 @@ QALY_DISCOUNT_RATE = DEFAULT_REFERENCE_CASE.health_discount_rate
 COST_DISCOUNT_RATE = DEFAULT_REFERENCE_CASE.cost_discount_rate
 ACTIONABLE_STATUSES = {"considering", "testing", "watching"}
 CURRENT_STACK_STATUSES = {"taking", "testing"}
-# What a protocol file may say about an item. Both are published, so any other
-# value stops the run.
+# What a protocol file may say about a catalog item. Both are published, so any
+# other value stops the run.
 PROTOCOL_STATUSES = tuple(sorted(ACTIONABLE_STATUSES | CURRENT_STACK_STATUSES))
 PROTOCOL_TIMES_OF_DAY = (
     "anytime",
@@ -1534,39 +1534,59 @@ def latent_protocol_item_draws(
     return draws
 
 
+def _listed_protocol_entries(path: Path) -> dict[str, dict[str, Any]]:
+    """The status and times of day the protocol file gives, by item id.
+
+    A JSON parser's error holds a copy of the whole file, so it is not passed on.
+    """
+    try:
+        data = json.loads(path.read_text())
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise ValueError("the protocol file must be one JSON object")
+    return {
+        item["id"]: {k: item[k] for k in ("status", "time_of_day") if k in item}
+        for item in data.get("supplements", [])
+    }
+
+
+def _listed_times_of_day(item_id: str, value: Any) -> str | None:
+    """``value`` rewritten from the fixed list, so no other character is kept."""
+    if value is None:
+        return None
+    times = (
+        [part.strip() for part in value.split(",")] if isinstance(value, str) else []
+    )
+    if not times or any(part not in PROTOCOL_TIMES_OF_DAY for part in times):
+        raise ValueError(
+            f"{item_id}: the protocol file's time_of_day must be one or more of "
+            + ", ".join(PROTOCOL_TIMES_OF_DAY)
+        )
+    return ", ".join(times)
+
+
 def load_protocol_items(context: ProtocolContext | None = None) -> list[dict[str, Any]]:
     """Every catalog item, with the status and times of day the protocol file gives.
 
-    Both are published, so each must be on a fixed list; an item without a status
-    takes its category's. Nothing else in the file is kept, so no other text in it
-    can reach the output. An error names the item and the field but not the value,
+    Both are published, so each must be on a fixed list. An item without a status
+    takes its category's, and an entry for an item not in the catalog is ignored.
+    Nothing else in the file is kept, so no other text in it can reach the output.
+    An error about a status or a time names the item but does not repeat the value,
     because errors get logged.
     """
     context = resolve_protocol_context(context)
-    listed = {}
-    if context.protocol_json.exists():
-        data = json.loads(context.protocol_json.read_text())
-        listed = {
-            item["id"]: {k: item[k] for k in ("status", "time_of_day") if k in item}
-            for item in data.get("supplements", [])
-        }
+    path = context.protocol_json
+    listed = _listed_protocol_entries(path) if path.exists() else {}
 
     items = []
     for entry in CATALOG.values():
         prior = listed.get(entry.id, {})
         status = prior.get("status", status_for_category(entry.category))
-        times = prior.get("time_of_day")
         if status not in PROTOCOL_STATUSES:
             raise ValueError(
                 f"{entry.id}: the protocol file's status must be one of "
                 + ", ".join(PROTOCOL_STATUSES)
-            )
-        if times is not None and any(
-            part.strip() not in PROTOCOL_TIMES_OF_DAY for part in str(times).split(",")
-        ):
-            raise ValueError(
-                f"{entry.id}: the protocol file's time_of_day must be one or more of "
-                + ", ".join(PROTOCOL_TIMES_OF_DAY)
             )
         items.append(
             {
@@ -1576,7 +1596,7 @@ def load_protocol_items(context: ProtocolContext | None = None) -> list[dict[str
                 "category": entry.category,
                 "display_category": public_display_category(entry),
                 "annual_cost": entry.annual_cost,
-                "time_of_day": times,
+                "time_of_day": _listed_times_of_day(entry.id, prior.get("time_of_day")),
             }
         )
     return items

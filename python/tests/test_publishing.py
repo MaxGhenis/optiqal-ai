@@ -1,12 +1,13 @@
 """What a ground-up run publishes from the protocol file.
 
 ``main`` writes to a public site's data folder by default. Item statuses and times
-of day are published from the protocol file, and no other text in it may be. All
-values are synthetic.
+of day are published from the protocol file, and no other text in it may be. Every
+protocol entry here is made up.
 """
 
 import json
 from dataclasses import replace
+from itertools import cycle
 
 import pytest
 
@@ -39,8 +40,10 @@ def protocol_file(tmp_path):
 
 ITEM = "creatine_5g"
 NOTE = "made-up note: twice on Tuesdays"
-# Text fields a protocol file may have, but for the three that are read.
+# Text fields a protocol file may have, but for the three that are read. The first
+# stands for one added later.
 UNREAD = (
+    "a_field_added_later",
     "brand",
     "bundle_id",
     "category",
@@ -60,32 +63,52 @@ def test_other_text_in_the_protocol_file_is_never_published(
     protocol_file, tmp_path, capsys
 ):
     """Both files are the same, byte for byte, whatever else the file says."""
-    entry = {"id": ITEM, "status": "taking", "time_of_day": "meal_1"}
-    # An item's own output fields too, in case one is ever read from the file.
-    [item] = [
-        item
-        for item in pgu.load_protocol_items(protocol_file(entry))
-        if item["id"] == ITEM
+    # Every item has an entry, and every status and time of day is used, since each
+    # section of the output has its own fields.
+    entries = [
+        {"id": item_id, "status": status, "time_of_day": time}
+        for item_id, status, time in zip(
+            CATALOG, cycle(pgu.PROTOCOL_STATUSES), cycle(pgu.PROTOCOL_TIMES_OF_DAY)
+        )
     ]
-    assert {key: item[key] for key in entry} == entry
+    context = protocol_file(*entries)
+    items = pgu.load_protocol_items(context)
+    assert [{key: item[key] for key in entries[0]} for item in items] == entries
+    plain = _written(context, tmp_path / "plain")
+    capsys.readouterr()
     noted = {
-        **dict.fromkeys({*UNREAD, *item} - entry.keys(), NOTE),
+        # An item's own output fields too, in case one is ever read from the file.
+        **dict.fromkeys({*UNREAD, *items[0]}, NOTE),
         "ingredients": [{"ingredient": NOTE, "unit": NOTE}],
         "sources": [NOTE],
     }
-    # Every item has notes, since each section of the output has its own fields.
-    entries = [{**noted, "id": item_id} for item_id in (*CATALOG, NOTE)]
-    entries.append({**noted, **entry})
-    plain = _written(protocol_file(entry), tmp_path / "plain")
-    capsys.readouterr()
     with_notes = _written(
-        protocol_file(*entries, generated_at=NOTE, schedule={"meal_1": NOTE}),
+        protocol_file(
+            noted,
+            *({**noted, **entry} for entry in entries),
+            generated_at=NOTE,
+            schedule={"meal_1": NOTE},
+        ),
         tmp_path / "noted",
     )
     assert plain == with_notes
     printed = capsys.readouterr()
     published = (*(text.decode() for text in with_notes), printed.out, printed.err)
     assert not any(NOTE in text for text in published)
+
+
+def test_an_item_has_only_these_fields(protocol_file):
+    noted = {**dict.fromkeys(UNREAD, NOTE), "id": ITEM, "status": "taking"}
+    for item in pgu.load_protocol_items(protocol_file(noted)):
+        assert item.keys() == {
+            "id",
+            "name",
+            "status",
+            "category",
+            "display_category",
+            "annual_cost",
+            "time_of_day",
+        }
 
 
 @pytest.mark.parametrize("value", [NOTE, f"taking, {NOTE}", "taking,", "", None, 0, []])
@@ -99,7 +122,7 @@ def test_a_status_off_the_list_stops_the_run(value, protocol_file):
     assert error.value.__cause__ is error.value.__context__ is None
 
 
-@pytest.mark.parametrize("value", [NOTE, f"meal_1, {NOTE}", "meal_1,", "", 0, []])
+@pytest.mark.parametrize("value", [NOTE, f"meal_1, {NOTE}", "meal_1,", "", " ", 0, []])
 def test_a_time_of_day_off_the_list_stops_the_run(value, protocol_file):
     with pytest.raises(ValueError) as error:
         pgu.load_protocol_items(protocol_file({"id": ITEM, "time_of_day": value}))
@@ -107,6 +130,34 @@ def test_a_time_of_day_off_the_list_stops_the_run(value, protocol_file):
         f"{ITEM}: the protocol file's time_of_day must be one or more of "
         "anytime, bedtime, before_bed, meal_1, meal_2, morning_mix"
     )
+    assert error.value.__cause__ is error.value.__context__ is None
+
+
+def test_only_the_words_of_a_time_of_day_are_kept(protocol_file):
+    """Characters that ``str.strip`` drops are not published either."""
+    padded = "\u001cmeal_1,\tbefore_bed\u2028\u00a0"
+    [item] = [
+        item
+        for item in pgu.load_protocol_items(
+            protocol_file({"id": ITEM, "time_of_day": padded})
+        )
+        if item["id"] == ITEM
+    ]
+    assert item["time_of_day"] == "meal_1, before_bed"
+
+
+@pytest.mark.parametrize(
+    "content", [f'{{"notes": "{NOTE}",}}'.encode(), NOTE.encode() + b"\xff", b"[]"]
+)
+def test_a_file_that_cannot_be_read_stops_the_run_without_its_text(
+    content, protocol_file
+):
+    context = protocol_file()
+    context.protocol_json.write_bytes(content)
+    with pytest.raises(ValueError) as error:
+        pgu.load_protocol_items(context)
+    assert type(error.value) is ValueError
+    assert error.value.args == ("the protocol file must be one JSON object",)
     assert error.value.__cause__ is error.value.__context__ is None
 
 
