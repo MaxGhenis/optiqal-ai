@@ -222,6 +222,7 @@ class TestPortfolioQalyCeiling:
             cost_values={"a": 10, "b": 10, "c": 10},
             wtp=100_000,
             portfolio_qaly_ceiling=2.0,
+            stack_loss_fn=lambda ids: 0.0,
         )
         last = portfolio[-1]
         # Saturation: 2 * (1 - exp(-3/2)) ≈ 2 * 0.777 ≈ 1.55
@@ -236,24 +237,66 @@ class TestPortfolioQalyCeiling:
             cost_values={"low": 5, "high": 50, "mid": 25},
             wtp=100_000,
             portfolio_qaly_ceiling=1.0,
+            stack_loss_fn=lambda ids: 0.0,
         )
         assert portfolio[0]["added_intervention"] == "high"
 
-    @pytest.mark.parametrize("known", [False, True])
-    def test_ceiling_leaves_losses_whole(self, known):
-        """Only the gains saturate, whoever says what the losses are."""
+    def test_ceiling_leaves_losses_whole(self):
+        """Only the gains saturate, also for a harm inside an item that gains."""
 
         def total(harm):
             return find_optimal_portfolio_with_costs(
-                single_qalys={"gain": 1.0, "harm": -harm, "last": 0.5},
-                annual_costs={"gain": 0, "harm": 0, "last": 0},
-                preselected=["gain", "harm"],
+                single_qalys={"mixed": 1.0 - harm, "last": 0.5},
+                annual_costs={"mixed": 0, "last": 0},
+                preselected=["mixed"],
                 portfolio_qaly_ceiling=1.0,
-                stack_loss_fn=(lambda ids: harm) if known else None,
+                stack_loss_fn=lambda ids: harm if "mixed" in ids else 0.0,
             )[-1]["total_qaly"]
 
         assert total(0.0) == pytest.approx(1.0 - np.exp(-1.5))
-        assert total(0.0) - total(0.1) == pytest.approx(0.1)
+        assert total(0.0) - total(0.2) == pytest.approx(0.2)
+
+    def test_a_ceiling_needs_the_losses(self):
+        """A net value cannot say how much of it is loss."""
+        with pytest.raises(ValueError, match="stack_loss_fn"):
+            find_optimal_portfolio_with_costs(
+                single_qalys={"mixed": 0.8},
+                annual_costs={"mixed": 0},
+                portfolio_qaly_ceiling=1.0,
+            )
+
+    @pytest.mark.parametrize("fish_oil_first", [False, True])
+    def test_overlap_leaves_a_mortality_harm_whole(self, fish_oil_first):
+        """Two items that share a mechanism, one of them made up to raise deaths."""
+
+        def item(item_id, hazard_ratio):
+            return Intervention(
+                id=item_id,
+                name=item_id,
+                category="diet",
+                mortality=MortalityEffect(
+                    hazard_ratio=Distribution("point", {"value": hazard_ratio})
+                ),
+            )
+
+        diet, fish_oil = "mediterranean_diet", "fish_oil_supplement"
+        overlap = get_overlap_factor(diet, fish_oil)
+        assert overlap < 1.0
+
+        def combined(diet_hr, fish_oil_hr):
+            pair = [item(diet, diet_hr), item(fish_oil, fish_oil_hr)]
+            return combine_intervention_effects(pair[::-1] if fish_oil_first else pair)
+
+        harmed = combined(1.0, 1.21)
+        assert harmed.combined_hr == pytest.approx(1.21)
+        assert harmed.overlap_adjustments == {}
+        assert combined(0.8, 1.21).combined_hr == pytest.approx(0.8 * 1.21)
+        assert combined(0.8, 1.0).combined_hr == pytest.approx(0.8)
+        # Between two gains, the second one shrinks.
+        second = 0.8 if fish_oil_first else 0.9
+        assert combined(0.8, 0.9).combined_hr == pytest.approx(
+            0.8 * 0.9 * second ** (overlap - 1.0)
+        )
 
     def test_ceiling_marginal_value_declines(self):
         """Each added item contributes less QALY under saturation."""

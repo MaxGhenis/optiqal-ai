@@ -219,14 +219,11 @@ class SleepStackEvaluator:
             item_id: pgu.latent_protocol_item_draws(
                 item_id,
                 estimates_by_id[item_id],
-                legacy_entry=(
-                    self.interactions.catalog[item_id]
-                    if context.overlap_mode == "legacy_rank_retention"
-                    else None
-                ),
+                legacy_entry=self.interactions.legacy_entry(item_id),
             )
             for item_id in all_ids
         }
+        self.estimates_by_id = dict(estimates_by_id)
         self.cost = {
             item_id: float(
                 overrides[item_id]
@@ -267,7 +264,13 @@ class SleepStackEvaluator:
         draws = self.base_draws.copy()
         for index in subset:
             draws += self.draws[self.universe_ids[index]]
-        return draws + self.interaction_qaly(subset)
+        return (
+            draws
+            + self.interaction_qaly(subset)
+            + pgu.dose_band_refund_spread(
+                self.state_ids(subset), self.estimates_by_id, self.interactions
+            )
+        )
 
 
 def _group_slots(universe_ids: Sequence[str]) -> list[list[tuple[int, ...]]]:

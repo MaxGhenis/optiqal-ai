@@ -6,10 +6,11 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import optiqal.protocol_ground_up as ground_up
+from optiqal.analyzer import AnalysisConfig, Decision, analyze
 from optiqal.catalog import (
     AF_BASELINE_INCIDENCE_NORWAY_2014,
     AF_CHRONIC_ANNUAL_QALY_LOSS,
@@ -44,6 +45,7 @@ from optiqal.simulate import expected_incident_condition_loss
 from optiqal.stack_interactions import (
     _baseline_survival,
     dose_band_refund_qaly,
+    shared_dose_bands,
 )
 
 OMEGA3_IDS = sorted(item_id for item_id in CATALOG if item_id.startswith("omega3"))
@@ -156,6 +158,91 @@ def test_the_dose_band_is_exact_within_a_year(clo_years, part):
     assert both == pytest.approx(_af_loss(high, part), rel=1e-12)
 
 
+def test_an_item_that_gets_something_back_needs_its_charge():
+    """A missing charge can't be replaced by a modeled loss, which can be larger."""
+    with pytest.raises(KeyError):
+        dose_band_refund_qaly(
+            OMEGA3_IDS,
+            CATALOG,
+            _profile(70),
+            np.ones(30),
+            np.ones(30),
+            item_dose_band_harms={
+                "omega3_clo": {},
+                "omega3_epa_2g": {OMEGA3_AF_DOSE_BAND_GROUP: -0.01},
+            },
+        )
+
+
+@settings(max_examples=100, deadline=None)
+@given(years=st.lists(st.floats(0.1, 30.0), min_size=2, max_size=2).map(sorted))
+@example(years=[0.38887985413408416, 0.946538700428486])
+def test_a_dose_the_higher_one_outlasts_is_covered_exactly(years):
+    """Not to a rounding error, which would leave a made-up chance of harm."""
+    bands = shared_dose_bands(
+        OMEGA3_IDS,
+        CATALOG,
+        _profile(70),
+        0.985 ** np.arange(30),
+        0.97 ** np.arange(30),
+        item_active_years=dict(zip(OMEGA3_IDS, years)),
+    )
+    shares = {band.item_id: band.covered_share for band in bands}
+    assert shares == {"omega3_clo": 1.0, "omega3_epa_2g": 0.0}
+
+
+@pytest.mark.parametrize("clo_years", [None, 25.0])
+def test_a_refund_follows_the_draws_it_gives_back(clo_years):
+    years = {"omega3_epa_2g": 10.0}
+    if clo_years is not None:
+        years["omega3_clo"] = clo_years
+    draws = -np.array([0.0, 0.001, 0.005])
+    refund = _refund_of_charges((draws, 3 * draws), years)
+    share = refund[1] / 0.001
+    assert 0.0 < share < 1.0
+    np.testing.assert_allclose(refund, -share * draws, atol=1e-18)
+    assert _refund_of_charges((draws.mean(), draws.mean()), years) == pytest.approx(
+        refund.mean()
+    )
+
+
+def test_the_doses_of_one_exposure_describe_one_condition():
+    """The shares price every dose with one incidence and one yearly loss."""
+    groups = {}
+    for entry in CATALOG.values():
+        for harm in entry.harm_effects:
+            if harm.dose_band_group is not None:
+                groups.setdefault(harm.dose_band_group, []).append(harm)
+    assert {group: len(harms) for group, harms in groups.items()} == {
+        OMEGA3_AF_DOSE_BAND_GROUP: 2
+    }
+    first, second = groups[OMEGA3_AF_DOSE_BAND_GROUP]
+    assert first.baseline_incidence == second.baseline_incidence
+    assert first.chronic_annual_qaly_loss == second.chronic_annual_qaly_loss
+
+
+def test_an_item_holds_one_dose_of_an_exposure():
+    low, high = (CATALOG[item_id].harm_effects[0] for item_id in OMEGA3_IDS)
+    entry = replace(CATALOG["omega3_clo"], harm_effects=[low, replace(high, id="b")])
+    with pytest.raises(ValueError, match="one dose"):
+        entry.to_intervention()
+
+
+@pytest.mark.parametrize("age", [99, 100, 120])
+def test_both_doses_at_the_end_of_the_modeled_ages(age):
+    """No modeled year is left at 100, so there is no harm to charge or refund."""
+    entries = {item_id: CATALOG[item_id] for item_id in OMEGA3_IDS}
+    config = AnalysisConfig(profile=_profile(age), n_simulations=50)
+    result = analyze(
+        config,
+        current_stack=OMEGA3_IDS,
+        decisions=[Decision("drop", item_id=OMEGA3_IDS[0], label="x")],
+        catalog_entries=entries,
+    )
+    assert (result.current_stack_total_qaly == 0.0) == (age >= 100)
+    assert (result.decisions[0]["total_qaly"] == 0.0) == (age >= 100)
+
+
 def _refund_of_charges(charges, years=None, age=70):
     return dose_band_refund_qaly(
         OMEGA3_IDS,
@@ -223,12 +310,43 @@ def test_a_personal_stack_is_charged_for_the_high_band_alone(
     refund = sum(
         row["penalty_qaly"] for row in rows if row["id"].startswith("dose_band:")
     )
-    low, high = (
-        estimates[item_id]["_dose_band_harm_qaly"][OMEGA3_AF_DOSE_BAND_GROUP]
+    draws = {
+        item_id: estimates[item_id]["_dose_band_harm_draws"][OMEGA3_AF_DOSE_BAND_GROUP]
         for item_id in OMEGA3_IDS
-    )
+    }
+    low, high = (draws[item_id].mean() for item_id in OMEGA3_IDS)
     assert high < low < 0.0
     assert low + high + refund == pytest.approx(high, abs=1e-12)
+
+    # In every draw of a state, too: with nothing but these harms in the items'
+    # draws, the state's draws are the high band's.
+    bare = {
+        item_id: {**estimates[item_id], "_total_draws": draws[item_id]}
+        for item_id in OMEGA3_IDS
+    }
+    for estimate in bare.values():
+        estimate.pop("_latent_total_draws", None)
+        estimate.update(_benefit_overlap_qaly=0.0, _non_sleep_benefit_overlap_qaly=0.0)
+    specs = dict.fromkeys(OMEGA3_IDS, spec)
+    for mode in ("component", "legacy_rank_retention"):
+        in_mode = replace(context, overlap_mode=mode)
+        both, alone = (
+            ground_up.evaluate_protocol_state(item_ids, bare, specs, in_mode)["_draws"]
+            for item_ids in (OMEGA3_IDS, ["omega3_epa_2g"])
+        )
+        assert np.std(both) > 0.0
+        np.testing.assert_allclose(both, alone, atol=1e-12)
+
+    # With their other effects, the items' draws still pair up by their totals.
+    both = ground_up.evaluate_protocol_state(OMEGA3_IDS, estimates, specs, context)
+    paired = np.zeros(2_000)
+    for item_id, covered in (("omega3_clo", draws["omega3_clo"]), ("omega3_epa_2g", 0)):
+        total = estimates[item_id]["_total_draws"]
+        order = ground_up.latent_draw_order(
+            total, ground_up.latent_protocol_item_score(item_id)
+        )
+        paired += (total - covered)[order]
+    assert np.std(both["_draws"] - paired) < 1e-12
 
 
 def test_the_personal_path_charges_the_published_risk_in_full():

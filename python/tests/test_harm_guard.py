@@ -11,9 +11,11 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import optiqal.harm_annotations as harm_annotations
+import optiqal.protocol_ground_up as ground_up
 from optiqal.catalog import (
     CATALOG,
     EVIDENCE_EFFECT_MULTIPLIERS,
+    QolEffect,
     simulate_catalog_entry,
 )
 from optiqal.harm_annotations import (
@@ -27,7 +29,7 @@ from optiqal.harm_annotations import (
     harm_multiplier,
     item_harm_evidence_payload,
 )
-from optiqal.intervention import Distribution, HarmEffect
+from optiqal.intervention import Distribution, HarmEffect, item_interaction_rules
 from optiqal.profile import Profile
 from optiqal.protocol_ground_up import (
     _unsourced_harm_marks,
@@ -49,6 +51,7 @@ from optiqal.ratchets import (
     generate_known_unsourced_harms,
     read_ratchet,
 )
+from optiqal.sleep import SleepBurdenEstimate
 from optiqal.stack_interactions import (
     build_stack_interaction_penalty_fn,
     expected_stack_interaction_qaly,
@@ -64,16 +67,19 @@ PROFILE = Profile(
     activity_level="active",
 )
 SHARE = 0.675
+# Enough of each tag to trigger every rule, whatever tags the item itself has.
+ALL_RULE_TAGS = ["sedating"] * 2 + ["bleeding_stack"] * 3 + ["vitamin_d"] * 2
 HARMED_IDS = sorted(
     item_id
     for item_id, entry in CATALOG.items()
-    if entry.harm_effects or entry.interaction_rules
+    if entry.harm_effects
+    or item_interaction_rules(
+        entry.interaction_rules, entry.interaction_tags, ALL_RULE_TAGS
+    )
 )
 NEGATIVE_QOL_IDS = sorted(
-    item_id for item_id, entry in CATALOG.items() if entry.qol_annual < 0
+    item_id for item_id, entry in CATALOG.items() if entry.claims_qol_loss
 )
-# Enough of each tag to trigger every rule, whatever tags the item itself has.
-ALL_RULE_TAGS = ["sedating"] * 2 + ["bleeding_stack"] * 3 + ["vitamin_d"] * 2
 
 
 def unguarded():
@@ -117,7 +123,7 @@ def test_every_negative_qol_claim_is_classified():
     missing = [
         item_id
         for item_id, entry in CATALOG.items()
-        if entry.qol_annual < 0 and item_id not in NEGATIVE_QOL_EVIDENCE
+        if entry.claims_qol_loss and item_id not in NEGATIVE_QOL_EVIDENCE
     ]
     baseline = load_baseline()
     specs = dict(build_specs(baseline))
@@ -160,6 +166,71 @@ def test_unclassified_harm_enters_the_ratchet():
     }
     reasons = {row.id: row.reason for row in generate_known_unsourced_harms(catalog)}
     assert reasons["harm:trazodone_50mg:new_harm"].startswith("unclassified")
+
+
+@pytest.mark.parametrize(
+    "loss",
+    [
+        {"qol_annual": -0.004},
+        {"qol_annual": 0.01, "qol_penalty_annual": 0.004},
+        {
+            "qol_annual": 0.01,
+            "qol_effects": [
+                QolEffect(
+                    id="x",
+                    label="x",
+                    annual_qaly=Distribution("point", {"value": -0.004}),
+                )
+            ],
+        },
+    ],
+    ids=["net", "beside a gain", "named effect"],
+)
+def test_an_unclassified_loss_enters_the_ratchet(loss):
+    """In whichever part of the entry it sits, and whatever the item gains."""
+    entry = replace(CATALOG["garlic_1200"], qol_effects=[], qol_penalty_annual=0.0)
+    quiet = {"garlic_1200": replace(entry, qol_annual=0.01)}
+    harmed = {"garlic_1200": replace(entry, **loss)}
+    ids = [
+        {row.id for row in generate_known_unsourced_harms(catalog)}
+        for catalog in (quiet, harmed)
+    ]
+    assert ids[1] - ids[0] == {"negative_qol:garlic_1200"}
+
+
+def test_better_sleep_does_not_hide_the_deaths_an_item_causes(monkeypatch):
+    """Personal path: overlap shrinks gains, so it must see all of them."""
+    context = replace(resolve_protocol_context(None), profile=PROFILE)
+    baseline = load_baseline(context)
+    sleep = SleepBurdenEstimate(
+        component_burdens={"duration": 1.0},
+        component_losses={"duration": 0.0},
+        annual_qaly_loss=0.0,
+        mortality_signal=1.0,
+    )
+    monkeypatch.setattr(
+        ground_up, "protocol_sleep_estimate_from_baseline_dict", lambda _: sleep
+    )
+    monkeypatch.setattr(ground_up, "N_SIMULATIONS", 1_000)
+    item_id = "trazodone_50mg"
+    items = {item["id"]: item for item in load_protocol_items(context)}
+
+    def estimated(hazard_ratio):
+        spec = replace(
+            build_specs(baseline, context)[item_id],
+            observed_hr=hazard_ratio,
+            log_sd=0.001,
+            qol_annual=0.0,
+            sleep_component_relief={"duration": 1.0},
+        )
+        return estimate_item(
+            items[item_id], spec, baseline, context, include_draws=True
+        )
+
+    neutral, harmful = estimated(1.0), estimated(1.02)
+    gain = neutral["_benefit_overlap_qaly"]
+    assert 0.0 < harmful["mortality_qaly"] < 0.9 * neutral["mortality_qaly"]
+    assert harmful["_benefit_overlap_qaly"] == pytest.approx(gain, rel=0.03)
 
 
 def test_harm_evidence_is_validated():
@@ -311,7 +382,7 @@ def test_a_component_reports_one_value_by_the_year_and_for_life():
             for effect, size in zip(CATALOG["creatine_5g"].qol_effects, (0.002, 0.005))
         ]
         entry = replace(CATALOG["creatine_5g"], qol_effects=effects)
-        row, _ = simulate_catalog_entry(entry, PROFILE, n_simulations=200)
+        row = simulate_catalog_entry(entry, PROFILE, n_simulations=200)[0]
         for component in row["qol_effects"]:
             assert component["mean_qaly"] * sign > 0.0
             ratios.add(round(component["mean_qaly"] / component["annual_mean_qaly"], 9))

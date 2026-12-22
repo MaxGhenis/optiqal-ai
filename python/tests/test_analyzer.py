@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 from optiqal import (
@@ -15,9 +16,13 @@ from optiqal import (
     format_full_report,
     serialize_item_results,
 )
-from optiqal.catalog import CatalogEntry
+from optiqal.catalog import (
+    OMEGA3_AF_DOSE_BAND_GROUP,
+    CatalogEntry,
+    simulate_catalog_entry,
+)
 from optiqal.intervention import Distribution, InteractionRule
-from optiqal.sleep import SleepMetrics
+from optiqal.sleep import SleepBurdenEstimate, SleepMetrics
 from optiqal.stack_interactions import expected_stack_interaction_qaly
 
 
@@ -486,6 +491,174 @@ class TestAnalyze:
         assert stepped["harm_qaly"] == pytest.approx(
             rows[epa]["direct_harm_qaly"] - rows[clo]["direct_harm_qaly"], abs=1e-12
         )
+
+    @pytest.mark.parametrize("bare", [False, True])
+    def test_a_covered_harm_leaves_no_trace_in_a_decision(self, config, bare):
+        """Beside high-dose EPA, cod liver oil's rhythm risk is already there.
+
+        So every field of the decision, its probabilities and intervals included,
+        is the one for cod liver oil without that risk. ``bare`` leaves the risk as
+        the item's only effect: nothing is left to win or lose.
+        """
+        config = replace(config, n_simulations=400)
+        clo, epa = "omega3_clo", "omega3_epa_2g"
+        entries = {item_id: CATALOG[item_id] for item_id in (clo, epa)}
+        if bare:
+            entries[clo] = replace(
+                CATALOG[clo],
+                has_direct_mortality_effect=False,
+                qol_annual=0.0,
+                qol_effects=[],
+            )
+        safe = {**entries, clo: replace(entries[clo], harm_effects=[])}
+
+        def decide(kind, entries):
+            stack = [epa] if kind == "add" else [clo, epa]
+            # An adjusted item lives longer or shorter, so it is charged anew.
+            hazard_ratio = 0.5 if kind == "adjust" else None
+            (row,) = analyze(
+                config,
+                current_stack=stack,
+                decisions=[
+                    Decision(kind, item_id=clo, label="x", override_hr=hazard_ratio)
+                ],
+                catalog_entries=entries,
+            ).decisions
+            return row
+
+        for kind in ("add", "drop") if bare else ("add", "drop", "adjust"):
+            covered, without = decide(kind, entries), decide(kind, safe)
+            assert covered["direct_harm_qaly"] != 0.0 == without["direct_harm_qaly"]
+            for field in (
+                "total_qaly",
+                "harm_qaly",
+                "p_benefit",
+                "p_harm",
+                "ci_low",
+                "ci_high",
+                "net_qaly_ci",
+                "expected_upside_days",
+                "expected_downside_days",
+                "net_value",
+            ):
+                assert covered[field] == pytest.approx(without[field], abs=1e-12)
+            if bare:
+                assert covered["p_benefit"] == covered["p_harm"] == 0.0
+
+    def test_a_higher_dose_adds_its_draws_less_the_lower_ones(self, config):
+        config = replace(config, n_simulations=400)
+        clo, epa = "omega3_clo", "omega3_epa_2g"
+        entries = {
+            item_id: replace(
+                CATALOG[item_id], has_direct_mortality_effect=False, qol_annual=0.0
+            )
+            for item_id in (clo, epa)
+        }
+        (row,) = analyze(
+            config,
+            current_stack=[clo],
+            decisions=[Decision(type="add", item_id=epa, label="x")],
+            catalog_entries=entries,
+        ).decisions
+        low, high = (
+            simulate_catalog_entry(entries[item_id], config.profile, n_simulations=400)[
+                2
+            ][OMEGA3_AF_DOSE_BAND_GROUP]
+            for item_id in (clo, epa)
+        )
+        step = high - low
+        assert row["harm_qaly"] == pytest.approx(step.mean())
+        assert row["p_harm"] == np.mean(step < 0)
+        assert row["ci_low"] == pytest.approx(np.percentile(step, 2.5) * 365.25)
+
+    def test_a_known_stack_replaces_the_share_of_a_rule(self, config):
+        """The item's own share of a rule goes, its spread with it."""
+        ids = ["trazodone_50mg", "doxepin_3mg"]
+        tags = ["sedating"]
+        config = replace(config, n_simulations=400)
+        quiet = {i: replace(CATALOG[i], interaction_rules=[]) for i in ids}
+        entries = {i: CATALOG[i] for i in ids}
+
+        def add(entries, stack):
+            return analyze(
+                replace(config, active_interaction_tags=tags),
+                current_stack=stack,
+                decisions=[Decision(type="add", item_id=ids[0], label="x")],
+                catalog_entries=entries,
+            ).decisions[0]
+
+        rule = expected_stack_interaction_qaly(
+            ids[:1], CATALOG, config.profile, extra_tags=tags
+        )[0]
+        assert rule < 0.0
+        charged, without = add(entries, []), add(quiet, [])
+        assert charged["interaction_harm_qaly"] == pytest.approx(rule)
+        for field in ("ci_low", "ci_high"):
+            assert charged[field] == pytest.approx(without[field] + rule * 365.25)
+
+    def test_a_rule_an_item_sets_off_alone_is_charged_once(self, config):
+        """Made up: one product that holds two sedatives."""
+        config = replace(config, n_simulations=400)
+        entry = replace(
+            CATALOG["trazodone_50mg"], interaction_tags=["sedating", "sedating"]
+        )
+
+        def total(entry, kind):
+            result = analyze(
+                config,
+                current_stack=[],
+                decisions=[Decision(type=kind, item_id=entry.id, label="x")],
+                catalog_entries={entry.id: entry},
+            )
+            return result.decisions[0]["total_qaly"]
+
+        rule = expected_stack_interaction_qaly(
+            [entry.id], {entry.id: entry}, config.profile
+        )[0]
+        assert rule < 0.0
+        change = total(entry, "add") - total(
+            replace(entry, interaction_rules=[]), "add"
+        )
+        assert change == pytest.approx(rule)
+
+    def test_better_sleep_does_not_hide_the_deaths_an_item_causes(self, config):
+        """The stack's cap leaves a mortality loss whole beside a sleep gain."""
+        sleep = SleepBurdenEstimate(
+            component_burdens={"duration": 1.0},
+            component_losses={"duration": 0.01},
+            annual_qaly_loss=0.01,
+            mortality_signal=1.0,
+        )
+        config = replace(
+            config, n_simulations=400, sleep_estimate=sleep, portfolio_qaly_ceiling=0.1
+        )
+
+        def analyzed(hazard_ratio):
+            entry = replace(
+                CATALOG["trazodone_50mg"],
+                hr_observed=hazard_ratio,
+                log_sd=0.001,
+                has_direct_mortality_effect=True,
+                harm_effects=[],
+                qol_annual=0.0,
+                sleep_component_relief={"duration": 1.0},
+            )
+            result = analyze(
+                config,
+                current_stack=[entry.id],
+                catalog_entries={entry.id: entry},
+            )
+            return result.item_results[0], result.current_stack_total_qaly
+
+        harmful, total = analyzed(1.04)
+        neutral, neutral_total = analyzed(1.0)
+        assert harmful["mort_qaly"] > 0.0
+        loss = harmful["benefit_qaly"] - harmful["total_qaly"]
+        assert loss == pytest.approx(
+            neutral["total_qaly"] - harmful["total_qaly"], rel=0.05
+        )
+        assert loss > 0.0
+        assert neutral_total - total == pytest.approx(loss, rel=0.05)
 
     def test_a_decision_reads_the_catalog_the_stack_was_analyzed_with(self, config):
         entry = replace(CATALOG["garlic_1200"], annual_cost=1.0, qol_annual=0.02)

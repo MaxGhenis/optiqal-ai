@@ -743,7 +743,12 @@ def test_optimizers_hold_one_member_per_group_under_interactions(
     zero_costs = {item_id: 0.0 for item_id in ids}
     for path in (
         find_optimal_portfolio_with_costs(
-            qalys, zero_costs, wtp=wtp, portfolio_qaly_ceiling=ceiling, **common
+            qalys,
+            zero_costs,
+            wtp=wtp,
+            portfolio_qaly_ceiling=ceiling,
+            stack_loss_fn=lambda item_ids: max(-penalty_fn(item_ids), 0.0),
+            **common,
         ),
         rank_interventions_by_marginal_cost_per_qaly(qalys, zero_costs, **common),
     ):
@@ -941,7 +946,7 @@ def test_catalog_rows_are_invariant_to_subset_and_order(
 
 def test_catalog_entry_helper_returns_the_draws_behind_the_row():
     """Same quantity at the source: the helper's draws are the row's draws."""
-    row, draws = catalog_module.simulate_catalog_entry(
+    row, draws, _ = catalog_module.simulate_catalog_entry(
         CATALOG["creatine_5g"], _profile(), n_simulations=64, random_state=3
     )
     assert row == _row_alone(

@@ -10,7 +10,7 @@ Optiqal estimates the lifetime QALY gains from health interventions using a life
 2. Pathway-specific hazard ratios (cardiovascular disease, cancer, other causes)
 3. Evidence-calibrated confounding adjustment
 4. Profile-specific intervention effect modifiers
-5. Combination effects with overlap and diminishing returns
+5. Combination effects with overlap
 
 ## QALY Calculation Framework
 
@@ -243,9 +243,15 @@ study-quality shrinkage, times the 75% mean of the authored_shaded prior). The
 share is the same for every item and applies to direct harms, stack rules and
 quality-of-life losses alike.
 
+Overlap between items and the cap on a stack's gains shrink gains only. A harm
+that several items share is charged once for the stack, not once for each item.
+Several doses of one exposure count at the highest dose. How much of a lower dose's
+harm the higher one covers is worked out at the mean relative risks.
+
 Per-item annotations of gains, with study quality, category, and rationale, live
-in `optiqal/qol_annotations.py`. Tests fail if a gain lacks an annotation or a
-harm lacks a label.
+in `optiqal/qol_annotations.py`. Tests fail if a catalog item or a ground-up
+spec claims a quality-of-life gain without an annotation, or a direct harm, a
+stack rule or a quality-of-life loss without a label.
 
 ### Predeclared range freeze
 
@@ -402,7 +408,7 @@ $$
 \log(\text{HR}_{\text{combined}}) = \log(\text{HR}_1) + \sum_{i=2}^{n} O_{1...i-1,i} \times \log(\text{HR}_i)
 $$
 
-where $O_{1...i-1,i} \in [0,1]$ is the cumulative overlap factor.
+where $O_{1...i-1,i} \in [0,1]$ is the cumulative overlap factor. It covers the earlier interventions that lower mortality. An intervention that raises mortality keeps its whole effect ($O = 1$).
 
 **Key overlap relationships**:
 
@@ -416,35 +422,6 @@ where $O_{1...i-1,i} \in [0,1]$ is the cumulative overlap factor.
 | Exercise (moderate)      | Sleep optimization       | 0.85           | Exercise improves sleep                |
 
 For pairs not in the matrix, the default overlap factor is 1.0 (fully additive).
-
-### Diminishing Returns Formula
-
-As more interventions are stacked, adherence decreases and marginal benefits shrink:
-
-$$
-\text{DR}(n) = \max(0.95^{n-1}, 0.80)
-$$
-
-where $n$ is the number of interventions. The final combined log hazard ratio is:
-
-$$
-\log(\text{HR}_{\text{final}}) = \text{DR}(n) \times \sum_{i=1}^{n} O_{1...i-1,i} \times \log(\text{HR}_i)
-$$
-
-**Diminishing returns schedule**:
-
-| Number of Interventions | Multiplier |
-|-------------------------|------------|
-| 1                       | 1.00       |
-| 2                       | 0.95       |
-| 3                       | 0.90       |
-| 4                       | 0.85       |
-| 5+                      | 0.80 (floor)|
-
-**Rationale**:
-- As baseline risk decreases, additional interventions have less absolute room to provide benefit
-- Adherence burden increases with intervention complexity
-- Biological redundancy: multiple interventions may target overlapping pathways
 
 The combined hazard ratio is capped at HR = 0.10 (maximum 90% mortality reduction).
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from optiqal.catalog import CATALOG
+from optiqal.catalog import CATALOG, OMEGA3_AF_DOSE_BAND_GROUP
 
 PYTHON_DIR = Path(__file__).resolve().parent.parent
 SCRIPT_PATH = PYTHON_DIR / "scripts" / "web_frontier.py"
@@ -304,12 +304,28 @@ def test_overlap_shrinks_gains_and_never_refunds_a_harm(monkeypatch):
     )
     catalog = {**CATALOG, current: entry}
     monkeypatch.setattr(web_api, "get_catalog", lambda categories=None: catalog)
-    web_api.build_frontier_response(FRONTIER_REQUEST)
+    # Also made up: the omega-3 items are public.
+    omega3 = ["omega3_clo", "omega3_epa_2g"]
+    lane = web_api.public_recommendation_lane
+    monkeypatch.setattr(
+        web_api,
+        "public_recommendation_lane",
+        lambda item, **kwargs: (
+            "consumer_public" if item.id in omega3 else lane(item, **kwargs)
+        ),
+    )
+    web_api.build_frontier_response(
+        {**FRONTIER_REQUEST, "current_stack_ids": [current, *omega3]}
+    )
 
     # A mortality loss has no hazard ratio below 1 to carry it, so it adds here.
     assert seen["item_mortality_hrs"][current] == 1.0
     assert seen["item_qol_qalys"][current] == seen["single_qalys"][current] < 0.0
-    assert seen["item_dose_band_harms"].keys() == seen["item_qalys"].keys()
+    charges = seen["item_dose_band_harms"]
+    assert charges.keys() == seen["item_qalys"].keys()
+    assert sorted(i for i, by_group in charges.items() if by_group) == omega3
+    for item_id in omega3:
+        assert charges[item_id][OMEGA3_AF_DOSE_BAND_GROUP] < 0.0
     harm = {
         item_id: gain - seen["single_qalys"][item_id]
         for item_id, gain in seen["item_qalys"].items()

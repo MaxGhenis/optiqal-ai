@@ -5,11 +5,18 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Literal
 
-from .catalog import CATALOG
+import numpy as np
+
+from .catalog import CATALOG, CatalogEntry
 from .profile import Profile
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 from .sleep_overlap import SleepOverlapEvaluator
-from .stack_interactions import expected_stack_interaction_qaly
+from .stack_interactions import (
+    DoseBand,
+    expected_stack_interaction_qaly,
+    shared_dose_bands,
+    stack_exposure,
+)
 
 OverlapMode = Literal["component", "legacy_rank_retention"]
 
@@ -31,7 +38,10 @@ class ProtocolInteractionEvaluator:
         self.active_years = item_active_years
         self.catalog = dict(CATALOG)
         self.dose_band_harms = {
-            item_id: estimate.get("_dose_band_harm_qaly", {})
+            item_id: {
+                group: float(np.mean(draws))
+                for group, draws in estimate.get("_dose_band_harm_draws", {}).items()
+            }
             for item_id, estimate in estimates_by_id.items()
         }
         self.item_qalys = {}
@@ -86,6 +96,19 @@ class ProtocolInteractionEvaluator:
                 ],
             )
             self.sleep = None
+
+    def legacy_entry(self, item_id: str) -> CatalogEntry | None:
+        """The entry whose tags order the item's draws in the legacy mode."""
+        return self.catalog[item_id] if self.mode == "legacy_rank_retention" else None
+
+    def shared_dose_bands(self, item_ids: list[str]) -> list[DoseBand]:
+        return shared_dose_bands(
+            item_ids,
+            self.catalog,
+            self.profile,
+            *stack_exposure(self.profile, self.discount_rate),
+            item_active_years=self.active_years,
+        )
 
     def evaluate(
         self, item_ids: list[str], *, details: bool = True

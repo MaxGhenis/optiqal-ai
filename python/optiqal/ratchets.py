@@ -178,7 +178,7 @@ def generate_known_unsourced_harms(
             if reason is not None:
                 reasons[f"harm:{item_id}:{harm.id}"] = reason
         rule_ids.update(rule.id for rule in entry.interaction_rules)
-        if entry.qol_annual < 0:
+        if entry.claims_qol_loss:
             negative_ids.add(item_id)
     for rule_id in rule_ids:
         reason = _reason(interaction_rule_evidence(rule_id))

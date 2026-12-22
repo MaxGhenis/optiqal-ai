@@ -5,9 +5,10 @@ Reads the packaged YAML intervention definitions under
 ``optiqal/data/interventions/``.
 """
 
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Union
 
 import numpy as np
 import yaml
@@ -328,6 +329,17 @@ class InteractionRule:
     max_events: int = 1
     source: Optional[str] = None
 
+    def matches(self, tag_counts: Mapping[str, int]) -> int:
+        """How many of these tags count toward the rule."""
+        return sum(tag_counts.get(tag, 0) for tag in self.requires_tags)
+
+    def is_set_off_by(self, tag_counts: Mapping[str, int]) -> bool:
+        """Whether these tags, counted over everything taken, trigger the rule."""
+        threshold = self.minimum_matches or len(self.requires_tags)
+        return self.matches(tag_counts) >= threshold and all(
+            tag_counts.get(tag, 0) > 0 for tag in self.requires_tags
+        )
+
 
 def scale_distribution(
     distribution: Optional[Distribution],
@@ -364,6 +376,25 @@ def allocate_interaction_rule(
         annual_qaly_loss=scale_distribution(rule.annual_qaly_loss, share),
         event_probability=scale_distribution(rule.event_probability, share),
     )
+
+
+def item_interaction_rules(
+    rules: Iterable[InteractionRule],
+    item_tags: Iterable[str],
+    other_tags: Optional[Iterable[str]] = None,
+) -> List[InteractionRule]:
+    """One item's share of each rule it helps to set off beside ``other_tags``.
+
+    A rule that the other tags set off without any help from the item is not the
+    item's harm, even if the item carries the rule.
+    """
+    item_counts = Counter(item_tags)
+    counts = item_counts + Counter(other_tags or [])
+    return [
+        allocate_interaction_rule(rule, rule.matches(counts))
+        for rule in rules
+        if rule.matches(item_counts) > 0 and rule.is_set_off_by(counts)
+    ]
 
 
 @dataclass
@@ -415,6 +446,11 @@ class Intervention:
 
     # Provenance
     lineage: Optional[InterventionLineage] = None
+
+    def __post_init__(self) -> None:
+        groups = [harm.dose_band_group for harm in self.harm_model]
+        if any(group and groups.count(group) > 1 for group in groups):
+            raise ValueError(f"{self.id}: one item holds one dose of an exposure")
 
     @classmethod
     def from_yaml(cls, path: Union[str, Path]) -> "Intervention":

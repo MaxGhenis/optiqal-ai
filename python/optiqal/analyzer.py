@@ -40,7 +40,11 @@ from .sleep import (
     sleep_baseline_mortality_multiplier,
     sleep_component_overlap_multipliers,
 )
-from .stack_interactions import build_stack_interaction_penalty_fn
+from .stack_interactions import (
+    HarmQaly,
+    build_stack_interaction_penalty_fn,
+    stack_harm_qaly,
+)
 
 
 @dataclass
@@ -56,8 +60,9 @@ class AnalysisConfig:
     # Soft cap on total portfolio QALY gain. Absent a ceiling, greedy
     # additive models can claim multi-QALY gains from supplement stacks that
     # exceed what primary-prevention CEA literature supports. A concave
-    # saturation caps the total at ~``portfolio_qaly_ceiling`` while
-    # preserving ranking. Default ~3 QALY over 40 yrs for healthy adults.
+    # saturation caps the gains at ~``portfolio_qaly_ceiling`` and leaves the
+    # losses whole, so it can rank an item with a harm lower than its net value
+    # does. Default ~3 QALY over 40 yrs for healthy adults.
     portfolio_qaly_ceiling: Optional[float] = 3.0
     n_simulations: int = 50_000
     random_state: int = 42
@@ -296,32 +301,53 @@ def _decision_verdict(net_value: float) -> str:
     return "SKIP"
 
 
-def _charge_stack_harms(
-    row: dict, draws: np.ndarray, stack_harm_qaly: float, wtp: float
+# From an item's id and the draws of its own dose-band harms (by group), the
+# QALYs it adds to the harms that a known stack shares with it.
+StackHarmFn = Callable[[str, Mapping[str, np.ndarray]], HarmQaly]
+
+
+def _add_stack_harm(
+    row: dict, draws: np.ndarray, stack_harm: HarmQaly, wtp: float
 ) -> Tuple[dict, np.ndarray]:
-    """The row with ``stack_harm_qaly`` as its interaction harm."""
-    change = stack_harm_qaly - row["interaction_harm_qaly"]
-    if change == 0:
-        return row, draws
-    draws = draws + change
+    """The row of an item simulated without rules, with ``stack_harm`` added."""
+    draws = draws + stack_harm
     fields = total_qaly_fields(draws)
     total_qaly, total_cost = fields["total_qaly"], row["total_cost"]
     priced = total_qaly > 0 and row["effective_annual_cost"] > 0
+    mean_harm = float(np.mean(stack_harm))
     return {
         **row,
         **fields,
-        "harm_qaly": row["harm_qaly"] + change,
-        "interaction_harm_qaly": stack_harm_qaly,
+        "harm_qaly": row["harm_qaly"] + mean_harm,
+        "interaction_harm_qaly": mean_harm,
         "cost_per_qaly": total_cost / total_qaly if priced else None,
         "gross_value": total_qaly * wtp - total_cost,
     }, draws
+
+
+def _simulate_entry(
+    entry: CatalogEntry, config: AnalysisConfig, **changes: Any
+) -> Tuple[dict, np.ndarray, Dict[str, np.ndarray]]:
+    """``simulate_catalog_entry`` with the analysis's settings."""
+    settings: Dict[str, Any] = {
+        "n_simulations": config.n_simulations,
+        "random_state": config.random_state,
+        "pub_bias_shrinkage": config.pub_bias_shrinkage,
+        "horizon_years": config.horizon_years,
+        "qaly_discount_rate": config.qaly_discount_rate,
+        "cost_discount_rate": config.cost_discount_rate,
+        "wtp": config.wtp,
+        "active_interaction_tags": config.active_interaction_tags,
+        "sleep_estimate": config.sleep_estimate,
+    }
+    return simulate_catalog_entry(entry, config.profile, **{**settings, **changes})
 
 
 def _evaluate_decision(
     decision: Decision,
     config: AnalysisConfig,
     entries: Mapping[str, CatalogEntry] = CATALOG,
-    stack_harm_fn: Optional[Callable[[dict], float]] = None,
+    stack_harm_fn: Optional[StackHarmFn] = None,
 ) -> Tuple[dict, np.ndarray]:
     """Evaluate one decision; return its row and its total-QALY draws.
 
@@ -345,26 +371,25 @@ def _evaluate_decision(
     else:
         raise ValueError(f"Unknown decision type: {decision.type}")
 
-    catalog_row, draws = simulate_catalog_entry(
-        entry,
-        config.profile,
-        n_simulations=config.n_simulations,
-        random_state=config.random_state,
-        pub_bias_shrinkage=config.pub_bias_shrinkage,
-        horizon_years=config.horizon_years,
-        qaly_discount_rate=config.qaly_discount_rate,
-        cost_discount_rate=config.cost_discount_rate,
-        wtp=config.wtp,
-        active_interaction_tags=config.active_interaction_tags,
-        sleep_estimate=config.sleep_estimate,
-        intervention=_decision_intervention(entry, decision, config),
-        annual_qol_override=qol_override,
-        annual_cost_override=cost_override,
-    )
-    if stack_harm_fn is not None:
-        catalog_row, draws = _charge_stack_harms(
-            catalog_row, draws, stack_harm_fn(catalog_row), config.wtp
+    intervention = _decision_intervention(entry, decision, config)
+    overrides = {
+        "annual_qol_override": qol_override,
+        "annual_cost_override": cost_override,
+    }
+    if stack_harm_fn is None:
+        catalog_row, draws, _ = _simulate_entry(
+            entry, config, intervention=intervention, **overrides
         )
+    else:
+        # The stack's rules, one the item sets off alone included, are the stack harm.
+        catalog_row, draws, own_dose_bands = _simulate_entry(
+            entry,
+            config,
+            intervention=replace(intervention, interaction_rules=[]),
+            **overrides,
+        )
+        stack_harm = stack_harm_fn(entry.id, own_dose_bands)
+        catalog_row, draws = _add_stack_harm(catalog_row, draws, stack_harm, config.wtp)
     row = _decision_row(decision.label, catalog_row)
     if decision.type == "drop":
         row = _negate_for_drop(row)
@@ -387,7 +412,7 @@ def evaluate_decisions(
     decisions: List[Decision],
     config: AnalysisConfig,
     catalog_entries: Mapping[str, CatalogEntry] = CATALOG,
-    stack_harm_fn: Optional[Callable[[dict], float]] = None,
+    stack_harm_fn: Optional[StackHarmFn] = None,
 ) -> List[dict]:
     """
     Evaluate specific add/drop/adjust decisions.
@@ -401,18 +426,20 @@ def evaluate_decisions(
     effect is negated and cost becomes savings.
     ADJUST: Simulate with overridden parameters.
 
-    ``stack_harm_fn`` takes an item's row and gives the QALYs the item adds to
-    the harms that a known stack shares with it: negative where it sets off an
-    interaction rule, positive where the stack already bears part of its harm (a
-    dose band). That becomes the row's ``interaction_harm_qaly``. Without a known
-    stack, it is the item's own share of the rules that
+    ``stack_harm_fn`` gives the QALYs an item adds to the harms that a known stack
+    shares with it (``StackHarmFn``): negative where it sets off an interaction
+    rule, positive where the stack already bears part of its harm (a dose band).
+    Its mean becomes the row's ``interaction_harm_qaly``. Without a known stack,
+    that is the item's own share of the rules that
     ``config.active_interaction_tags`` sets off. How the stack's benefits overlap
     with the item's is not in a decision.
 
     Point estimates, P(benefit), P(harm), the 95% interval (``ci_low``,
     ``ci_high``, in days), the 80% ``net_qaly_ci`` and the expected upside and
     downside all describe the same total-QALY draws (mortality and harms, QoL,
-    sleep QoL).
+    sleep QoL). A dose band that the stack already bears is taken out of each
+    draw. A rule that the item sets off in a known stack counts at its expected
+    loss in every draw, so the intervals leave out how uncertain that loss is.
 
     Returns list of dicts sorted by net_value descending. Product changes raise
     UnsupportedProductChangeError with quantity accounting before any simulation;
@@ -573,32 +600,34 @@ def analyze(
             baseline_hazard_multiplier=config.sleep_baseline_hazard_multiplier,
         )
 
-    interaction_inputs = {
-        "catalog_entries": all_entries,
-        "profile": config.profile,
-        "qaly_discount_rate": config.qaly_discount_rate,
-        "extra_tags": config.active_interaction_tags,
-        "item_dose_band_harms": {
-            r["id"]: r["dose_band_harm_qaly"] for r in item_results
-        },
-    }
+    dose_band_means = {r["id"]: r["dose_band_harm_qaly"] for r in item_results}
     penalty_fn = build_stack_interaction_penalty_fn(
-        **interaction_inputs,
+        catalog_entries=all_entries,
+        profile=config.profile,
+        qaly_discount_rate=config.qaly_discount_rate,
+        extra_tags=config.active_interaction_tags,
+        item_dose_band_harms=dose_band_means,
         item_qalys={r["id"]: r["benefit_qaly"] for r in item_results},
         benefit_tag_multipliers=config.sleep_overlap_multipliers,
     )
 
-    def _shared_harm_qaly(item_ids: List[str], **changes: Any) -> float:
-        """The harms' part of ``penalty_fn``: without the gains, nothing overlaps."""
-        harm_fn = build_stack_interaction_penalty_fn(
-            **{**interaction_inputs, **changes}
+    def _shared_harm_qaly(
+        item_ids: List[str], dose_band_harms: Mapping[str, Mapping[str, HarmQaly]]
+    ) -> HarmQaly:
+        """The harms' part of ``penalty_fn``, by draw if the charges are draws."""
+        return stack_harm_qaly(
+            item_ids,
+            all_entries,
+            config.profile,
+            qaly_discount_rate=config.qaly_discount_rate,
+            extra_tags=config.active_interaction_tags,
+            item_dose_band_harms=dose_band_harms,
         )
-        return float(harm_fn(item_ids))
 
     def _stack_loss_qaly(item_ids: List[str]) -> float:
         """QALYs the harms of these items take away together."""
         own = sum(item_loss_qalys[item_id] for item_id in item_ids)
-        return own - _shared_harm_qaly(item_ids)
+        return own - float(_shared_harm_qaly(item_ids, dose_band_means))
 
     baseline_combined_hr = 1.0
     for item_id in baseline_stack:
@@ -645,24 +674,27 @@ def analyze(
     # 4. Decision analysis
     decision_results = None
     if decisions:
+        stack_dose_bands = {
+            item_id: _simulate_entry(entries[item_id], config)[2]
+            for item_id in baseline_stack
+            if dose_band_means[item_id]
+        }
 
-        def _stack_harm_qaly(row: dict) -> float:
-            item_id = row["id"]
+        def _decision_harm(
+            item_id: str, own_dose_bands: Mapping[str, np.ndarray]
+        ) -> HarmQaly:
             others = [other for other in baseline_stack if other != item_id]
             # The decision's own charge, which an override can change.
-            charges = {
-                **interaction_inputs["item_dose_band_harms"],
-                item_id: row["dose_band_harm_qaly"],
-            }
-            return _shared_harm_qaly(
-                others + [item_id], item_dose_band_harms=charges
-            ) - _shared_harm_qaly(others)
+            charges = {**stack_dose_bands, item_id: own_dose_bands}
+            return _shared_harm_qaly(others + [item_id], charges) - _shared_harm_qaly(
+                others, charges
+            )
 
         decision_results = evaluate_decisions(
             decisions,
             config,
             catalog_entries=all_entries,
-            stack_harm_fn=None if current_stack is None else _stack_harm_qaly,
+            stack_harm_fn=None if current_stack is None else _decision_harm,
         )
 
     return AnalysisResult(

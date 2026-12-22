@@ -35,6 +35,7 @@ from .intervention import (
     Intervention,
     InterventionLineage,
     MortalityEffect,
+    item_interaction_rules,
 )
 from .priors import load_priors
 from .profile import Profile
@@ -659,6 +660,11 @@ class CatalogEntry:
             -self.qol_penalty_annual,
             *(effect.annual_qaly.mean for effect in self.qol_effects),
         ]
+
+    @property
+    def claims_qol_loss(self) -> bool:
+        """Whether any yearly QoL claim, as authored, is a loss."""
+        return any(part < 0 for part in self._qol_annual_parts("authored"))
 
     def raw_qol_annual(self, residual_mode: ResidualMode = "evidence_rule") -> float:
         """Annual non-mortality QALY after the residual rule, before shrinkage."""
@@ -1929,8 +1935,9 @@ OMEGA3_AF_RR_OVER_1G = _lognormal_ratio_from_ci(1.49, 1.04, 2.15)
 # omega-3: <=1 g/d for omega3_clo, >1 g/d for omega3_epa_2g. A stack holding
 # both is in the >1 g/d band, so it is charged that band once, not the sum: the
 # harms share ``dose_band_group``, and
-# ``stack_interactions.dose_band_refund_qaly`` returns the rest. That holds in
-# every state and year, including after one of the two stops.
+# ``stack_interactions.dose_band_refund_qaly`` gives the lower band's charge back.
+# If the lower dose goes on after the higher one stops, only the share for the
+# years together comes back. That share is worked out at the mean relative risks.
 OMEGA3_AF_DOSE_BAND_GROUP = "omega3_atrial_fibrillation"
 
 # Baseline incidence: Kjerpeseth et al. 2021, Heart 107:201 (PMID 32820014),
@@ -4625,8 +4632,8 @@ def simulate_catalog_entry(
     annual_qol_override: Optional[float] = None,
     annual_cost_override: Optional[float] = None,
     residual_mode: ResidualMode = "evidence_rule",
-) -> tuple[Dict[str, Any], np.ndarray]:
-    """Simulate one catalog entry and return its row and its total-QALY draws.
+) -> tuple[Dict[str, Any], np.ndarray, Dict[str, np.ndarray]]:
+    """Simulate one catalog entry: its row, its total draws, its dose-band draws.
 
     This is the per-entry body of ``simulate_catalog``, and the decision
     analyzer calls it too, so a decision without overrides reproduces the
@@ -4635,7 +4642,8 @@ def simulate_catalog_entry(
     QoL-effect draws plus the (deterministic) sleep QoL. ``total_qaly`` is
     their mean, and ``p_benefit``, ``p_harm``, the 95% interval (``ci_low``,
     ``ci_high``, ``total_qaly_ci95``), the 80% ``net_qaly_ci`` and the expected
-    upside and downside are all computed from the same draws.
+    upside and downside are all computed from the same draws. The last item holds,
+    by ``dose_band_group``, the part of the draws that each dose band charges.
 
     The optional overrides describe a changed version of the entry:
 
@@ -4655,7 +4663,6 @@ def simulate_catalog_entry(
     """
     from .harm_annotations import item_harm_evidence_payload
     from .simulate import (
-        _triggered_interaction_rules,
         effective_qol_factor_for_years,
         simulate_qaly_profile_vectorized,
     )
@@ -4676,24 +4683,42 @@ def simulate_catalog_entry(
         sleep_estimate
     )
     airway_effect_multiplier = entry.airway_effect_multiplier(sleep_estimate)
-    r, base_qaly_draws = simulate_qaly_profile_vectorized(
-        intervention,
-        profile,
-        n_simulations=n_simulations,
-        discount_rate=qaly_discount_rate,
-        cost_discount_rate=cost_discount_rate,
-        active_interaction_tags=active_interaction_tags,
-        baseline_hazard_multiplier=baseline_sleep_hazard_multiplier,
-        global_intervention_hr_multiplier=sleep_mortality_hr_multiplier,
-        random_state=random_state,
-        return_qaly_gains=True,
-    )
+
+    def _simulate(hr_multiplier: float):
+        return simulate_qaly_profile_vectorized(
+            intervention,
+            profile,
+            n_simulations=n_simulations,
+            discount_rate=qaly_discount_rate,
+            cost_discount_rate=cost_discount_rate,
+            active_interaction_tags=active_interaction_tags,
+            baseline_hazard_multiplier=baseline_sleep_hazard_multiplier,
+            global_intervention_hr_multiplier=hr_multiplier,
+            random_state=random_state,
+            return_qaly_gains=True,
+        )
+
+    r, base_qaly_draws = _simulate(sleep_mortality_hr_multiplier)
     hr_corrected = publication_bias_correct(
         entry.hr_observed,
         shrinkage=effective_shrinkage,
     )
     harm_qaly = r.expected_harm_qalys + r.expected_interaction_harm_qalys
     mort_qaly = r.mean - harm_qaly
+    mortality_gain_qaly = max(mort_qaly, 0.0)
+    if (
+        sleep_mortality_hr_multiplier < 1.0
+        and intervention.mortality is not None
+        and intervention.mortality.hazard_ratio.mean > 1.0
+    ):
+        # Deaths that better sleep prevents would hide the ones the item causes.
+        own = _simulate(1.0)[0]
+        own_mort_qaly = (
+            own.mean - own.expected_harm_qalys - own.expected_interaction_harm_qalys
+        )
+        mortality_gain_qaly = max(own_mort_qaly, 0.0) + max(
+            mort_qaly - own_mort_qaly, 0.0
+        )
     qol_years = min(float(entry.qol_years), float(horizon_years))
     qol_factor = effective_qol_factor_for_years(
         r.expected_qol_weights,
@@ -4795,14 +4820,21 @@ def simulate_catalog_entry(
         "harm_qaly": harm_qaly,
         "direct_harm_qaly": r.expected_harm_qalys,
         "interaction_harm_qaly": r.expected_interaction_harm_qalys,
-        "dose_band_harm_qaly": dict(r.expected_dose_band_harm_qalys),
+        "dose_band_harm_qaly": {
+            group: float(np.mean(draws))
+            for group, draws in r.dose_band_harm_draws.items()
+        },
         "raw_qol_qaly": raw_qol_qaly,
         "qol_qaly": qol_qaly,
         "residual_mode": residual_mode,
         "harm_evidence": item_harm_evidence_payload(
             entry.id,
             entry.harm_effects,
-            _triggered_interaction_rules(intervention, active_interaction_tags),
+            item_interaction_rules(
+                intervention.interaction_rules,
+                intervention.interaction_tags,
+                active_interaction_tags,
+            ),
             negative_qol_claimed=(
                 annual_qol_override is None
                 and any(part < 0 for part in entry._qol_annual_parts(residual_mode))
@@ -4819,7 +4851,7 @@ def simulate_catalog_entry(
         # What overlap with other items can shrink: the gains alone. Harms
         # and negative quality of life stay whole in ``total_qaly``.
         "benefit_qaly": (
-            max(mort_qaly, 0.0) + qol_gain_qaly + max(sleep_qol_qaly, 0.0)
+            mortality_gain_qaly + qol_gain_qaly + max(sleep_qol_qaly, 0.0)
         ),
         "top_positive_component": top_positive_component,
         "top_negative_component": top_negative_component,
@@ -4850,7 +4882,7 @@ def simulate_catalog_entry(
         "expected_discounted_cost_factor": r.expected_discounted_cost_factor,
         "gross_value": total_qaly * wtp - total_cost,
     }
-    return row, total_qaly_draws
+    return row, total_qaly_draws, dict(r.dose_band_harm_draws)
 
 
 def simulate_catalog(

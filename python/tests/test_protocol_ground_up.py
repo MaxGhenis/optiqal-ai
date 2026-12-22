@@ -445,7 +445,7 @@ def test_structured_simulation_uses_mean_centered_hr_lognormal(monkeypatch):
             mean=0.0,
             expected_harm_qalys=0.0,
             expected_interaction_harm_qalys=0.0,
-            expected_dose_band_harm_qalys={},
+            dose_band_harm_draws={},
             prob_positive=0.5,
             prob_negative=0.5,
         ), [0.0]

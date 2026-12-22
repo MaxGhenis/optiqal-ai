@@ -5,8 +5,19 @@ from dataclasses import replace
 import pytest
 
 from optiqal import CATALOG, Profile
-from optiqal.catalog import CatalogEntry
-from optiqal.intervention import Distribution, InteractionRule
+from optiqal.catalog import (
+    DUPLICATE_VITAMIN_D_RULE,
+    SEDATION_STACK_RULE,
+    CatalogEntry,
+    simulate_catalog_entry,
+)
+from optiqal.harm_annotations import guard_interaction_rule
+from optiqal.intervention import (
+    Distribution,
+    InteractionRule,
+    item_interaction_rules,
+)
+from optiqal.protocol_ground_up import triggered_interaction_rules
 from optiqal.stack_interactions import expected_stack_interaction_qaly
 
 
@@ -122,6 +133,106 @@ def test_stack_penalty_uses_rule_active_year_window():
 
     assert details[0]["active_years"] == 1.0
     assert penalty == pytest.approx(-0.01, rel=0.05)
+
+
+@pytest.mark.parametrize(
+    "years, outside, expected",
+    [
+        # The outside source is there throughout, so one more keeps the rule going.
+        ({"vitamin_d_2000": 1.0}, 1, 1.0),
+        ({"vitamin_d_2000": 1.0, "omega3_clo": 4.0}, 1, 4.0),
+        ({"vitamin_d_2000": 1.0, "omega3_clo": 4.0}, 0, 1.0),
+        ({"vitamin_d_2000": 1.0, "omega3_clo": None}, 1, None),
+        (None, 1, None),
+    ],
+)
+def test_a_rule_lasts_as_long_as_the_items_keep_it_set_off(years, outside, expected):
+    ids = list(years or ["vitamin_d_2000"])
+    given_years = years and {i: y for i, y in years.items() if y is not None}
+    tagged = {
+        i: replace(CATALOG[i], interaction_tags=["vitamin_d"], harm_effects=[])
+        for i in ids
+    }
+    penalty, (row,) = expected_stack_interaction_qaly(
+        ids,
+        tagged,
+        _profile(),
+        item_active_years=given_years,
+        extra_tags=["vitamin_d"] * outside,
+    )
+    assert row["id"] == "duplicate_vitamin_d"
+    assert row["active_years"] == expected
+    if expected == 1.0:
+        loss = guard_interaction_rule(DUPLICATE_VITAMIN_D_RULE).annual_qaly_loss.mean
+        assert penalty == pytest.approx(-loss)
+
+
+def test_a_rule_with_two_tags_lasts_until_one_kind_is_gone():
+    rule = InteractionRule(
+        id="pair",
+        requires_tags=["x", "y"],
+        annual_qaly_loss=Distribution("point", {"value": 0.01}),
+    )
+    entry = replace(CATALOG["vitamin_d_2000"], interaction_rules=[rule])
+    catalog = {
+        "x1": replace(entry, id="x1", interaction_tags=["x"]),
+        "x2": replace(entry, id="x2", interaction_tags=["x"]),
+        "y": replace(entry, id="y", interaction_tags=["y"]),
+    }
+    _, (row,) = expected_stack_interaction_qaly(
+        list(catalog),
+        catalog,
+        _profile(),
+        item_active_years={"x1": 9.0, "x2": 7.0, "y": 3.0},
+    )
+    assert row["active_years"] == 3.0
+    # An item without years of its own is taken as long as the stack.
+    _, (row,) = expected_stack_interaction_qaly(
+        list(catalog),
+        catalog,
+        _profile(),
+        active_years=4.0,
+        item_active_years={"x1": 9.0},
+    )
+    assert row["active_years"] == 4.0
+
+
+@pytest.mark.parametrize("path", ["catalog", "personal"])
+def test_an_item_is_charged_only_for_a_rule_it_helps_to_set_off(path):
+    """Two sedatives set the rule off; ashwagandha carries it but isn't one."""
+
+    def shares(item_id, tags):
+        entry = CATALOG[item_id]
+        if path == "personal":
+            return triggered_interaction_rules(item_id, tuple(tags))
+        return item_interaction_rules(
+            entry.interaction_rules, entry.interaction_tags, tags
+        )
+
+    sedatives = ["sedating"] * 2
+    assert CATALOG["ashwagandha_600"].interaction_rules == [SEDATION_STACK_RULE]
+    assert shares("ashwagandha_600", sedatives) == []
+    (share,) = shares("trazodone_50mg", sedatives)
+    whole = SEDATION_STACK_RULE.annual_qaly_loss.mean
+    assert share.annual_qaly_loss.mean == pytest.approx(whole / 3)
+    assert shares("trazodone_50mg", []) == []
+    if path == "catalog":
+        row = simulate_catalog_entry(
+            CATALOG["ashwagandha_600"],
+            _profile(),
+            n_simulations=50,
+            active_interaction_tags=sedatives,
+        )[0]
+        assert row["interaction_harm_qaly"] == 0.0
+
+
+def test_no_item_sets_off_a_rule_by_itself():
+    """The site's ranking and the personal run add a stack's rules to each item's
+    own value, which would count such a rule twice."""
+    for entry in CATALOG.values():
+        assert not item_interaction_rules(
+            entry.interaction_rules, entry.interaction_tags
+        )
 
 
 def test_benefit_overlap_penalty_shrinks_same_domain_items():

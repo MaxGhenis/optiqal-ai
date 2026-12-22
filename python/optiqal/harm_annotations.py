@@ -228,8 +228,8 @@ INTERACTION_RULE_EVIDENCE: Dict[str, HarmEvidence] = {
 
 # --------------------------------------------------------------------------
 # Negative quality-of-life claims: item_id -> evidence. Covers every catalog
-# entry with qol_annual < 0 and every ground-up spec with a QoL loss, netted
-# or carried in ``qol_penalty_annual``.
+# entry and every ground-up spec with a QoL loss: a negative ``qol_annual``, a
+# ``qol_penalty_annual`` beside a gain, or a negative named effect.
 # --------------------------------------------------------------------------
 NEGATIVE_QOL_EVIDENCE: Dict[str, HarmEvidence] = {
     "rapamycin_5mg_wk": _authored(

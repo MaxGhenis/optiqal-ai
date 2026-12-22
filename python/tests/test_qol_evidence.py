@@ -41,7 +41,8 @@ def test_every_positive_general_qol_claim_is_annotated():
     missing = [
         item_id
         for item_id, entry in CATALOG.items()
-        if entry.qol_annual > 0 and item_id not in GENERAL_QOL_EVIDENCE
+        if any(part > 0 for part in entry._qol_annual_parts("authored"))
+        and item_id not in GENERAL_QOL_EVIDENCE
     ]
     assert missing == []
 

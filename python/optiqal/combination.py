@@ -147,11 +147,15 @@ def combine_intervention_effects(
     for i, intervention in enumerate(interventions):
         log_hr = np.log(individual_hrs[intervention.id])
 
-        if apply_overlap and i > 0:
+        # Overlap is about shared gains: a harm to survival stays whole, and an
+        # item without a gain takes nothing from the items after it.
+        if apply_overlap and i > 0 and log_hr < 0:
             # Apply overlap corrections for all previous interventions
             cumulative_overlap = 1.0
             for j in range(i):
                 prev_id = intervention_ids[j]
+                if individual_hrs[prev_id] >= 1.0:
+                    continue
                 overlap = get_overlap_factor(prev_id, intervention.id)
                 if overlap < 1.0:
                     overlap_adjustments[(prev_id, intervention.id)] = overlap
@@ -307,11 +311,6 @@ def simulate_combined_qaly(
 
 
 # =============================================================================
-# QUICK COMBINATION ESTIMATE
-# =============================================================================
-
-
-# =============================================================================
 # OPTIMAL PORTFOLIO SELECTION
 # =============================================================================
 #
@@ -430,15 +429,17 @@ def find_optimal_portfolio_with_costs(
             exclusive group. A candidate is skipped while another member of
             its group is selected, preselected members included.
         portfolio_qaly_ceiling: Optional soft cap on the selected stack's gains.
-        stack_loss_fn: Optional callback returning the QALYs (zero or more) that
-            the harms of a set of items take away, already netted in the inputs
-            above. The ceiling leaves them whole. Without it, items with a
-            negative total and the interaction penalty count as the losses.
+        stack_loss_fn: Callback returning the QALYs (zero or more) that the harms
+            of a set of items take away, already netted in the inputs above. The
+            ceiling leaves them whole, so it needs this: a net value cannot say
+            how much of it is loss.
 
     Returns:
         List of dicts with step, added_intervention, marginal_qaly,
         marginal_net_value, total_qaly, total_cost, interaction_penalty_qaly
     """
+    if portfolio_qaly_ceiling is not None and stack_loss_fn is None:
+        raise ValueError("portfolio_qaly_ceiling needs stack_loss_fn")
     preselected = [
         item_id for item_id in (preselected or []) if item_id in single_qalys
     ]
@@ -475,15 +476,11 @@ def find_optimal_portfolio_with_costs(
         return penalty_cache[key]
 
     def _capped_qaly(raw_total: float, item_ids: List[str]) -> float:
-        if portfolio_qaly_ceiling is None:
+        if portfolio_qaly_ceiling is None or stack_loss_fn is None:
             return raw_total
-        if stack_loss_fn is not None:
-            losses = float(stack_loss_fn(item_ids))
-        else:
-            losses = -min(_interaction_penalty(item_ids), 0.0) - sum(
-                min(single_qalys[item_id], 0.0) for item_id in item_ids
-            )
-        return _saturate_total_qaly(raw_total, portfolio_qaly_ceiling, losses)
+        return _saturate_total_qaly(
+            raw_total, portfolio_qaly_ceiling, float(stack_loss_fn(item_ids))
+        )
 
     def _total_cost_value(item_ids: List[str]) -> float:
         if marginal_cost_value_fn is None:
