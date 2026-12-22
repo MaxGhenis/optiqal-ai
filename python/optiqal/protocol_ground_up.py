@@ -2703,19 +2703,27 @@ def hypertension_input_for(
 
     Answer by answer, what the context declares wins, and the baseline supplies
     what the context leaves open: what was measured, or answered when it was
-    loaded. The status is then resolved once from the answers together. The one
-    reader of this input on the ground-up path, so a new declaration is never
-    overwritten by an older baseline.
+    loaded. The status is then resolved once from the answers together, as if
+    they had all been there from the start. The one reader of this input on the
+    ground-up path, so a new declaration is never overwritten by an older
+    baseline.
+
+    An open answer is not a "no": ``has_hypertension=False`` alone says nothing,
+    and ``hypertension_probability=0`` says "no". To take an answer back, load
+    the baseline again.
     """
     profile = declared_profile(context)
     stored = (baseline.get("profile_inputs") or {}).get("hypertension") or {}
     answers = stored.get("answers") or {}
-    medication, source = resolve_bp_medication(
-        profile, self_report_for(baseline, context)
-    )
+    medication, source = resolve_bp_medication(profile, context.self_reported_routine)
     if medication is None:
         medication = stored.get("taking_bp_medication")
         source = stored.get("taking_bp_medication_source")
+    if medication is None:
+        # A baseline that records the routine but resolved nothing from it.
+        medication, source = resolve_bp_medication(
+            profile, self_report_for(baseline, None)
+        )
     if not profile.has_hypertension and profile.hypertension_probability is None:
         profile = replace(
             profile,
@@ -2740,8 +2748,16 @@ def alcohol_input_for(
     """The alcohol input for ``context`` on ``baseline``; see
     :func:`hypertension_input_for`."""
     stored = (baseline.get("profile_inputs") or {}).get("alcohol") or {}
-    declared = resolve_alcohol_input(
-        declared_profile(context),
+    profile = declared_profile(context)
+    routine = context.self_reported_routine
+    if (
+        profile.alcohol_drinks_per_week is None
+        and (routine is None or routine.alcohol_drinks_per_week is None)
+        and stored.get("drinks_per_week") is not None
+    ):
+        return stored
+    return resolve_alcohol_input(
+        profile,
         {
             "n_days": stored.get("logged_n_days"),
             "drinks_per_week": stored.get("logged_drinks_per_week"),
@@ -2749,9 +2765,6 @@ def alcohol_input_for(
         },
         self_report_for(baseline, context),
     )
-    if declared["needs_input"] and stored.get("drinks_per_week") is not None:
-        return stored
-    return declared
 
 
 def apply_profile_inputs(
@@ -3328,7 +3341,7 @@ BP_STATUS_TEXT = {
     "measured_normotensive": "measured normotensive from health.db readings",
     "declared_normotensive": "declared not hypertensive",
     "declared_probability": "not known (a declared probability)",
-    "unknown": "not known (no usable readings in health.db)",
+    "unknown": "not known (no diagnosis or readings to go on)",
 }
 
 
@@ -4647,8 +4660,8 @@ def build_bp_cuff_spec(baseline: dict[str, Any], context: ProtocolContext) -> St
             f"({BP_STATUS_TEXT[status]}), so a cuff detects nothing "
             "new (value 0). Re-checking yearly for new hypertension is not modeled."
             if known
-            else "Needs your blood pressure: health.db has no usable readings and the "
-            "model is set not to use a prevalence prior "
+            else "Needs your blood pressure: there is no diagnosis or reading to go on, "
+            "and the model is set not to use a prevalence prior "
             "(unknown_hypertension='assume_false')."
         )
         return make_spec(

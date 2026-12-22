@@ -1549,13 +1549,14 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
     for item in payload["items"]:
         assert item["sticker_annual_cost"] == item["patient_annual_cost"]
         assert item["annual_cost"] == item["sticker_annual_cost"]
-    # The synthetic DB has no BP or alcohol rows and no declared routine: each
-    # missing answer surfaces as needing input.
+    # A published run reads none of the private inputs, the synthetic DB's workout
+    # log included: each surfaces as needing input.
     assert payload["summary"]["needs_input"] == [
         "blood_pressure",
         "alcohol_intake",
         "strength_routine",
         "interval_routine",
+        "workout_log",
     ]
     assert payload["baseline"]["profile_inputs"]["hypertension"]["status"] == "unknown"
     assert "- Blood pressure: **needs input**" in out_md.read_text()

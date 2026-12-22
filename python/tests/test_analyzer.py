@@ -134,7 +134,8 @@ class TestAnalyze:
             assert step["marginal_net_value"] > 0
 
     def test_bundle_recommendations(self, config):
-        result = analyze(config)
+        # Vitamin D comes in a product, so the stack has that product to weigh.
+        result = analyze(config, current_stack=["vitamin_d_2000"])
         assert len(result.bundle_recommendations) > 0
         for b in result.bundle_recommendations:
             assert "bundle_name" in b
@@ -551,7 +552,7 @@ class TestDecisions:
 
 class TestReport:
     def test_format_full_report(self, config):
-        result = analyze(config)
+        result = analyze(config, current_stack=["vitamin_d_2000"])
         report = format_full_report(result)
         assert isinstance(report, str)
         assert "OPTIQAL" in report
@@ -559,6 +560,7 @@ class TestReport:
         assert "EXCLUDED" in report
         assert "BY CATEGORY" in report
         assert "BUNDLE" in report
+        assert "* Sold only inside a product." in report
 
     def test_report_with_decisions(self, config):
         result = analyze(

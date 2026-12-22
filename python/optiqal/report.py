@@ -27,7 +27,12 @@ def format_header(config) -> str:
 
 
 def format_item_table(item_results: List[dict]) -> str:
-    """Ranked table of all items."""
+    """Every item on its own, by gross value.
+
+    An item sold only inside a product is shown, and placed, at its share of the
+    product's price: a comparison, not an offer. The portfolio, bundle and
+    decision sections charge the whole product.
+    """
     lines = [
         "",
         f"{'#':<3} {'Item':<30} {'Cat':<20} {'HR→adj':>10} "
@@ -40,6 +45,12 @@ def format_item_table(item_results: List[dict]) -> str:
             f"{r['hr_observed']:.2f}→{r['hr_corrected']:.3f} "
             f"{r['days']:>+7.1f} {r['p_benefit']:>4.0%} "
             f"${r['annual_cost']:>6} ${r['gross_value']:>+9,.0f}"
+            f"{' *' if r.get('shared_product') else ''}"
+        )
+    if any(r.get("shared_product") for r in item_results):
+        lines.append(
+            "* Sold only inside a product. Its gross value here counts its share of "
+            "that product's price; the portfolio charges the whole product."
         )
     return "\n".join(lines)
 

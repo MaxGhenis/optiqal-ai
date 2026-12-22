@@ -5,6 +5,7 @@ Maps catalog item IDs to purchasable products, enabling bundle-vs-separate
 cost analysis. Items with annual_cost=0 in the catalog are typically bundled.
 """
 
+import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Dict, List
@@ -145,14 +146,22 @@ def purchase_cost(
     rows: Mapping[str, Mapping[str, Any]],
     key: str,
 ) -> float:
-    """What buying a set of items costs: own prices, plus each product once."""
+    """What buying a set of items costs: own prices, plus each product once.
+
+    Summed exactly, so the same purchases cost the same in any order, and a
+    change that buys nothing else costs exactly 0.
+    """
     item_ids = list(item_ids)
-    own = sum(
-        float(rows[item_id].get(key) or 0.0)
-        for item_id in item_ids
-        if not rows[item_id].get("shared_product")
+    return math.fsum(
+        [
+            *(
+                float(rows[item_id].get(key) or 0.0)
+                for item_id in item_ids
+                if not rows[item_id].get("shared_product")
+            ),
+            *shared_product_costs(item_ids, rows, key).values(),
+        ]
     )
-    return own + sum(shared_product_costs(item_ids, rows, key).values())
 
 
 def get_item_to_bundle_map() -> Dict[str, str]:

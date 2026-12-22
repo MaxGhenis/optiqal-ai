@@ -520,9 +520,12 @@ def find_optimal_portfolio_with_costs(
     When no single intervention has positive marginal net value, the ones that
     come in one of ``products`` are tried together: a product's first item pays
     for all of it, so each can lose alone while the product is worth buying.
-    Stops when nothing on offer, one item or one product's items, has positive
-    marginal net value. Exact ties in marginal net value go to the first id in
-    sorted order. The search is greedy, so another stack may still be better.
+    They are added best first, and the best point on the way is taken. Stops at
+    ``max_interventions``, or when neither a single item nor a product tried
+    this way has positive marginal net value. Exact ties in marginal net value
+    go to the first id in sorted order. The search is greedy, so another stack
+    may still be better, and where items interact, so may a set of one product's
+    items that this order skips.
 
     Args:
         single_qalys: Dict mapping intervention ID to single QALY gain

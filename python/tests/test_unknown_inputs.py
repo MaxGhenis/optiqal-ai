@@ -606,42 +606,86 @@ def test_the_semaglutide_note_matches_the_person(db_with, changes, glycemic):
     assert spec.qol_penalty_annual > 0.0
 
 
-# --- changing one answer keeps everything else that is known ----------------
+# --- a baseline and a later context read like one fresh load ----------------
 
 
-@pytest.mark.parametrize("reading", [None, (151, 96), (114, 72)])
-@pytest.mark.parametrize(
-    "declared",
-    [
+def _in_each_place(field, *values):
+    """An answer to one question: none, or a value on the profile or routine."""
+    return [
         {},
-        {"has_hypertension": True},
-        {"hypertension_probability": 0.0},
-        {"hypertension_probability": 0.3},
+        *({(place, field): v} for place in ("profile", "routine") for v in values),
+    ]
+
+
+_BP_ANSWERS = [
+    {**status, **medication}
+    for status in (
+        {},
+        {("profile", "has_hypertension"): True},
+        {("profile", "hypertension_probability"): 0.0},
+        {("profile", "hypertension_probability"): 0.3},
+    )
+    for medication in _in_each_place("taking_bp_medication", True, False)
+]
+_ALCOHOL_ANSWERS = _in_each_place("alcohol_drinks_per_week", 0.0, 5.0)
+# The diagnosis and its probability answer one question.
+_QUESTION = {"hypertension_probability": "has_hypertension"}
+
+
+def _answered(file, answers):
+    said = {"profile": {}, "routine": {}}
+    for (place, field), value in answers.items():
+        said[place][field] = value
+    return replace(
+        file,
+        profile=_profile(**said["profile"]),
+        self_reported_routine=(
+            pgu.SelfReportedRoutine(**said["routine"]) if said["routine"] else None
+        ),
+    )
+
+
+def _then(first, later):
+    """``later`` over ``first``: a question answered again takes the new answer."""
+
+    def question(key):
+        return _QUESTION.get(key[1], key[1])
+
+    again = {question(key) for key in later}
+    return {**{k: v for k, v in first.items() if question(k) not in again}, **later}
+
+
+@pytest.mark.parametrize(
+    "answers, read, bp, drinks",
+    [
+        (_BP_ANSWERS, pgu.hypertension_input_for, None, None),
+        (_BP_ANSWERS, pgu.hypertension_input_for, (151, 96), None),
+        (_BP_ANSWERS, pgu.hypertension_input_for, (114, 72), None),
+        (_ALCOHOL_ANSWERS, pgu.alcohol_input_for, None, None),
+        (_ALCOHOL_ANSWERS, pgu.alcohol_input_for, None, 2.0),
     ],
 )
-def test_a_new_medication_answer_reads_as_if_it_had_been_the_first(
-    db_with, declared, reading
+def test_a_later_answer_reads_as_if_it_had_been_the_first(
+    db_with, answers, read, bp, drinks
 ):
-    """Yes, then no: the readings on file count again.
+    """Every pair of answers, with and without a log on file.
 
     The stored status used to stand in for the answers behind it, so "treated"
     hid a week of high readings from every later reader.
     """
-    file = db_with(bp_rows=_bp_rows([reading] * 7 if reading else []))
-    file = replace(file, profile=_profile(**declared))
-
-    def answered(routine):
-        return replace(file, self_reported_routine=routine)
-
-    for first in (None, _ON_MEDS, _NO_MEDS):
-        older = load_baseline(answered(first))
-        for then in (_ON_MEDS, _NO_MEDS):
-            context = answered(then)
-            # Whether the diagnosis is said again or left to the baseline.
-            for read in (context, replace(context, profile=_profile())):
-                assert pgu.hypertension_input_for(
-                    older, read
-                ) == pgu.hypertension_input_for(load_baseline(context), context)
+    days = [(date(2026, 1, 1) + timedelta(days=n)).isoformat() for n in range(28)]
+    file = db_with(
+        bp_rows=_bp_rows([bp] * 7 if bp else []),
+        alcohol_rows=[(day, drinks) for day in days] if drinks else [],
+    )
+    loaded = [load_baseline(_answered(file, first)) for first in answers]
+    for first, older in zip(answers, loaded):
+        for later in answers:
+            together = _then(first, later)
+            fresh = loaded[answers.index(together)]
+            assert read(older, _answered(file, later)) == read(
+                fresh, _answered(file, together)
+            ), (first, later)
 
 
 def test_high_readings_rule_out_the_cuff_after_medication_stops(db_with):

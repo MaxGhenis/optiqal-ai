@@ -242,8 +242,9 @@ def test_both_cost_columns_show_the_same_price_for_the_same_purchase(ground_up):
 def test_the_optimizer_moves_a_whole_product_at_once(ground_up):
     """No single ingredient pays for the capsule, or saves it by going."""
     context, _, specs, items = ground_up
-    pair = ["vitamin_d_2000", "nr_300"]
-    estimates = _estimates(ground_up, pair)
+    estimates = _estimates(ground_up, CAPSULE_IDS)
+    pair = sorted(CAPSULE_IDS, key=lambda i: -estimates[i]["total_qaly"])[:2]
+    estimates = {i: estimates[i] for i in pair}
     cost = _cost(ground_up, pair, estimates)
     for estimate in estimates.values():
         # One price however long each is taken, so only the capsule matters.
@@ -581,6 +582,8 @@ def test_a_held_item_is_a_blank_entry_with_its_name(ground_up, item_id):
         observed_hr=0.7,
         qol_annual=0.02,
         qol_penalty_annual=0.01,
+        low_qaly=-1.0,
+        high_qaly=1.0,
         rationale="why",
         sources=("https://example.org",),
         sleep_component_relief={"duration": 0.5},
