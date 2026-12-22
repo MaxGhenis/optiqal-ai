@@ -361,48 +361,121 @@ def test_glp1_need_score_uses_the_expectation():
     )
 
 
-def test_garlic_text_says_the_estimate_ignores_bp():
-    baseline = load_baseline()
-    context = resolve_protocol_context(None)
-    old = build_specs(baseline, context)["garlic_1200"]
-    unknown_baseline = {
-        **baseline,
-        "profile_inputs": {
-            **baseline["profile_inputs"],
-            "hypertension": {
-                **baseline["profile_inputs"]["hypertension"],
-                "status": "unknown",
-            },
-        },
-    }
-    unknown = build_specs(
-        unknown_baseline,
-        replace(
-            context, profile=replace(context.profile, hypertension_probability=0.559)
+def test_garlic_text_says_the_estimate_ignores_bp(db_with):
+    texts = {}
+    for name, pairs in (("unknown", []), ("measured", [(150, 95)] * 7)):
+        context = db_with(bp_rows=_bp_rows(pairs))
+        baseline = load_baseline(context)
+        for read in (context, apply_profile_inputs(context, baseline)):
+            text = build_specs(baseline, read)["garlic_1200"].personalization
+            assert "lipid need (LDL/TG) only" in text
+            assert "not a term in this estimate" in text
+            assert "needs a BP input" not in text
+            assert texts.setdefault(name, text) == text
+    assert "not known" in texts["unknown"]
+    assert "measured hypertensive" in texts["measured"]
+
+
+_NO_MEDS = pgu.SelfReportedRoutine(taking_bp_medication=False)
+_ON_MEDS = pgu.SelfReportedRoutine(taking_bp_medication=True, alcohol_drinks_per_week=3)
+
+
+@pytest.mark.parametrize(
+    "declared, routine, stored, readings, status, medication",
+    [
+        # Nothing is said anywhere.
+        ({}, None, None, [], "unknown", None),
+        # One source each.
+        ({}, _NO_MEDS, None, [], "unknown", False),
+        ({}, None, _NO_MEDS, [], "unknown", False),
+        ({}, _ON_MEDS, None, [], "treated_hypertensive", True),
+        ({}, None, _ON_MEDS, [], "treated_hypertensive", True),
+        ({}, None, None, [(114, 72)] * 7, "measured_normotensive", None),
+        (
+            {"hypertension_probability": 0.0},
+            None,
+            None,
+            [],
+            "declared_normotensive",
+            None,
         ),
-    )["garlic_1200"]
-    measured = build_specs(
-        {
-            **baseline,
-            "profile_inputs": {
-                **baseline["profile_inputs"],
-                "hypertension": {
-                    **baseline["profile_inputs"]["hypertension"],
-                    "status": "measured_hypertensive",
-                },
-            },
-        },
-        replace(context, profile=replace(context.profile, has_hypertension=True)),
-    )["garlic_1200"]
-    for spec in (old, unknown, measured):
-        assert "lipid need (LDL/TG) only" in spec.personalization
-        assert "not a term in this estimate" in spec.personalization
-        assert "documented" not in spec.personalization
-        assert "needs a BP input" not in spec.personalization
-    assert "not known" in unknown.personalization
-    assert "measured hypertensive" in measured.personalization
-    # The modeled HR scales with LDL/TG only, whatever the BP status.
-    assert unknown.observed_hr == old.observed_hr == measured.observed_hr
+        # The context's answer beats what the baseline recorded.
+        ({}, _NO_MEDS, _ON_MEDS, [], "unknown", False),
+        ({}, _ON_MEDS, _NO_MEDS, [], "treated_hypertensive", True),
+        (
+            {"has_hypertension": True},
+            None,
+            _NO_MEDS,
+            [],
+            "declared_hypertensive",
+            False,
+        ),
+        ({}, _ON_MEDS, None, [(114, 72)] * 7, "treated_hypertensive", True),
+        # What only the baseline knows still counts, answer by answer.
+        ({"has_hypertension": True}, None, _ON_MEDS, [], "declared_hypertensive", True),
+        (
+            {"hypertension_probability": 0.0},
+            None,
+            _ON_MEDS,
+            [],
+            "treated_hypertensive",
+            True,
+        ),
+        ({}, _NO_MEDS, None, [(150, 95)] * 7, "measured_hypertensive", False),
+        ({}, None, _NO_MEDS, [(150, 95)] * 7, "measured_hypertensive", False),
+    ],
+)
+def test_every_reader_sees_the_same_answers(
+    db_with, declared, routine, stored, readings, status, medication
+):
+    """Context x baseline routine x readings: one status, one medication answer.
+
+    A baseline holding only the recorded routine (no resolved inputs) must give
+    the same answers as one that ``load_baseline`` resolved.
+    """
+    loading = replace(db_with(bp_rows=_bp_rows(readings)), self_reported_routine=stored)
+    context = replace(
+        loading, self_reported_routine=routine, profile=_profile(**declared)
+    )
+    loaded = load_baseline(loading)
+    baselines = [loaded]
+    if not readings:
+        baselines.append({**loaded, "profile_inputs": {}})
+    for baseline in baselines:
+        for read in (context, apply_profile_inputs(context, baseline)):
+            bp = pgu.hypertension_input_for(baseline, read)
+            assert (bp["status"], bp["taking_bp_medication"]) == (status, medication)
+        applied = apply_profile_inputs(context, baseline).profile
+        assert applied.has_hypertension is (status in pgu.BP_STATUSES_HYPERTENSIVE)
+        assert applied.taking_bp_medication is medication
+        drinks = pgu.alcohol_input_for(baseline, context)
+        # Each answer is read on its own: one the context leaves open is still
+        # the baseline's.
+        said = [r.alcohol_drinks_per_week for r in (routine, stored) if r is not None]
+        expected = next((d for d in said if d is not None), None)
+        assert drinks.get("drinks_per_week") == expected
+        if status == "unknown":
+            prior = hypertension_prevalence_prior(
+                40, "male", untreated=medication is False
+            )
+            assert bp["probability"] == prior["probability"]
+
+
+@pytest.mark.parametrize("probability", [0.0, 1.0])
+def test_no_cuff_is_priced_for_a_settled_status(db_with, probability):
+    context = replace(db_with(), profile=_profile(hypertension_probability=probability))
+    baseline = load_baseline(context)
+    spec = pgu.build_preventive_specs(baseline, context)[pgu.BP_CUFF_ID]
+    assert spec.input_status == "not_applicable"
+    assert "not known" not in spec.personalization
+    item = {
+        "id": pgu.BP_CUFF_ID,
+        "name": "cuff",
+        "category": "device",
+        "annual_cost": 40,
+    }
+    estimate = pgu.estimate_item(item, spec, baseline, context)
+    assert estimate["modeled_total_cost"] == estimate["total_qaly"] == 0.0
 
 
 def test_profile_rejects_out_of_range_inputs():
@@ -490,20 +563,29 @@ def test_readings_still_decide_when_nothing_is_declared(db_with):
     assert context.profile.has_hypertension is False
 
 
-@pytest.mark.parametrize("probability, asks", [(0.0, False), (0.4, True), (1.0, False)])
-def test_a_certain_probability_is_an_answer(probability, asks):
+@pytest.mark.parametrize(
+    "probability, status",
+    [
+        (0.0, "declared_normotensive"),
+        (0.4, "declared_probability"),
+        (1.0, "declared_hypertensive"),
+    ],
+)
+def test_a_certain_probability_is_an_answer(probability, status):
     result = resolve_hypertension_input(
         _profile(hypertension_probability=probability), {}, "prior"
     )
-    assert result["status"] == "declared_probability"
-    assert result["needs_input"] is asks
+    assert result["status"] == status
+    assert result["needs_input"] is (probability == 0.4)
+    assert result["has_hypertension"] is (probability == 1.0)
+    assert result["probability"] == (0.4 if probability == 0.4 else None)
     # It outranks readings, so 0.0 is how a caller says "no hypertension".
     readings = {"n_days": 5, "mean_systolic": 150.0, "mean_diastolic": 95.0}
     assert (
         resolve_hypertension_input(
             _profile(hypertension_probability=probability), readings, "prior"
         )["status"]
-        == "declared_probability"
+        == status
     )
 
 

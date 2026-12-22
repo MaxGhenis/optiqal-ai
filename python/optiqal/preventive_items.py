@@ -510,11 +510,17 @@ class BpCuffParameters:
         }
 
 
-# Statuses where the cuff cannot find what is not already known.
-BP_STATUSES_KNOWN = (
+# Settled statuses (``resolve_hypertension_input``): nothing is missing, and a
+# cuff cannot find what is not already known. The two others, "unknown" and
+# "declared_probability", still need input.
+BP_STATUSES_HYPERTENSIVE = (
     "declared_hypertensive",
     "treated_hypertensive",
     "measured_hypertensive",
+)
+BP_STATUSES_KNOWN = (
+    *BP_STATUSES_HYPERTENSIVE,
+    "declared_normotensive",
     "measured_normotensive",
 )
 

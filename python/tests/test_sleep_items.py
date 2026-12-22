@@ -266,13 +266,11 @@ def test_cbt_i_needs_input_without_continuity_metrics(synthetic_snapshot, small_
     rankings = pg.build_decision_rankings([estimate])
     assert all(row["id"] != CBT_I_ID for rows in rankings.values() for row in rows)
     assert CBT_I_ID not in pg.optimizable_protocol_item_ids(relabeled)
-    universe, excluded = select_sleep_stack_universe(
-        relabeled, {CBT_I_ID: estimate}, baseline=baseline
-    )
+    universe, excluded = select_sleep_stack_universe(relabeled, {CBT_I_ID: estimate})
     assert CBT_I_ID not in universe
     small_items = [by_id[CBT_I_ID]]
     rows = pg.build_state_marginal_decision_table(
-        small_items, estimates_by_id, specs, context, baseline
+        small_items, estimates_by_id, specs, context
     )
     assert rows == []
     # Without the relabel the same item would have been an add row.
@@ -318,14 +316,14 @@ def test_cbt_i_drop_is_negated_add_in_the_full_state(synthetic_snapshot, small_s
     add = next(
         row
         for row in pg.build_state_marginal_decision_table(
-            as_candidate, estimates, specs, context, baseline
+            as_candidate, estimates, specs, context
         )
         if row["id"] == CBT_I_ID
     )
     drop = next(
         row
         for row in pg.build_state_marginal_decision_table(
-            as_current, estimates, specs, context, baseline
+            as_current, estimates, specs, context
         )
         if row["id"] == CBT_I_ID
     )
@@ -545,9 +543,7 @@ def test_sleep_extension_needs_input_without_measured_duration(
     assert all(
         row["id"] != SLEEP_EXTENSION_ID for rows in rankings.values() for row in rows
     )
-    universe, _ = select_sleep_stack_universe(
-        relabeled, {SLEEP_EXTENSION_ID: estimate}, baseline=baseline
-    )
+    universe, _ = select_sleep_stack_universe(relabeled, {SLEEP_EXTENSION_ID: estimate})
     assert SLEEP_EXTENSION_ID not in universe
 
 
@@ -572,7 +568,7 @@ def test_sleep_extension_drop_is_negated_add(synthetic_snapshot, small_sims):
         return next(
             r
             for r in pg.build_state_marginal_decision_table(
-                protocol_items, estimates, specs, context, baseline
+                protocol_items, estimates, specs, context
             )
             if r["id"] == SLEEP_EXTENSION_ID
         )
@@ -942,9 +938,7 @@ def test_zolpidem_needs_input_without_logged_doses(
     assert all(
         row["id"] != ZOLPIDEM_MOTN_ID for rows in rankings.values() for row in rows
     )
-    universe, _ = select_sleep_stack_universe(
-        relabeled, {ZOLPIDEM_MOTN_ID: estimate}, baseline=baseline
-    )
+    universe, _ = select_sleep_stack_universe(relabeled, {ZOLPIDEM_MOTN_ID: estimate})
     assert ZOLPIDEM_MOTN_ID not in universe
     rows = pg.build_state_marginal_decision_table(
         [by_id[ZOLPIDEM_MOTN_ID]], {ZOLPIDEM_MOTN_ID: estimate}, specs, context
@@ -1274,7 +1268,7 @@ def test_zolpidem_add_row_carries_the_sedation_rule_with_another_hypnotic(
         return next(
             row
             for row in pg.build_state_marginal_decision_table(
-                protocol_items, estimates, specs, context, baseline
+                protocol_items, estimates, specs, context
             )
             if row["id"] == ZOLPIDEM_MOTN_ID
         )
@@ -1316,7 +1310,7 @@ def test_zolpidem_drop_is_negated_add(synthetic_snapshot, small_sims):
         return next(
             r
             for r in pg.build_state_marginal_decision_table(
-                protocol_items, estimates, specs, context, baseline
+                protocol_items, estimates, specs, context
             )
             if r["id"] == ZOLPIDEM_MOTN_ID
         )

@@ -184,6 +184,6 @@ def test_added_after_the_range_freeze_explicitly():
 def test_upgrade_is_searched_by_the_sleep_stack():
     items = [{"id": ITEM, "status": "considering", "time_of_day": None}]
     estimates = {ITEM: {"name": CATALOG[ITEM].name}}
-    universe, excluded = select_sleep_stack_universe(items, estimates, baseline={})
+    universe, excluded = select_sleep_stack_universe(items, estimates)
     assert universe == [ITEM]
     assert excluded == []

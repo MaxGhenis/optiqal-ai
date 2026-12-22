@@ -10,7 +10,7 @@ from typing import Callable, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 
-from .bundles import recommend_bundles
+from .bundles import marginal_purchase_cost, purchase_cost, recommend_bundles
 from .catalog import (
     CATALOG,
     CatalogEntry,
@@ -525,6 +525,20 @@ def analyze(
     # Key by ID for lookups
     item_results_by_id = {r["id"]: r for r in item_results}
 
+    # A set of items pays for each shared product once, unless the caller
+    # prices sets its own way.
+    if marginal_cost_value_fn is None:
+
+        def marginal_cost_value_fn(selected: List[str], candidate: str) -> float:
+            return marginal_purchase_cost(
+                selected, candidate, item_results_by_id, "total_cost"
+            )
+
+    if total_annual_cost_fn is None:
+
+        def total_annual_cost_fn(item_ids: List[str]) -> float:
+            return purchase_cost(item_ids, item_results_by_id, "effective_annual_cost")
+
     # 2. Build greedy portfolio
     single_qalys = {r["id"]: r["total_qaly"] for r in item_results}
     annual_costs = {r["id"]: r["effective_annual_cost"] for r in item_results}
@@ -616,10 +630,6 @@ def analyze(
         bundle_recommendations=bundle_recs,
         decisions=decision_results,
         current_stack_ids=baseline_stack,
-        current_stack_annual_cost=(
-            float(total_annual_cost_fn(baseline_stack))
-            if total_annual_cost_fn is not None
-            else sum(annual_costs[item_id] for item_id in baseline_stack)
-        ),
+        current_stack_annual_cost=float(total_annual_cost_fn(baseline_stack)),
         current_stack_total_qaly=baseline_total_qaly,
     )

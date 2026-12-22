@@ -42,11 +42,17 @@ class ProtocolInteractionEvaluator:
         self.overlap_order = overlap_order
         self.profile = profile
         self.discount_rate = discount_rate
-        self.active_years = item_active_years
+        self.active_years = dict(item_active_years)
         # Stack interaction rules carry the same harm guard as item harms.
         self.harm_guard = harm_guard
+        # An item held by its inputs has no value, so it interacts with nothing.
         self.catalog = guard_catalog_entries(
-            {i: CATALOG[i] for i in estimates_by_id if i in CATALOG}, harm_guard
+            {
+                i: CATALOG[i]
+                for i, estimate in estimates_by_id.items()
+                if i in CATALOG and not estimate.get("input_status")
+            },
+            harm_guard,
         )
         self.item_qalys = {}
         for item_id, estimate in estimates_by_id.items():

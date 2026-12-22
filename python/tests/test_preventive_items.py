@@ -512,7 +512,7 @@ def _state_rows(ground_up, statuses):
     ]
     estimates = {item_id: _estimate(ground_up, item_id) for item_id in statuses}
     rows = pgu.build_state_marginal_decision_table(
-        protocol_items, estimates, specs, context, baseline
+        protocol_items, estimates, specs, context
     )
     return {row["id"]: row for row in rows}
 
@@ -855,7 +855,7 @@ def test_input_status_items_are_left_out_of_rankings_and_optimizers(
     assert BP not in pgu.active_state_item_ids(protocol_items)
     assert not sleep_stack._is_candidate(protocol_items[0])
     rows = pgu.build_state_marginal_decision_table(
-        protocol_items, by_id, specs, context, baseline
+        protocol_items, by_id, specs, context
     )
     assert BP not in {row["id"] for row in rows}
     assert FLU in {row["id"] for row in rows}
@@ -1340,7 +1340,7 @@ def test_alcohol_drop_is_negated_add(ground_up):
             for item in protocol_items
         }
         table = pgu.build_state_marginal_decision_table(
-            protocol_items, estimates, specs, context, baseline
+            protocol_items, estimates, specs, context
         )
         return {row["id"]: row for row in table}
 

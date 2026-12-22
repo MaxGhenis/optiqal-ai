@@ -373,6 +373,28 @@ def _expected_condition_loss(
     )
 
 
+def _shared_exposure_risk(
+    excess_risks: List[float], active_curves: List[np.ndarray]
+) -> np.ndarray:
+    """Yearly excess risk of one exposure held at its members' highest band.
+
+    A year's curve value is the fraction of it a member is active, counted from
+    its start. While several members are active the highest band applies; for
+    the rest of the year, the highest band still running does.
+    """
+    risks = np.asarray(excess_risks, dtype=float)
+    curves = np.asarray(active_curves, dtype=float)
+    total = np.zeros(curves.shape[1])
+    for year in range(curves.shape[1]):
+        start = 0.0
+        for end in np.unique(curves[:, year]):
+            total[year] += (end - start) * np.max(
+                risks[curves[:, year] >= end], initial=0.0
+            )
+            start = end
+    return total
+
+
 def dose_band_refund_qaly(
     item_ids: List[str],
     catalog_entries: Dict[str, CatalogEntry],
@@ -387,8 +409,14 @@ def dose_band_refund_qaly(
     Each item's own value charges its band's full harm. Items sharing a
     ``dose_band_group`` are one exposure, and its dose band is the highest any
     active member carries that year. The refund is the sum of the members'
-    expected losses less the loss at that yearly maximum, so the stack ends up
-    charged for the one band it is in.
+    expected losses less the loss at that maximum, so the stack ends up charged
+    for the one band it is in.
+
+    Like the rest of this module the refund is an expected value: it uses mean
+    relative risks and survival without the items, where the items' own charges
+    average over sampled risks and the survival each item changes. For the
+    omega-3 pair the two differ by about 1% of the lower band's harm (some
+    0.00004 QALY).
     """
     groups: Dict[str, List[tuple]] = defaultdict(list)
     for item_id in dict.fromkeys(item_ids):
@@ -402,20 +430,23 @@ def dose_band_refund_qaly(
     for group, members in sorted(groups.items()):
         if len(members) < 2:
             continue
-        excess_risk = [
-            max(harm.relative_risk.mean - 1.0, 0.0)
-            * _active_years_curve(
+        risks = [max(harm.relative_risk.mean - 1.0, 0.0) for _, harm in members]
+        curves = [
+            _active_years_curve(
                 len(survival), (item_active_years or {}).get(item_id, active_years)
             )
-            for item_id, harm in members
+            for item_id, _ in members
         ]
-
         charged = sum(
-            _expected_condition_loss(harm, risk, profile, survival, discount)
-            for (_, harm), risk in zip(members, excess_risk)
+            _expected_condition_loss(harm, risk * curve, profile, survival, discount)
+            for (_, harm), risk, curve in zip(members, risks, curves)
         )
         refund = charged - _expected_condition_loss(
-            members[0][1], np.max(excess_risk, axis=0), profile, survival, discount
+            members[0][1],
+            _shared_exposure_risk(risks, curves),
+            profile,
+            survival,
+            discount,
         )
         if refund <= 0:
             continue

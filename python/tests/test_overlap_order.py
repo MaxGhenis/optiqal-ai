@@ -368,8 +368,9 @@ def test_drop_table_in_stack_cost_per_qaly_identity(qalys, order):
         assert row["continue_in_stack_cost"] == pytest.approx(
             estimates[row["id"]]["modeled_total_cost"], abs=0.01
         )
-        assert row["standalone_cost_per_qaly"] == estimates[row["id"]].get(
-            "cost_per_qaly"
+        alone = evaluate_protocol_state([row["id"]], estimates, specs, context)
+        assert row["standalone_cost_per_qaly"] == pgu.marginal_cost_per_qaly(
+            float(alone["modeled_total_cost"]), float(np.mean(alone["_draws"]))
         )
         assert row["continue_cost_per_qaly"] == row["in_stack_cost_per_qaly"]
         if lost_qaly <= 0:
@@ -391,7 +392,9 @@ def test_drop_table_labels_in_stack_and_standalone_columns():
             "continue_in_stack_qaly": 0.002,
             "continue_in_stack_cost": 1000.0,
             "in_stack_cost_per_qaly": 500_000,
+            "in_stack_cost_label": "priced",
             "standalone_cost_per_qaly": 166_667,
+            "standalone_cost_label": "priced",
             "continue_cost_per_qaly": 500_000,
             "modeled_total_cost": 1000.0,
             "reference_case_status": "reference_case",
@@ -406,7 +409,9 @@ def test_drop_table_labels_in_stack_and_standalone_columns():
             "continue_in_stack_qaly": -0.001,
             "continue_in_stack_cost": 400.0,
             "in_stack_cost_per_qaly": None,
+            "in_stack_cost_label": "net negative",
             "standalone_cost_per_qaly": 133_333,
+            "standalone_cost_label": "priced",
             "continue_cost_per_qaly": None,
             "modeled_total_cost": 400.0,
             "reference_case_status": "reference_case",

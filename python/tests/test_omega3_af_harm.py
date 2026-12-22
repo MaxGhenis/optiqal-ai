@@ -37,7 +37,10 @@ from optiqal.protocol_ground_up import (
 )
 from optiqal.reference_case import PUBLIC_HEALTH_UTILITY_WEIGHTS
 from optiqal.simulate import expected_incident_condition_loss
-from optiqal.stack_interactions import dose_band_refund_qaly
+from optiqal.stack_interactions import (
+    dose_band_refund_qaly,
+    expected_stack_interaction_qaly,
+)
 
 OMEGA3_IDS = sorted(item_id for item_id in CATALOG if item_id.startswith("omega3"))
 
@@ -78,7 +81,7 @@ def test_every_omega3_item_carries_its_dose_band_against_no_omega3():
 def _af_loss(relative_risk: float, years: float, n: int = 60) -> float:
     """Independent loss at a constant dose band for the first ``years`` years."""
     survival = 0.985 ** np.arange(n)
-    exposure = (np.arange(n) < years).astype(float)
+    exposure = np.clip(years - np.arange(n), 0.0, 1.0)
     return expected_incident_condition_loss(
         survival[None, :],
         exposure,
@@ -123,6 +126,51 @@ def test_the_dose_band_follows_who_is_still_taking_what():
     years = {"omega3_clo": 10.0, "omega3_epa_2g": 60.0}
     net = _af_loss(low, 10) + _af_loss(high, 60) - _refund(OMEGA3_IDS, years)
     assert net == pytest.approx(_af_loss(high, 60), rel=1e-12)
+
+
+@pytest.mark.parametrize("clo_years", [3.0, 2.5])
+@pytest.mark.parametrize("part", [0.25, 0.5, 0.9])
+def test_the_dose_band_is_exact_within_a_year(clo_years, part):
+    """Stopping high-EPA partway through a year leaves the low band for the rest.
+
+    Within one year the stack's charge moves in a straight line from CLO alone
+    to the high band, for as long as CLO is still being taken.
+    """
+    low, high = (_af_harm(i).relative_risk.mean for i in OMEGA3_IDS)
+
+    def net(epa_years):
+        years = {"omega3_clo": clo_years, "omega3_epa_2g": epa_years}
+        own = _af_loss(low, clo_years) + _af_loss(high, epa_years)
+        return own - _refund(OMEGA3_IDS, years)
+
+    end = min(clo_years, 1.0)
+    straight = (1 - part) * net(1e-12) + part * net(end)
+    assert net(part * end) == pytest.approx(straight, rel=1e-5)
+    # Both stopping on the same day is the high band until then.
+    years = dict.fromkeys(OMEGA3_IDS, part)
+    both = _af_loss(low, part) + _af_loss(high, part) - _refund(OMEGA3_IDS, years)
+    assert both == pytest.approx(_af_loss(high, part), rel=1e-12)
+
+
+@pytest.mark.parametrize("age, sex", [(40, "male"), (70, "male"), (70, "female")])
+def test_the_refund_is_close_to_the_simulated_charge(age, sex):
+    """The refund uses mean risks; the item's own charge samples them.
+
+    With both items taken for life the refund is the whole lower band, so it can
+    be compared with what the simulation charged cod liver oil on its own.
+    """
+    profile = _profile(age, sex)
+    charged = -np.mean(
+        [
+            simulate_catalog_entry(
+                CATALOG["omega3_clo"], profile, n_simulations=8_000, random_state=seed
+            )[0]["direct_harm_qaly"]
+            for seed in range(4)
+        ]
+    )
+    refund, _ = expected_stack_interaction_qaly(OMEGA3_IDS, CATALOG, profile)
+    assert charged > 0.0
+    assert refund == pytest.approx(charged, rel=0.03)
 
 
 def test_a_dose_band_group_needs_an_incident_condition():

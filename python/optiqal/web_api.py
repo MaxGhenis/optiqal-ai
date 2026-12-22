@@ -9,6 +9,7 @@ from typing import Any, Dict, Literal, Optional
 # is itself imported during package __init__, so a root import would create a
 # cycle that only resolves for some __init__ import orders.
 from optiqal.analyzer import AnalysisConfig, analyze
+from optiqal.bundles import marginal_purchase_cost, purchase_cost
 from optiqal.catalog import (
     CATALOG_EXERCISE_MODELS,
     PublicPolicy,
@@ -837,12 +838,26 @@ def build_frontier_response_with_policy(
         harm_guard=config.harm_guard,
         overlap_order=config.overlap_order,
     )
+    # A set of items pays for each shared product once.
+    rows = analysis.item_results_by_id
+
+    def marginal_cost_value(selected: list[str], candidate: str) -> float:
+        return marginal_purchase_cost(selected, candidate, rows, "total_cost")
+
+    def total_cost_value(item_ids: list[str]) -> float:
+        return purchase_cost(item_ids, rows, "total_cost")
+
+    def total_annual_cost(item_ids: list[str]) -> float:
+        return purchase_cost(item_ids, rows, "effective_annual_cost")
+
     frontier = rank_interventions_by_marginal_cost_per_qaly(
         single_qalys=single_qalys,
         annual_costs=annual_costs,
         cost_values=cost_values,
         horizon_years=config.horizon_years,
         stack_interaction_penalty_fn=stack_penalty_fn,
+        marginal_cost_value_fn=marginal_cost_value,
+        total_annual_cost_fn=total_annual_cost,
         exclusive_groups=exclusive_groups,
         preselected=current_stack_ids,
         item_mortality_hrs=item_mortality_hrs,
@@ -1065,9 +1080,9 @@ def build_frontier_response_with_policy(
             cost_values=decision_cost_values,
             horizon_years=config.horizon_years,
             stack_interaction_penalty_fn=stack_penalty_fn,
-            total_cost_value_fn=lambda ids: sum(
-                decision_cost_values[item_id] for item_id in ids
-            ),
+            marginal_cost_value_fn=marginal_cost_value,
+            total_annual_cost_fn=total_annual_cost,
+            total_cost_value_fn=total_cost_value,
             exclusive_groups=decision_exclusive_groups,
         )
         serialized_states = serialize_decision_state_evaluations(

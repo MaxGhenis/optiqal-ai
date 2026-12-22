@@ -9,8 +9,10 @@ out items whose presence or status states an answer, before anything is valued,
 and :func:`redact_personal_inputs` removes the answers and the text built from
 them from the finished payload.
 
-The gate covers stated answers, not inference: an item's modeled value still
-depends on the inputs, so a reader could infer some of them from it.
+The rule: apart from modeled numbers, the output is the same for every answer
+to a question. It may show that a question was answered, never how. The gate
+does not cover inference: an item's modeled value still depends on the inputs,
+so a reader could infer some of them from it.
 The hypnotic dose log keeps its own switch (``publish_hypnotic_log``), and
 blood-pressure readings need ``publish_bp_readings`` as well as this one.
 """
@@ -30,7 +32,9 @@ NOT_PUBLISHED_TEXT = (
 # that appeared only then would itself give the answer away.
 PRIVATE_INPUTS_NOTE = (
     "Private inputs are not published. An item that would state a private answer "
-    "is left out of this output, including the current stack and its totals."
+    "is left out of this output, including the current stack and its totals. A "
+    "blood-pressure answer can leave the status partly assumed; this output does "
+    "not say when it does."
 )
 
 # Items whose text or model details quote the workout log or declared routine.
@@ -59,42 +63,63 @@ _PRIVATE_PROFILE_FIELDS = (
 )
 
 
-def without_revealing_items(
-    protocol_items: list[dict[str, Any]], specs: dict[str, Any]
-) -> list[dict[str, Any]]:
-    """Drop items whose presence or input status states a private answer.
+def _inputs(baseline: dict[str, Any], name: str) -> dict[str, Any]:
+    return (baseline.get("profile_inputs") or {}).get(name) or {}
 
-    A known alcohol intake shows as a "stop drinking" item that either applies
-    or does not, and a blood-pressure cuff that does not apply says the status
-    is known. While the input is missing, both items stay and ask for it.
+
+def _bp_answered(baseline: dict[str, Any]) -> bool:
+    """Whether any blood-pressure answer or usable reading is on record.
+
+    Not the same as a settled status: "no medication" leaves the status open,
+    and saying so would give that answer away.
     """
-
-    def reveals(item_id: str) -> bool:
-        spec = specs.get(item_id)
-        if spec is None:
-            return False
-        if item_id == ALCOHOL_STOP_ID:
-            return spec.input_status != "needs_input"
-        return item_id == BP_CUFF_ID and spec.input_status == "not_applicable"
-
-    return [item for item in protocol_items if not reveals(str(item["id"]))]
-
-
-def _bp_answer_known(hypertension: dict[str, Any]) -> bool:
+    hypertension = _inputs(baseline, "hypertension")
     return (
-        hypertension.get("status") != "unknown"
+        hypertension.get("status", "unknown") != "unknown"
         or hypertension.get("taking_bp_medication") is not None
     )
+
+
+def _alcohol_answered(baseline: dict[str, Any]) -> bool:
+    return not _inputs(baseline, "alcohol").get("needs_input", True)
+
+
+def _answered_habits(baseline: dict[str, Any]) -> set[str]:
+    """Training habits that were declared, whether or not a dose came out.
+
+    A share of the workouts needs a workout log to become a dose, unless the
+    share is zero, so "dose missing" would tell some training from none.
+    """
+    routine = baseline.get("self_reported_routine") or {}
+    keys = {"strength": "strength", "interval": "intervals"}
+    return {habit for habit, key in keys.items() if routine.get(key) is not None}
+
+
+def without_revealing_items(
+    protocol_items: list[dict[str, Any]], baseline: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Drop the items whose presence or status depends on a private answer.
+
+    A "stop drinking" item either applies or does not, and so does a
+    blood-pressure cuff. Each is left out once its question is answered,
+    whatever the answer; until then it stays and asks for the input.
+    """
+    revealing = {
+        *([ALCOHOL_STOP_ID] if _alcohol_answered(baseline) else []),
+        *([BP_CUFF_ID] if _bp_answered(baseline) else []),
+    }
+    return [item for item in protocol_items if str(item["id"]) not in revealing]
 
 
 def redact_personal_inputs(payload: dict[str, Any]) -> dict[str, Any]:
     """A copy of the output payload without the private answers.
 
-    Only known answers are replaced: an input the model lacks stays visible as
-    missing, because that is what tells the reader the value is an assumption.
-    The input payload is not modified.
+    Only answered questions are replaced: an input the model lacks stays
+    visible as missing, because that is what tells the reader the value is an
+    assumption. The input payload is not modified.
     """
     baseline = dict(payload["baseline"])
+    answered = _answered_habits(baseline)
     exercise = baseline.get("exercise_90d") or {}
     routine_known = bool(exercise.get("known")) or (
         baseline.get("self_reported_routine") is not None
@@ -103,9 +128,10 @@ def redact_personal_inputs(payload: dict[str, Any]) -> dict[str, Any]:
         if baseline.get(key) is not None:
             baseline[key] = dict(NOT_PUBLISHED)
     if baseline.get("exercise_doses") is not None:
+        missing = baseline["exercise_doses"].get("needs_input") or []
         baseline["exercise_doses"] = {
             **NOT_PUBLISHED,
-            "needs_input": list(baseline["exercise_doses"].get("needs_input") or []),
+            "needs_input": [habit for habit in missing if habit not in answered],
         }
     if routine_known and "derived" in baseline:
         baseline["derived"] = {
@@ -115,12 +141,9 @@ def redact_personal_inputs(payload: dict[str, Any]) -> dict[str, Any]:
         }
 
     inputs = dict(baseline.get("profile_inputs") or {})
-    bp_known = _bp_answer_known(inputs.get("hypertension") or {"status": "unknown"})
-    if bp_known:
-        inputs["hypertension"] = {
-            **NOT_PUBLISHED,
-            "needs_input": inputs["hypertension"]["needs_input"],
-        }
+    bp_answered = _bp_answered(baseline)
+    if bp_answered:
+        inputs["hypertension"] = dict(NOT_PUBLISHED)
     elif (inputs.get("hypertension") or {}).get("readings"):
         # Too few readings to settle the status are still readings.
         readings = inputs["hypertension"]["readings"]
@@ -131,17 +154,24 @@ def redact_personal_inputs(payload: dict[str, Any]) -> dict[str, Any]:
                 "published": False,
             },
         }
-    alcohol = inputs.get("alcohol")
-    if alcohol and not alcohol["needs_input"]:
+    if _alcohol_answered(baseline):
         inputs["alcohol"] = {**NOT_PUBLISHED, "needs_input": False}
     if "profile_inputs" in baseline:
         baseline["profile_inputs"] = inputs
 
     private_text = (ROUTINE_TEXT_ITEM_IDS if routine_known else frozenset()) | (
-        BP_TEXT_ITEM_IDS if bp_known else frozenset()
+        BP_TEXT_ITEM_IDS if bp_answered else frozenset()
     )
+    answered_flags = {f"{habit}_routine" for habit in answered}
+    if bp_answered:
+        answered_flags.add("blood_pressure")
+    summary = dict(payload["summary"])
+    summary["needs_input"] = [
+        flag for flag in summary["needs_input"] if flag not in answered_flags
+    ]
     return {
         **payload,
+        "summary": summary,
         "profile": {
             key: None if key in _PRIVATE_PROFILE_FIELDS else value
             for key, value in payload["profile"].items()

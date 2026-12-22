@@ -142,14 +142,6 @@ def test_bedtime_theanine_is_searched_by_the_sleep_stack():
         {"id": "hyaluronic_acid_120", "status": "taking", "time_of_day": None},
     ]
     estimates = {item["id"]: {"name": CATALOG[item["id"]].name} for item in items}
-    baseline = {
-        "supplying_products": {
-            ITEM: "L-Theanine 200mg",
-            "hyaluronic_acid_120": "Blueprint Longevity Mix",
-        }
-    }
-    universe, excluded = select_sleep_stack_universe(
-        items, estimates, baseline=baseline
-    )
+    universe, excluded = select_sleep_stack_universe(items, estimates)
     assert universe == [ITEM]
     assert excluded == []

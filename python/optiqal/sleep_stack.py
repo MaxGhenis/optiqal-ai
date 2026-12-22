@@ -30,6 +30,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from . import protocol_ground_up as pgu
+from .bundles import shared_product_costs
 from .catalog import CATALOG
 from .protocol_overlap import ProtocolInteractionEvaluator
 
@@ -85,7 +86,6 @@ def select_sleep_stack_universe(
     protocol_items: Sequence[Mapping[str, Any]],
     estimates_by_id: Mapping[str, Mapping[str, Any]],
     *,
-    baseline: Mapping[str, Any] | None = None,
     universe_ids: Sequence[str] | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Return (universe ids in protocol order, excluded sleep-domain items).
@@ -102,8 +102,7 @@ def select_sleep_stack_universe(
     by_id = {str(item["id"]): item for item in protocol_items}
     candidate_ids = [str(item["id"]) for item in protocol_items if _is_candidate(item)]
     current_ids = pgu.active_state_item_ids(list(protocol_items))
-    siblings_by_id = pgu.co_packaged_item_ids(dict(baseline or {}), candidate_ids)
-    supplying = pgu.resolve_supplying_products(dict(baseline or {}), candidate_ids)
+    siblings_by_id = pgu.co_packaged_item_ids(candidate_ids, estimates_by_id)
 
     excluded: list[dict[str, Any]] = []
 
@@ -151,7 +150,8 @@ def select_sleep_stack_universe(
             if siblings:
                 exclude(
                     item_id,
-                    f"supplied through {supplying.get(item_id)} together with "
+                    f"supplied through "
+                    f"{estimates_by_id[item_id]['shared_product']['name']} together with "
                     f"{', '.join(siblings)}; not separably droppable or addable",
                 )
                 continue
@@ -225,7 +225,7 @@ class SleepStackEvaluator:
                 item_id,
                 estimates_by_id[item_id],
                 legacy_entry=(
-                    self.interactions.catalog[item_id]
+                    self.interactions.catalog.get(item_id)
                     if context.overlap_mode == "legacy_rank_retention"
                     else None
                 ),
@@ -251,11 +251,13 @@ class SleepStackEvaluator:
         self.universe_cost = [self.cost[item_id] for item_id in self.universe_ids]
         # An overridden cost is the whole cost, so its product is not added.
         priced = {i: estimates_by_id[i] for i in all_ids if i not in overrides}
-        self.base_products = pgu.shared_product_costs(
-            [i for i in self.base_ids if i in priced], priced
+        self.base_products = shared_product_costs(
+            [i for i in self.base_ids if i in priced], priced, "modeled_total_cost"
         )
         self.universe_products = [
-            pgu.shared_product_costs([i], priced) if i in priced else {}
+            shared_product_costs([i], priced, "modeled_total_cost")
+            if i in priced
+            else {}
             for i in self.universe_ids
         ]
 
@@ -387,14 +389,11 @@ def optimize_sleep_stack(
     cost_overrides: Mapping[str, float] | None = None,
     top_n: int = SLEEP_STACK_TOP_N,
     p_best_top_k: int = SLEEP_STACK_P_BEST_TOP_K,
-    baseline: Mapping[str, Any] | None = None,
     perspective: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate every feasible sleep stack and report the optimum per objective.
 
-    ``baseline`` supplies health.db's item-to-product mapping for the
-    separability check (``resolve_supplying_products``); without it the check
-    falls back to catalog bundle ids alone. ``perspective`` only labels the
+    ``perspective`` only labels the
     payload; it defaults to ``"cash"`` without overrides under a sticker-price
     insurance context, ``"patient_out_of_pocket:<context name>"`` under one
     that covers anything, and ``"custom_costs"`` with overrides.
@@ -404,7 +403,6 @@ def optimize_sleep_stack(
     universe, excluded = select_sleep_stack_universe(
         protocol_items,
         estimates_by_id,
-        baseline=baseline,
         universe_ids=universe_ids,
     )
     by_id = {str(item["id"]): item for item in protocol_items}

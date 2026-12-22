@@ -834,11 +834,13 @@ def describe_dose(dose: ResolvedDose) -> str:
     if declared is not None and declared.share_of_workouts is not None:
         share = declared.share_of_workouts
         when = "at every workout" if share >= 1.0 else f"at {share:.0%} of workouts"
-        text = (
-            f"you report {dose.habit} work {when}, which at the logged "
-            f"{dose.workout_sessions_per_week:.1f} sessions a week is "
-            f"{dose.sessions_per_week:.1f} sessions a week"
-        )
+        text = f"you report {dose.habit} work {when}"
+        if dose.workout_sessions_per_week is not None:
+            # Without a log, only a share of zero is a known dose.
+            text += (
+                f", which at the logged {dose.workout_sessions_per_week:.1f} sessions "
+                f"a week is {dose.sessions_per_week:.1f} sessions a week"
+            )
     else:
         text = f"you report {dose.sessions_per_week:.1f} {dose.habit} sessions a week"
     if dose.minutes_per_week is not None:

@@ -270,17 +270,9 @@ def test_default_universe_rules():
         {"id": "apigenin_50", "status": "stopped"},
     ]
     estimates = {item["id"]: {"name": CATALOG[item["id"]].name} for item in items}
-    baseline = {
-        "supplying_products": {
-            "nac_1200": "Blueprint NAC+Ginger+Curcumin",
-            "curcumin_250": "Blueprint NAC+Ginger+Curcumin",
-            "ginger_400": "Blueprint NAC+Ginger+Curcumin",
-            "taurine_500_topup": "Taurine 500mg",
-        }
-    }
-    universe, excluded = select_sleep_stack_universe(
-        items, estimates, baseline=baseline
-    )
+    for item_id in ("nac_1200", "curcumin_250", "ginger_400"):
+        estimates[item_id]["shared_product"] = {"name": "Blueprint NAC+Ginger+Curcumin"}
+    universe, excluded = select_sleep_stack_universe(items, estimates)
 
     assert universe == ["trazodone_50mg", "doxepin_3mg", "taurine_500_topup"]
     assert [row["id"] for row in excluded] == ["nac_1200"]
@@ -299,16 +291,13 @@ def test_held_fixed_item_blocks_its_exclusive_group():
         {"id": "trazodone_50mg", "status": "taking"},
         {"id": "doxepin_3mg", "status": "considering"},
     ]
-    estimates = {item["id"]: {"name": item["id"]} for item in items}
     # Trazodone ships in a (hypothetical) combination product, so it is held
     # fixed; doxepin would then break the one-per-group constraint.
-    baseline = {"supplying_products": {"trazodone_50mg": "Combo", "doxepin_3mg": "X"}}
     items.append({"id": "melatonin_300mcg", "status": "taking"})
-    baseline["supplying_products"]["melatonin_300mcg"] = "Combo"
-    estimates["melatonin_300mcg"] = {"name": "melatonin"}
-    universe, excluded = select_sleep_stack_universe(
-        items, estimates, baseline=baseline
-    )
+    estimates = {item["id"]: {"name": item["id"]} for item in items}
+    for item_id in ("trazodone_50mg", "melatonin_300mcg"):
+        estimates[item_id]["shared_product"] = {"name": "Combo"}
+    universe, excluded = select_sleep_stack_universe(items, estimates)
     assert universe == []
     reasons = {row["id"]: row["reason"] for row in excluded}
     assert "occupied by held-fixed item trazodone_50mg" in reasons["doxepin_3mg"]

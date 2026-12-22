@@ -11,10 +11,15 @@ from collections import defaultdict
 from dataclasses import replace
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from optiqal import protocol_ground_up as pgu
-from optiqal.bundles import BUNDLES
+from optiqal.analyzer import AnalysisConfig, analyze
+from optiqal.bundles import BUNDLES, marginal_purchase_cost, purchase_cost
 from optiqal.catalog import BUNDLE_ALLOCATIONS, CATALOG
+from optiqal.profile import Profile
+from optiqal.protocol_overlap import ProtocolInteractionEvaluator
 from optiqal.sleep_stack import SleepStackEvaluator
 
 CAPSULE = "Blueprint Essential Capsules"
@@ -63,7 +68,14 @@ def test_each_product_has_one_price_wherever_it_is_written():
         shares[bundle_id] += share
     assert set(shares) == set(BUNDLES)
     for bundle_id, total in shares.items():
-        assert total == pytest.approx(BUNDLES[bundle_id].annual_cost, abs=1.0)
+        assert total == pytest.approx(BUNDLES[bundle_id].annual_cost, abs=1e-9)
+
+
+def test_a_product_lists_the_ingredients_its_price_is_split_over():
+    members = defaultdict(set)
+    for item_id, (bundle_id, _) in BUNDLE_ALLOCATIONS.items():
+        members[bundle_id].add(item_id)
+    assert members == {b.id: set(b.item_ids) for b in BUNDLES.values()}
 
 
 def test_a_state_pays_for_a_shared_product_once(ground_up):
@@ -100,7 +112,7 @@ def test_dropping_an_ingredient_saves_the_product_only_with_the_last_one(ground_
         return {
             row["id"]: row
             for row in pgu.build_state_marginal_decision_table(
-                chosen, estimates, specs, context, baseline
+                chosen, estimates, specs, context
             )
         }
 
@@ -144,6 +156,145 @@ def test_an_ingredient_bought_as_an_unpriced_product_is_not_free(ground_up):
     )
 
 
+def test_an_unpriced_product_with_several_items_is_one_purchase(ground_up):
+    """The model sees one bottle, so dropping one ingredient saves nothing."""
+    context, _, specs, items = ground_up
+    ids = ["vitamin_d_2000", "nr_300", "creatine_5g"]
+    estimates = _estimates(
+        ground_up, ids, supplying_products=dict.fromkeys(ids, "Some other blend")
+    )
+    price = sum(CATALOG[i].effective_annual_cost() for i in ids)
+    for estimate in estimates.values():
+        assert estimate["shared_product"]["name"] == "Some other blend"
+        assert estimate["shared_product"]["annual_cost"] == pytest.approx(price)
+        assert estimate["modeled_total_cost"] == 0.0
+    longest = max(e["shared_product"]["modeled_total_cost"] for e in estimates.values())
+    assert _cost(ground_up, ids, estimates) == pytest.approx(longest)
+    rows = pgu.build_state_marginal_decision_table(
+        [{**items[i], "status": "taking"} for i in ids], estimates, specs, context
+    )
+    for row in rows:
+        assert row["separably_droppable"] is False
+        assert set(row["co_packaged_with"]) == set(ids) - {row["id"]}
+
+
+def test_an_item_tied_to_a_product_never_saves_its_price_alone(ground_up):
+    """What the labels say and what the state charges are one record."""
+    context, _, specs, items = ground_up
+    ids = [*CAPSULE_IDS, "caakg_2000", "creatine_5g", "trazodone_50mg"]
+    estimates = _estimates(ground_up, ids)
+    rows = pgu.build_state_marginal_decision_table(
+        [{**items[i], "status": "taking"} for i in ids], estimates, specs, context
+    )
+    by_id = {row["id"]: row for row in rows}
+    assert not by_id["nr_300"]["separably_droppable"]
+    assert by_id["nr_300"]["supplying_product"] == CAPSULE
+    assert by_id["creatine_5g"]["separably_droppable"]
+    whole = _cost(ground_up, ids, estimates)
+    for item_id, row in by_id.items():
+        rest = [i for i in ids if i != item_id]
+        assert -row["delta_cost"] == pytest.approx(
+            whole - _cost(ground_up, rest, estimates), abs=0.01
+        )
+
+
+def test_the_standalone_column_is_the_item_on_its_own(ground_up):
+    """It pays for the whole capsule and reads the unrounded gain."""
+    context, _, specs, items = ground_up
+    ids = ["nr_300", "vitamin_d_2000", "glycine_2g"]
+    estimates = _estimates(ground_up, ids)
+    for row in pgu.build_state_marginal_decision_table(
+        [{**items[i], "status": "taking"} for i in ids], estimates, specs, context
+    ):
+        alone = pgu.evaluate_protocol_state([row["id"]], estimates, specs, context)
+        qaly = float(alone["_draws"].mean())
+        cost = _cost(ground_up, [row["id"]], estimates)
+        assert cost > 0.0
+        assert (
+            row["standalone_cost_per_qaly"],
+            row["standalone_cost_label"],
+        ) == pgu.value_of_keeping(qaly, cost)
+
+
+@pytest.mark.parametrize("price", [0.0, 25.0])
+def test_a_price_on_the_overlay_replaces_the_product(ground_up, price):
+    """A bundled item priced by its spec is bought on its own at that price."""
+    context, baseline, specs, items = ground_up
+    spec = replace(specs["nr_300"], annual_cost=price)
+    estimate = pgu.estimate_item(items["nr_300"], spec, baseline, context)
+    assert estimate["shared_product"] is None
+    assert estimate["sticker_annual_cost"] == price
+    entry = pgu.apply_spec_to_catalog_entry(CATALOG["nr_300"], spec)
+    assert entry.effective_annual_cost() == price
+    assert entry.shared_product() is None
+
+
+# --- the public path --------------------------------------------------------
+
+
+def _public(stack, **options):
+    profile = Profile(
+        age=40,
+        sex="male",
+        bmi_category="normal",
+        smoking_status="never",
+        has_diabetes=False,
+        has_hypertension=False,
+    )
+    config = AnalysisConfig(profile=profile, n_simulations=200, random_state=3)
+    return analyze(config, current_stack=stack, **options)
+
+
+def test_the_public_stack_pays_for_a_product_once():
+    price = BUNDLES["blueprint_essential_capsules"].annual_cost
+    own = CATALOG["creatine_5g"].annual_cost
+    for stack, expected in (
+        (["nr_300"], price),
+        (CAPSULE_IDS, price),
+        ([*CAPSULE_IDS, "creatine_5g"], price + own),
+        (["creatine_5g"], own),
+        ([], 0.0),
+    ):
+        entries = {item_id: CATALOG[item_id] for item_id in stack}
+        result = _public(stack, catalog_entries=entries)
+        assert result.total_annual_cost == pytest.approx(expected), stack
+
+
+def test_public_rows_show_a_share_or_a_price_never_both():
+    rows = _public([]).item_results_by_id
+    for item_id, row in rows.items():
+        entry = CATALOG[item_id]
+        own, share = entry.annual_cost, entry.bundle_cost_share
+        assert row["effective_annual_cost"] == pytest.approx(own or share), item_id
+        assert (row["shared_product"] is None) == (own > 0 or not share), item_id
+
+
+@given(
+    ids=st.lists(
+        st.sampled_from([*CAPSULE_IDS, "creatine_5g", "caakg_2000"]), unique=True
+    ),
+    seed=st.randoms(use_true_random=False),
+)
+@settings(max_examples=60, deadline=None)
+def test_marginal_costs_add_up_to_the_purchase_in_any_order(ids, seed):
+    rows = {
+        item_id: {
+            "total_cost": float(CATALOG[item_id].annual_cost),
+            "shared_product": product
+            and {"name": product.name, "total_cost": product.annual_cost * years},
+        }
+        for years, item_id in enumerate(ids, start=1)
+        for product in [CATALOG[item_id].shared_product()]
+    }
+    seed.shuffle(ids)
+    steps = [
+        marginal_purchase_cost(ids[:n], item_id, rows, "total_cost")
+        for n, item_id in enumerate(ids)
+    ]
+    assert all(step >= 0.0 for step in steps)
+    assert sum(steps) == pytest.approx(purchase_cost(ids, rows, "total_cost"))
+
+
 def test_the_sleep_search_prices_products_like_the_full_state(ground_up):
     context, _, specs, _ = ground_up
     base, universe = (
@@ -175,6 +326,35 @@ def test_an_ingredient_is_never_ranked_as_free(ground_up):
 
 
 # --- items their inputs hold back -------------------------------------------
+
+
+@pytest.mark.parametrize("item_id", ["trazodone_50mg", "omega3_epa_2g"])
+def test_a_held_item_adds_exactly_nothing(ground_up, item_id):
+    """No harm, no interaction, no price: the stack is the one without it."""
+    context, baseline, specs, items, estimates = _held(ground_up, item_id)
+    ids = [item["id"] for item in items]
+    held = estimates[item_id]
+    assert held["total_qaly"] == 0.0 and not held["_total_draws"].any()
+    assert held["harm_evidence"] == []
+    for mode in ("component", "legacy_rank_retention"):
+        read = replace(context, overlap_mode=mode)
+        whole = pgu.evaluate_protocol_state(ids, estimates, specs, read)
+        without = pgu.evaluate_protocol_state(["glycine_2g"], estimates, specs, read)
+        assert (whole["_draws"] == without["_draws"]).all()
+        assert whole["modeled_total_cost"] == without["modeled_total_cost"]
+    entry = pgu.apply_spec_to_catalog_entry(CATALOG[item_id], specs[item_id])
+    assert entry.harm_effects == entry.interaction_rules == []
+    assert entry.interaction_tags == entry.benefit_tags == []
+
+
+def test_the_evaluator_keeps_its_own_copy_of_the_durations(ground_up):
+    estimates = _estimates(ground_up, ["glycine_2g"])
+    years = {"glycine_2g": 10.0}
+    evaluator = ProtocolInteractionEvaluator(
+        estimates, years, ground_up[0].profile, 0.03, "component"
+    )
+    years["glycine_2g"] = 1.0
+    assert evaluator.active_years == {"glycine_2g": 10.0}
 
 
 def _held(ground_up, item_id="trazodone_50mg"):
@@ -210,12 +390,8 @@ def test_a_held_current_item_stays_in_the_state_without_a_drop_verdict(ground_up
     assert items[0]["status"] == "taking"
     assert items[0]["input_status"] == "needs_input"
     assert estimates["trazodone_50mg"]["modeled_total_cost"] == 0.0
-    table = pgu.build_state_marginal_decision_table(
-        items, estimates, specs, context, baseline
-    )
+    table = pgu.build_state_marginal_decision_table(items, estimates, specs, context)
     assert [row["id"] for row in table] == ["glycine_2g"]
-    standalone = pgu.build_current_stack_drop_table(list(estimates.values()))
-    assert [row["id"] for row in standalone] == ["glycine_2g"]
     assert pgu.optimizable_protocol_item_ids(items) == ["glycine_2g"]
 
 
@@ -225,6 +401,11 @@ def test_the_optimizer_never_drops_or_swaps_out_a_held_item(ground_up):
         ["trazodone_50mg", "glycine_2g"], ["glycine_2g", "doxepin_3mg"], groups
     )
     assert neighbors == [["trazodone_50mg"]]
+    # Two current items of one group, one held: both are taken, so both stay.
+    both = pgu.protocol_optimizer_neighbors(
+        ["doxepin_3mg", "trazodone_50mg"], ["doxepin_3mg", "glycine_2g"], groups
+    )
+    assert all("trazodone_50mg" in state for state in both)
 
 
 @pytest.mark.parametrize(
@@ -238,12 +419,10 @@ def test_the_optimizer_never_drops_or_swaps_out_a_held_item(ground_up):
     ],
 )
 def test_the_drop_label_reads_unrounded_values(qaly, cost, label):
-    assert pgu.in_stack_cost_label(qaly, cost) == label
-    row = {
-        "continue_in_stack_qaly": round(qaly, 4),
-        "continue_in_stack_cost": round(cost, 2),
-        "in_stack_cost_label": label,
-        "in_stack_cost_per_qaly": 250_000,
-    }
-    shown = pgu.format_in_stack_cost_per_qaly_for_drop(row)
-    assert shown == ("$250,000" if label == "priced" else label)
+    ratio, shown = pgu.value_of_keeping(qaly, cost)
+    assert shown == label
+    assert ratio == (250_000 if label == "priced" else None)
+    for view in ("in_stack", "standalone"):
+        row = {f"{view}_cost_label": shown, f"{view}_cost_per_qaly": ratio}
+        text = pgu.format_drop_cost_per_qaly(row, view)
+        assert text == ("$250,000" if label == "priced" else label)

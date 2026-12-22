@@ -5,8 +5,9 @@ Maps catalog item IDs to purchasable products, enabling bundle-vs-separate
 cost analysis. Items with annual_cost=0 in the catalog are typically bundled.
 """
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Any, Dict, List
 
 # Yearly price of a daily serving: package price / 30 servings * 365, rounded.
 # Package prices, US store, checked 2026-12-22
@@ -75,12 +76,17 @@ _add(
         "Blueprint Longevity Mix",
         537,
         (
+            "caakg_2000",
+            "taurine_500_topup",
             "creatine_5g",
-            "magnesium_200",
+            "glycine_2g",
+            "l_lysine_1000",
+            "glucosamine_sulfate_750",
+            "glutathione_250",
             "hyaluronic_acid_120",
-            # Also contains partial doses of taurine (1500mg), glycine (1200mg),
-            # CaAKG (2000mg), L-Lysine (1000mg), Glucosamine (750mg),
-            # Glutathione (250mg), L-Theanine (200mg), Vitamin C (250mg)
+            "l_theanine_200",
+            "magnesium_citrate_150",
+            "vitamin_c_500_extra",
         ),
     )
 )
@@ -96,6 +102,57 @@ _add(
         ),
     )
 )
+
+
+def shared_product_costs(
+    item_ids: Iterable[str],
+    rows: Mapping[str, Mapping[str, Any]],
+    key: str,
+) -> dict[str, float]:
+    """Cost of each shared product a set of items needs, charged once.
+
+    ``rows`` maps an item to its result row. A row's ``shared_product`` is the
+    product that supplies the item (``None``: it is bought on its own), with a
+    ``name`` and the product's whole price under the same ``key`` as the row's
+    own. A product is bought for as long as the longest-modeled item it
+    supplies, so dropping one ingredient saves nothing while another needs it.
+    """
+    costs: dict[str, float] = {}
+    for item_id in item_ids:
+        product = rows[item_id].get("shared_product")
+        if product:
+            name = str(product["name"])
+            costs[name] = max(costs.get(name, 0.0), float(product[key]))
+    return costs
+
+
+def marginal_purchase_cost(
+    selected: Iterable[str],
+    candidate: str,
+    rows: Mapping[str, Mapping[str, Any]],
+    key: str,
+) -> float:
+    """What buying ``candidate`` adds to the cost of the ``selected`` items."""
+    product = rows[candidate].get("shared_product")
+    if not product:
+        return float(rows[candidate].get(key) or 0.0)
+    paid = shared_product_costs(selected, rows, key).get(str(product["name"]), 0.0)
+    return max(float(product[key]) - paid, 0.0)
+
+
+def purchase_cost(
+    item_ids: Iterable[str],
+    rows: Mapping[str, Mapping[str, Any]],
+    key: str,
+) -> float:
+    """What buying a set of items costs: own prices, plus each product once."""
+    item_ids = list(item_ids)
+    own = sum(
+        float(rows[item_id].get(key) or 0.0)
+        for item_id in item_ids
+        if not rows[item_id].get("shared_product")
+    )
+    return own + sum(shared_product_costs(item_ids, rows, key).values())
 
 
 def get_item_to_bundle_map() -> Dict[str, str]:
@@ -117,7 +174,8 @@ def recommend_bundles(
 
     For each bundle, computes:
     - Which selected items it contains
-    - Combined gross value of those items
+    - Combined value of those items before any price: the bundle's own price
+      is what is weighed against it
     - Whether the bundle is worth buying vs cost
 
     Args:
@@ -137,7 +195,9 @@ def recommend_bundles(
             continue
 
         value_sum = sum(
-            item_results[iid]["gross_value"] for iid in overlap if iid in item_results
+            item_results[iid]["gross_value"] + item_results[iid]["total_cost"]
+            for iid in overlap
+            if iid in item_results
         )
         total_cost = bundle.annual_cost * horizon_years
         net = value_sum - total_cost

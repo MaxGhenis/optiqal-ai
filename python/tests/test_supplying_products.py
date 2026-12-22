@@ -3,7 +3,7 @@
 import sqlite3
 from itertools import permutations
 
-from optiqal.protocol_ground_up import resolve_supplying_products
+from optiqal.protocol_ground_up import item_price, resolve_supplying_products
 from optiqal.sleep_stack import select_sleep_stack_universe
 
 
@@ -23,7 +23,6 @@ def test_catalog_mapping_row_order_preserves_sleep_stack_universe():
         "trazodone_50mg",
     ]
     protocol_items = [{"id": item_id, "status": "taking"} for item_id in state_ids]
-    estimates = {item_id: {} for item_id in state_ids}
     first_result = None
 
     for order in permutations(rows):
@@ -50,9 +49,12 @@ def test_catalog_mapping_row_order_preserves_sleep_stack_universe():
         assert supplying["l_theanine_200"] == "Blueprint Longevity Mix"
         assert supplying["caakg_2000"] == "Blueprint Longevity Mix"
 
-        result = select_sleep_stack_universe(
-            protocol_items, estimates, baseline=baseline
-        )
+        products = {i: item_price(i, 0.0, baseline)[1] for i in state_ids}
+        estimates = {
+            item_id: {"shared_product": product and {"name": product.name}}
+            for item_id, product in products.items()
+        }
+        result = select_sleep_stack_universe(protocol_items, estimates)
         assert result[0] == ["glycine_2g", "trazodone_50mg"]
         if first_result is None:
             first_result = result

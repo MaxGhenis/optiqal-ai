@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Literal, Mapping, Optional
 import numpy as np
 
 from . import exercise as _exercise
+from .bundles import BUNDLES, Bundle
 from .confounding import (
     CATEGORY_PRIORS,
     INTERVENTION_PRIORS,
@@ -742,45 +743,52 @@ class CatalogEntry:
     def evidence_confidence(self) -> Literal["high", "medium", "low"]:
         return EVIDENCE_CONFIDENCE_LABELS[self.evidence_quality]
 
-    def raw_qol_annual(self, residual_mode: ResidualMode = "evidence_rule") -> float:
-        """Annual non-mortality QALY after the residual rule, before shrinkage."""
+    def _qol_annual_parts(self, residual_mode: ResidualMode) -> list[float]:
+        """The yearly QoL claims the simulation guards one by one."""
         residual = apply_sleep_residual_rule(
             self.id,
             self.qol_annual,
             residual_mode,
             sleep_component_relief=self.sleep_component_relief,
         )
-        return residual + sum(effect.annual_qaly.mean for effect in self.qol_effects)
+        return [
+            residual,
+            -self.qol_penalty_annual,
+            *(effect.annual_qaly.mean for effect in self.qol_effects),
+        ]
+
+    def raw_qol_annual(self, residual_mode: ResidualMode = "evidence_rule") -> float:
+        """Annual non-mortality QALY after the residual rule, before shrinkage."""
+        return sum(self._qol_annual_parts(residual_mode))
 
     def effective_qol_annual(
         self,
         residual_mode: ResidualMode = "evidence_rule",
         harm_guard: HarmGuardMode = DEFAULT_HARM_GUARD,
     ) -> float:
-        # Same replacement rule as the draw path: calibrated guard for
-        # annotated positive claims, legacy flat multiplier otherwise. Under
-        # the default harm_guard a classified negative claim takes the harm
-        # guard instead when it retains less than the legacy multiplier
-        # (catalog_negative_qol_guard), so a sourced claim keeps the legacy
-        # value; "benefits_only" keeps the legacy flat multiplier on every
-        # negative claim.
+        # Same replacement rule as the draw path, claim by claim: calibrated
+        # guard for annotated positive claims, legacy flat multiplier
+        # otherwise. Under the default harm_guard a classified negative claim
+        # takes the harm guard instead when it retains less than the legacy
+        # multiplier (catalog_negative_qol_guard), so a sourced claim keeps
+        # the legacy value; "benefits_only" keeps the legacy flat multiplier
+        # on every negative claim.
         from .harm_annotations import catalog_negative_qol_guard
         from .qol_annotations import general_qol_evidence_for
 
-        raw = self.raw_qol_annual(residual_mode)
-        evidence = general_qol_evidence_for(
+        legacy = self.evidence_effect_multiplier()
+        gain_evidence = general_qol_evidence_for(
             self.id,
             residual_mode=residual_mode,
             sleep_component_relief=self.sleep_component_relief,
         )
-        if evidence is not None and raw > 0:
-            return raw * evidence.multiplier_mean
-        legacy = self.evidence_effect_multiplier()
-        if raw < 0:
-            harm_evidence = catalog_negative_qol_guard(self.id, legacy, harm_guard)
-            if harm_evidence is not None:
-                return raw * harm_evidence.multiplier_mean
-        return raw * legacy
+        loss_evidence = catalog_negative_qol_guard(self.id, legacy, harm_guard)
+        gain = legacy if gain_evidence is None else gain_evidence.multiplier_mean
+        loss = legacy if loss_evidence is None else loss_evidence.multiplier_mean
+        return sum(
+            part * (gain if part > 0 else loss)
+            for part in self._qol_annual_parts(residual_mode)
+        )
 
     def raw_sleep_qol_annual(
         self,
@@ -822,21 +830,25 @@ class CatalogEntry:
         self,
         insurance: Optional["InsuranceContext"] = None,
     ) -> float:
-        """Dollar cost attributed to this item, including any bundle allocation.
+        """This item's yearly price, or its share of the product it comes in.
 
-        Bundled catalog items historically declared ``annual_cost=0`` because
-        their price was absorbed by the bundle (e.g. Blueprint Essentials).
-        That understated true cost. When ``bundle_cost_share`` is set, it is
-        added to ``annual_cost`` so $/QALY reflects the real marginal spend.
+        An item with a price of its own is bought on its own and pays only
+        that. One without (``annual_cost=0``) comes inside a product, and
+        ``bundle_cost_share`` is its part of the product's price: right for
+        comparing items, not for adding them up. A set of items pays for the
+        whole product once (``bundles.purchase_cost``).
 
-        ``insurance`` converts that sticker price into expected out-of-pocket
-        cost via ``access_profile``. Omitting it prices everything at retail,
-        which is what this model did before insurance was represented.
+        ``insurance`` converts the sticker price into expected out-of-pocket
+        cost via ``access_profile``. Omitting it prices everything at retail.
         """
-        sticker = float(self.annual_cost) + float(self.bundle_cost_share)
+        sticker = float(self.annual_cost) or float(self.bundle_cost_share)
         if insurance is None:
             return sticker
         return insurance.patient_cost(sticker, self.access_profile)
+
+    def shared_product(self) -> Optional[Bundle]:
+        """The product this item has to be bought in; None if sold on its own."""
+        return None if self.annual_cost else BUNDLES.get(self.bundle_id or "")
 
     def _effective_sleep_component_relief(
         self,
@@ -3870,23 +3882,23 @@ STUDY_IDS_BY_ID: Dict[str, List[str]] = {
 # annotation, bundled items had annual_cost=0 and inflated their $/QALY.
 BUNDLE_ALLOCATIONS: Dict[str, tuple[str, float]] = {
     # Blueprint Essential Capsules: $596/yr split evenly across 9 tracked
-    # constituents → $66.24/yr each. Vitamin D belongs here (2000 IU per
+    # constituents → about $66.22/yr each. Vitamin D belongs here (2000 IU per
     # serving) rather than carrying a standalone bottle cost.
-    "fisetin_100": ("blueprint_essential_capsules", 66.24),
-    "spermidine_10": ("blueprint_essential_capsules", 66.24),
-    "nr_300": ("blueprint_essential_capsules", 66.24),
-    "ubiquinol_50": ("blueprint_essential_capsules", 66.24),
-    "lithium_1mg_orotate": ("blueprint_essential_capsules", 66.24),
-    "boron_3": ("blueprint_essential_capsules", 66.24),
-    "broccoli_seed_200": ("blueprint_essential_capsules", 66.24),
-    "luteolin_100": ("blueprint_essential_capsules", 66.24),
-    "vitamin_d_2000": ("blueprint_essential_capsules", 66.24),
-    # Blueprint Advanced Antioxidants: $596/yr across 4 tracked items → $149.04
+    "fisetin_100": ("blueprint_essential_capsules", 596 / 9),
+    "spermidine_10": ("blueprint_essential_capsules", 596 / 9),
+    "nr_300": ("blueprint_essential_capsules", 596 / 9),
+    "ubiquinol_50": ("blueprint_essential_capsules", 596 / 9),
+    "lithium_1mg_orotate": ("blueprint_essential_capsules", 596 / 9),
+    "boron_3": ("blueprint_essential_capsules", 596 / 9),
+    "broccoli_seed_200": ("blueprint_essential_capsules", 596 / 9),
+    "luteolin_100": ("blueprint_essential_capsules", 596 / 9),
+    "vitamin_d_2000": ("blueprint_essential_capsules", 596 / 9),
+    # Blueprint Advanced Antioxidants: $596/yr across 4 tracked items → $149
     # each. K2 (MK-4 5mg + MK-7 0.6mg per serving) is in this capsule too.
-    "astaxanthin_12": ("blueprint_advanced_antioxidants", 149.04),
-    "lutein_zeaxanthin": ("blueprint_advanced_antioxidants", 149.04),
-    "lycopene_15": ("blueprint_advanced_antioxidants", 149.04),
-    "vitamin_k2": ("blueprint_advanced_antioxidants", 149.04),
+    "astaxanthin_12": ("blueprint_advanced_antioxidants", 149.0),
+    "lutein_zeaxanthin": ("blueprint_advanced_antioxidants", 149.0),
+    "lycopene_15": ("blueprint_advanced_antioxidants", 149.0),
+    "vitamin_k2": ("blueprint_advanced_antioxidants", 149.0),
     # Blueprint Longevity Mix: 1 scoop (14.8 g) = ~$537/yr across 11 actives.
     # Shares are allocated in proportion to each active's dose (mg) so they sum
     # to the real $537 retail price (total dose 9920 mg). Reused items
@@ -5243,15 +5255,27 @@ def simulate_catalog_entry(
         ]
     else:
         net_qaly_ci = [0.0, 0.0]
-    # Survival-weighted discounted cost. Uses effective_annual_cost so
-    # bundled items (NR, ubiquinol, astaxanthin, etc.) get their allocated
-    # share of the Blueprint Essentials bundle price instead of free-riding.
+    # Survival-weighted discounted cost. An item sold only inside a product
+    # (NR, ubiquinol, astaxanthin, etc.) shows its share of the product's
+    # price here; a set of items pays for the whole product once, through
+    # ``shared_product`` (``bundles.purchase_cost``).
     effective_cost = (
         entry.effective_annual_cost(insurance)
         if annual_cost_override is None
         else float(annual_cost_override)
     )
     total_cost = effective_cost * r.expected_discounted_cost_factor
+    product = entry.shared_product() if annual_cost_override is None else None
+    shared_product = None
+    if product is not None:
+        product_cost = float(product.annual_cost)
+        if insurance is not None:
+            product_cost = insurance.patient_cost(product_cost, entry.access_profile)
+        shared_product = {
+            "name": product.name,
+            "effective_annual_cost": product_cost,
+            "total_cost": product_cost * r.expected_discounted_cost_factor,
+        }
     cost_per_qaly = (
         total_cost / total_qaly if total_qaly > 0 and effective_cost > 0 else None
     )
@@ -5317,10 +5341,7 @@ def simulate_catalog_entry(
             _triggered_interaction_rules(intervention, active_interaction_tags),
             negative_qol_claimed=(
                 annual_qol_override is None
-                and (
-                    entry.raw_qol_annual(residual_mode) < 0
-                    or entry.qol_penalty_annual > 0
-                )
+                and any(part < 0 for part in entry._qol_annual_parts(residual_mode))
             ),
             harm_guard=harm_guard,
             negative_qol_legacy_multiplier=evidence_multiplier,
@@ -5375,6 +5396,7 @@ def simulate_catalog_entry(
         "effective_annual_cost": effective_cost,
         "bundle_cost_share": entry.bundle_cost_share,
         "bundle_id": entry.bundle_id,
+        "shared_product": shared_product,
         "total_cost": total_cost,
         "cost_per_qaly": cost_per_qaly,
         "expected_discounted_cost_factor": r.expected_discounted_cost_factor,

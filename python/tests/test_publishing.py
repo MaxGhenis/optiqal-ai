@@ -123,7 +123,7 @@ def test_the_written_payload_marks_what_it_withholds(runs):
         assert key in runs["raw"]["baseline"]["derived"]
         assert key not in baseline["derived"]
     assert baseline["profile_inputs"] == {
-        "hypertension": {"published": False, "needs_input": False},
+        "hypertension": {"published": False},
         "alcohol": {"published": False, "needs_input": False},
     }
     for key in (
@@ -140,7 +140,7 @@ def test_the_written_payload_marks_what_it_withholds(runs):
         assert items[item_id]["personalization"] == pub.NOT_PUBLISHED_TEXT
         # The modeled values are published; only the words behind them are not.
         assert items[item_id]["total_qaly"] == raw_items[item_id]["total_qaly"]
-    assert "- Blood pressure: status known or partly known, not published" in runs["md"]
+    assert "- Blood pressure: answered or measured, not published" in runs["md"]
     assert "- Alcohol intake: known, not published" in runs["md"]
     assert payload["summary"]["private_inputs_note"] == pub.PRIVATE_INPUTS_NOTE
     assert f"- {pub.PRIVATE_INPUTS_NOTE}" in runs["md"]
@@ -156,10 +156,14 @@ def test_redaction_leaves_the_payload_it_was_given_alone(runs):
 
 
 def test_missing_inputs_stay_visible():
-    specs = _specs(None)
+    context = replace(pgu.resolve_protocol_context(None), self_reported_routine=None)
     items = [{"id": ALCOHOL_STOP_ID}, {"id": BP_CUFF_ID}, {"id": "garlic_1200"}]
-    assert specs[ALCOHOL_STOP_ID].input_status == "needs_input"
-    assert pub.without_revealing_items(items, specs) == items
+    assert _specs(None)[ALCOHOL_STOP_ID].input_status == "needs_input"
+    baseline = pgu.load_baseline(context)
+    assert pub.without_revealing_items(items, baseline) == items
+    written = pub.redact_personal_inputs(_payload(context))
+    flags = written["summary"]["needs_input"]
+    assert {"blood_pressure", "alcohol_intake", "strength_routine"} <= set(flags)
 
 
 def _payload(context):
@@ -167,8 +171,124 @@ def _payload(context):
     return {
         "baseline": baseline,
         "profile": pgu.profile_payload(context.profile),
+        "summary": {"needs_input": pgu.needs_input_flags(baseline)},
         "items": [],
     }
+
+
+def _written(changes, routine=None, readings=None):
+    """Everything the gate lets out for one set of answers, except values.
+
+    Modeled numbers depend on the answers by design (see ``publishing``), so
+    this holds the ids, the texts, the flags and the input lines.
+    """
+    default = pgu.resolve_protocol_context(None)
+    context = replace(
+        default,
+        profile=replace(default.profile, **changes),
+        self_reported_routine=routine,
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        if readings is not None:
+            patch.setattr(pgu, "read_blood_pressure", lambda conn: dict(readings))
+        payload = _payload(context)
+    baseline = payload["baseline"]
+    context = pgu.apply_profile_inputs(context, baseline)
+    specs = pgu.build_specs(baseline, context)
+    specs.update(pgu.build_additional_specs(baseline, context))
+    listed = pub.without_revealing_items([{"id": i} for i in sorted(specs)], baseline)
+    payload["items"] = [
+        {
+            "id": item["id"],
+            "personalization": specs[item["id"]].personalization,
+            "input_status": specs[item["id"]].input_status,
+            "missing_inputs": specs[item["id"]].missing_inputs,
+            "assumptions": {"model_details": specs[item["id"]].model_details or {}},
+        }
+        for item in listed
+    ]
+    written = pub.redact_personal_inputs(payload)
+    lines = pgu.render_profile_input_lines(written["baseline"]["profile_inputs"])
+    return written, lines
+
+
+def _days(systolic, diastolic):
+    return {
+        "n_days": 7,
+        "n_systolic_days": 7,
+        "n_diastolic_days": 7,
+        "mean_systolic": systolic,
+        "mean_diastolic": diastolic,
+        "first_date": "2001-02-03",
+        "last_date": "2001-02-09",
+        "source": "synthetic",
+    }
+
+
+def _bp(value=None):
+    """A self-report with or without a medication answer.
+
+    Every blood-pressure case has one, so that having filled in a self-report
+    at all is not what tells two answers apart.
+    """
+    return SelfReportedRoutine(taking_bp_medication=value, alcohol_drinks_per_week=2)
+
+
+SAME_WHATEVER_THE_ANSWER = {
+    "blood_pressure": [
+        ({"taking_bp_medication": False}, _bp(), None),
+        ({"taking_bp_medication": True}, _bp(), None),
+        ({}, _bp(False), None),
+        ({}, _bp(True), None),
+        ({"has_hypertension": True}, _bp(), None),
+        ({"hypertension_probability": 0.0}, _bp(), None),
+        ({"hypertension_probability": 0.3}, _bp(), None),
+        ({"hypertension_probability": 1.0}, _bp(), None),
+        ({"hypertension_probability": 0.3}, _bp(False), None),
+        ({}, _bp(), _days(112.0, 71.0)),
+        ({}, _bp(), _days(151.0, 96.0)),
+        ({}, _bp(False), _days(112.0, 71.0)),
+    ],
+    "alcohol": [
+        ({}, SelfReportedRoutine(alcohol_drinks_per_week=drinks), None)
+        for drinks in (0, 0.5, 4, 21)
+    ],
+    "strength": [
+        ({}, SelfReportedRoutine(strength=DeclaredDose(**dose)), None)
+        for dose in (
+            {"sessions_per_week": 0},
+            {"sessions_per_week": 5, "minutes_per_session": 50},
+            {"share_of_workouts": 0},
+            {"share_of_workouts": 0.6},
+        )
+    ],
+    "intervals": [
+        ({}, SelfReportedRoutine(intervals=DeclaredDose(**dose)), None)
+        for dose in (
+            {"sessions_per_week": 0},
+            {"sessions_per_week": 3},
+            {"share_of_workouts": 0},
+            {"share_of_workouts": 0.6},
+        )
+    ],
+}
+
+
+@pytest.mark.parametrize("log", ["with_workout_log", "without_workout_log"])
+@pytest.mark.parametrize("question", SAME_WHATEVER_THE_ANSWER)
+def test_the_output_shows_that_a_question_was_answered_never_how(
+    question, log, monkeypatch
+):
+    if log == "without_workout_log":
+        empty = pgu.ex.unknown_exercise_baseline("no synthetic log")
+        monkeypatch.setattr(pgu.ex, "load_exercise_baseline", lambda *a, **k: empty)
+    unanswered = _written({})
+    first, *others = (
+        _written(*answer) for answer in SAME_WHATEVER_THE_ANSWER[question]
+    )
+    for other in others:
+        assert other == first
+    assert first != unanswered
 
 
 def test_too_few_readings_to_classify_are_still_private(monkeypatch):

@@ -257,15 +257,16 @@ def test_simulate_catalog_returns_mix_items_with_ci():
         assert res["effective_annual_cost"] >= 0.0
 
 
-def test_entry_effective_annual_cost_equals_annual_plus_bundle_share():
-    """CatalogEntry.effective_annual_cost() = annual_cost + bundle_cost_share."""
+def test_an_item_without_a_price_of_its_own_shows_its_share_of_the_product():
     entry = get_entry("caakg_2000")
     assert entry is not None
     assert entry.annual_cost == 0.0  # CaAKG has no separate standalone cost
     assert entry.bundle_cost_share == pytest.approx(108.0, abs=1.0)
-    assert entry.effective_annual_cost() == pytest.approx(
-        entry.annual_cost + entry.bundle_cost_share
-    )
+    assert entry.effective_annual_cost() == entry.bundle_cost_share
+    # One with a price of its own pays that price, never both.
+    creatine = get_entry("creatine_5g")
+    assert creatine.annual_cost > 0 and creatine.bundle_cost_share > 0
+    assert creatine.effective_annual_cost() == creatine.annual_cost
 
 
 def test_simulate_catalog_bundle_cost_scales_with_share():

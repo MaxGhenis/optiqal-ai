@@ -20,7 +20,6 @@ from optiqal.protocol_ground_up import (
     StackSpec,
     apply_joint_fall_pathway,
     build_additional_specs,
-    build_current_stack_drop_table,
     build_decision_rankings,
     build_glp1_phenotype_model,
     build_protocol_optimizers,
@@ -47,7 +46,6 @@ from optiqal.protocol_ground_up import (
     reference_case_payload,
     resolve_profile_age,
     resolve_stack_spec,
-    resolve_supplying_products,
     simulate_structured_qaly,
 )
 from optiqal.protocol_personalization import (
@@ -84,15 +82,21 @@ def test_profile_age_ignores_unusable_birth_dates(monkeypatch, raw):
 
 def test_co_packaged_items_are_not_reported_as_separably_droppable():
     """Ingredients sharing one capsule cannot be stopped one at a time."""
-    baseline = load_baseline()
-    state_ids = ["vitamin_d_2000", "nr_300", "trazodone_50mg"]
+    capsule = {"shared_product": {"name": "Blueprint Essential Capsules"}}
+    estimates = {
+        "vitamin_d_2000": capsule,
+        "nr_300": capsule,
+        "trazodone_50mg": {"shared_product": None},
+    }
 
-    co_packaged = co_packaged_item_ids(baseline, state_ids)
+    co_packaged = co_packaged_item_ids(estimates, estimates)
 
-    assert set(co_packaged["vitamin_d_2000"]) == {"nr_300"}
-    assert set(co_packaged["nr_300"]) == {"vitamin_d_2000"}
     # Trazodone is its own product, so it is droppable on its own.
-    assert co_packaged["trazodone_50mg"] == []
+    assert co_packaged == {
+        "vitamin_d_2000": ["nr_300"],
+        "nr_300": ["vitamin_d_2000"],
+    }
+    assert co_packaged_item_ids(["nr_300"], estimates) == {}
 
     assert format_drop_granularity({"separably_droppable": True}) == "on its own"
     assert "Blueprint Essential Capsules" in format_drop_granularity(
@@ -104,22 +108,12 @@ def test_co_packaged_items_are_not_reported_as_separably_droppable():
     )
 
 
-def test_co_packaging_falls_back_to_catalog_bundle_ids():
+def test_an_unmapped_mix_ingredient_comes_in_the_mix():
     """Longevity Mix actives are bundle-only in the catalog, not in health.db."""
     baseline = load_baseline()
-    state_ids = ["caakg_2000", "l_lysine_1000", "hyaluronic_acid_120"]
-
-    supplying = resolve_supplying_products(baseline, state_ids)
-    co_packaged = co_packaged_item_ids(baseline, state_ids)
-
-    # hyaluronic_acid_120 is mapped by name in the DB; the other two resolve
-    # through their shared catalog bundle id to the same product name.
-    assert supplying["caakg_2000"] == "Blueprint Longevity Mix"
-    assert supplying["l_lysine_1000"] == "Blueprint Longevity Mix"
-    assert set(co_packaged["caakg_2000"]) == {
-        "l_lysine_1000",
-        "hyaluronic_acid_120",
-    }
+    for item_id in ("caakg_2000", "l_lysine_1000", "hyaluronic_acid_120"):
+        product = protocol_ground_up.supplying_product(item_id, baseline)
+        assert product.name == "Blueprint Longevity Mix", item_id
 
 
 def test_marginal_cost_label_separates_zero_qaly_cases():
@@ -1296,60 +1290,6 @@ def test_decision_rankings_split_actionable_items():
     assert "current" not in {
         item["id"] for item in rankings["actionable_by_total_qaly"]
     }
-
-
-def test_current_stack_drop_table_uses_drop_sign_convention():
-    estimates = [
-        {
-            "id": "bad_current",
-            "name": "Bad current",
-            "status": "taking",
-            "display_category": "supplement",
-            "annual_cost": 10,
-            "modeled_total_cost": 100,
-            "total_qaly": -0.01,
-            "p_harm": 0.8,
-            "cost_per_qaly": None,
-            "reference_case_status": "fallback_utility_lineage",
-            "qaly_lineage": {
-                "issues": ["direct_harm_uses_fallback_disability_weights"]
-            },
-        },
-        {
-            "id": "good_current",
-            "name": "Good current",
-            "status": "testing",
-            "display_category": "supplement",
-            "annual_cost": 10,
-            "modeled_total_cost": 100,
-            "total_qaly": 0.02,
-            "p_harm": 0.1,
-            "cost_per_qaly": 5000,
-            "reference_case_status": "reference_case_ready",
-            "qaly_lineage": {"issues": []},
-        },
-        {
-            "id": "candidate",
-            "name": "Candidate",
-            "status": "watching",
-            "display_category": "supplement",
-            "annual_cost": 10,
-            "modeled_total_cost": 100,
-            "total_qaly": -0.03,
-            "p_harm": 0.9,
-            "cost_per_qaly": None,
-            "reference_case_status": "needs_utility_lineage",
-            "qaly_lineage": {"issues": []},
-        },
-    ]
-
-    rows = build_current_stack_drop_table(estimates)
-
-    assert [row["id"] for row in rows] == ["bad_current", "good_current"]
-    assert rows[0]["drop_qaly"] == pytest.approx(0.01)
-    assert rows[0]["p_drop_benefit"] == pytest.approx(0.8)
-    assert rows[1]["drop_qaly"] == pytest.approx(-0.02)
-    assert rows[1]["continue_cost_per_qaly"] == 5000
 
 
 def test_joint_support_specs_gain_small_indirect_fall_pathway():
