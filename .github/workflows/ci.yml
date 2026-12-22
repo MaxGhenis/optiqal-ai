@@ -11,9 +11,16 @@ permissions:
 
 jobs:
   python:
-    name: Python tests
+    name: Python tests (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # One job per part (scripts/ci_test_files.py). In a single job the suite
+    # takes over 20 minutes. pytest-xdist is no substitute here: -n auto hung at
+    # worker startup on the 2-core runner (it still works locally).
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [protocol, frontier, sleep, rest]
     defaults:
       run:
         working-directory: python
@@ -30,21 +37,26 @@ jobs:
 
       - name: Run tests
         # --all-extras pulls pytest/pandas (declared as extras); uv re-syncs on
-        # each `uv run`, so extras must be requested here. Run serially:
-        # pytest-xdist (-n auto) hung at worker startup on the 2-core GitHub
-        # runner (xdist stays installed for fast local `pytest -n auto`).
-        #
-        # The AutoAgent/Harbor sidecar tests are excluded: they exercise an
-        # experimental external agent harness (autoagent/), spawn slow
-        # subprocesses (~13 min on their own — they alone blew the timeout), and
-        # need a sidecar runtime absent on a stock runner (agent.py exits
-        # non-zero in CI). They still run locally. Engine, API, frontend, and
-        # genetics suites all run here (385 passed in ~4 min).
-        run: >-
-          uv run --all-extras pytest -q
-          --ignore=tests/test_public_frontier_harbor_task.py
-          --ignore=tests/test_public_frontier_autoagent_harness.py
-          --ignore=tests/test_public_frontier_autoagent_bootstrap.py
+        # each `uv run`, so extras must be requested here.
+        run: |
+          files=$(uv run --all-extras python scripts/ci_test_files.py ${{ matrix.part }})
+          uv run --all-extras pytest -q --durations=10 $files
+
+  python-checks:
+    name: Python checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Verify evidence fixture
         run: uv run --all-extras python scripts/verify_evidence.py --check
