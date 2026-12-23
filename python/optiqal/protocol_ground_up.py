@@ -5975,7 +5975,7 @@ def sleep_lines(baseline: dict[str, Any]) -> list[str]:
         return [
             *lines,
             f"- Measured sleep duration: too few nights. No device recorded {MIN_NIGHTS} "
-            f"in any of the last {SLEEP_MONTHS} full months, so it is unknown and no loss "
+            f"in any of the {SLEEP_MONTHS} full months read, so it is unknown and no loss "
             "is charged for it",
             scores,
         ]

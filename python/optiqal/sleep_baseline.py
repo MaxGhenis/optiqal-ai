@@ -57,6 +57,11 @@ LAUDERDALE_CALIBRATION_BETA_SE = (
 MIN_NIGHTS = 10
 SLEEP_MONTHS = 3
 TRAINING_MONTHS = 6
+# Judgment: late readings settle first. A month counts once it has been over for this
+# many days, because a device can fill in or correct its last nights later.
+SETTLING_DAYS = 7
+# The first day after the last month that counts, as SQLite modifiers of a date.
+_SETTLED = f"'-{SETTLING_DAYS} days', 'start of month'"
 # How far one wearable's average can sit from other wearables', as an SD.
 # Miller et al. (2022), Sensors 22(16):6317, Table 4, gives the mean error in total
 # sleep time of six wearables against polysomnography, 53 adults for one
@@ -115,10 +120,9 @@ AVERAGE_DIGITS = {
 
 
 def last_full_month_end(conn: sqlite3.Connection, latest: str | None) -> str | None:
-    """The last day of the last calendar month before the one ``latest`` is in."""
-    return conn.execute(
-        "SELECT date(?, 'start of month', '-1 day')", (latest,)
-    ).fetchone()[0]
+    """The last day of the last calendar month over for SETTLING_DAYS by ``latest``."""
+    [end] = conn.execute(f"SELECT date(?, {_SETTLED}, '-1 day')", (latest,)).fetchone()
+    return end
 
 
 def month_averages(
@@ -126,8 +130,8 @@ def month_averages(
 ) -> tuple[dict[str, float | None], dict[str, int]]:
     """Each reading's average over full calendar months, and how many of them count.
 
-    The months are the last ``months`` before the one that ``latest`` is in. Each
-    reading is counted on its own. A month where under MIN_NIGHTS nights recorded it
+    The months are the last ``months`` that were over for SETTLING_DAYS by ``latest``.
+    Each reading is counted on its own. A month where under MIN_NIGHTS nights recorded it
     is left out, and with no month left the average is None. The average is over the
     nights of the months that count, and is rounded here, so that the model reads
     what the files show. A share of days is rounded more while under three count.
@@ -135,7 +139,7 @@ def month_averages(
     columns = ", ".join(f"SUM({sql}), COUNT({sql})" for sql in readings.values())
     rows = conn.execute(
         f"SELECT {columns} FROM sleep_nights "
-        "WHERE date >= date(?, 'start of month', ?) AND date < date(?, 'start of month') "
+        f"WHERE date >= date(?, {_SETTLED}, ?) AND date < date(?, {_SETTLED}) "
         "GROUP BY strftime('%Y-%m', date)",
         (latest, f"-{months} months", latest),
     ).fetchall()

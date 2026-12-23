@@ -170,8 +170,8 @@ def test_baseline_averages_the_devices(synthetic_snapshot, synthetic_sleep_durat
             [
                 "calibrated_self_report): unknown",
                 "Whoop too few nights, Eight Sleep too few nights",
-                "duration: too few nights. No device recorded 10 in any of the last 3 "
-                "full months, so it is unknown",
+                "duration: too few nights. No device recorded 10 in any of the 3 "
+                "full months read, so it is unknown",
             ],
         ),
     ],
