@@ -1712,7 +1712,7 @@ _add(
         exclusive_group="cardio_mode",
         notes=(
             "Structured interval training twice weekly, assumed to replace easier cardio. "
-            "The second session raises fitness less than the first. The gain counts toward quality of life, and toward "
+            "The second session adds less quality of life than the first. The gain in fitness counts toward quality of life, and toward "
             "mortality by way of cohort studies of fitness, cut for confounding."
         ),
         sources=[
@@ -1759,8 +1759,9 @@ _add(
         has_direct_mortality_effect=False,
         exclusive_group="cardio_mode",
         notes=(
-            "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace unstructured easier running "
-            "at the same volume and intensity. So it counts a small gain in quality of life and no effect on mortality."
+            "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace the same amount of "
+            "unstructured easy running. The amount of exercise stays the same, so it counts no effect on mortality, "
+            "only a small gain in quality of life."
         ),
         sources=[],
     )

@@ -476,6 +476,23 @@ def test_only_lifting_the_log_shows_leaves_the_runs(label, sessions, minutes):
     assert lifting([*runs, *[(label, 30.0)] * sessions]) == pytest.approx(minutes)
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        *("weightlifting", "weight-lifting", "powerlifting"),
+        *("strength-training", "resistance-training"),
+    ],
+)
+def test_every_lifting_label_counts_as_a_logged_lift(label):
+    log = ex.summarize_workouts(
+        [("running", 60.0), (label, 30.0)], anchor_date=ANCHOR, window_days=27
+    )
+    assert (log.running_sessions, log.lifting_sessions) == (1, 1)
+    # It is known work without aerobic minutes.
+    assert log.aerobic_equivalent_minutes_range == pytest.approx((30.0, 30.0))
+    assert log.unmapped_labels == ()
+
+
 def test_a_share_of_workouts_with_lifting_leaves_the_logged_lifts_out():
     rows = [("running", 60.0)] * 12 + [("weightlifting", 30.0)] * 12
     log = ex.summarize_workouts(rows, anchor_date=ANCHOR, window_days=27)
@@ -738,6 +755,8 @@ def test_every_missing_exercise_input_has_a_line_in_the_report(tmp_path):
             name.lower().replace(" ", "_") for name in missing
         ]
         assert all("**needs input**" in line for line in lines)
+        shares = [line.split("of whom ")[1] for line in lines if "of whom" in line]
+        assert shares == ["31% meet the guideline", "47% meet the aerobic guideline"]
     context = _context(self_reported_routine=LOW_ROUTINE)
     assert pg.render_exercise_input_lines(pg.load_baseline(context)) == []
 
@@ -1298,6 +1317,68 @@ def test_the_best_stack_is_compared_with_everything_the_person_takes():
     gain = float(np.mean(then["_draws"] - now["_draws"]))
     assert gain > 0.0
     assert best["delta_qaly"] == round(gain, 4)
+
+
+@pytest.mark.parametrize("objective", ["qaly", "net_benefit"])
+def test_the_steps_lead_from_the_start_of_the_search_to_the_best_stack(objective):
+    """The start leaves out the second sleeping pill, and the result says so."""
+    pills = {"trazodone_50mg": "taking", "doxepin_3mg": "testing"}
+    items, estimates, specs, context = _protocol(pills)
+    best = pg.optimize_protocol_state(
+        items, estimates, specs, context, objective=objective
+    )
+    (left_out,) = best["search_starts_without"]
+    held = set(pills) - {left_out}
+    for step in best["path"]:
+        held = (held | set(step["actions"]["add"])) - set(step["actions"]["drop"])
+    assert held == set(best["recommended_state"]["item_ids"])
+    whole, start = (
+        pg.evaluate_protocol_state(ids, estimates, specs, context)
+        for ids in (list(pills), [i for i in pills if i != left_out])
+    )
+    for key, rounding, read in (
+        ("delta_qaly", 1e-4, lambda state: float(np.mean(state["_draws"]))),
+        ("delta_cost", 0.01, pg.protocol_state_cost),
+    ):
+        steps = sum(step[key] for step in best["path"])
+        assert best[key] == pytest.approx(
+            read(start) - read(whole) + steps, abs=rounding * (len(best["path"]) + 1)
+        )
+    table = "\n".join(pg.render_protocol_optimizer_table({objective: best}))
+    assert f"starts without {pg.CATALOG[left_out].name}, and" in table
+
+
+def test_a_stack_without_a_clash_starts_the_search_whole():
+    items, estimates, specs, context = _protocol({"trazodone_50mg": "taking"})
+    best = pg.optimize_protocol_state(items, estimates, specs, context)
+    assert best["search_starts_without"] == []
+    table = pg.render_protocol_optimizer_table({"net_benefit": best})
+    assert len(table) == 3
+
+
+def test_the_report_shows_every_swap():
+    """The decision lists send the reader to the swap rows for the difference."""
+
+    def row(action, name):
+        numbers = dict.fromkeys(
+            ("delta_qaly", "delta_days", "p_positive", "delta_cost"), 0.0
+        )
+        return {
+            **numbers,
+            "action": action,
+            "name": name,
+            "replaces": ["hiit_2x_week"] if action == "swap" else [],
+            "cost_per_qaly": None,
+            "cost_label": "flat",
+            "state_interaction_delta_qaly": 0.0,
+        }
+
+    rows = [row("add", f"Added {n}") for n in range(40)]
+    rows[35] = row("swap", "Swapped")
+    shown = pg.marginal_rows_shown(rows)
+    assert shown == [*rows[:30], rows[35]]
+    table = "\n".join(pg.render_state_marginal_decision_table(shown))
+    assert "Swapped (replaces HIIT 2x/week)" in table
 
 
 # ---------------------------------------------------------------------------

@@ -5889,12 +5889,13 @@ def optimize_protocol_state(
 
     A stack can hold two items that don't go together, such as a sleeping pill the
     person takes and one they test. The search then starts from the first of them,
-    but the changes and the actions are counted from the whole stack.
+    and ``search_starts_without`` lists the others. The steps in ``path`` are counted
+    from that start, and the result's own changes and actions from the whole stack.
     """
     universe_ids = optimizable_protocol_item_ids(protocol_items)
     exclusive_groups = exclusive_group_by_id(universe_ids)
     stack_ids = _ordered_state_ids(active_state_item_ids(protocol_items))
-    current_ids = feasible_protocol_state(stack_ids, exclusive_groups)
+    current_ids = start_ids = feasible_protocol_state(stack_ids, exclusive_groups)
     state_cache: dict[tuple[str, ...], dict[str, Any]] = {}
 
     def evaluate_ids(item_ids: list[str]) -> dict[str, Any]:
@@ -5963,6 +5964,7 @@ def optimize_protocol_state(
         "wtp": wtp,
         "search_strategy": "greedy_full_state_local_search",
         "max_steps": max_steps,
+        "search_starts_without": state_transition_actions(stack_ids, start_ids)["drop"],
         "steps_taken": len(path),
         "initial_state": public_state_payload(initial_state),
         "recommended_state": public_state_payload(current_state),
@@ -6025,6 +6027,15 @@ def public_state_payload(state: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in state.items() if not key.startswith("_")}
 
 
+MARGINAL_ROWS_SHOWN = 30
+
+
+def marginal_rows_shown(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The best rows, and every swap: the other lists send the reader to those."""
+    rest = rows[MARGINAL_ROWS_SHOWN:]
+    return rows[:MARGINAL_ROWS_SHOWN] + [row for row in rest if row["action"] == "swap"]
+
+
 def render_state_marginal_decision_table(rows: list[dict[str, Any]]) -> list[str]:
     if not rows:
         return ["_None._"]
@@ -6065,6 +6076,15 @@ def render_protocol_optimizer_table(optimizers: dict[str, Any]) -> list[str]:
             f"${result['delta_cost']:,.0f} | ${result['delta_net_benefit']:,.0f} | "
             f"{adds} | {drops} | {result['steps_taken']} |"
         )
+    # Both searches start from the same stack.
+    left_out = next(iter(optimizers.values()))["search_starts_without"]
+    if left_out:
+        names = " and ".join(CATALOG[item_id].name for item_id in left_out)
+        lines += [
+            "",
+            "The current stack holds items that can't be combined. The search starts "
+            f"without {names}, and the changes above are counted from the whole stack.",
+        ]
     return lines
 
 
@@ -6133,7 +6153,10 @@ def render_exercise_input_lines(baseline: dict[str, Any]) -> list[str]:
     doses = baseline.get("exercise_doses") or {}
     log = baseline.get("exercise_90d") or {}
     assumed = {
-        "strength": "strength work takes the share of US adults who meet the guideline",
+        "strength": (
+            "strength work is valued as an average over US adults, of whom "
+            f"{ex.POPULATION_SHARE_MEETING_MSA:.0%} meet the guideline"
+        ),
         "intervals": "interval items are priced as if you do none outside your stack",
     }
     lines = [
@@ -6144,8 +6167,9 @@ def render_exercise_input_lines(baseline: dict[str, Any]) -> list[str]:
     ]
     if log.get("volume_known") is False:
         lines.append(
-            f"- Workout log: **needs input**; {log['reason']}, so aerobic minutes take "
-            "the share of US adults who meet the guideline"
+            f"- Workout log: **needs input**; {log['reason']}, so zone 2 work is valued "
+            "as an average over US adults, of whom "
+            f"{ex.POPULATION_SHARE_MEETING_AEROBIC:.0%} meet the aerobic guideline"
         )
     return lines
 
@@ -6321,11 +6345,14 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append(
         "Decision rows are computed as V(new full state) - V(current full state), "
         "so shared stack effects are counted once. A swap takes out the item that "
-        "the new one can't be combined with."
+        "the new one can't be combined with. The table has the best "
+        f"{MARGINAL_ROWS_SHOWN} rows and every other swap."
     )
     lines.append("")
     lines.extend(
-        render_state_marginal_decision_table(payload["state_marginal_decisions"][:30])
+        render_state_marginal_decision_table(
+            marginal_rows_shown(payload["state_marginal_decisions"])
+        )
     )
     lines.append("")
     lines.append("## Constrained Optimizer")

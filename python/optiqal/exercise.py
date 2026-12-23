@@ -76,12 +76,15 @@ POPULATION_SHARE_MEETING_MSA = 0.310
 # session is often labelled "running", and then its lifting minutes overstate
 # aerobic volume. So the low end of the aerobic range takes the routine's lifting
 # out of the running sessions (``lift_minutes_per_running_session``).
+LIFTING_LABELS = (
+    "weightlifting",
+    "weight-lifting",
+    "powerlifting",
+    "strength-training",
+    "resistance-training",
+)
 WORKOUT_LABELS: dict[str, AerobicIntensity | None] = {
-    "weightlifting": None,
-    "weight-lifting": None,
-    "powerlifting": None,
-    "strength-training": None,
-    "resistance-training": None,
+    **dict.fromkeys(LIFTING_LABELS, None),
     "running": "vigorous",
     "rowing": "moderate",
     "spin": "moderate",
@@ -104,13 +107,6 @@ WORKOUT_LABELS: dict[str, AerobicIntensity | None] = {
     "activity": "maybe",
 }
 RUNNING_LABEL = "running"
-LIFTING_LABELS = (
-    "weightlifting",
-    "weight-lifting",
-    "powerlifting",
-    "strength-training",
-    "resistance-training",
-)
 
 
 def normalize_label(label: Any) -> str:
@@ -367,7 +363,8 @@ def _logged_window_days(
 
     The days before the first session on record say nothing about the person's
     routine, so they don't count as weeks without exercise. The first session does
-    count, so a weekly habit reads about a tenth high on a log of four weeks.
+    count, so on a log of four to five weeks a weekly habit reads high, by a tenth on
+    average.
     """
     first = conn.execute(
         "SELECT MIN(date(date)) FROM workouts WHERE date <= ?", (anchor_date,)
@@ -637,8 +634,9 @@ def lift_minutes_per_running_session(
     """The most lifting that a running session holds on average, in minutes.
 
     Judgment: the runs hold every lifting session of the routine that the log
-    doesn't file under a lifting label, one per run at most. The other workouts
-    change nothing. Used only for the low end of the aerobic range.
+    doesn't file under a lifting label, one per run at most. Other workouts don't
+    hold any, though more of them means more lifting sessions when the routine is
+    declared as a share of workouts. Used only for the low end of the aerobic range.
     """
     dose = resolve_strength_dose(routine, baseline)
     if not (dose.known and baseline.running_sessions and dose.minutes_per_session):
