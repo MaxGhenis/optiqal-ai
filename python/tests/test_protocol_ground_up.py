@@ -1630,7 +1630,18 @@ def test_main_runs_to_temp_dir_and_writes_valid_outputs(tmp_path, monkeypatch):
     case only checks that the pipeline runs end to end and writes the right shape.
     """
     monkeypatch.setattr(protocol_ground_up, "N_SIMULATIONS", 1_000)
-    _assert_main_writes_valid_outputs(tmp_path)
+    payload = _assert_main_writes_valid_outputs(tmp_path)
+
+    # The decision lists send the reader to the swap rows for the difference, so the
+    # report has each of them, however low it ranks.
+    rows = payload["state_marginal_decisions"]
+    swaps = [row for row in rows if row["action"] == "swap"]
+    others = [row for row in rows if row["action"] != "swap"]
+    assert swaps and len(others) > 30
+    payload["state_marginal_decisions"] = others + swaps
+    report = protocol_ground_up.render_markdown(payload)
+    assert report.count("| swap |") == len(swaps)
+    assert "Marginal Decisions has the difference" in report
 
 
 @pytest.mark.slow

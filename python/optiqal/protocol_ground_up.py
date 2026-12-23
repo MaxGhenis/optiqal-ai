@@ -3818,9 +3818,10 @@ def exercise_inputs_from_baseline(
 ) -> tuple[ex.ExerciseBaseline, ex.ResolvedDose, ex.ResolvedDose]:
     """The workout log and the declared strength and interval doses.
 
-    A routine the context declares wins over the one the baseline recorded. One with
-    other lifting minutes raises an error: the baseline's aerobic range has the first
-    routine's taken out already, and it doesn't keep the sessions to do that again.
+    A routine the context declares wins over the one the baseline recorded. One that
+    takes other lifting minutes out of the runs raises an error: the baseline's aerobic
+    range has the first routine's taken out already, and it doesn't keep the sessions
+    to do that again.
     """
     log = ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
     routine = self_report_for(baseline, context)
@@ -3828,7 +3829,7 @@ def exercise_inputs_from_baseline(
     # The baseline rounds the minutes to three decimals.
     if log.volume_known and abs(lift - log.lift_minutes_per_running_session) > 0.001:
         raise ValueError(
-            "This routine has other lifting minutes in a workout than the one the "
+            "This routine takes other lifting minutes out of the runs than the one the "
             "baseline was loaded with: load the baseline with this routine"
         )
     return (
@@ -6346,7 +6347,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         "Decision rows are computed as V(new full state) - V(current full state), "
         "so shared stack effects are counted once. A swap takes out the item that "
         "the new one can't be combined with. The table has the best "
-        f"{MARGINAL_ROWS_SHOWN} rows and every other swap."
+        f"{MARGINAL_ROWS_SHOWN} rows, and every swap below them."
     )
     lines.append("")
     lines.extend(

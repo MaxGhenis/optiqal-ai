@@ -66,6 +66,13 @@ POPULATION_SHARE_MEETING_AEROBIC = 0.469
 POPULATION_SHARE_MEETING_MSA = 0.310
 
 
+LIFTING_LABELS = (
+    "weightlifting",
+    "weight-lifting",
+    "powerlifting",
+    "strength-training",
+    "resistance-training",
+)
 # How each label counts toward aerobic volume: None for work that carries no
 # aerobic minutes. It never sets the strength or interval dose (see the module
 # docstring). A label missing from it may be aerobic and is listed in
@@ -76,13 +83,6 @@ POPULATION_SHARE_MEETING_MSA = 0.310
 # session is often labelled "running", and then its lifting minutes overstate
 # aerobic volume. So the low end of the aerobic range takes the routine's lifting
 # out of the running sessions (``lift_minutes_per_running_session``).
-LIFTING_LABELS = (
-    "weightlifting",
-    "weight-lifting",
-    "powerlifting",
-    "strength-training",
-    "resistance-training",
-)
 WORKOUT_LABELS: dict[str, AerobicIntensity | None] = {
     **dict.fromkeys(LIFTING_LABELS, None),
     "running": "vigorous",

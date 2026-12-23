@@ -1760,8 +1760,8 @@ _add(
         exclusive_group="cardio_mode",
         notes=(
             "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace the same amount of "
-            "unstructured easy running. The amount of exercise stays the same, so it counts no effect on mortality, "
-            "only a small gain in quality of life."
+            "unstructured easy running. Neither the amount nor the effort changes much, so it counts no effect on "
+            "mortality, only a small gain in quality of life."
         ),
         sources=[],
     )
