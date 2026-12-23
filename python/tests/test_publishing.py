@@ -1,9 +1,10 @@
 """A published output is the same whatever the private inputs are.
 
 ``main`` writes to a public site's data folder by default. Unless
-``publish_personal_inputs`` is set it runs without alcohol intake and blood pressure, so
-nothing it writes can depend on them: not a value, a text, a label, or which items are
-listed. All answers and protocol entries here are made up.
+``publish_personal_inputs`` is set it runs without the declared routine, alcohol intake,
+blood pressure and workout log, so nothing it writes can depend on them: not a value, a
+text, a label, or which items are listed. All answers and protocol entries here are made
+up.
 """
 
 import contextlib
@@ -23,12 +24,12 @@ from optiqal import protocol_ground_up as pgu
 from optiqal import publishing as pub
 from optiqal.catalog import CATALOG
 from optiqal.profile import Profile
-from optiqal.self_report import SELF_REPORT_ENV, SelfReportedRoutine
+from optiqal.self_report import SELF_REPORT_ENV, DeclaredDose, SelfReportedRoutine
 from optiqal.sleep_stack import SLEEP_DOMAIN_TIMES_OF_DAY, sleep_domain_reasons
 
 
 def _answers(profile=None, **routine):
-    """One set of private answers: profile fields and declared ones."""
+    """One set of private answers: profile fields and a declared routine."""
     return profile or {}, SelfReportedRoutine(**routine) if routine else None
 
 
@@ -39,6 +40,16 @@ VALID_REPORT = (
 
 # Every kind of answer to every question, one at a time, then all together.
 ANSWERS = {
+    **{
+        f"intervals_{n}": _answers(intervals=DeclaredDose(sessions_per_week=n))
+        for n in (0, 1, 2, 3)
+    },
+    "intervals_share": _answers(intervals=DeclaredDose(share_of_workouts=0.4)),
+    "intervals_no_share": _answers(intervals=DeclaredDose(share_of_workouts=0)),
+    "strength_0": _answers(strength=DeclaredDose(sessions_per_week=0)),
+    "strength_5": _answers(
+        strength=DeclaredDose(sessions_per_week=5, minutes_per_session=50)
+    ),
     "alcohol_0": _answers(alcohol_drinks_per_week=0),
     "alcohol_21": _answers(alcohol_drinks_per_week=21),
     "alcohol_on_profile": _answers({"alcohol_drinks_per_week": 9.0}),
@@ -51,6 +62,8 @@ ANSWERS = {
     "hypertension_in_the_file": _answers(hypertension_probability=1),
     "everything": _answers(
         {"has_hypertension": True, "alcohol_drinks_per_week": 11.0},
+        strength=DeclaredDose(sessions_per_week=4),
+        intervals=DeclaredDose(sessions_per_week=2),
         alcohol_drinks_per_week=4.0,
         taking_bp_medication=True,
         hypertension_probability=0,
@@ -73,8 +86,8 @@ def _context(answers, **changes):
 def other_logs(tmp_path_factory):
     """The synthetic health.db with different private logs in it.
 
-    High blood pressure and daily drinks are added; the rest of the file is the
-    same.
+    High blood pressure and daily drinks are added and most workouts removed;
+    the rest of the file is the same.
     """
     path = tmp_path_factory.mktemp("logs") / "other-logs.db"
     shutil.copy(pgu.resolve_protocol_context(None).health_db, path)
@@ -95,6 +108,7 @@ def other_logs(tmp_path_factory):
                 (day, key, value),
             )
         conn.execute("INSERT INTO nutrition VALUES (?, 2)", (day,))
+    conn.execute("DELETE FROM workouts WHERE rowid % 5 != 0")
     conn.commit()
     conn.close()
     return path
@@ -104,6 +118,7 @@ def other_logs(tmp_path_factory):
 LOG_READERS = [
     (pgu, "read_blood_pressure"),
     (pgu, "read_alcohol_intake"),
+    (pgu.ex, "load_exercise_baseline"),
 ]
 
 
@@ -205,6 +220,7 @@ def test_the_answers_and_logs_do_reach_a_private_run(other_logs):
     logs = pgu.load_baseline(_context(_answers(), health_db=other_logs))
     assert logs["profile_inputs"]["hypertension"]["status"] == "measured_hypertensive"
     assert logs["profile_inputs"]["alcohol"]["drinks_per_week"] == 14.0
+    assert logs["exercise_90d"] != plain["exercise_90d"]
 
 
 def test_a_look_at_a_private_answer_is_seen():
@@ -293,9 +309,13 @@ def test_a_published_run_says_what_it_leaves_out(nothing):
     payload, markdown = json.loads(nothing[0]), nothing[1].decode()
     assert payload["summary"]["private_inputs_note"] == pub.PRIVATE_INPUTS_NOTE
     assert f"- {pub.PRIVATE_INPUTS_NOTE}" in markdown
-    assert {"blood_pressure", "alcohol_intake"} <= set(
-        payload["summary"]["needs_input"]
-    )
+    assert {
+        "blood_pressure",
+        "alcohol_intake",
+        "strength_routine",
+        "interval_routine",
+        "workout_log",
+    } <= set(payload["summary"]["needs_input"])
     assert markdown.count(pub.LOG_NOT_READ) >= 2
     # What it values is the unknown status, not "no hypertension".
     profile = pgu.resolve_protocol_context(None).profile
@@ -313,7 +333,8 @@ def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
     written = _written(context, tmp_path / "out")
     payload, markdown = json.loads(written[0]), written[1].decode()
     assert payload["summary"]["private_inputs_note"] is None
-    assert payload["summary"]["needs_input"] == []
+    # This person answered nothing about exercise.
+    assert payload["summary"]["needs_input"] == ["strength_routine", "interval_routine"]
     assert payload["profile"]["has_hypertension"] is True
     assert payload["profile"]["taking_bp_medication"] is False
     assert payload["profile"]["alcohol_drinks_per_week"] == 14.0
@@ -326,6 +347,9 @@ def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
     "name, logs",
     [
         # One answer to each question, then the logs, then all of it at once.
+        ("intervals_3", False),
+        ("intervals_share", False),
+        ("strength_5", False),
         ("alcohol_21", False),
         ("alcohol_on_profile", False),
         ("medication_yes", False),

@@ -279,12 +279,6 @@ confounding:
     head_elevation_nightly: {alpha: 2.2, beta: 4.2, source: "No item-specific prior source was recorded in catalog.py."}
     apap_nightly: {alpha: 3.0, beta: 3.8, source: "No item-specific prior source was recorded in catalog.py."}
     oral_appliance_custom: {alpha: 2.6, beta: 4.2, source: "No item-specific prior source was recorded in catalog.py."}
-    hiit_1x_week: {alpha: 2.0, beta: 4.8, source: "No item-specific prior source was recorded in catalog.py."}
-    hiit_2x_week: {alpha: 1.9, beta: 5.0, source: "No item-specific prior source was recorded in catalog.py."}
-    hiit_3x_week: {alpha: 1.7, beta: 5.4, source: "No item-specific prior source was recorded in catalog.py."}
-    zone2_cardio_2x_week: {alpha: 1.8, beta: 5.0, source: "No item-specific prior source was recorded in catalog.py."}
-    tempo_run_1x_week: {alpha: 1.9, beta: 4.9, source: "No item-specific prior source was recorded in catalog.py."}
-    strength_maintenance: {alpha: 1.4, beta: 5.6, source: "No item-specific prior source was recorded in catalog.py."}
     rapamycin_5mg_wk: {alpha: 2.0, beta: 3.0, source: "No item-specific prior source was recorded in catalog.py."}
     metformin_500mg: {alpha: 2.5, beta: 3.5, source: "No item-specific prior source was recorded in catalog.py."}
     acarbose_50mg: {alpha: 2.0, beta: 4.0, source: "No item-specific prior source was recorded in catalog.py."}
@@ -428,12 +422,6 @@ confounding:
     vitamin_c_500_extra: {alpha: 1.3, beta: 5.8, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     zinc_carnosine_75: {alpha: 1.5, beta: 5.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     probiotic_daily: {alpha: 1.3, beta: 5.5, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    hiit_1x_week: {alpha: 2.0, beta: 4.8, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    hiit_2x_week: {alpha: 1.9, beta: 5.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    hiit_3x_week: {alpha: 1.7, beta: 5.4, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    zone2_cardio_2x_week: {alpha: 1.8, beta: 5.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    tempo_run_1x_week: {alpha: 1.9, beta: 4.9, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    strength_maintenance: {alpha: 1.4, beta: 5.6, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     traditional_sauna_4x_week: {alpha: 1.8, beta: 4.8, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     infrared_sauna_4x_week: {alpha: 1.5, beta: 5.2, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     hbot_60sessions: {alpha: 1.2, beta: 6.4, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}

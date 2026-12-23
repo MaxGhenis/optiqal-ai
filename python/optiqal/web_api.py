@@ -115,6 +115,20 @@ def _optional_bounded_number(
     return _bounded_number(value, name=name, low=low, high=high)
 
 
+def _hypertension_answer(profile_payload: Dict[str, Any]) -> bool:
+    """The form's yes or no. It starts at no, so a field left out is a no.
+
+    Only the ground-up run has "unknown". A null or a probability is refused here
+    instead of being read as a no.
+    """
+    answer = profile_payload.get("has_hypertension", False)
+    if not isinstance(answer, bool):
+        raise ValueError("has_hypertension must be true or false")
+    if profile_payload.get("hypertension_probability") is not None:
+        raise ValueError("hypertension_probability is not an input: give a yes or a no")
+    return answer
+
+
 def _bounded_simulations(value: Any, *, default: int = 5000, cap: int = 20000) -> int:
     try:
         number = int(value)
@@ -347,10 +361,9 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
         profile_payload["height_cm"], name="height_cm", low=50, high=275
     )
     smoker = bool(profile_payload.get("smoker"))
-    # The public form asks both as yes or no and starts at no, so a field left
-    # out of the request is a no here. Only the ground-up run has "unknown".
+    # The form asks this as yes or no too, and starts at no.
     has_diabetes = bool(profile_payload.get("has_diabetes"))
-    has_hypertension = bool(profile_payload.get("has_hypertension"))
+    has_hypertension = _hypertension_answer(profile_payload)
     activity_level = str(profile_payload.get("activity_level", "light"))
 
     bmi_category = _bmi_category(weight_kg, height_cm)
@@ -630,7 +643,7 @@ def build_frontier_response_with_policy(
         bmi_category=_bmi_category(weight_kg, height_cm),
         smoking_status="current" if bool(profile_payload.get("smoker")) else "never",
         has_diabetes=bool(profile_payload.get("has_diabetes")),
-        has_hypertension=bool(profile_payload.get("has_hypertension")),
+        has_hypertension=_hypertension_answer(profile_payload),
         activity_level=profile_payload.get("activity_level", "light"),
     )
 

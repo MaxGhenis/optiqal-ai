@@ -386,12 +386,10 @@ class TestPosteriorHrExposure:
             "head_elevation_nightly",
             "apap_nightly",
             "oral_appliance_custom",
-            "hiit_1x_week",
-            "hiit_2x_week",
-            "hiit_3x_week",
+            # Interval, tempo and strength entries have a sourced mortality
+            # effect (test_exercise.py). Zone 2 replaces easy work at the same
+            # volume, so its generic entry has none.
             "zone2_cardio_2x_week",
-            "tempo_run_1x_week",
-            "strength_maintenance",
             "traditional_sauna_4x_week",
             "infrared_sauna_4x_week",
             "hbot_60sessions",
@@ -416,11 +414,12 @@ class TestPosteriorHrExposure:
         hiit_1 = CATALOG["hiit_1x_week"]
         hiit_2 = CATALOG["hiit_2x_week"]
 
-        assert hiit_1.hr_observed == pytest.approx(1.0)
-        assert hiit_2.hr_observed == pytest.approx(1.0)
         assert hiit_2.qol_annual > hiit_1.qol_annual
-        assert hiit_1.to_intervention(pub_bias_shrinkage=0.30).mortality is None
-        assert hiit_2.to_intervention(pub_bias_shrinkage=0.30).mortality is None
+        # The second session also doubles the expected VO2max gain, so the
+        # CRF mortality leg is stronger too (both are below the 1.0 null).
+        assert hiit_2.hr_observed < hiit_1.hr_observed < 1.0
+        assert hiit_1.to_intervention(pub_bias_shrinkage=0.30).mortality is not None
+        assert hiit_2.to_intervention(pub_bias_shrinkage=0.30).mortality is not None
 
     def test_cardio_mode_progression_orders_zone2_tempo_hiit(self):
         zone2 = CATALOG["zone2_cardio_2x_week"]
@@ -439,9 +438,12 @@ class TestPosteriorHrExposure:
         hiit_3 = CATALOG["hiit_3x_week"]
 
         assert hiit_3.log_sd > hiit_2.log_sd
-        assert hiit_3.conf_alpha / (
-            hiit_3.conf_alpha + hiit_3.conf_beta
-        ) < hiit_2.conf_alpha / (hiit_2.conf_alpha + hiit_2.conf_beta)
+        # Both take the calibrated exercise category prior, so their causal
+        # fractions are equal.
+        assert (hiit_3.conf_alpha, hiit_3.conf_beta) == (
+            hiit_2.conf_alpha,
+            hiit_2.conf_beta,
+        )
 
     def test_public_rankability_keeps_true_free_behavioral_items(self):
         assert is_publicly_rankable(CATALOG["hiit_2x_week"]) is True

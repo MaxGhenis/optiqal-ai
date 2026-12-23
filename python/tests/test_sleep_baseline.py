@@ -239,7 +239,7 @@ def test_a_share_of_days_is_rough_until_three_months_count(snapshot, nights, sha
         1 - (0.30 * high / 0.35 + 0.70 * very_high / 0.08), abs=1e-3
     )
     note = build_additional_specs(baseline, context)["hiit_1x_week"].personalization
-    assert f"{100 * high}% of days at >=14 strain" in note
+    assert f"about {100 * high:.0f}% of days at >=14 strain" in note
 
 
 @pytest.mark.parametrize("scale", [0.0, 0.5, 2.0])
@@ -370,7 +370,7 @@ def test_each_average_goes_to_its_own_place(snapshot):
     ):
         assert baseline["derived"][name] == pytest.approx(value, abs=1e-3)
     note = build_additional_specs(baseline, context)["hiit_1x_week"].personalization
-    assert "avg strain 10 with 22.0% of days at >=14 strain" in note
+    assert "avg strain 10 with about 22% of days at >=14 strain" in note
 
 
 def test_duration_uses_asleep_columns_and_explicit_construct(snapshot):
@@ -543,7 +543,7 @@ def test_the_report_says_which_device_has_too_few_nights(snapshot):
     scores = "- Three-month Whoop recovery: too few nights; Eight Sleep score: 75"
     assert scores in sleep_lines(baseline)
     note = build_additional_specs(baseline, context)["hiit_1x_week"].personalization
-    assert note.startswith("Your Whoop has too few nights to show ")
+    assert "Whoop" not in note
 
 
 def test_no_nights_at_all(snapshot):

@@ -21,7 +21,12 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import yaml
 
-from .catalog import CATALOG, EVIDENCE_EFFECT_MULTIPLIERS, CatalogEntry
+from .catalog import (
+    CATALOG,
+    EVIDENCE_EFFECT_MULTIPLIERS,
+    EXERCISE_ITEM_IDS,
+    CatalogEntry,
+)
 from .combination import OVERLAP_MATRIX
 from .confounding import CATEGORY_PRIORS, STUDY_QUALITY_SHRINKAGE
 from .evidence import (
@@ -1036,7 +1041,8 @@ def generate_known_judgment_atoms(
 
     reasons: dict[str, str] = {}
     for item_id, entry in live_catalog.items():
-        prior = priors.get(entry.category, fallback_prior)
+        shared = "exercise" if item_id in EXERCISE_ITEM_IDS else entry.category
+        prior = priors.get(shared, fallback_prior)
         if (entry.conf_alpha, entry.conf_beta) != (prior.alpha, prior.beta):
             reasons[f"catalog:{item_id}:confounding_prior"] = (
                 "per-item (conf_alpha, conf_beta) "

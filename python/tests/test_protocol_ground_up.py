@@ -173,6 +173,20 @@ def test_hiit_three_times_weekly_does_not_exceed_two_for_current_baseline():
     assert hiit_3.high_qaly <= hiit_2.high_qaly
 
 
+def test_hiit_three_times_weekly_recovery_penalty_grows_with_sleep_need():
+    """sleep_need is a burden, so worse sleep makes the third session cost more."""
+    baseline = load_baseline()
+
+    def hiit_3_qol(sleep_need: float) -> float:
+        derived = {**baseline["derived"], "sleep_need": sleep_need}
+        specs = build_additional_specs({**baseline, "derived": derived})
+        spec = specs["hiit_3x_week"]
+        return spec.qol_annual - spec.qol_penalty_annual
+
+    assert hiit_3_qol(0.0) > hiit_3_qol(0.5) > hiit_3_qol(1.0)
+    assert hiit_3_qol(0.0) - hiit_3_qol(1.0) == pytest.approx(0.0008)
+
+
 def test_joint_fall_pathway_is_age_gated():
     spec = StackSpec(
         item_id="joint_test",
@@ -1591,8 +1605,15 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
     sleep_stack = payload["sleep_stack"]
     assert sleep_stack["state_count"] == sleep_stack["expected_state_count"] > 1
     assert sleep_stack["perspective"] == "cash"
-    # A published run reads neither private input: both surface as needing input.
-    assert payload["summary"]["needs_input"] == ["blood_pressure", "alcohol_intake"]
+    # A published run reads none of the private inputs, the synthetic DB's workout
+    # log included: each surfaces as needing input.
+    assert payload["summary"]["needs_input"] == [
+        "blood_pressure",
+        "alcohol_intake",
+        "strength_routine",
+        "interval_routine",
+        "workout_log",
+    ]
     assert payload["baseline"]["profile_inputs"]["hypertension"]["status"] == "unknown"
     assert "- Blood pressure: **needs input**" in out_md.read_text()
     assert "- Alcohol intake: **needs input**" in out_md.read_text()

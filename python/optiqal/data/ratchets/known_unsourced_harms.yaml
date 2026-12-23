@@ -91,9 +91,17 @@
   reason: 'fallback_disability_weight: Negative utility is an authored fraction of an IBS fallback disability
     weight for GI burden.'
   since: '2026-11-29'
+- id: negative_qol:hiit_1x_week
+  reason: 'authored_guess: Ground-up spec charges an authored recovery loss for a third weekly interval
+    session; no cited source gives the magnitude.'
+  since: '2026-12-22'
+- id: negative_qol:hiit_2x_week
+  reason: 'authored_guess: Ground-up spec charges an authored recovery loss for a third weekly interval
+    session; no cited source gives the magnitude.'
+  since: '2026-12-22'
 - id: negative_qol:hiit_3x_week
-  reason: 'authored_guess: Ground-up spec charges an authored recovery loss for a third weekly session;
-    no cited source gives the magnitude.'
+  reason: 'authored_guess: Ground-up spec charges an authored recovery loss for a third weekly interval
+    session; no cited source gives the magnitude.'
   since: '2026-12-22'
 - id: negative_qol:rapamycin_5mg_wk
   reason: 'authored_guess: Authored annual disutility for immunosuppression and side effects; no cited
@@ -107,6 +115,10 @@
   reason: 'authored_guess: Authored annual disutility for statin side effects; no cited source gives the
     magnitude.'
   since: '2026-11-29'
+- id: negative_qol:tempo_run_1x_week
+  reason: 'authored_guess: Ground-up spec charges an authored recovery loss for a third weekly interval
+    session; no cited source gives the magnitude.'
+  since: '2026-12-22'
 - id: rule:bleeding_stack
   reason: 'authored_guess: Authored event probability and loss for stacked antiplatelet items; no cited
     source.'

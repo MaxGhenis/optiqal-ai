@@ -264,10 +264,19 @@ NEGATIVE_QOL_EVIDENCE: Dict[str, HarmEvidence] = {
         "Ground-up spec charges authored lean-mass and off-label penalty rates; "
         "no cited source gives their magnitude."
     ),
-    "hiit_3x_week": _authored(
-        "Ground-up spec charges an authored recovery loss for a third weekly "
-        "session; no cited source gives the magnitude."
-    ),
+    # Any of these can be what makes a declared routine three sessions a week.
+    **{
+        item_id: _authored(
+            "Ground-up spec charges an authored recovery loss for a third weekly "
+            "interval session; no cited source gives the magnitude."
+        )
+        for item_id in (
+            "hiit_1x_week",
+            "hiit_2x_week",
+            "hiit_3x_week",
+            "tempo_run_1x_week",
+        )
+    },
 }
 
 
