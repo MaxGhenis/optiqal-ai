@@ -249,8 +249,9 @@ def simulate_combined_qaly(
     the limit, one more gain with a small causal share can lower a stack's value.
     The result for more than one member gives no causal fraction, because they may
     have different ones. It also takes the mean of each member's observed ratio, where
-    a single item keeps the spread around it. So the chance of harm of a stack can't be
-    compared with that of one item.
+    a single item keeps the spread around it. So a stack's gain and chance of harm
+    can't be compared exactly with those of one item: beside a member that has no
+    effect on mortality, an item's gain comes out a little lower than alone.
 
     The synthetic intervention carries every member's direct harms and the
     stack's interaction harms: its interaction tags are all members' tags

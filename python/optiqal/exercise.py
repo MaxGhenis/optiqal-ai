@@ -563,8 +563,8 @@ def item_doses(
     whether the person does them now or not. So a drop is the exact opposite of
     the add that undoes it, and a swap goes from one item's dose to the other's. There
     are two exceptions. When the log or the declared routine shows less than the whole
-    dose of a stack item, the rest is zero, and not less. And a log of both running and
-    other aerobic work can't say which of them was zone 2 (:func:`zone2_rest_range`).
+    dose of a stack item, the rest is zero, and not less. And a log of more than one
+    kind of work can't say which of it was zone 2 (:func:`zone2_rest_range`).
     """
     rest = max(0.0, current - from_stack)
     return rest, rest + item_dose
@@ -755,9 +755,8 @@ HIT_GAIN_SD = math.sqrt(
 # nothing (Lenk 2025, PMID 40976973: "no clear additional benefit" of 3x over
 # 2x/week HIIT in recreational runners).
 HIT_REFERENCE_SESSIONS_PER_WEEK = 2.0
-# Judgment: one tempo run sits halfway between easy running and one interval
-# session, as the catalog entry describes it ("intermediate"), so it counts as
-# half an interval session.
+# Judgment: one tempo run raises fitness more than easy running and less than an
+# interval session does, so it counts as half an interval session.
 TEMPO_SHARE_OF_ONE_HIIT_SESSION = 0.5
 
 # Each item's dose in interval sessions per week.
@@ -904,7 +903,11 @@ def zone2_rest_range(
     its 150 minutes come off at the weight that the log gave them. The log counts a
     minute of running as two, though the item is easy work wherever it's done. It doesn't
     say which sessions were the item. So the low end takes as much of the item as it can
-    out of the running, and the high end as little. An end below zero counts as zero.
+    out of the running, and the high end as little. Neither is below zero, because the
+    whole item is in the stack whatever the log shows of it.
+
+    Judgment: any run can be the item, also one that is the routine's interval or tempo
+    work, because the log doesn't tell them apart.
     """
     low, high = baseline.aerobic_equivalent_minutes_range
     if not in_stack:
@@ -916,7 +919,10 @@ def zone2_rest_range(
     most_run = min(own, without_lifting)
     least_run = min(running, max(0.0, own - other))
     extra = GUIDELINE_VIGOROUS_MINUTE_WEIGHT - 1.0
-    return low - own - extra * most_run, high - own - extra * least_run
+    return (
+        max(0.0, low - own - extra * most_run),
+        max(0.0, high - own - extra * least_run),
+    )
 
 
 def _zone2_values(curve, baseline: ExerciseBaseline, in_stack: bool):

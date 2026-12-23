@@ -372,7 +372,11 @@ def test_summary_ranges_are_ordered_and_roundtrip(rows, lift):
     assert 0.0 <= low <= high
     assert baseline.total_sessions == len(rows)
     payload = baseline.payload()
-    assert ex.exercise_baseline_from_payload(payload).payload() == payload
+    read = ex.exercise_baseline_from_payload(payload)
+    assert read.payload() == payload
+    assert ex.zone2_rest_range(read, in_stack=True) == pytest.approx(
+        ex.zone2_rest_range(baseline, in_stack=True), abs=0.01
+    )
 
 
 @PROPERTY
@@ -1133,12 +1137,20 @@ def test_dropping_an_item_and_adding_it_back_changes_nothing(
 @PROPERTY
 @given(
     rest=st.just(0.0) | st.floats(0.01, 900),
-    label=st.sampled_from(["walking", "running"]),
+    label=st.sampled_from(["walking", "running", "activity"]),
+    lift=st.just(0.0) | st.floats(0, 300),
 )
-def test_dropping_zone2_and_adding_it_back_changes_nothing(rest, label):
-    """Also for a person who runs it, though the log counts those minutes double."""
+def test_dropping_zone2_and_adding_it_back_changes_nothing(rest, label, lift):
+    """Also for a person who runs it, though the log counts those minutes double, and
+    when the log can't say how much of it is aerobic."""
     now, after_the_drop = (
-        _log(39, label, minutes * WEEKS / 39) if minutes else _aerobic_only(0.0)
+        ex.summarize_workouts(
+            [(label, minutes * WEEKS / 39)] * 39,
+            anchor_date=ANCHOR,
+            unlogged_lifting_minutes_per_week=lift,
+        )
+        if minutes
+        else _aerobic_only(0.0)
         for minutes in (rest + 150.0, rest)
     )
     for value in (
@@ -1216,15 +1228,15 @@ def test_zone2_in_the_stack_is_worth_the_last_150_minutes(minutes, gain):
         (150, 0, 0, 0, (0, 0)),
         (0, 150, 0, 0, (0, 0)),
         (210, 0, 0, 0, (120, 120)),
-        (75, 0, 0, 0, (-75, -75)),  # less than the item, so none is left
+        (75, 0, 0, 0, (0, 0)),  # less than the item, so none is left
         # Ten minutes are left, of walking or of running.
         (60, 100, 0, 0, (10, 20)),
         (150, 150, 0, 0, (150, 300)),
         # The activity is no aerobic work, or it holds the item.
-        (100, 0, 200, 0, (-50, 250)),
-        # An hour of the running is lifting, or none of it is.
-        (200, 0, 0, 60, (-10, 100)),
-        (200, 0, 0, 500, (-150, 100)),
+        (100, 0, 200, 0, (0, 250)),
+        # Some of the running is lifting, or none of it is.
+        (200, 0, 0, 40, (10, 100)),
+        (200, 0, 0, 500, (0, 100)),
     ],
 )
 def test_the_stacks_zone2_comes_off_the_log_at_its_weight_there(
