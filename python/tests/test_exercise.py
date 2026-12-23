@@ -1459,12 +1459,14 @@ def test_the_text_gives_both_ends_of_the_aerobic_range():
     """An hour of running a week, and half an hour that may be aerobic."""
     rows = [("running", 60.0), ("activity", 30.0)] * 13
     log = ex.summarize_workouts(rows, anchor_date=ANCHOR)
-    text = ex.zone2_personalization(log, 0.0, 0.95)
-    assert "with 120-150 moderate-equivalent aerobic minutes a week by label." in text
-    assert (
-        "Aerobic volume is 120-150 moderate-equivalent min/week against the "
-        "150-minute guideline. The item is 150 minutes a week."
-    ) in text
+    # The whole volume, also when the item is part of it.
+    for in_stack, item in ((False, "150 minutes a week."), (True, "in your stack, ")):
+        text = ex.zone2_personalization(log, 0.0, 0.95, in_stack=in_stack)
+        assert "with 120-150 moderate-equivalent aerobic minutes a week" in text
+        assert (
+            "Aerobic volume is 120-150 moderate-equivalent min/week against the "
+            f"150-minute guideline. The item is {item}"
+        ) in text
 
 
 def test_a_long_week_is_written_out():
