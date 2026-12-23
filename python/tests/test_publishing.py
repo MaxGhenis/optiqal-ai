@@ -96,20 +96,55 @@ def other_logs(tmp_path_factory):
     return path
 
 
-def _close_the_private_logs(patch):
-    def opened(*args):
-        raise AssertionError("a private log was opened")
+# The functions that open a private log.
+LOG_READERS = [
+    (pgu, "read_blood_pressure"),
+    (pgu, "read_alcohol_intake"),
+]
 
-    for reader in ("read_blood_pressure", "read_alcohol_intake"):
-        patch.setattr(pgu, reader, opened)
+
+@contextlib.contextmanager
+def _watched(context):
+    """Lists every look at a private answer in ``context`` or at a private log.
+
+    The answers and logs stay what they are. So a leak changes what a run writes, as
+    it would outside the tests, and code that catches errors can't hide a look.
+    """
+    looks = []
+    answers = [context.self_reported_routine]
+    profiles = [context.profile, *(context.profile_resolution or ())]
+
+    def look(self, name):
+        private = name in pub.UNANSWERED or name == "__dict__"
+        if any(self is answer for answer in answers) or (
+            private and any(self is profile for profile in profiles)
+        ):
+            looks.append(name)
+        return object.__getattribute__(self, name)
+
+    def watched_reader(name, read):
+        def opened(*args, **kwargs):
+            looks.append(name)
+            return read(*args, **kwargs)
+
+        return opened
+
+    with pytest.MonkeyPatch.context() as patch:
+        for kind in (Profile, SelfReportedRoutine):
+            patch.setattr(kind, "__getattribute__", look)
+        for module, name in LOG_READERS:
+            patch.setattr(module, name, watched_reader(name, getattr(module, name)))
+        yield looks
 
 
-def test_a_published_run_does_not_open_the_private_logs(monkeypatch):
+def test_a_published_run_does_not_open_the_private_logs():
     """Not even to throw away what it reads: an error could show a reading."""
-    _close_the_private_logs(monkeypatch)
-    _loaded(_context(_answers()))
-    with pytest.raises(AssertionError, match="a private log was opened"):
-        pgu.load_baseline(_context(_answers()))
+    context = _context(_answers())
+    with _watched(context) as looks:
+        _loaded(context)
+        assert looks == []
+        pgu.load_baseline(context)
+    assert {name for _, name in LOG_READERS} <= set(looks)
 
 
 def _resolved(context):
@@ -165,68 +200,42 @@ def test_the_answers_and_logs_do_reach_a_private_run(other_logs):
     assert logs["profile_inputs"]["alcohol"]["drinks_per_week"] == 14.0
 
 
-def _looked_at(*args):
-    raise AssertionError("a private answer was read")
-
-
-class _Sealed:
-    """Stands for a private object: anything but ``is None`` fails the test."""
-
-    __getattribute__ = __repr__ = __str__ = __format__ = _looked_at
-    __bool__ = __eq__ = __hash__ = __iter__ = __len__ = _looked_at
-
-
-class _SealedProfile(Profile):
-    """A profile whose private fields fail the test when they are read."""
-
-    def __getattribute__(self, name):
-        if name in {*pub.UNANSWERED, "__dict__"} and (
-            "sealed" in object.__getattribute__(self, "__dict__")
-        ):
-            _looked_at()
-        return super().__getattribute__(name)
-
-
-def _sealed(context):
-    """``context`` with its private answers in place, but not to be looked at.
-
-    ``without_private_inputs`` replaces them without a look, and the profile that it
-    makes is open again.
-    """
-    values = {f.name: getattr(context.profile, f.name) for f in fields(Profile)}
-    profile = _SealedProfile(**values)
-    object.__setattr__(profile, "sealed", True)
-    private = ("self_reported_routine", "profile_resolution")
-    hidden = {name: _Sealed() for name in private if getattr(context, name) is not None}
-    return replace(context, profile=profile, **hidden)
-
-
-def test_a_look_at_a_sealed_answer_fails():
+def test_every_look_at_a_private_answer_is_seen():
     """The published runs below rest on this."""
     context = _resolved(_context(ANSWERS["everything"]))
-    sealed = _sealed(context)
-    looks = [
-        *(lambda name=name: getattr(sealed.profile, name) for name in pub.UNANSWERED),
-        lambda: str(sealed.profile),
-        lambda: vars(sealed.profile),
-        lambda: sealed.profile.expected_hypertension,
-        lambda: sealed.self_reported_routine.taking_bp_medication,
-        lambda: f"{sealed.self_reported_routine}",
-        lambda: bool(sealed.profile_resolution),
-        lambda: pgu.load_baseline(sealed),
+    profile, routine = context.profile, context.self_reported_routine
+
+    def swallowed():
+        with contextlib.suppress(Exception):
+            raise ValueError(profile.alcohol_drinks_per_week)
+
+    looks_at = [
+        *(lambda name=name: getattr(profile, name) for name in pub.UNANSWERED),
+        lambda: str(profile),
+        lambda: vars(profile),
+        lambda: profile == pgu.resolve_protocol_context(None).profile,
+        lambda: profile.expected_hypertension,
+        lambda: replace(profile, age=50),
+        lambda: routine.taking_bp_medication,
+        lambda: f"{routine}",
+        lambda: routine == SelfReportedRoutine(),
+        lambda: context.profile_resolution[0].has_hypertension,
+        swallowed,
     ]
-    for look in looks:
-        with pytest.raises(AssertionError, match="a private answer was read"):
+    with _watched(context) as looks:
+        for look in looks_at:
             look()
-    cleared = pub.without_private_inputs(sealed)
-    assert cleared.profile.has_hypertension is False
-    assert vars(cleared.profile) == vars(pub.without_private_inputs(context).profile)
+            assert looks
+            looks.clear()
+        cleared = pub.without_private_inputs(context)
+        assert cleared.profile.has_hypertension is False
+        assert looks == []
 
 
 @pytest.mark.parametrize("name", ANSWERS)
 def test_a_published_run_clears_every_answer_without_a_look(name, monkeypatch, capfd):
     """And it prints nothing before that."""
-    context = _sealed(_resolved(_context(ANSWERS[name])))
+    context = _resolved(_context(ANSWERS[name]))
 
     class LoadedError(Exception):
         pass
@@ -235,8 +244,9 @@ def test_a_published_run_clears_every_answer_without_a_look(name, monkeypatch, c
         raise LoadedError(cleared)
 
     monkeypatch.setattr(pgu, "load_baseline", load)
-    with pytest.raises(LoadedError) as loaded:
+    with _watched(context) as looks, pytest.raises(LoadedError) as loaded:
         pgu.main(context)
+    assert looks == []
     [cleared] = loaded.value.args
     assert vars(cleared.profile).items() >= pub.UNANSWERED.items()
     assert cleared.self_reported_routine is cleared.profile_resolution is None
@@ -247,14 +257,12 @@ def _written(context, folder):
     """The bytes of the two files ``main`` writes, and of what it prints."""
     folder.mkdir()
     out = folder / "out.json", folder / "out.md"
-    with pytest.MonkeyPatch.context() as patch:
+    with pytest.MonkeyPatch.context() as patch, _watched(context) as looks:
         patch.setattr(pgu, "N_SIMULATIONS", 64)
-        if not context.publish_personal_inputs:
-            _close_the_private_logs(patch)
-            context = _sealed(context)
         patch.setattr(pgu.time, "perf_counter", lambda: 0.0)
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             pgu.main(replace(context, output_json=out[0], output_md=out[1]))
+    assert bool(looks) == context.publish_personal_inputs, looks
     text = printed.getvalue().replace(str(folder), "")
     return *(path.read_bytes() for path in out), text.encode()
 

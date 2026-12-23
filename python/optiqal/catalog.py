@@ -90,7 +90,7 @@ class ProfileEffectRule:
             return False
         if (
             self.has_hypertension is not None
-            and profile.has_hypertension != self.has_hypertension
+            and profile.known_hypertension != self.has_hypertension
         ):
             return False
         if (
@@ -630,23 +630,6 @@ class CatalogEntry:
         """
         if profile is None:
             return 1.0
-        p_hypertension = getattr(profile, "hypertension_probability", None)
-        if p_hypertension is not None and any(
-            rule.has_hypertension is not None for rule in self.profile_effect_rules
-        ):
-            # Hypertension status unknown: take the expectation over the two
-            # statuses instead of reading an unrecorded BP as normotensive. That is
-            # right where this is the only factor that depends on the status, as on
-            # the ground-up path. Where another one does, that one needs a known
-            # status and stops (``Profile.known_hypertension``).
-            p = float(p_hypertension)
-            with_htn = self.profile_effect_multiplier(
-                replace(profile, has_hypertension=True, hypertension_probability=None)
-            )
-            without_htn = self.profile_effect_multiplier(
-                replace(profile, has_hypertension=False, hypertension_probability=None)
-            )
-            return p * with_htn + (1.0 - p) * without_htn
         multiplier = 1.0
         for rule in self.profile_effect_rules:
             if rule.matches(profile):

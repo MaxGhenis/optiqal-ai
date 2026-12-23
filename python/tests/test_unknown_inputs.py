@@ -47,6 +47,11 @@ from optiqal.protocol_ground_up import (
     resolve_hypertension_input,
     resolve_protocol_context,
 )
+from optiqal.sleep import (
+    SleepMetrics,
+    estimate_sleep_burden,
+    sleep_baseline_mortality_multiplier,
+)
 
 CATEGORIES = ("exercise", "diet", "sleep", "stress", "smoking", "supplement")
 
@@ -277,6 +282,15 @@ PUBLIC_READERS = {
         )
         for entry in (_STATIN, _ASPIRIN, _GLP1)
     },
+    **{
+        f"multiplier of {entry.id}": entry.profile_effect_multiplier
+        for entry in (_STATIN, _ASPIRIN)
+    },
+    "hazard corrected for bias": lambda p: _STATIN.corrected_hr_observed(0.3, p),
+    # An item built for a known status, and then used for an unknown one.
+    "hazard of an item from elsewhere": lambda p: (
+        combine_intervention_effects(_built(_profile(), _STATIN), p).combined_hr
+    ),
     "hazard of a strong stack": lambda p: (
         combine_intervention_effects(_strong_stack(p), p).combined_hr
     ),
@@ -317,12 +331,12 @@ PUBLIC_READERS = {
 
 @pytest.mark.parametrize("reader", PUBLIC_READERS)
 def test_the_public_path_needs_a_known_status(reader):
-    """Each applies more than one factor, a limit or a threshold to the status, so an
-    average made before that is another number than the average of the results."""
+    """More than one factor, a limit or a threshold may depend on it, so an average made
+    before the last of them is another number than the average of the results."""
     read = PUBLIC_READERS[reader]
     person = {"age": 50, "activity_level": "light"}
     for p in (0.001, 0.5, 0.999):
-        with pytest.raises(ValueError, match="status is unknown.*average the results"):
+        with pytest.raises(ValueError, match="status is unknown.*run it once for each"):
             read(_profile(**person, hypertension_probability=p))
     no, yes = (
         read(_profile(**person, has_hypertension=status)) for status in (False, True)
@@ -332,6 +346,24 @@ def test_the_public_path_needs_a_known_status(reader):
     # A probability of 0 or 1 is an answer.
     assert read(_profile(**person, hypertension_probability=0)) == no
     assert read(_profile(**person, hypertension_probability=1)) == yes
+
+
+@pytest.mark.parametrize(
+    "field, wrong, kind",
+    [
+        ("taking_bp_medication", "sometimes", "true or false"),
+        ("alcohol_drinks_per_week", "sometimes", "a number"),
+        ("hypertension_probability", True, "a number"),
+    ],
+)
+@pytest.mark.parametrize("holder", ["report", "profile"])
+def test_a_wrong_answer_is_told_how_to_say_unknown(field, wrong, kind, holder):
+    with pytest.raises(ValueError) as error:
+        if holder == "report":
+            pgu.SelfReportedRoutine(**{field: wrong})
+        else:
+            replace(pgu.resolve_protocol_context(None).profile, **{field: wrong})
+    assert str(error.value) == f"{field} must be {kind}, or null if unknown"
 
 
 def test_the_message_does_not_repeat_the_probability():
@@ -356,14 +388,14 @@ def test_a_modifier_without_the_status_takes_an_unknown_one(category):
     diabetes=st.booleans(),
     bmi=st.sampled_from(["normal", "overweight", "obese", "severely_obese"]),
 )
-def test_profile_effect_multiplier_is_the_expectation_over_status(
-    item_id, p, diabetes, bmi
-):
+def test_the_ground_up_effect_is_the_expectation_over_status(item_id, p, diabetes, bmi):
     entry = CATALOG[item_id]
     base = _profile(has_diabetes=diabetes, bmi_category=bmi)
     yes = entry.profile_effect_multiplier(replace(base, has_hypertension=True))
     no = entry.profile_effect_multiplier(replace(base, has_hypertension=False))
-    mixed = entry.profile_effect_multiplier(replace(base, hypertension_probability=p))
+    mixed = pgu.expected_profile_effect(
+        entry, replace(base, hypertension_probability=p)
+    )
     assert mixed == pytest.approx(p * yes + (1 - p) * no, rel=1e-12, abs=1e-15)
 
 
@@ -371,10 +403,9 @@ def test_profile_effect_multiplier_is_the_expectation_over_status(
 def test_degenerate_probabilities_equal_the_known_status_exactly(p):
     for entry in CATALOG.values():
         known = entry.profile_effect_multiplier(_profile(has_hypertension=bool(p)))
-        assert (
-            entry.profile_effect_multiplier(_profile(hypertension_probability=p))
-            == known
-        )
+        stated = _profile(hypertension_probability=p)
+        assert entry.profile_effect_multiplier(stated) == known
+        assert pgu.expected_profile_effect(entry, stated) == known
     for category in CATEGORIES:
         known = get_intervention_modifier(_profile(has_hypertension=bool(p)), category)
         assert (
@@ -429,7 +460,7 @@ def test_statin_transport_rises_under_the_prior():
     p = hypertension_prevalence_prior(40, "male")["probability"]
     no = statin.profile_effect_multiplier(_profile())
     yes = statin.profile_effect_multiplier(_profile(has_hypertension=True))
-    mixed = statin.profile_effect_multiplier(_profile(hypertension_probability=p))
+    mixed = pgu.expected_profile_effect(statin, _profile(hypertension_probability=p))
     assert no < mixed < yes
     assert mixed == pytest.approx(p * yes + (1 - p) * no)
 
@@ -516,7 +547,7 @@ def test_every_item_takes_the_average_over_the_two_statuses(person, p):
 def test_the_hazard_that_a_personal_run_simulates_is_the_average(
     person, p, monkeypatch
 ):
-    """Of every item, after each factor that depends on the status has been applied."""
+    """Of every item, for someone who sleeps badly, with every later factor applied."""
     changes, labs, cardio_need = PEOPLE[person]
     baseline = load_baseline()
     baseline = {
@@ -525,13 +556,22 @@ def test_the_hazard_that_a_personal_run_simulates_is_the_average(
         "derived": {**baseline["derived"], "cardio_need": cardio_need},
     }
 
+    # Breathing trouble that a sleep study confirmed lowers survival, and the drug
+    # relieves some of it.
+    sleep = replace(
+        estimate_sleep_burden(SleepMetrics(duration_hours=5.5, spo2=91.0)),
+        breathing_mortality_gate=1.0,
+    )
+    assert sleep_baseline_mortality_multiplier(sleep) > 1.0
+
     class SimulatedError(Exception):
         pass
 
     def simulate(intervention, profile, **settings):
         raise SimulatedError(
             math.log(intervention.mortality.hazard_ratio.mean)
-            * get_intervention_modifier(profile, intervention.category)
+            * get_intervention_modifier(profile, intervention.category),
+            math.log(settings["global_intervention_hr_multiplier"]),
         )
 
     monkeypatch.setattr(pgu, "simulate_qaly_profile_vectorized", simulate)
@@ -546,23 +586,27 @@ def test_the_hazard_that_a_personal_run_simulates_is_the_average(
         hazards = {}
         for item_id, spec in specs.items():
             with pytest.raises(SimulatedError) as simulated:
-                pgu.simulate_structured_qaly(spec, item_id, None, profile)
-            hazards[item_id] = simulated.value.args[0]
+                pgu.simulate_structured_qaly(spec, item_id, sleep, profile)
+            for part, value in zip(("own", "sleep"), simulated.value.args):
+                hazards[item_id, part] = value
         return hazards
 
     yes, no = log_hazards(has_hypertension=True), log_hazards(has_hypertension=False)
     mixed = log_hazards(hypertension_probability=p)
     assert yes.keys() == no.keys() == mixed.keys()
-    moved = {item_id for item_id in yes if yes[item_id] != no[item_id]}
+    moved = {key for key in yes if yes[key] != no[key]}
     if person == "lean":
-        assert {"statin_5mg", "aspirin_81mg"} <= moved
+        assert {("statin_5mg", "own"), ("aspirin_81mg", "own")} <= moved
     else:
-        assert "semaglutide" in moved
-    for item_id, value in mixed.items():
-        # Semaglutide's own hazard ratio is rounded to 6 decimals.
-        rounding = 2e-6 if item_id == "semaglutide" else 1e-12
-        average = p * yes[item_id] + (1 - p) * no[item_id]
-        assert value == pytest.approx(average, abs=rounding), item_id
+        assert ("semaglutide", "own") in moved
+    if person == "overweight":
+        assert ("semaglutide", "sleep") in moved
+    for key, value in mixed.items():
+        # Semaglutide's own hazard ratio is rounded to 6 decimals, and its sleep
+        # relief to 4.
+        rounding = 1e-5 if key[0] == "semaglutide" else 1e-12
+        average = p * yes[key] + (1 - p) * no[key]
+        assert value == pytest.approx(average, abs=rounding), key
 
 
 def test_a_need_score_at_its_cap_is_not_read_as_a_diagnosis():

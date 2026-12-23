@@ -77,7 +77,8 @@ def resolve_protocol_profile(
     """The profile a private run of the protocol pipeline models.
 
     The profile set in code with the hypertension status (or prior) and alcohol
-    intake that ``load_baseline`` resolved from health.db and the self-report.
+    intake that ``load_baseline`` resolved from health.db and the self-report. The
+    catalog stops on a status that is still unknown (``Profile.known_hypertension``).
     """
     context = resolve_protocol_context(context)
     baseline = baseline or load_protocol_baseline(context)

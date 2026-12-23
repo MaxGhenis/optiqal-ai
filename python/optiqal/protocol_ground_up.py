@@ -1130,6 +1130,23 @@ def profile_adjusted_observed_hr(observed_hr: float, multiplier: float) -> float
     return float(math.exp(math.log(observed_hr) * multiplier))
 
 
+def expected_profile_effect(entry: CatalogEntry, profile: Profile) -> float:
+    """The entry's effect multiplier, averaged when the hypertension status is unknown.
+
+    It multiplies the log of the hazard ratio, so this averages the effect on that
+    scale. That holds because no later step of a ground-up estimate applies a factor
+    or a limit that depends on the status.
+    """
+    yes, no = (
+        entry.profile_effect_multiplier(
+            replace(profile, has_hypertension=status, hypertension_probability=None)
+        )
+        for status in (True, False)
+    )
+    p = profile.expected_hypertension
+    return p * yes + (1.0 - p) * no
+
+
 def profile_payload(profile: Profile) -> dict[str, Any]:
     """Serialize profile fields without leaking derived genetic details."""
     payload = asdict(replace(profile, genetic_profile=None))
@@ -4739,7 +4756,7 @@ def simulate_structured_qaly(
     resolved = resolve_stack_spec(spec, catalog_entry)
     active_profile = profile or PROFILE
     profile_effect_multiplier = (
-        catalog_entry.profile_effect_multiplier(active_profile)
+        expected_profile_effect(catalog_entry, active_profile)
         if resolved.apply_profile_effect_rules
         else 1.0
     )
