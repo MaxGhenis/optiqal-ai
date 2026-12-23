@@ -815,7 +815,8 @@ def test_unknown_log_uses_the_flagged_population_prior(reason, anchor):
     assert ex.zone2_observed_hr(baseline, in_stack=True)[0] == zone2_hr
     assert ex.zone2_guideline_gain(baseline) == pytest.approx((1 - p_aer) * 0.5)
     summary = ex.exercise_routine_summary(baseline)
-    assert "is not used" in summary and "population prior" in summary
+    # The other items print this too, and none of them reads the aerobic minutes.
+    assert f"is not used ({reason}), so zone 2's value uses a population" in summary
     text = ex.zone2_personalization(baseline, 0.2655, zone2_hr)
     assert "adds 27% of the guideline to the rest of your routine, averaged" in text
 
@@ -1248,6 +1249,8 @@ def test_zone2_in_the_stack_is_worth_the_last_150_minutes(minutes, gain):
         # Some of the running is lifting, or none of it is.
         (200, 0, 0, 40, (20, 100)),
         (200, 0, 0, 500, (0, 100)),
+        # With 60 minutes of the run lifting, only 40 can be the item.
+        (100, 300, 0, 60, (190, 350)),
     ],
 )
 def test_the_stacks_zone2_comes_off_the_log_at_its_weight_there(

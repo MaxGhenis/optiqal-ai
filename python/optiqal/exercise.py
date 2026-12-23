@@ -1007,7 +1007,7 @@ def exercise_routine_summary(
 ) -> str:
     """What the log and the declared routine show, generated from the data."""
     prior = (
-        f"so aerobic volume uses a population prior "
+        f"so zone 2's value uses a population prior "
         f"({POPULATION_SHARE_MEETING_AEROBIC:.0%} of US adults meet the aerobic "
         "guideline, NHIS 2020)."
     )
