@@ -911,9 +911,8 @@ def test_zone2_text_states_the_lift_and_run_caveat():
     text = lifted["zone2_cardio_2x_week"].personalization
     minutes = baseline["exercise_90d"]["unlogged_lifting_minutes_per_week"]
     assert minutes > 0
-    assert (
-        f"doesn't show {minutes:.0f} minutes a week of the lifting you declared" in text
-    )
+    assert f"doesn't show {minutes:.0f} minutes a week of your routine's" in text
+    assert "a session counts as 20 minutes if you gave no length" in text
     log = _log(39, minutes=30.0)
     text = ex.zone2_personalization(log, 0.0, 0.95)
     assert "Aerobic volume is 180 moderate-equivalent min/week" in text

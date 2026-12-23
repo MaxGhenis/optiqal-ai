@@ -139,7 +139,7 @@ class ExerciseBaseline:
     total_sessions: int
     aerobic_equivalent_minutes_range: tuple[float, float]
     unmapped_labels: tuple[str, ...]
-    # The declared lifting that the log doesn't show, which the running may hold.
+    # The routine's lifting that the running may hold: 0 if the log has no run.
     unlogged_lifting_minutes_per_week: float = 0.0
     volume_known: bool = True
     running_sessions: int = 0  # in the whole window, like ``total_sessions``
@@ -258,11 +258,11 @@ def _session_lengths(
 ) -> list[tuple[str, float | None]]:
     """``(normalized label, minutes)`` with missing lengths filled in.
 
-    Judgment: a missing length is not zero minutes. It is the mean of the
-    sessions with the same label, or else of the sessions that are sure to be
-    aerobic. An ambiguous session takes the mean of all that can be aerobic
-    instead. No other session does, because then an ambiguous session could raise the
-    low end of the range. The length stays None when none of those has one.
+    Judgment: a missing length is not zero minutes. It is the mean of the sessions
+    with the same label. If none of them has a length, a session that is sure to be
+    aerobic takes the mean of all such sessions, and an ambiguous one the mean of all
+    that can be aerobic. The first can't take the second's, because then an ambiguous
+    session could raise the low end of the range. Any other length stays None.
     """
     sessions = [
         (normalize_label(activity), _duration_minutes(duration))
@@ -638,10 +638,13 @@ def unlogged_lifting_minutes_per_week(
     """The routine's weekly lifting that the log may show as running, in minutes.
 
     That is every lifting session of the routine that the log doesn't file under a
-    lifting label. Judgment: no aerobic label but running hides lifting. How the lifting
-    is spread over the runs is unknown, and some of it may be in none. So the low end of
-    the aerobic range takes all of it out of the running, down to zero. Other workouts
-    matter only to a routine declared as a share of them.
+    lifting label. How it is spread over the runs is unknown, and some of it may be in
+    none. So the low end of the aerobic range takes all of it out of the running, down
+    to zero. Other workouts matter only to a routine declared as a share of them.
+
+    Judgment: no aerobic label but running hides lifting. A session filed as lifting is
+    one whole session of the routine, however long it was. A routine that gives no
+    length has the strength item's own (``STRENGTH_DEFAULT_MINUTES_PER_SESSION``).
     """
     dose = resolve_strength_dose(routine, baseline)
     if not (dose.known and baseline.running_sessions and dose.minutes_per_session):
@@ -1110,9 +1113,11 @@ def zone2_personalization(
     volume = baseline.aerobic_equivalent_minutes_range
     caveat = (
         " Running-labelled sessions can include lifting. The log doesn't show "
-        f"{baseline.unlogged_lifting_minutes_per_week:.0f} minutes a week of the lifting "
-        "you declared, so the low end takes them out of the running (all of it, if it "
-        "is less)."
+        f"{baseline.unlogged_lifting_minutes_per_week:.0f} minutes a week of your "
+        "routine's lifting (a session counts as "
+        f"{STRENGTH_DEFAULT_MINUTES_PER_SESSION:.0f} minutes if you gave no length). So "
+        "the low end takes them out of the running, or all of the running if that is "
+        "less."
         if baseline.unlogged_lifting_minutes_per_week > 0
         else " Running-labelled sessions can include lifting, which would make "
         "these minutes overstate aerobic volume."

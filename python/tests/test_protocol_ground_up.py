@@ -1642,6 +1642,7 @@ def test_main_runs_to_temp_dir_and_writes_valid_outputs(tmp_path, monkeypatch):
     report = protocol_ground_up.render_markdown(payload)
     assert report.count("| swap |") == len(swaps)
     assert "Marginal Decisions has the difference" in report
+    assert "takes out every item that the new one can't be combined with" in report
 
 
 @pytest.mark.slow
