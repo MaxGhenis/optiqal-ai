@@ -205,6 +205,7 @@ def _request_sleep_metrics(
     The profile's ``sleep_hours_per_night`` is validated on every request and
     supplies the duration whenever ``sleep_metrics`` omits ``duration_hours``,
     so adding other sleep metrics never discards the reported sleep duration.
+    Typed hours carry no spread, so no field sets ``duration_sd_hours``.
     """
     sleep_hours = _optional_bounded_number(
         profile_payload.get("sleep_hours_per_night"),

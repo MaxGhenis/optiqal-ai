@@ -48,6 +48,13 @@ class SleepMetrics:
     snore_pct: Optional[float] = None
     sleep_debt_min: Optional[float] = None
     airway_response_signal: Optional[float] = None
+    # Standard deviation of ``duration_hours`` as an estimate of habitual
+    # duration on the scale of the 7 h threshold (measurement, sampling and
+    # construct-calibration error). Only the personal run, which reads devices,
+    # sets it. None means no measurement uncertainty is known, as for hours a
+    # person types into the public tool: the duration burden then carries only
+    # the threshold uncertainty.
+    duration_sd_hours: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -367,14 +374,102 @@ SLEEP_COMPONENT_BENEFIT_TAGS = {
 }
 
 
-def _duration_burden(duration_hours: Optional[float]) -> float:
+# Burden ramps of the duration component: full burden 1.5 h below the 7 h
+# short-sleep threshold and 2 h above the 9 h long-sleep threshold.
+# Watson et al. 2015 AASM/SRS consensus (PMID 26039963) recommends 7 or more
+# hours for adults. Its methodology paper (PMID 26235159, PMC4513271, read
+# 2026-11-29) calls self-report "the method most relevant to clinical, public
+# health, and policy recommendations", so the thresholds are on the
+# self-report scale. https://pubmed.ncbi.nlm.nih.gov/26039963/
+# Judgment: the ramp widths (1.5 h, 2 h) are authored, not from the paper.
+SHORT_SLEEP_THRESHOLD_H = 7.0
+SHORT_SLEEP_RAMP_H = 1.5
+LONG_SLEEP_THRESHOLD_H = 9.0
+LONG_SLEEP_RAMP_H = 2.0
+
+# Watson et al. 2015 methodology (PMID 26235159, PMC4513271, read 2026-11-29):
+# "Panel members voted on the appropriateness of one-hour increments ranging
+# from 5 to 10 hours of sleep", in bins <5, 5-6, 6-7, 7-8, 8-9, 9-10, >=10 h.
+# Voting summary: consensus that "6 hours of sleep or less was inappropriate"
+# and that "7-9 hours of sleep were appropriate"; for 9 or more hours,
+# appropriateness "could not be ascertained with certainty"; "Consensus could
+# not be reached regarding the appropriateness of sleep durations in the 6-7
+# hour range, but the median vote indicated this duration was in the
+# inappropriate range". https://pmc.ncbi.nlm.nih.gov/articles/PMC4513271/
+# So the consensus puts the short-sleep edge in [6, 7] h, with the median vote
+# leaning to 7 h, rules out an edge between 7 and 9 h, and leaves it open above 9.
+# Judgment: DURATION_THRESHOLD_SD_H = 1/sqrt(12) = 0.289 h, the SD of a uniform
+# error over one 1 h voting bin, centred on each edge. duration_burden gives a
+# normal error that SD. Half of that spread falls between 7 and 9 h, which the
+# panel ruled out, so just inside the range the burden is slightly overstated:
+# by about 0.00044 QALY a year at 7 h, where it is largest. A uniform prior on
+# [6, 7] would ignore the median vote and understate it below 7 h.
+DURATION_THRESHOLD_SD_H = 1.0 / math.sqrt(12.0)
+
+
+def _normal_cdf(z: float) -> float:
+    return 0.5 * math.erfc(-z / math.sqrt(2.0))
+
+
+def _normal_pdf(z: float) -> float:
+    return math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
+
+
+def _expected_positive_part(mean: float, sd: float) -> float:
+    """E[max(0, X)] for X ~ Normal(mean, sd^2), sd > 0.
+
+    E[max(0, X)] = mean * Phi(mean / sd) + sd * phi(mean / sd).
+    """
+    z = mean / sd
+    return max(0.0, mean * _normal_cdf(z) + sd * _normal_pdf(z))
+
+
+def _expected_ramp(gap_mean: float, gap_sd: float, width: float) -> float:
+    """E[clamp(G / width, 0, 1)] for G ~ Normal(gap_mean, gap_sd^2).
+
+    clamp(g / w, 0, 1) = (max(0, g) - max(0, g - w)) / w, and each positive
+    part has the closed-form normal expectation above.
+    """
+    if gap_sd <= 0.0:
+        return _clamp(gap_mean / width)
+    return _clamp(
+        (
+            _expected_positive_part(gap_mean, gap_sd)
+            - _expected_positive_part(gap_mean - width, gap_sd)
+        )
+        / width
+    )
+
+
+def duration_burden(
+    duration_hours: Optional[float],
+    duration_sd_hours: Optional[float] = None,
+    *,
+    threshold_sd_hours: float = DURATION_THRESHOLD_SD_H,
+) -> float:
+    """Expected duration burden with uncertain habitual duration and thresholds.
+
+    Habitual duration H ~ Normal(duration_hours, duration_sd_hours^2) and each
+    threshold T ~ Normal(T0, threshold_sd_hours^2), independent. The short-sleep
+    ramp depends only on 7 - H and the long-sleep ramp only on H - 9, each with
+    variance sd_H^2 + sd_T^2, so the expectation is the sum of two closed-form
+    normal ramp expectations. It is smooth in the mean, has no kink at 7 h, and
+    equals the ramps themselves when both SDs are zero.
+    """
     if duration_hours is None:
         return 0.0
-    if duration_hours < 7.0:
-        return _clamp((7.0 - duration_hours) / 1.5)
-    if duration_hours > 9.0:
-        return _clamp((duration_hours - 9.0) / 2.0)
-    return 0.0
+    sd_h = 0.0 if duration_sd_hours is None else float(duration_sd_hours)
+    sd_t = float(threshold_sd_hours)
+    if not (math.isfinite(sd_h) and sd_h >= 0.0):
+        raise ValueError("duration_sd_hours must be a finite number >= 0")
+    if not (math.isfinite(sd_t) and sd_t >= 0.0):
+        raise ValueError("threshold_sd_hours must be a finite number >= 0")
+    total_sd = math.hypot(sd_h, sd_t)
+    mean = float(duration_hours)
+    return _clamp(
+        _expected_ramp(SHORT_SLEEP_THRESHOLD_H - mean, total_sd, SHORT_SLEEP_RAMP_H)
+        + _expected_ramp(mean - LONG_SLEEP_THRESHOLD_H, total_sd, LONG_SLEEP_RAMP_H)
+    )
 
 
 def _continuity_burden(
@@ -474,7 +569,7 @@ def estimate_sleep_burden(
 ) -> SleepBurdenEstimate:
     """Estimate annual direct QALY burden from a sleep phenotype."""
     burdens = {
-        "duration": _duration_burden(metrics.duration_hours),
+        "duration": duration_burden(metrics.duration_hours, metrics.duration_sd_hours),
         "continuity": _continuity_burden(metrics.waso_min, metrics.latency_min),
         "quality": _quality_burden(metrics.sleep_quality_score),
         "regularity": _regularity_burden(

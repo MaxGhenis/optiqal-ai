@@ -17,6 +17,8 @@ import os
 import sqlite3
 from datetime import date, timedelta
 
+import pytest
+
 # Columns load_baseline() reads from sleep_nights (a subset of the real schema).
 _SLEEP_COLUMNS = [
     "whoop_recovery",
@@ -52,10 +54,6 @@ def _build_synthetic_health_db(path: str) -> None:
         + ")"
     )
     cur.execute("CREATE TABLE bloodwork (date TEXT, marker TEXT, value REAL)")
-    cur.execute(
-        "CREATE TABLE body_comp (date TEXT, weight_kg REAL, body_fat_pct REAL, "
-        "muscle_mass_kg REAL, source TEXT)"
-    )
 
     # 200 nights of deterministic, neutral synthetic sleep data ending today.
     today = date.today()
@@ -109,16 +107,6 @@ def _build_synthetic_health_db(path: str) -> None:
             (today.isoformat(), marker, value),
         )
 
-    # Clearly-lean synthetic body comp (BMI ~21.5 at the model's 1.78m default)
-    # so the "lean low-risk" GLP-1 harm-dominated property holds unambiguously.
-    for offset in range(0, 200, 30):
-        day = (today - timedelta(days=offset)).isoformat()
-        cur.execute(
-            "INSERT INTO body_comp (date, weight_kg, body_fat_pct, muscle_mass_kg, "
-            "source) VALUES (?, ?, ?, ?, ?)",
-            (day, 68.0, 14.0, 34.0, "synthetic"),
-        )
-
     # Which product supplies which catalog item. Real product names, synthetic
     # coverage: enough for the co-packaging/droppability logic to be exercised,
     # including one item co-packaged with others and one sold on its own.
@@ -140,6 +128,73 @@ def _build_synthetic_health_db(path: str) -> None:
         )
 
     conn.commit()
+    conn.close()
+
+
+def set_synthetic_sleep_durations(
+    conn: sqlite3.Connection,
+    nights: "list[tuple[float | None, float | None]]",
+) -> None:
+    """Overwrite asleep hours with synthetic values, back from the last full month's end.
+
+    ``nights[0]`` is the last night of that month. Each entry is (WHOOP hours, Eight
+    hours); None blanks that device for the night. WHOOP hours go into the
+    light-sleep minutes (deep and REM zeroed) so the model's asleep sum
+    reproduces them exactly; nights beyond the list keep their values.
+    """
+    dates = [
+        row[0]
+        for row in conn.execute(
+            "SELECT date FROM sleep_nights WHERE date < "
+            "(SELECT date(MAX(date), 'start of month') FROM sleep_nights) "
+            "ORDER BY date DESC LIMIT ?",
+            (len(nights),),
+        )
+    ]
+    for day, (whoop_h, eight_h) in zip(dates, nights):
+        conn.execute(
+            "UPDATE sleep_nights SET whoop_light_min=?, whoop_deep_min=?, "
+            "whoop_rem_min=?, eight_sleep_min=? WHERE date=?",
+            (
+                None if whoop_h is None else whoop_h * 60.0,
+                None if whoop_h is None else 0.0,
+                None if whoop_h is None else 0.0,
+                None if eight_h is None else eight_h * 60.0,
+                day,
+            ),
+        )
+    conn.commit()
+
+
+@pytest.fixture
+def synthetic_sleep_durations():
+    """The :func:`set_synthetic_sleep_durations` writer, for tests."""
+    return set_synthetic_sleep_durations
+
+
+@pytest.fixture
+def synthetic_snapshot(tmp_path):
+    """A writable copy of the synthetic health DB and a context reading it.
+
+    Its latest night is 15 July 2001, so that whatever day the tests run, the last
+    three full months are 91 nights and the last six are 181.
+    """
+    from dataclasses import replace
+
+    from optiqal.protocol_ground_up import resolve_protocol_context
+
+    context = resolve_protocol_context(None)
+    source = sqlite3.connect(f"file:{context.health_db}?mode=ro", uri=True)
+    path = tmp_path / "snapshot.sqlite"
+    conn = sqlite3.connect(path)
+    source.backup(conn)
+    source.close()
+    conn.execute(
+        "UPDATE sleep_nights SET date = date(julianday(date) + julianday('2001-07-15') "
+        "- (SELECT julianday(MAX(date)) FROM sleep_nights))"
+    )
+    conn.commit()
+    yield conn, replace(context, health_db=path)
     conn.close()
 
 
