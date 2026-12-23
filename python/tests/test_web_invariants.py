@@ -380,16 +380,17 @@ def test_baseline_invariants_hold_for_generated_profiles(profile):
 
 
 # ---------------------------------------------------------------------------
-# Male and female responses are unchanged by the mixed-cohort fix
+# Male and female responses don't depend on the mixed cohort
 # ---------------------------------------------------------------------------
 
-# SHA-256 of ``json.dumps(response)`` (what scripts/web_baseline.py writes) from
-# origin/main e32aa802, before the "other" cohort was mixed on a common age grid.
-# Only "other" may move; male and female output must stay byte-identical.
+# SHA-256 of ``json.dumps(response)`` (what scripts/web_baseline.py writes). A
+# change to how "other" is mixed must leave these alone. The requests that give a
+# sleep duration also move with the duration burden: pin them again only for a
+# deliberate change to it.
 PINNED_BASELINE_DIGESTS = {
     "male_35_healthy_7h": (
         {"profile": {**HEALTHY, "age": 35, "sex": "male", "sleep_hours_per_night": 7}},
-        "71632a1d841f0b5033349ab9234866b19604966362105a9ab81195297c4959f4",
+        "19220d9f41b7ba0dac3cce7005f5019f75702de8a6b783b743280a43e836016b",
     ),
     "female_35_healthy_7h": (
         {
@@ -400,7 +401,7 @@ PINNED_BASELINE_DIGESTS = {
                 "sleep_hours_per_night": 7,
             }
         },
-        "4810abe7d473a6cc07de201b51e9ffec11aeebb2a0837308d00a3e75c420c165",
+        "8683ab6a2d2f6930170949e6be1d49aabf1f4e10a121598d7b11d84ab6dabfeb",
     ),
     "male_18_healthy": (
         {"profile": {**HEALTHY, "age": 18, "sex": "male"}},
@@ -437,7 +438,7 @@ PINNED_BASELINE_DIGESTS = {
                 "routine_score": 60,
             },
         },
-        "da33de7184deb47c889e4cf4cc0451e2c74659241f145ddd5db999f17ef7bb41",
+        "dc04e2e06172727f5ca9c39cbcbb8084c8ad6bfcf7a1c822ffad2548251e1cb4",
     ),
 }
 

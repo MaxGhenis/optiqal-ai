@@ -424,7 +424,7 @@ def _state_draws(estimates, left_out, specs, context):
     "sign, sedatives",
     [(0, ()), (0, ("trazodone_50mg", "doxepin_3mg")), (1, ()), (-1, ())],
 )
-@pytest.mark.parametrize("age", [None, 40])
+@pytest.mark.parametrize("age", [None, 40, 84])
 def test_the_sign_of_a_personal_effect_beside_a_covered_harm(
     mode, sign, sedatives, age, monkeypatch
 ):
@@ -433,7 +433,8 @@ def test_the_sign_of_a_personal_effect_beside_a_covered_harm(
     How sums round depends on the person. Charging the harm and giving it back shows
     in the default person's draws, and in the averages of a 40-year-old. The two
     sedatives set off a rule that the item has no part in. Its loss is too large for
-    the smallest effect to show next to it.
+    the smallest effect to show next to it. At 84, giving the harm back inside that
+    loss and taking it off again shows too.
     """
     monkeypatch.setattr(ground_up, "N_SIMULATIONS", 2_000)
     context = replace(resolve_protocol_context(None), overlap_mode=mode)

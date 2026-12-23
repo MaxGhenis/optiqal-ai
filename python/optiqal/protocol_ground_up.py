@@ -59,11 +59,13 @@ from .reference_case import (
 )
 from .simulate import simulate_qaly_profile_vectorized
 from .sleep import (
+    DURATION_THRESHOLD_SD_H,
     AirwayContributorEstimate,
     SleepBurdenEstimate,
     SleepMetrics,
     SleepStudyResult,
     apply_sleep_study,
+    duration_burden,
     effective_sleep_component_relief,
     estimate_sleep_burden,
     estimate_sleep_mortality_relief_fraction,
@@ -76,9 +78,15 @@ from .sleep import (
 from .sleep_baseline import (
     WHOOP_ASLEEP_HOURS_SQL,
     DurationConstruct,
+    MeasuredDuration,
+    combine_device_nights,
     duration_for_construct,
-    measured_duration_hours,
+    duration_sd_for_construct,
     rounded_window,
+    self_report_offset_hours,
+    self_report_offset_sd_hours,
+    self_report_scale_slope,
+    sleep_duration_nights,
     sleep_window,
 )
 from .sleep_overlap import mortality_exposure_weights
@@ -1809,6 +1817,56 @@ def query_one(conn: sqlite3.Connection, sql: str) -> sqlite3.Row:
     return row
 
 
+def _round_or_none(value: float | None, digits: int = 4) -> float | None:
+    return None if value is None else round(float(value), digits)
+
+
+def sleep_duration_uncertainty_payload(
+    measured_duration: MeasuredDuration,
+    *,
+    measured_sd: float | None,
+    calibrated_sd: float | None,
+    construct_sd: float | None,
+) -> dict[str, Any]:
+    """Each named part of the uncertainty in habitual sleep duration.
+
+    Measured-scale parts (device disagreement, sampling) pass through the
+    self-report slope on the calibrated scale, where the offset's standard error
+    adds in quadrature. ``total_sd_h`` adds the threshold SD: it is the SD of the
+    gap between habitual duration and the threshold that the burden averages over.
+    """
+    measured = measured_duration.hours
+    offset = offset_sd = slope = None
+    if measured is not None:
+        offset = self_report_offset_hours(measured)
+        offset_sd = self_report_offset_sd_hours(measured)
+        slope = self_report_scale_slope(measured)
+    total = None
+    if construct_sd is not None:
+        total = float(np.hypot(construct_sd, DURATION_THRESHOLD_SD_H))
+    return {
+        "pairing_status": measured_duration.status,
+        "devices": list(measured_duration.devices),
+        "nights": measured_duration.nights,
+        "paired_nights": measured_duration.paired_nights,
+        "device_difference_whoop_minus_eight_mean_h": _round_or_none(
+            measured_duration.device_difference_mean_h
+        ),
+        "device_disagreement_sd_h": round(
+            measured_duration.device_disagreement_sd_h, 4
+        ),
+        "sampling_sd_h": round(measured_duration.sampling_sd_h, 4),
+        "measured_sd_h": _round_or_none(measured_sd),
+        "self_report_offset_h": _round_or_none(offset),
+        "self_report_offset_sd_h": _round_or_none(offset_sd),
+        "self_report_scale_slope": slope,
+        "calibrated_self_report_sd_h": _round_or_none(calibrated_sd),
+        "construct_sd_h": _round_or_none(construct_sd),
+        "threshold_sd_h": round(DURATION_THRESHOLD_SD_H, 4),
+        "total_sd_h": _round_or_none(total),
+    }
+
+
 def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     context = resolve_protocol_context(context)
     conn = sqlite3.connect(f"file:{context.health_db}?mode=ro", uri=True)
@@ -1817,6 +1875,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     anchor_date = conn.execute("SELECT MAX(date) FROM sleep_nights").fetchone()[0]
     sleep_90 = sleep_window(conn, anchor_date, 90)
     sleep_30 = sleep_window(conn, anchor_date, 30)
+    sleep_90_nights = sleep_duration_nights(conn, anchor_date, 90)
     training_180 = query_one(
         conn,
         f"""
@@ -1914,14 +1973,27 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     )
     conn.close()
 
-    measured_sleep = measured_duration_hours(sleep_90)
+    measured_duration = combine_device_nights(sleep_90_nights)
+    measured_sleep = measured_duration.hours
     calibrated_sleep = duration_for_construct(measured_sleep, "calibrated_self_report")
     combined_sleep = duration_for_construct(measured_sleep, context.duration_construct)
+    measured_sleep_sd = duration_sd_for_construct(
+        measured_sleep, measured_duration.sd_h, "measured"
+    )
+    calibrated_sleep_sd = duration_sd_for_construct(
+        measured_sleep, measured_duration.sd_h, "calibrated_self_report"
+    )
+    combined_sleep_sd = (
+        measured_sleep_sd
+        if context.duration_construct == "measured"
+        else calibrated_sleep_sd
+    )
     # No dated airway intervention is modeled. Rolling pre/post windows cannot
     # identify a treatment effect; keep this zero until a dated analysis exists.
     airway_response_signal = 0.0
     sleep_metrics = SleepMetrics(
         duration_hours=combined_sleep,
+        duration_sd_hours=combined_sleep_sd,
         recovery_score=sleep_90["whoop_recovery"],
         sleep_quality_score=sleep_90["eight_quality"],
         waso_min=sleep_90["eight_waso"],
@@ -1941,12 +2013,8 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         context.home_sleep_study,
         breathing_mortality_gate_override=context.breathing_mortality_gate_override,
     )
-    measured_duration_burden = estimate_sleep_burden(
-        replace(sleep_metrics, duration_hours=measured_sleep)
-    ).component_burdens["duration"]
-    calibrated_duration_burden = estimate_sleep_burden(
-        replace(sleep_metrics, duration_hours=calibrated_sleep)
-    ).component_burdens["duration"]
+    measured_duration_burden = duration_burden(measured_sleep, measured_sleep_sd)
+    calibrated_duration_burden = duration_burden(calibrated_sleep, calibrated_sleep_sd)
     sleep_need = clamp(
         0.55 * sleep_estimate.component_burdens["duration"]
         + 0.30 * sleep_estimate.component_burdens["daytime"]
@@ -2083,6 +2151,12 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             else round(calibrated_sleep, 2),
             "measured_duration_burden": measured_duration_burden,
             "calibrated_self_report_duration_burden": calibrated_duration_burden,
+            "sleep_duration_uncertainty": sleep_duration_uncertainty_payload(
+                measured_duration,
+                measured_sd=measured_sleep_sd,
+                calibrated_sd=calibrated_sleep_sd,
+                construct_sd=combined_sleep_sd,
+            ),
             "sleep_need": round(sleep_need, 3),
             "recovery_gap": round(recovery_gap, 3),
             "sleep_quality_gap": round(sleep_quality_gap, 3),
@@ -4568,6 +4642,7 @@ def evaluate_protocol_state(
         total_cost += float(estimate.get("modeled_total_cost") or 0.0)
 
     interaction_qaly, interaction_details = interactions.evaluate(state_ids)
+    # Worked out again, because taking the refund off the total above leaves rounding.
     state_draws = draws + interactions.shared_qaly(state_ids)
     total_qaly = float(np.mean(state_draws))
     return {
@@ -5150,6 +5225,24 @@ def render_protocol_optimizer_table(optimizers: dict[str, Any]) -> list[str]:
     return lines
 
 
+def sleep_duration_line(derived: dict[str, Any]) -> str:
+    """The report's line on measured sleep and what its burden averages over."""
+    sigma = derived["sleep_duration_uncertainty"]
+    if sigma["pairing_status"] == "no_nights":
+        return (
+            "- Measured sleep duration: no nights in the window, so it is unknown "
+            "and no loss is charged for it"
+        )
+    return (
+        f"- Measured sleep duration: {derived['measured_sleep_h_90d']} h "
+        f"({sigma['pairing_status'].replace('_', ' ')}; "
+        f"{sigma['paired_nights']} of {sigma['nights']} nights paired). "
+        f"The burden averages over an SD of {sigma['total_sd_h']} h: "
+        f"{sigma['construct_sd_h']} h for the duration and "
+        f"{sigma['threshold_sd_h']} h for the 7 h and 9 h thresholds"
+    )
+
+
 def render_markdown(payload: dict[str, Any]) -> str:
     lines: list[str] = []
     lines.append("# Protocol Ground-Up Estimates")
@@ -5186,6 +5279,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"- 90-day sleep duration ({payload['baseline']['derived']['duration_construct']}): {payload['baseline']['derived']['combined_sleep_h_90d']} h/night "
         f"(measured time asleep: Whoop {payload['baseline']['sleep_90d']['whoop_sleep_h']} h, Eight Sleep {payload['baseline']['sleep_90d']['eight_sleep_h']} h)"
     )
+    lines.append(sleep_duration_line(payload["baseline"]["derived"]))
     lines.append(
         f"- 90-day Whoop recovery: {payload['baseline']['sleep_90d']['whoop_recovery']}; "
         f"Eight Sleep score: {payload['baseline']['sleep_90d']['eight_score']}"

@@ -33,12 +33,17 @@ from optiqal.public_frontier_benchmark import (
 from optiqal.web_api import build_frontier_response_with_policy
 
 
-def test_default_public_frontier_benchmark_passes_canonical_canaries():
-    report = run_public_frontier_benchmark()
+@pytest.fixture(scope="module")
+def default_report():
+    """The default run, once: it is the slow part of most tests here."""
+    return run_public_frontier_benchmark()
 
-    assert report.total_failures == 0
-    assert report.score == 1.0
-    assert all(case.passed for case in report.case_results)
+
+def test_default_public_frontier_benchmark_passes_canonical_canaries(default_report):
+
+    assert default_report.total_failures == 0
+    assert default_report.score == 1.0
+    assert all(case.passed for case in default_report.case_results)
 
 
 def test_generated_stratified_cases_cover_expected_strata():
@@ -137,25 +142,24 @@ def test_judge_prompt_includes_scenario_rules_and_candidate_summaries():
     assert "required_top_any_of" in prompt
 
 
-def test_benchmark_report_round_trips_for_pairwise_review():
-    report = run_public_frontier_benchmark()
+def test_benchmark_report_round_trips_for_pairwise_review(default_report):
     round_tripped = benchmark_report_from_dict(
-        benchmark_report_to_dict(report, include_responses=True)
+        benchmark_report_to_dict(default_report, include_responses=True)
     )
 
-    assert round_tripped.score == report.score
+    assert round_tripped.score == default_report.score
     assert (
-        round_tripped.case_results[0].scenario_id == report.case_results[0].scenario_id
+        round_tripped.case_results[0].scenario_id
+        == default_report.case_results[0].scenario_id
     )
     assert (
         round_tripped.case_results[0].response["meta"]["profile"]
-        == report.case_results[0].response["meta"]["profile"]
+        == default_report.case_results[0].response["meta"]["profile"]
     )
 
 
-def test_pairwise_packets_and_hybrid_score_work_with_offline_verdicts():
-    report = run_public_frontier_benchmark()
-    packets = build_pairwise_judge_packets(report, report)
+def test_pairwise_packets_and_hybrid_score_work_with_offline_verdicts(default_report):
+    packets = build_pairwise_judge_packets(default_report, default_report)
 
     assert len(packets) == len(CANONICAL_PUBLIC_FRONTIER_SCENARIOS)
     assert packets[0].scenario_id == CANONICAL_PUBLIC_FRONTIER_SCENARIOS[0].id
@@ -254,9 +258,8 @@ def test_pairwise_packet_modes_focus_on_changed_representative_cases(tmp_path):
     )
 
 
-def test_blank_judge_verdict_template_matches_packets():
-    report = run_public_frontier_benchmark()
-    packets = build_pairwise_judge_packets(report, report)
+def test_blank_judge_verdict_template_matches_packets(default_report):
+    packets = build_pairwise_judge_packets(default_report, default_report)
     template = build_blank_judge_verdict_template(packets)
 
     assert len(template) == len(packets)
@@ -364,7 +367,9 @@ def test_default_policy_surfaces_statin_for_older_smoking_and_hypertension_canar
     assert "semaglutide" not in hypertension_frontier
 
 
-def test_candidate_policy_can_fix_non_diabetic_metformin_leakage(tmp_path):
+def test_candidate_policy_can_fix_non_diabetic_metformin_leakage(
+    tmp_path, default_report
+):
     candidate_path = tmp_path / "candidate-policy.json"
     candidate_path.write_text(
         json.dumps(
@@ -377,18 +382,19 @@ def test_candidate_policy_can_fix_non_diabetic_metformin_leakage(tmp_path):
         )
     )
 
-    incumbent = run_public_frontier_benchmark()
     improved = run_public_frontier_benchmark(
         public_policy=load_public_policy_override(candidate_path)
     )
     by_id = {case.scenario_id: case for case in improved.case_results}
 
-    assert improved.score >= incumbent.score
+    assert improved.score >= default_report.score
     assert by_id["mild_metabolic_50m_public"].passed
     assert by_id["obesity_glp1_52f_public"].passed
 
 
-def test_lowering_glp1_threshold_reintroduces_lean_diabetes_leakage(tmp_path):
+def test_lowering_glp1_threshold_reintroduces_lean_diabetes_leakage(
+    tmp_path, default_report
+):
     candidate_path = tmp_path / "candidate-policy.json"
     candidate_path.write_text(
         json.dumps(
@@ -440,13 +446,12 @@ def test_lowering_glp1_threshold_reintroduces_lean_diabetes_leakage(tmp_path):
         )
     )
 
-    incumbent = run_public_frontier_benchmark()
     worsened = run_public_frontier_benchmark(
         public_policy=load_public_policy_override(candidate_path)
     )
     by_id = {case.scenario_id: case for case in worsened.case_results}
 
-    assert worsened.score < incumbent.score
+    assert worsened.score < default_report.score
     assert not by_id["lean_diabetes_45m_public"].passed
     assert any(
         failure.rule == "banned_visible_ids"
@@ -619,10 +624,10 @@ def test_candidate_policy_can_restore_metformin_for_younger_lean_diabetes_withou
     assert by_id["glp1_52f_diabetes_obesity"].passed
 
 
-def test_default_policy_supports_nasal_sleep_cases_without_full_osa_escalation():
-    by_id = {
-        case.scenario_id: case for case in run_public_frontier_benchmark().case_results
-    }
+def test_default_policy_supports_nasal_sleep_cases_without_full_osa_escalation(
+    default_report,
+):
+    by_id = {case.scenario_id: case for case in default_report.case_results}
 
     nasal_case = by_id["nasal_support_only_sleep_39m"]
     assert nasal_case.passed
