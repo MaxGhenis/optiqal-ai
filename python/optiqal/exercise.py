@@ -9,7 +9,9 @@ at the rest (:func:`item_doses`). The person's dose comes from two places:
   The workout log cannot show them: a wearable files a combined lift-and-run
   session under one sport label and tags other lifting as a generic
   "activity", so no label count is evidence for or against either habit. An
-  undeclared habit is unknown and takes a stated prior with a flag.
+  undeclared habit is unknown and flagged. Strength then takes a population
+  prior. Intervals count as none outside the stack, because no population figure
+  was found.
 * Aerobic volume (for zone 2) comes from the ``workouts`` table, read by an
   explicit label table, with ambiguous sessions kept as a stated range.
 
@@ -131,7 +133,7 @@ class ExerciseBaseline:
     known: bool
     reason: str | None
     anchor_date: str | None
-    window_days: int
+    window_days: int  # before the anchor date, which counts as one more
     total_sessions: int
     aerobic_equivalent_minutes_range: tuple[float, float]
     unmapped_labels: tuple[str, ...]
@@ -285,15 +287,20 @@ def summarize_workouts(
     about whether the person exercised. Nor is a session with no length zero
     minutes: see :func:`_session_lengths`. ``lift_minutes_per_running_session``
     (from the declared routine) lowers only the low end of the aerobic range.
+
+    Judgment: a log without a single length says too little to show that someone
+    does no aerobic work, even when none of its labels is aerobic. When it does give
+    lengths, the sessions that can't be aerobic need none.
     """
     weeks = (window_days + 1) / 7.0
     lift = max(0.0, float(lift_minutes_per_running_session))
     aerobic = [0.0, 0.0]
     unmapped: set[str] = set()
-    total = 0
-    volume_known = True
-    for normalized, duration_min in _session_lengths(rows):
-        total += 1
+    sessions = _session_lengths(rows)
+    total = len(sessions)
+    any_length = any(minutes is not None for _, minutes in sessions)
+    volume_known = any_length
+    for normalized, duration_min in sessions:
         if normalized not in WORKOUT_LABELS:
             unmapped.add(normalized)
         intensity = aerobic_intensity(normalized)
@@ -317,14 +324,18 @@ def summarize_workouts(
             aerobic[1] += duration_min
     if total == 0:
         return unknown_exercise_baseline(
-            f"no workouts logged in the {window_days}-day window",
+            f"no workouts logged in the {window_days + 1}-day window",
             anchor_date,
             window_days,
         )
+    reason = None
+    if not volume_known:
+        which = " that can be aerobic" if any_length else ""
+        reason = f"none of its sessions{which} has a length"
     return ExerciseBaseline(
         known=True,
         volume_known=volume_known,
-        reason=None if volume_known else "none of its aerobic sessions has a length",
+        reason=reason,
         anchor_date=anchor_date,
         window_days=window_days,
         total_sessions=total,
@@ -457,17 +468,22 @@ def resolve_declared_dose(
     A share of workouts uses the count of every logged session, whatever its
     label, so a mislabelled session still counts. Nothing declared, or a
     positive share with no workout log to count, is unknown; a share of zero
-    is zero sessions with or without a log.
+    is zero sessions with or without a log. A declared session length, or else the
+    default if there is one, stands even when the number of sessions is unknown.
     """
     rate = baseline.workout_sessions_per_week
+    minutes = None if declared is None else declared.minutes_per_session
+    is_default = minutes is None and default_minutes_per_session is not None
+    if is_default:
+        minutes = default_minutes_per_session
     if declared is None:
         return ResolvedDose(
             habit=habit,
             status="unknown",
             reason=f"no {habit} routine is declared",
             sessions_per_week=None,
-            minutes_per_session=None,
-            minutes_per_session_is_default=False,
+            minutes_per_session=minutes,
+            minutes_per_session_is_default=is_default,
             declared=None,
             workout_sessions_per_week=rate,
         )
@@ -485,20 +501,13 @@ def resolve_declared_dose(
                 f"workout log to count sessions ({baseline.reason})"
             ),
             sessions_per_week=None,
-            minutes_per_session=None,
-            minutes_per_session_is_default=False,
+            minutes_per_session=minutes,
+            minutes_per_session_is_default=is_default,
             declared=declared,
             workout_sessions_per_week=None,
         )
     else:
         sessions = float(declared.share_of_workouts) * rate
-    if declared.minutes_per_session is not None:
-        minutes, is_default = declared.minutes_per_session, False
-    else:
-        minutes, is_default = (
-            default_minutes_per_session,
-            (default_minutes_per_session is not None),
-        )
     return ResolvedDose(
         habit=habit,
         status="declared",
@@ -657,11 +666,13 @@ def strength_observed_hr(
 ) -> tuple[float, float]:
     """The item's observed HR and the extra log SD an unknown routine adds."""
     if not dose.known:
-        # Population prior: people who meet the guideline gain nothing.
-        # Judgment: the rest do no strength work (some do a little).
+        # Population prior: people who meet the guideline gain nothing, whatever
+        # their sessions' length. Judgment: the rest do no strength work (some do a
+        # little), so the item is all they do.
         share = POPULATION_SHARE_MEETING_MSA
+        item = STRENGTH_ITEM_SESSIONS_PER_WEEK * float(dose.minutes_per_session)
         return mean_hr_and_log_sd(
-            np.array([0.0, msa_log_rr(STRENGTH_ITEM_MIN_PER_WEEK)]),
+            np.array([0.0, msa_log_rr(item)]),
             np.array([share, 1.0 - share]),
         )
     without, with_item = strength_item_minutes(dose, in_stack=in_stack)
@@ -945,13 +956,13 @@ def exercise_routine_summary(
         log = f"Your workout log is unavailable ({baseline.reason}), {prior}"
     elif not baseline.volume_known:
         log = (
-            f"Your workout log for the {baseline.window_days} days to "
+            f"Your workout log for the {baseline.window_days + 1} days to "
             f"{baseline.anchor_date} has {baseline.workout_sessions_per_week:.1f} "
             f"sessions a week, but {baseline.reason}, {prior}"
         )
     else:
         log = (
-            f"Your workout log for the {baseline.window_days} days to "
+            f"Your workout log for the {baseline.window_days + 1} days to "
             f"{baseline.anchor_date} has {baseline.workout_sessions_per_week:.1f} "
             "sessions a week, with "
             f"{_fmt_range(baseline.aerobic_equivalent_minutes_range, 0)} "
@@ -1006,7 +1017,8 @@ def strength_personalization(
             + " Workout labels cannot show strength work, so the strength "
             f"leg uses a population prior: {POPULATION_SHARE_MEETING_MSA:.0%} of US "
             "adults meet the muscle-strengthening guideline (NHIS 2020). Two weekly "
-            f"sessions then carry an observed HR of {observed_hr:.3f} before "
+            f"sessions of {dose.minutes_per_session:.0f} minutes then carry an observed "
+            f"HR of {observed_hr:.3f} before "
             "confounding shrinkage. Declare your weekly strength sessions to replace "
             "the prior."
         )

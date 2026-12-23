@@ -72,7 +72,10 @@ GENERAL_QOL_EVIDENCE: Dict[str, QolEvidence] = {
     "hiit_3x_week": QolEvidence(
         "rct_objective_endpoint",
         "fitness_function",
-        note="As hiit_1x_week; marginal dose already discounted by hiit_headroom.",
+        note=(
+            "As hiit_1x_week. The public claim is net of the third session's cost, "
+            "which the personal run charges apart."
+        ),
         sources=("Milanovic 2015",),
     ),
     "tempo_run_1x_week": QolEvidence(

@@ -1,12 +1,15 @@
 """Tests for intervention combination module."""
 
+import itertools
 import sys
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 sys.path.insert(0, "python")
 
+from optiqal.catalog import CATALOG
 from optiqal.combination import (
     combine_intervention_effects,
     find_optimal_portfolio_with_costs,
@@ -14,6 +17,7 @@ from optiqal.combination import (
     rank_interventions_by_marginal_cost_per_qaly,
     simulate_combined_qaly,
 )
+from optiqal.confounding import ConfoundingPrior
 from optiqal.intervention import Distribution, Intervention, MortalityEffect
 from optiqal.profile import Profile
 
@@ -476,6 +480,123 @@ class TestCombineInterventionEffects:
         result = simulate_combined_qaly([a, b], prof, n_simulations=100, random_state=0)
         # simulate_combined_qaly must match the single-application result.
         assert result.mean == pytest.approx(once.mean, rel=1e-9)
+
+
+def _with_share(id_: str, hr: float, share: float | None) -> Intervention:
+    """A point hazard ratio whose causal share is (almost) exactly ``share``."""
+    prior = share and ConfoundingPrior(1e8 * share, 1e8 * (1.0 - share))
+    return replace(_point_intervention(id_, hr), confounding_prior=prior)
+
+
+def _no_mortality(id_: str) -> Intervention:
+    return replace(_point_intervention(id_, 1.0), mortality=None)
+
+
+class TestEveryMemberKeepsItsOwnPrior:
+    """The combination used to take the first member's prior for all of them."""
+
+    @staticmethod
+    def _mean(members):
+        return simulate_combined_qaly(
+            members, _profile(), n_simulations=64, random_state=3
+        ).mean
+
+    def test_each_part_is_shrunk_by_its_own_prior(self):
+        members = [
+            _no_mortality("none"),
+            _with_share("strength", 0.85, 1 / 6),
+            _with_share("statin", 0.80, 0.9),
+            _with_share("harm", 1.10, 0.5),
+            _with_share("trial", 0.95, None),
+        ]
+        causal = 0.85 ** (1 / 6) * 0.80**0.9 * 1.10**0.5 * 0.95
+        expected = self._mean([_point_intervention("one", causal), _no_mortality("x")])
+        for order in itertools.permutations(members):
+            assert self._mean(list(order)) == pytest.approx(expected, rel=1e-3)
+
+    def test_offsetting_ratios_with_other_priors_do_not_cancel(self):
+        gain, harm = _with_share("a", 0.8, 0.9), _with_share("b", 1 / 0.8, 0.1)
+        assert self._mean([gain, harm]) == self._mean([harm, gain]) > 0.0
+
+    def test_members_with_one_prior_have_one_share(self):
+        """In every simulation, so that two opposite ratios cancel exactly."""
+        prior = ConfoundingPrior(1.2, 6.0)
+        gain, harm = (
+            replace(_point_intervention(id_, hr), confounding_prior=prior)
+            for id_, hr in (("gain", 0.8), ("harm", 1 / 0.8))
+        )
+        assert self._mean([gain, harm]) == pytest.approx(0.0, abs=1e-12)
+
+    def test_the_share_varies_between_simulations(self):
+        prior = ConfoundingPrior(1.2, 6.0)
+        member = replace(_point_intervention("a", 0.5), confounding_prior=prior)
+        pair = [member, _no_mortality("x")]
+        alone, both = (
+            simulate_combined_qaly(m, _profile(), n_simulations=20000, random_state=3)
+            for m in ([member], pair)
+        )
+        for one, other in zip(alone.ci95, both.ci95):
+            assert other == pytest.approx(one, rel=0.1, abs=0.01)
+        assert both.ci95[1] > 2 * both.mean
+
+    def test_a_member_can_be_in_a_stack_only_once(self):
+        member = _with_share("a", 0.8, 0.5)
+        with pytest.raises(ValueError, match="only once"):
+            self._mean([member, member])
+
+    def test_the_limit_is_spread_over_every_member(self):
+        """0.3 x 0.2 x 1.3 is 0.078, so each part shrinks alike, the harm's too."""
+        hrs, shares = (0.3, 0.2, 1.3), (0.2, 0.5, 0.9)
+        members = [
+            _with_share(f"m{i}", *pair) for i, pair in enumerate(zip(hrs, shares))
+        ]
+        kept = np.log(0.10) / np.log(np.prod(hrs))
+        causal = np.exp(kept * np.dot(shares, np.log(hrs)))
+        assert self._mean(members) == pytest.approx(
+            self._mean([_point_intervention("one", causal), _no_mortality("x")]),
+            rel=1e-3,
+        )
+
+    def test_the_limit_applies_to_the_observed_ratio(self):
+        """Five of 0.5 come to 0.03, and the limit is 0.10."""
+        members = [_with_share(f"m{i}", 0.5, 0.2 + 0.1 * i) for i in range(5)]
+        combined = combine_intervention_effects(members, _profile())
+        assert combined.combined_hr == 0.10
+        parts = combined.effective_log_hrs.values()
+        assert sum(parts) == pytest.approx(np.log(0.10))
+        causal = _point_intervention("one", 0.10**0.4)
+        assert self._mean(members) == pytest.approx(
+            self._mean([causal, _no_mortality("x")]), rel=1e-3
+        )
+
+    @pytest.mark.parametrize(
+        "pair",
+        [
+            ("zone2_cardio_2x_week", "strength_maintenance"),
+            ("statin_5mg", "strength_maintenance"),
+            ("statin_5mg", "hiit_2x_week"),
+        ],
+    )
+    def test_the_order_of_catalog_items_does_not_matter(self, pair):
+        first, second = (CATALOG[i].to_intervention(profile=_profile()) for i in pair)
+        assert self._mean([first, second]) == pytest.approx(
+            self._mean([second, first]), rel=1e-12
+        )
+
+    def test_an_item_without_a_mortality_effect_adds_no_mortality_gain(self):
+        zone2, strength = (
+            CATALOG[i].to_intervention(profile=_profile())
+            for i in ("zone2_cardio_2x_week", "strength_maintenance")
+        )
+        alone = simulate_combined_qaly(
+            [strength], _profile(), n_simulations=20000, random_state=3
+        ).mean
+        for stack in ([zone2, strength], [strength, zone2]):
+            both = simulate_combined_qaly(
+                stack, _profile(), n_simulations=20000, random_state=3
+            )
+            assert both.mean == pytest.approx(alone, rel=0.05)
+            assert both.causal_fraction_mean is None
 
 
 if __name__ == "__main__":

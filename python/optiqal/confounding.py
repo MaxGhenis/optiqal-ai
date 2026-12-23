@@ -51,11 +51,14 @@ class ConfoundingPrior:
         """Standard deviation of causal fraction."""
         return np.sqrt(self.variance)
 
+    def quantile(self, q):
+        """The causal fraction at quantile ``q`` of the prior."""
+        return stats.beta.ppf(q, self.alpha, self.beta)
+
     def ci(self, level: float = 0.95) -> tuple:
         """Credible interval for causal fraction."""
         tail = (1 - level) / 2
-        dist = stats.beta(self.alpha, self.beta)
-        return (dist.ppf(tail), dist.ppf(1 - tail))
+        return (self.quantile(tail), self.quantile(1 - tail))
 
     def sample(
         self,

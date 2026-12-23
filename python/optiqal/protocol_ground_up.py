@@ -3818,10 +3818,19 @@ def exercise_inputs_from_baseline(
 ) -> tuple[ex.ExerciseBaseline, ex.ResolvedDose, ex.ResolvedDose]:
     """The workout log and the declared strength and interval doses.
 
-    A routine the context declares wins over the one the baseline recorded.
+    A routine the context declares wins over the one the baseline recorded. One with
+    other lifting minutes raises an error: the baseline's aerobic range has the first
+    routine's taken out already, and it doesn't keep the sessions to do that again.
     """
     log = ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
     routine = self_report_for(baseline, context)
+    lift = ex.lift_minutes_per_running_session(routine, log)
+    # The baseline rounds the minutes to three decimals.
+    if log.volume_known and abs(lift - log.lift_minutes_per_running_session) > 0.001:
+        raise ValueError(
+            "This routine has other lifting minutes in a workout than the one the "
+            "baseline was loaded with: load the baseline with this routine"
+        )
     return (
         log,
         ex.resolve_strength_dose(routine, log),
