@@ -118,8 +118,9 @@ def test_each_average_covers_its_full_months(snapshot):
     } - {"sleep_3_months", "training_6_months"}
 
 
-@pytest.mark.parametrize("latest", ["2001-05-01", "2001-05-28", "2001-05-31"])
-def test_every_day_of_a_month_reads_the_same_months(snapshot, latest):
+@pytest.mark.parametrize("latest", ["2001-05-08", "2001-05-31", "2001-06-07"])
+def test_the_months_read_change_once_a_month(snapshot, latest):
+    """April counts from the night of 8 May, once it has been over for seven days."""
     conn, context = snapshot
     set_nights(conn, "2001-02-01", "2001-02-28", eight_sleep_min=300.0)
     conn.execute("DELETE FROM sleep_nights WHERE date > ?", (latest,))
@@ -266,7 +267,7 @@ def test_the_averages_change_once_a_month(snapshot, nights_before, scale):
 
 @pytest.mark.parametrize("nights", [MIN_NIGHTS, 11, 30])
 def test_a_month_enters_as_a_whole(snapshot, nights):
-    """The first night of July brings June in. Its own readings wait for August."""
+    """June comes in with the night of 8 July. July's own nights wait for August."""
     conn, context = snapshot
     set_nights(
         conn,
@@ -280,7 +281,17 @@ def test_a_month_enters_as_a_whole(snapshot, nights):
     assert june["window_end_date"] == "2001-05-31"
     assert set(june["sleep_3_months"].values()) == {None}
     assert set(june["training_6_months"].values()) == {None}
-    conn.execute("INSERT INTO sleep_nights (date) VALUES ('2001-07-01')")
+    # Until then a late reading of June changes nothing.
+    conn.executemany(
+        "INSERT INTO sleep_nights (date) VALUES (?)",
+        [(f"2001-07-0{day}",) for day in range(1, 8)],
+    )
+    late = {column: 2 * usual for column, usual in USUAL.items()}
+    set_nights(conn, "2001-06-30", "2001-06-30", **late)
+    waiting = load_baseline(context)
+    assert waiting == june
+    set_nights(conn, "2001-06-30", "2001-06-30", **USUAL)
+    conn.execute("INSERT INTO sleep_nights (date) VALUES ('2001-07-08')")
     conn.commit()
     july = load_baseline(context)
     assert july["window_end_date"] == "2001-06-30"
@@ -289,7 +300,7 @@ def test_a_month_enters_as_a_whole(snapshot, nights):
         set_nights(
             conn,
             "2001-07-01",
-            "2001-07-01",
+            "2001-07-08",
             **{column: scale * usual for column, usual in USUAL.items()},
         )
         assert load_baseline(context) == july
