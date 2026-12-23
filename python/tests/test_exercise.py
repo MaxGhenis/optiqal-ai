@@ -262,8 +262,19 @@ def test_label_table_examples():
         assert ex.aerobic_intensity(label) == "moderate", label
     for label in ("activity", "kayaking", None):
         assert ex.aerobic_intensity(label) == "maybe", label
-    vigorous = [k for k, how in ex.WORKOUT_LABELS.items() if how == "vigorous"]
-    assert vigorous == ["running"]
+    labels = {}
+    for label, how in ex.WORKOUT_LABELS.items():
+        labels.setdefault(how, set()).add(label)
+    assert labels == {
+        "vigorous": {"running"},
+        "maybe": {"activity"},
+        None: {*ex.LIFTING_LABELS, "yoga", "stretching"},
+        "moderate": {
+            *("basketball", "commuting", "cycling", "elliptical", "functional-fitness"),
+            *("hiit", "hiking-rucking", "mountain-biking", "pickleball", "rowing"),
+            *("soccer", "spin", "swimming", "tennis", "walking"),
+        },
+    }
 
 
 def test_unknown_label_is_carried_as_untyped_range():
@@ -1235,7 +1246,7 @@ def test_zone2_in_the_stack_is_worth_the_last_150_minutes(minutes, gain):
         # The activity is no aerobic work, or it holds the item.
         (100, 0, 200, 0, (0, 250)),
         # Some of the running is lifting, or none of it is.
-        (200, 0, 0, 40, (10, 100)),
+        (200, 0, 0, 40, (20, 100)),
         (200, 0, 0, 500, (0, 100)),
     ],
 )
@@ -1402,6 +1413,60 @@ def test_the_text_says_which_items_are_in_the_stack(routine, with_log, tmp_path)
         assert "The item is in your stack" in taking[item_id].personalization, item_id
 
 
+def test_the_texts_give_the_amounts_beside_the_stack(tmp_path):
+    routine = sr.SelfReportedRoutine(
+        strength=sr.DeclaredDose(sessions_per_week=4.0, minutes_per_session=10.0),
+        intervals=sr.DeclaredDose(sessions_per_week=1.0),
+    )
+    held = ("strength_maintenance", "hiit_1x_week")
+    idle = _specs(_context(self_reported_routine=routine))
+    taking = _specs(_taking(tmp_path, *held, self_reported_routine=routine))
+    change = "comes to {} {} a week, and the item brings that to {}."
+    fitness = "work is {} mL/kg/min (observed HR {} before"
+    for specs, minutes, sessions, gain in (
+        (idle, (40, 60), (1, 3), ("0.60", "0.980")),
+        (taking, (20, 40), (0, 2), ("1.20", "0.961")),
+    ):
+        text = specs["strength_maintenance"].personalization
+        assert change.format(minutes[0], "minutes", minutes[1]) in text
+        text = specs["hiit_2x_week"].personalization
+        assert change.format(sessions[0], "interval sessions", sessions[1]) in text
+        assert fitness.format(*gain) in text
+
+
+@pytest.mark.parametrize(
+    "declared, clause",
+    [
+        (
+            sr.DeclaredDose(share_of_workouts=0.5),
+            "you report strength work at 50% of workouts, which at the logged 3.0 "
+            "sessions a week is 1.5 sessions a week at 20 min per session (a default; "
+            "none declared), ~30 min a week",
+        ),
+        (
+            sr.DeclaredDose(sessions_per_week=2.0, minutes_per_session=45.0),
+            "you report 2.0 strength sessions a week at 45 min per session, "
+            "~90 min a week",
+        ),
+    ],
+)
+def test_the_text_repeats_the_declared_routine(declared, clause):
+    routine = sr.SelfReportedRoutine(strength=declared)
+    assert ex.describe_dose(ex.resolve_strength_dose(routine, _log(39))) == clause
+
+
+def test_the_text_gives_both_ends_of_the_aerobic_range():
+    """An hour of running a week, and half an hour that may be aerobic."""
+    rows = [("running", 60.0), ("activity", 30.0)] * 13
+    log = ex.summarize_workouts(rows, anchor_date=ANCHOR)
+    text = ex.zone2_personalization(log, 0.0, 0.95)
+    assert "with 120-150 moderate-equivalent aerobic minutes a week by label." in text
+    assert (
+        "Aerobic volume is 120-150 moderate-equivalent min/week against the "
+        "150-minute guideline. The item is 150 minutes a week."
+    ) in text
+
+
 def test_a_long_week_is_written_out():
     text = ex.describe_change((1000.0, 1040.04), "minutes a week")
     assert "comes to 1000 minutes a week" in text and text.endswith("to 1040.")
@@ -1433,6 +1498,11 @@ def test_the_run_reads_the_stack_for_zone2_and_says_what_a_swap_replaces(
     zone2 = "zone2_cardio_2x_week"
     assert [idle[zone2].observed_hr, taking[zone2].observed_hr] == hrs
     assert hrs[0] != hrs[1]
+    gains = [ex.zone2_guideline_gain(log, in_stack=held) for held in (False, True)]
+    assert gains[0] < gains[1]
+    for specs, gain in zip((idle, taking), gains):
+        assert specs[zone2].qol_annual == pytest.approx(0.0018 * gain)
+        assert f"It adds {gain:.0%} of the guideline" in specs[zone2].personalization
     for item_id in CARDIO_IDS:
         text = taking[item_id].personalization
         replaces = item_id != "hiit_2x_week"
@@ -1534,6 +1604,15 @@ def test_the_steps_lead_from_the_start_of_the_search_to_the_best_stack(objective
         assert best[key] == pytest.approx(
             read(start) - read(whole) + steps, abs=rounding * (len(best["path"]) + 1)
         )
+    # The net benefit counts from the whole stack too, not from that start.
+    end = pg.evaluate_protocol_state(
+        best["recommended_state"]["item_ids"], estimates, specs, context
+    )
+    gain = pg.protocol_state_qaly(end) - pg.protocol_state_qaly(whole)
+    spent = pg.protocol_state_cost(end) - pg.protocol_state_cost(whole)
+    assert best["delta_net_benefit"] == pytest.approx(
+        gain * best["wtp"] - spent, abs=0.01
+    )
     table = "\n".join(pg.render_protocol_optimizer_table({objective: best}))
     assert f"starts without {pg.CATALOG[left_out].name}, and" in table
 
@@ -1557,7 +1636,7 @@ def test_the_report_shows_every_swap():
             **numbers,
             "action": action,
             "name": name,
-            "replaces": ["hiit_2x_week"] if action == "swap" else [],
+            "replaces": ["hiit_1x_week", "hiit_2x_week"] if action == "swap" else [],
             "cost_per_qaly": None,
             "cost_label": "flat",
             "state_interaction_delta_qaly": 0.0,
@@ -1568,7 +1647,7 @@ def test_the_report_shows_every_swap():
     shown = pg.marginal_rows_shown(rows)
     assert shown == [*rows[:30], rows[35]]
     table = "\n".join(pg.render_state_marginal_decision_table(shown))
-    assert "Swapped (replaces HIIT 2x/week)" in table
+    assert "Swapped (replaces HIIT 1x/week and HIIT 2x/week)" in table
 
 
 # ---------------------------------------------------------------------------
@@ -2064,7 +2143,8 @@ def test_the_text_counts_the_anchor_date_in_the_window(minutes):
 
 
 def test_a_missing_length_is_the_mean_of_the_same_label():
-    rows = [("running", 20.0), ("running", 40.0), ("walking", 90.0)]
+    runs = [("running", 10.0), ("running", 20.0), ("running", 60.0)]
+    rows = [*runs, ("walking", 90.0)]
     some = ex.summarize_workouts([*rows, ("Running", None)], anchor_date=ANCHOR)
     full = ex.summarize_workouts([*rows, ("running", 30.0)], anchor_date=ANCHOR)
     assert some.volume_known and some == full

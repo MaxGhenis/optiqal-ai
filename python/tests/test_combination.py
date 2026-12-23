@@ -325,6 +325,22 @@ class TestPortfolioQalyCeiling:
             0.8 * 0.9 * second ** (overlap - 1.0)
         )
 
+    @pytest.mark.parametrize("apply_overlap", [True, False])
+    def test_a_simulated_stack_counts_a_shared_gain_once(self, apply_overlap):
+        """The second of two that overlap counts for its share, as if it were weaker."""
+        walking, exercise = "walking_30min_daily", "daily_exercise_moderate"
+        kept = get_overlap_factor(walking, exercise) if apply_overlap else 1.0
+
+        def qaly(ids, ratios, **settings):
+            pair = [_point_intervention(*member) for member in zip(ids, ratios)]
+            return simulate_combined_qaly(
+                pair, _profile(), n_simulations=50, random_state=1, **settings
+            ).mean
+
+        assert qaly(
+            (walking, exercise), (0.9, 0.8), apply_overlap=apply_overlap
+        ) == pytest.approx(qaly(("a", "b"), (0.9, 0.8**kept)))
+
     def test_ceiling_marginal_value_declines(self):
         """Each added item contributes less QALY under saturation."""
         from optiqal.combination import _saturate_total_qaly
