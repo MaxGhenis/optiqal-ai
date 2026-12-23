@@ -72,7 +72,7 @@ Sleep Model V1 decomposes sleep into six components:
 
 This is now represented in [sleep.py](/Users/maxghenis/optiqal-ai/python/optiqal/sleep.py).
 
-The phenotype posterior should eventually carry uncertainty. Duration already does: its burden averages over the uncertainty in a person's usual sleep and in the 7-hour and 9-hour thresholds (`duration_burden`). The other five components still use deterministic burden scores from rolling summaries as an intermediate step.
+The phenotype posterior should eventually carry uncertainty. Duration already does: its burden averages over the uncertainty in a person's usual sleep and in the 7-hour and 9-hour thresholds (`duration_burden`). The other five components still use deterministic burden scores from averages over full months as an intermediate step.
 
 ## Burden Layer
 

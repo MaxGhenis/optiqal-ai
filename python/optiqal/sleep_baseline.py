@@ -6,7 +6,7 @@ import math
 import sqlite3
 import statistics
 from dataclasses import dataclass
-from typing import Literal, Optional, Sequence, Tuple
+from typing import Literal, Optional, Tuple
 
 from .sleep import _normal_cdf, _normal_pdf
 
@@ -51,9 +51,12 @@ LAUDERDALE_CALIBRATION_BETA_SE = (
     LAUDERDALE_MANUSCRIPT_BETA_95CI[1] - LAUDERDALE_MANUSCRIPT_BETA_95CI[0]
 ) / (2.0 * _Z_95)
 
-# Judgment: require ten observed nights for each Eight metric in a window;
-# fewer observations are too sparse to personalize that component reliably.
-MIN_EIGHT_NIGHTS = 10
+# Judgment: averages cover full calendar months, so they change once a month, and a
+# month counts for a reading once ten of its nights recorded it. Fewer are too few
+# to describe a person's usual nights.
+MIN_NIGHTS = 10
+SLEEP_MONTHS = 3
+TRAINING_MONTHS = 6
 # How far one wearable's average can sit from other wearables', as an SD.
 # Miller et al. (2022), Sensors 22(16):6317, Table 4, gives the mean error in total
 # sleep time of six wearables against polysomnography, 53 adults for one
@@ -67,16 +70,18 @@ MIN_EIGHT_NIGHTS = 10
 # Sleep, a mattress sensor, was not tested, and a device can read one person
 # further off than it reads the average person.
 DEVICE_BIAS_SD_H = 0.6
+# How much one person's sleep differs from night to night, as an SD.
+# Knutson et al. (2007), Sleep 30(6):793-6, PubMed abstract (efetch, read
+# 2026-12-22), 669 adults aged 38 to 50 who wore an actigraph for three days, twice:
+# "a within-subject daily standard deviation (SD) of 1.26 hours" for sleep duration.
+# https://pubmed.ncbi.nlm.nih.gov/17580601/
+# Judgment: everyone takes this figure. Ten nights give only a rough one of their own.
+NIGHTLY_SD_H = 1.26
 
-# Judgment: fewer than ten values say little about their own spread, so it is
-# taken as at least 1 h, both for the hours of a few nights and for the gap
-# between two devices on a few shared nights. For the gap, the same table has the
-# SD of one night's error across the 53 adults: 36 min for WHOOP 3.0 and 38 to
-# 45 min for the others. Two such errors, if independent, give 0.88 to 0.97 h.
-MIN_NIGHTS_FOR_SPREAD = MIN_EIGHT_NIGHTS
-SPARSE_NIGHT_SD_H = 1.0
-
-EIGHT_SLEEP_COLUMNS = {
+SLEEP_READINGS = {
+    "whoop_sleep_h": "(whoop_light_min + whoop_deep_min + whoop_rem_min) / 60.0",
+    "whoop_recovery": "whoop_recovery",
+    "whoop_spo2": "whoop_spo2",
     "eight_score": "eight_score",
     "eight_quality": "eight_quality_score",
     "eight_routine": "eight_routine_score",
@@ -86,175 +91,128 @@ EIGHT_SLEEP_COLUMNS = {
     "eight_social_jetlag": "ABS(eight_social_jetlag_min)",
     "eight_snore_pct": "eight_snore_pct",
 }
-WHOOP_ASLEEP_HOURS_SQL = "(whoop_light_min + whoop_deep_min + whoop_rem_min) / 60.0"
-EIGHT_ASLEEP_HOURS_SQL = EIGHT_SLEEP_COLUMNS["eight_sleep_h"]
+TRAINING_READINGS = {
+    "avg_strain": "whoop_strain",
+    "avg_hrv": "whoop_hrv",
+    "avg_rhr": "whoop_rhr",
+    # The share of days: 1 for a day at or over the limit, 0 for one under it.
+    "high_strain_share": "whoop_strain >= 14",
+    "very_high_strain_share": "whoop_strain >= 16",
+}
+# Judgment: a share of days is rounded to 0.05 until three months count, because
+# few days give only a rough share.
+SHARES_OF_DAYS = ("high_strain_share", "very_high_strain_share")
+MONTHS_FOR_A_FINE_SHARE = 3
+# Averages are whole numbers but for these, which have this many decimals.
+AVERAGE_DIGITS = {
+    "whoop_sleep_h": 1,
+    "eight_sleep_h": 1,
+    "whoop_spo2": 1,
+    "high_strain_share": 2,
+    "very_high_strain_share": 2,
+}
 
 
-def sleep_window(conn: sqlite3.Connection, anchor_date: str | None, days: int) -> dict:
-    """Read a window without turning missing observations into zeroes.
+def last_full_month_end(conn: sqlite3.Connection, latest: str | None) -> str | None:
+    """The last day of the last calendar month before the one ``latest`` is in."""
+    return conn.execute(
+        "SELECT date(?, 'start of month', '-1 day')", (latest,)
+    ).fetchone()[0]
 
-    Count each Eight metric independently: a device night with missing WASO
-    must not make that component pass the coverage threshold.
+
+def month_averages(
+    conn: sqlite3.Connection, latest: str | None, months: int, readings: dict[str, str]
+) -> tuple[dict[str, float | None], dict[str, int]]:
+    """Each reading's average over full calendar months, and how many of them count.
+
+    The months are the last ``months`` before the one that ``latest`` is in. Each
+    reading is counted on its own. A month where under MIN_NIGHTS nights recorded it
+    is left out, and with no month left the average is None. The average is over the
+    nights of the months that count, and is rounded here, so that the model reads
+    what the files show. A share of days is rounded more while under three count.
     """
-    aggregates = [
-        "COUNT(*) AS nights",
-        f"AVG({WHOOP_ASLEEP_HOURS_SQL}) AS whoop_sleep_h",
-        "AVG(whoop_sleep_perf) AS whoop_sleep_perf",
-        "AVG(whoop_recovery) AS whoop_recovery",
-        "AVG(whoop_spo2) AS whoop_spo2",
-    ]
-    for name, expression in EIGHT_SLEEP_COLUMNS.items():
-        aggregates.extend(
-            [
-                f"COUNT({expression}) AS {name}_nights",
-                f"CASE WHEN COUNT({expression}) >= {MIN_EIGHT_NIGHTS} "
-                f"THEN AVG({expression}) END AS {name}",
-            ]
-        )
-    row = conn.execute(
-        "SELECT "
-        + ", ".join(aggregates)
-        + " FROM sleep_nights WHERE date >= date(?, ?) AND date <= ?",
-        (anchor_date, f"-{days} day", anchor_date),
-    ).fetchone()
-    return dict(row)
-
-
-def sleep_duration_nights(
-    conn: sqlite3.Connection, anchor_date: str | None, days: int
-) -> list[tuple[Optional[float], Optional[float]]]:
-    """Per-night (WHOOP, Eight) asleep hours in the same window as sleep_window.
-
-    A device that did not report a night gives None for that night.
-    """
+    columns = ", ".join(f"SUM({sql}), COUNT({sql})" for sql in readings.values())
     rows = conn.execute(
-        f"SELECT {WHOOP_ASLEEP_HOURS_SQL}, {EIGHT_ASLEEP_HOURS_SQL} "
-        "FROM sleep_nights WHERE date >= date(?, ?) AND date <= ? ORDER BY date",
-        (anchor_date, f"-{days} day", anchor_date),
+        f"SELECT {columns} FROM sleep_nights "
+        "WHERE date >= date(?, 'start of month', ?) AND date < date(?, 'start of month') "
+        "GROUP BY strftime('%Y-%m', date)",
+        (latest, f"-{months} months", latest),
     ).fetchall()
-    return [
-        (
-            None if row[0] is None else float(row[0]),
-            None if row[1] is None else float(row[1]),
+    averages: dict[str, float | None] = {}
+    months_counted: dict[str, int] = {}
+    for position, name in enumerate(readings):
+        counted = [
+            (row[2 * position], row[2 * position + 1])
+            for row in rows
+            if row[2 * position + 1] >= MIN_NIGHTS
+        ]
+        months_counted[name] = len(counted)
+        if not counted:
+            averages[name] = None
+            continue
+        average = sum(total for total, _ in counted) / sum(
+            count for _, count in counted
         )
-        for row in rows
-    ]
+        if name in SHARES_OF_DAYS and len(counted) < MONTHS_FOR_A_FINE_SHARE:
+            average = round(20 * average) / 20
+        averages[name] = round(average, AVERAGE_DIGITS.get(name))
+    return averages, months_counted
 
 
 @dataclass(frozen=True)
 class MeasuredDuration:
     """Measured (wearable-scale) habitual duration and its uncertainty.
 
-    ``device_difference_mean_h`` is the mean of WHOOP minus Eight over the nights
-    both recorded, None when there is no such night.
-
-    ``device_bias_sd_h`` is how far the devices' own errors can move ``hours``, and
-    ``sampling_sd_h`` how far the choice of nights can: the standard error from the
-    spread between them. The second ignores night-to-night autocorrelation, which
-    would widen it.
+    ``devices`` are those whose average is in ``hours``. ``device_sd_h`` is how far
+    the devices leave ``hours`` open, and ``sampling_sd_h`` how far the choice of
+    nights does.
     """
 
     hours: Optional[float]
-    nights: int
-    paired_nights: int
     devices: Tuple[str, ...]
-    device_difference_mean_h: Optional[float]
-    device_bias_sd_h: float
+    device_sd_h: float
     sampling_sd_h: float
 
     @property
     def sd_h(self) -> float:
-        return math.hypot(self.device_bias_sd_h, self.sampling_sd_h)
+        return math.hypot(self.device_sd_h, self.sampling_sd_h)
 
 
-def _standard_error(values: Sequence[float]) -> float:
-    """Standard error of the mean, with a floor under the spread of a few values."""
-    spread = statistics.stdev(values) if len(values) > 1 else 0.0
-    if len(values) < MIN_NIGHTS_FOR_SPREAD:
-        spread = max(spread, SPARSE_NIGHT_SD_H)
-    return spread / math.sqrt(len(values))
-
-
-def _device_offset(
-    whoop: Sequence[float], eight: Sequence[float], gaps: Sequence[float]
-) -> tuple[float, float]:
-    """Mean and variance of the devices' offset, WHOOP minus Eight.
-
-    Two biases with SD DEVICE_BIAS_SD_H differ by Normal(0, 2 SD^2) before any
-    night is seen. ``gaps``, the nightly differences on shared nights, update
-    that: one night counts for under half of its gap, and many settle it.
-
-    With no shared night, the difference between the two devices' own means may
-    be their offset or a real change between the nights they recorded.
-    Judgment: it then counts for no more than one shared night, with an SD of at
-    least 1 h.
-    """
-    prior = 2.0 * DEVICE_BIAS_SD_H**2
-    if gaps:
-        seen, error = statistics.fmean(gaps), _standard_error(gaps)
-    elif whoop and eight:
-        seen = statistics.fmean(whoop) - statistics.fmean(eight)
-        error = math.hypot(
-            SPARSE_NIGHT_SD_H, _standard_error(whoop), _standard_error(eight)
-        )
-    else:
-        return 0.0, prior
-    weight = prior / (prior + error**2)
-    return weight * seen, weight * error**2
-
-
-def combine_device_nights(
-    nights: Sequence[tuple[Optional[float], Optional[float]]],
+def combine_devices(
+    averages: dict[str, float | None], months_counted: dict[str, int]
 ) -> MeasuredDuration:
-    """Combine per-night (WHOOP, Eight) hours into one habitual duration.
+    """Combine WHOOP's and Eight Sleep's average hours into one habitual duration.
 
-    Every night counts once, on the scale halfway between the two devices:
-    WHOOP - offset/2, Eight + offset/2, and the mean of the two when both
-    recorded. If the offset is the same every night and ten shared nights show
-    it, the nights a device missed do not shift the estimate.
+    Both arguments are those of :func:`month_averages`. Two devices count equally,
+    however many nights each has: a device's error is the same on every night, so
+    more nights do not shrink it.
 
-    The devices' errors reach ``hours`` in two ways. The halfway scale has the
-    mean of two biases, with SD DEVICE_BIAS_SD_H / sqrt(2). And an error in the
-    offset moves ``hours`` by (n_E - n_W) / (2 n) times as much, where n_W and n_E
-    are each device's nights and n is all nights. With one device the two combine
-    to DEVICE_BIAS_SD_H.
+    ``device_sd_h`` is DEVICE_BIAS_SD_H for one device, and that over sqrt(2) for
+    the mean of two. Judgment: with two it is at least half the distance between
+    their averages, which is more once they are over 0.85 h apart. The devices may
+    read differently, or may have recorded different nights.
 
-    Judgment: the first is at least half the offset, which is more once the
-    devices prove to be over 0.85 h apart. An offset that large says that
-    DEVICE_BIAS_SD_H is too small for these two.
-
-    It treats the devices as equally noisy from night to night. Only a window
-    with no measured duration gives no hours.
+    ``sampling_sd_h`` is the standard error over nights, NIGHTLY_SD_H / sqrt(nights).
+    Judgment: a month that counts is taken as MIN_NIGHTS nights, however many it has.
+    Nights of one month resemble each other, so thirty of them say less about a
+    person's usual sleep than thirty unrelated nights would. With two devices it is
+    that of the one with fewer months. The mean of two averages varies no more than
+    the one that varies more, whichever nights the two share.
     """
-    whoop = [w for w, _ in nights if w is not None]
-    eight = [e for _, e in nights if e is not None]
-    gaps = [w - e for w, e in nights if w is not None and e is not None]
-    if not whoop and not eight:
-        return MeasuredDuration(None, 0, 0, (), None, 0.0, 0.0)
-    offset, offset_variance = _device_offset(whoop, eight, gaps)
-    halfway = [
-        [
-            hours + way * offset / 2.0
-            for hours, way in ((w, -1.0), (e, 1.0))
-            if hours is not None
-        ]
-        for w, e in nights
-    ]
-    values = [statistics.fmean(night) for night in halfway if night]
-    moved_by = (len(eight) - len(whoop)) / (2.0 * len(values))
+    hours = {
+        device: averages[f"{device}_sleep_h"]
+        for device in ("whoop", "eight")
+        if averages[f"{device}_sleep_h"] is not None
+    }
+    if not hours:
+        return MeasuredDuration(None, (), 0.0, 0.0)
+    apart = max(hours.values()) - min(hours.values())
+    fewest = min(months_counted[f"{device}_sleep_h"] for device in hours)
     return MeasuredDuration(
-        hours=statistics.fmean(values),
-        nights=len(values),
-        paired_nights=len(gaps),
-        devices=tuple(
-            name for name, seen in (("whoop", whoop), ("eight", eight)) if seen
-        ),
-        device_difference_mean_h=statistics.fmean(gaps) if gaps else None,
-        device_bias_sd_h=math.hypot(
-            max(DEVICE_BIAS_SD_H / math.sqrt(2.0), abs(offset) / 2.0),
-            moved_by * math.sqrt(offset_variance),
-        ),
-        sampling_sd_h=_standard_error(values),
+        hours=statistics.fmean(hours.values()),
+        devices=tuple(hours),
+        device_sd_h=max(DEVICE_BIAS_SD_H / math.sqrt(len(hours)), apart / 2.0),
+        sampling_sd_h=NIGHTLY_SD_H / math.sqrt(MIN_NIGHTS * fewest),
     )
 
 
@@ -298,6 +256,8 @@ def _self_report_spread_ratio(measured: float, measured_sd: float) -> float:
             + c^2 (Phi(u) + u^2 Phi(u) Phi(-u) + u phi(u) (1 - 2 Phi(u)) - phi(u)^2).
 
     It is 34/60 well below 7.85 h, 1 well above, and smooth between.
+    It is exact but for floating-point rounding, which only shows at the join itself
+    for an SD under about 1e-15 h.
     """
     c = 1.0 - LAUDERDALE_CALIBRATION_BETA
     # Beyond 40 SDs the smaller tail and the density are zero in double precision.
@@ -337,7 +297,7 @@ def duration_sd_for_construct(
     Calibrated: the SD of the self-report mapping over the measured hours'
     spread, with the offset's own standard error added in quadrature. The mean
     stays the mapping at the measured hours; averaging the mapping too would
-    raise it by at most 0.17 of ``measured_sd``, at 7.85 h, and by next to
+    raise it by at most 0.173 of ``measured_sd``, at 7.85 h, and by next to
     nothing a few SDs below or above.
     """
     if construct not in ("measured", "calibrated_self_report"):
@@ -350,14 +310,3 @@ def duration_sd_for_construct(
     if spread > 0.0:
         spread *= _self_report_spread_ratio(float(measured), spread)
     return math.hypot(spread, self_report_offset_sd_hours(measured))
-
-
-def rounded_window(window: dict) -> dict:
-    return {
-        key: (
-            value
-            if value is None or key == "nights" or key.endswith("_nights")
-            else round(float(value), 2 if key.endswith("_h") else 1)
-        )
-        for key, value in window.items()
-    }

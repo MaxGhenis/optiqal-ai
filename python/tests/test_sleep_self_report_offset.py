@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from scipy.integrate import trapezoid
 
 from optiqal.protocol_ground_up import load_baseline
 from optiqal.sleep_baseline import (
@@ -64,9 +65,9 @@ def test_the_measured_construct_takes_no_offset(measured):
 
 
 @pytest.mark.parametrize(
-    "measured", [5.0, 7.0, 7.6, LAUDERDALE_ZERO_OFFSET_H, 8.2, 9.5]
+    "measured", [5.0, 7.0, 7.6, LAUDERDALE_ZERO_OFFSET_H, 8.2, 9.5, 24.0]
 )
-@pytest.mark.parametrize("measured_sd", [0.05, 0.4, 1.0])
+@pytest.mark.parametrize("measured_sd", [0.05, 0.4, 1.0, 5.0, 100.0])
 def test_the_sd_is_the_spread_of_the_mapping(measured, measured_sd):
     """Against numerical integration of the mapping over the measured spread."""
     grid = np.linspace(-12.0, 12.0, 20_001)
@@ -77,16 +78,16 @@ def test_the_sd_is_the_spread_of_the_mapping(measured, measured_sd):
             for z in grid
         ]
     )
-    mean = np.trapezoid(density * mapped, grid)
-    spread = math.sqrt(np.trapezoid(density * (mapped - mean) ** 2, grid))
+    mean = trapezoid(density * mapped, grid)
+    spread = math.sqrt(trapezoid(density * (mapped - mean) ** 2, grid))
     assert duration_sd_for_construct(
         measured, measured_sd, "calibrated_self_report"
     ) == pytest.approx(
-        math.hypot(spread, self_report_offset_sd_hours(measured)), abs=1e-6
+        math.hypot(spread, self_report_offset_sd_hours(measured)), abs=1e-6, rel=1e-6
     )
     # The mean is the mapping at the measured hours, which is at most this far off.
     assert (
-        -1e-6
+        -1e-6 * max(1.0, measured_sd)
         <= mean - duration_for_construct(measured, "calibrated_self_report")
         <= 0.173 * measured_sd + 1e-6
     )
@@ -131,6 +132,6 @@ def test_baseline_uses_the_duration_dependent_offset(synthetic_snapshot):
     # Synthetic fixture: WHOOP and Eight both 7.0 h on every night.
     new = load_baseline(context)["derived"]
     sigma = new["sleep_duration_uncertainty"]
-    assert new["measured_sleep_h_90d"] == 7.0
+    assert new["measured_sleep_h"] == 7.0
     assert sigma["self_report_offset_h"] == pytest.approx(0.80 - 26 / 60, abs=1e-4)
-    assert new["calibrated_self_report_sleep_h_90d"] == 7.37
+    assert new["calibrated_self_report_sleep_h"] == 7.37

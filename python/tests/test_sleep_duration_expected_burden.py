@@ -4,13 +4,13 @@ uncertainty. Synthetic data only."""
 from __future__ import annotations
 
 import math
-import statistics
 from dataclasses import replace
 
 import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from scipy.integrate import trapezoid
 
 from optiqal.protocol_ground_up import load_baseline
 from optiqal.sleep import (
@@ -24,7 +24,7 @@ from optiqal.sleep import (
     estimate_sleep_burden,
 )
 from optiqal.sleep_baseline import (
-    DEVICE_BIAS_SD_H,
+    NIGHTLY_SD_H,
     duration_for_construct,
     duration_sd_for_construct,
     self_report_offset_sd_hours,
@@ -109,7 +109,7 @@ def test_closed_form_matches_numerical_integration(mu, sd):
     grid = np.linspace(mu - 12 * sd, mu + 12 * sd, 200_001)
     density = np.exp(-0.5 * ((grid - mu) / sd) ** 2) / (sd * math.sqrt(2 * math.pi))
     hinge = np.array([_hinge(float(x)) for x in grid])
-    numerical = float(np.trapezoid(density * hinge, grid))
+    numerical = float(trapezoid(density * hinge, grid))
     assert duration_burden(mu, sd, threshold_sd_hours=0.0) == pytest.approx(
         numerical, abs=1e-8
     )
@@ -182,20 +182,19 @@ def test_baseline_expected_burden_uses_every_sigma_component(
     synthetic_snapshot, synthetic_sleep_durations
 ):
     conn, context = synthetic_snapshot
-    # Arbitrary 91-night window: both devices on 30 nights (WHOOP 6.6 h, Eight
-    # 6.0 h), and WHOOP missing on the other 61, which are short Eight nights.
+    # Both devices on the 30 nights of the last month (WHOOP 6.6 h, Eight 6.0 h),
+    # and WHOOP missing on the other 61, which are short Eight nights.
     synthetic_sleep_durations(conn, [(6.6, 6.0)] * 30 + [(None, 5.2)] * 61)
     new = load_baseline(context)["derived"]
     sigma = new["sleep_duration_uncertainty"]
-    paired_measured = (30 * 6.3 + 61 * 5.5) / 91
-    values = [6.3] * 30 + [5.5] * 61
-    measured_sd = math.hypot(
-        DEVICE_BIAS_SD_H / math.sqrt(2), statistics.stdev(values) / math.sqrt(91)
-    )
+    # (30 * 6.0 + 61 * 5.2) / 91 = 5.46, which the files give as 5.5.
+    mean = (6.6 + 5.5) / 2
+    # Half of the distance between the averages, and WHOOP's one month of ten nights.
+    measured_sd = math.hypot((6.6 - 5.5) / 2, NIGHTLY_SD_H / math.sqrt(10))
     assert sigma["measured_sd_h"] == pytest.approx(measured_sd, abs=1e-4)
-    calibrated = duration_for_construct(paired_measured, "calibrated_self_report")
+    calibrated = duration_for_construct(mean, "calibrated_self_report")
     calibrated_sd = duration_sd_for_construct(
-        paired_measured, measured_sd, "calibrated_self_report"
+        mean, measured_sd, "calibrated_self_report"
     )
     assert sigma["calibrated_self_report_sd_h"] == pytest.approx(
         calibrated_sd, abs=1e-4
@@ -209,7 +208,7 @@ def test_baseline_expected_burden_uses_every_sigma_component(
     assert new["calibrated_self_report_duration_burden"] == pytest.approx(burden)
     assert new["sleep_component_burdens"]["duration"] == pytest.approx(burden, abs=1e-3)
     assert new["measured_duration_burden"] == pytest.approx(
-        duration_burden(paired_measured, measured_sd)
+        duration_burden(mean, measured_sd)
     )
     measured = load_baseline(replace(context, duration_construct="measured"))
     assert measured["derived"]["sleep_duration_uncertainty"][

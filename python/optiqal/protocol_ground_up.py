@@ -76,18 +76,20 @@ from .sleep import (
     sleep_utility_lineage,
 )
 from .sleep_baseline import (
-    MIN_EIGHT_NIGHTS,
-    WHOOP_ASLEEP_HOURS_SQL,
+    MIN_NIGHTS,
+    SLEEP_MONTHS,
+    SLEEP_READINGS,
+    TRAINING_MONTHS,
+    TRAINING_READINGS,
     DurationConstruct,
     MeasuredDuration,
-    combine_device_nights,
+    combine_devices,
     duration_for_construct,
     duration_sd_for_construct,
-    rounded_window,
+    last_full_month_end,
+    month_averages,
     self_report_offset_hours,
     self_report_offset_sd_hours,
-    sleep_duration_nights,
-    sleep_window,
 )
 from .sleep_overlap import mortality_exposure_weights
 from .sleep_residual import ResidualMode, apply_sleep_residual_rule
@@ -1830,7 +1832,7 @@ def sleep_duration_uncertainty_payload(
 ) -> dict[str, Any]:
     """Each named part of the uncertainty in habitual sleep duration.
 
-    Measured-scale parts (device bias, sampling) pass through the
+    Measured-scale parts (devices, sampling) pass through the
     self-report mapping on the calibrated scale, where the offset's standard
     error adds in quadrature. ``total_sd_h`` adds the threshold SD: it is the SD
     of the gap between habitual duration and the threshold that the burden
@@ -1846,12 +1848,7 @@ def sleep_duration_uncertainty_payload(
         total = float(np.hypot(construct_sd, DURATION_THRESHOLD_SD_H))
     return {
         "devices": list(measured_duration.devices),
-        "nights": measured_duration.nights,
-        "paired_nights": measured_duration.paired_nights,
-        "device_difference_whoop_minus_eight_mean_h": _round_or_none(
-            measured_duration.device_difference_mean_h
-        ),
-        "device_bias_sd_h": round(measured_duration.device_bias_sd_h, 4),
+        "device_sd_h": round(measured_duration.device_sd_h, 4),
         "sampling_sd_h": round(measured_duration.sampling_sd_h, 4),
         "measured_sd_h": _round_or_none(measured_sd),
         "self_report_offset_h": _round_or_none(offset),
@@ -1869,30 +1866,11 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     conn.row_factory = sqlite3.Row
 
     anchor_date = conn.execute("SELECT MAX(date) FROM sleep_nights").fetchone()[0]
-    sleep_90 = sleep_window(conn, anchor_date, 90)
-    sleep_30 = sleep_window(conn, anchor_date, 30)
-    sleep_90_nights = sleep_duration_nights(conn, anchor_date, 90)
-    training_180 = query_one(
-        conn,
-        f"""
-        WITH recent AS (
-          SELECT * FROM sleep_nights
-          WHERE date >= date((SELECT MAX(date) FROM sleep_nights), '-180 day')
-            AND whoop_strain IS NOT NULL
-        )
-        SELECT
-          COUNT(*) AS days,
-          AVG(whoop_strain) AS avg_strain,
-          AVG(whoop_recovery) AS avg_recovery,
-          AVG(whoop_hrv) AS avg_hrv,
-          AVG(whoop_rhr) AS avg_rhr,
-          AVG({WHOOP_ASLEEP_HOURS_SQL}) AS avg_sleep_h,
-          AVG(whoop_sleep_perf) AS avg_sleep_perf,
-          AVG(CASE WHEN whoop_strain >= 14 THEN 1.0 ELSE 0.0 END) AS high_strain_share,
-          AVG(CASE WHEN whoop_strain >= 16 THEN 1.0 ELSE 0.0 END) AS very_high_strain_share
-        FROM recent
-        """,
+    sleep, sleep_months = month_averages(
+        conn, anchor_date, SLEEP_MONTHS, SLEEP_READINGS
     )
+    training, _ = month_averages(conn, anchor_date, TRAINING_MONTHS, TRAINING_READINGS)
+    window_end = last_full_month_end(conn, anchor_date)
     target_markers = [
         "LDL",
         "HDL",
@@ -1921,30 +1899,6 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         conn,
         "SELECT MAX(date) AS latest_lab_date FROM bloodwork",
     )["latest_lab_date"]
-    latest_body_comp = conn.execute(
-        """
-        SELECT date, weight_kg, body_fat_pct, muscle_mass_kg, source
-        FROM body_comp
-        ORDER BY date DESC
-        LIMIT 1
-        """
-    ).fetchone()
-    body_comp_180 = query_one(
-        conn,
-        """
-        WITH recent AS (
-          SELECT * FROM body_comp
-          WHERE date >= date((SELECT MAX(date) FROM sleep_nights), '-180 day')
-            AND date <= (SELECT MAX(date) FROM sleep_nights)
-        )
-        SELECT
-          COUNT(*) AS days,
-          AVG(weight_kg) AS avg_weight_kg,
-          AVG(body_fat_pct) AS avg_body_fat_pct,
-          AVG(muscle_mass_kg) AS avg_muscle_mass_kg
-        FROM recent
-        """,
-    )
     # Which physical product supplies each tracked item. Several catalog items
     # share one capsule or powder, so they cannot be dropped independently —
     # see co_packaged_item_ids(). Optional: CI fixtures carry only the tables
@@ -1969,7 +1923,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     )
     conn.close()
 
-    measured_duration = combine_device_nights(sleep_90_nights)
+    measured_duration = combine_devices(sleep, sleep_months)
     measured_sleep = measured_duration.hours
     calibrated_sleep = duration_for_construct(measured_sleep, "calibrated_self_report")
     combined_sleep = duration_for_construct(measured_sleep, context.duration_construct)
@@ -1990,14 +1944,14 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     sleep_metrics = SleepMetrics(
         duration_hours=combined_sleep,
         duration_sd_hours=combined_sleep_sd,
-        recovery_score=sleep_90["whoop_recovery"],
-        sleep_quality_score=sleep_90["eight_quality"],
-        waso_min=sleep_90["eight_waso"],
-        routine_score=sleep_90["eight_routine"],
-        social_jetlag_min=sleep_90["eight_social_jetlag"],
-        latency_min=sleep_90["eight_latency"],
-        spo2=sleep_90["whoop_spo2"],
-        snore_pct=sleep_90["eight_snore_pct"],
+        recovery_score=sleep["whoop_recovery"],
+        sleep_quality_score=sleep["eight_quality"],
+        waso_min=sleep["eight_waso"],
+        routine_score=sleep["eight_routine"],
+        social_jetlag_min=sleep["eight_social_jetlag"],
+        latency_min=sleep["eight_latency"],
+        spo2=sleep["whoop_spo2"],
+        snore_pct=sleep["eight_snore_pct"],
         airway_response_signal=airway_response_signal,
     )
     wearable_sleep_estimate = estimate_sleep_burden(
@@ -2029,10 +1983,9 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         0.0,
         1.0,
     )
-    high_strain_share = float(training_180["high_strain_share"] or 0.0)
-    very_high_strain_share = float(training_180["very_high_strain_share"] or 0.0)
-    avg_rhr = float(training_180["avg_rhr"] or 44.0)
-    avg_hrv = float(training_180["avg_hrv"] or 110.0)
+    high_strain_share = float(training["high_strain_share"] or 0.0)
+    very_high_strain_share = float(training["very_high_strain_share"] or 0.0)
+    avg_rhr, avg_hrv = training["avg_rhr"], training["avg_hrv"]
     structured_intensity_headroom = clamp(
         1.0
         - (
@@ -2042,12 +1995,12 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         0.2,
         1.0,
     )
-    fitness_signal = clamp(
-        0.5 * clamp((50.0 - avg_rhr) / 15.0, 0.0, 1.0)
-        + 0.5 * clamp((avg_hrv - 80.0) / 60.0, 0.0, 1.0),
-        0.0,
-        1.0,
-    )
+    # A reading with no average adds nothing, as if it showed no fitness.
+    fitness_signal = 0.0
+    if avg_rhr is not None:
+        fitness_signal += 0.5 * clamp((50.0 - avg_rhr) / 15.0, 0.0, 1.0)
+    if avg_hrv is not None:
+        fitness_signal += 0.5 * clamp((avg_hrv - 80.0) / 60.0, 0.0, 1.0)
     hiit_headroom = clamp(
         structured_intensity_headroom * (1.0 - 0.35 * fitness_signal), 0.15, 1.0
     )
@@ -2062,66 +2015,10 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     )
 
     return {
-        "window_anchor_date": anchor_date,
-        "sleep_90d": rounded_window(sleep_90),
-        "sleep_30d": rounded_window(sleep_30),
-        "training_180d": {
-            "days": int(training_180["days"]),
-            "avg_strain": None
-            if training_180["avg_strain"] is None
-            else round(float(training_180["avg_strain"]), 2),
-            "avg_recovery": None
-            if training_180["avg_recovery"] is None
-            else round(float(training_180["avg_recovery"]), 1),
-            "avg_hrv": None
-            if training_180["avg_hrv"] is None
-            else round(float(training_180["avg_hrv"]), 1),
-            "avg_rhr": None
-            if training_180["avg_rhr"] is None
-            else round(float(training_180["avg_rhr"]), 1),
-            "avg_sleep_h": None
-            if training_180["avg_sleep_h"] is None
-            else round(float(training_180["avg_sleep_h"]), 2),
-            "avg_sleep_perf": None
-            if training_180["avg_sleep_perf"] is None
-            else round(float(training_180["avg_sleep_perf"]), 1),
-            "high_strain_share": None
-            if training_180["high_strain_share"] is None
-            else round(high_strain_share, 3),
-            "very_high_strain_share": None
-            if training_180["very_high_strain_share"] is None
-            else round(very_high_strain_share, 3),
-        },
+        "window_end_date": window_end,
+        "sleep_3_months": sleep,
+        "training_6_months": training,
         "latest_lab_date": latest_lab_date,
-        "body_comp_latest": (
-            None
-            if latest_body_comp is None
-            else {
-                "date": latest_body_comp["date"],
-                "weight_kg": latest_body_comp["weight_kg"],
-                "body_fat_pct": latest_body_comp["body_fat_pct"],
-                "muscle_mass_kg": latest_body_comp["muscle_mass_kg"],
-                "source": latest_body_comp["source"],
-            }
-        ),
-        "body_comp_180d": {
-            "days": int(body_comp_180["days"]),
-            "avg_weight_kg": (
-                None
-                if body_comp_180["avg_weight_kg"] is None
-                else round(float(body_comp_180["avg_weight_kg"]), 1)
-            ),
-            "avg_body_fat_pct": (
-                None
-                if body_comp_180["avg_body_fat_pct"] is None
-                else round(float(body_comp_180["avg_body_fat_pct"]), 1)
-            ),
-            "avg_muscle_mass_kg": (
-                None
-                if body_comp_180["avg_muscle_mass_kg"] is None
-                else round(float(body_comp_180["avg_muscle_mass_kg"]), 1)
-            ),
-        },
         "labs": {
             "LDL": labs.get("LDL"),
             "HDL": labs.get("HDL"),
@@ -2136,13 +2033,13 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         "supplying_products": supplying_products,
         "derived": {
             "duration_construct": context.duration_construct,
-            "combined_sleep_h_90d": None
+            "combined_sleep_h": None
             if combined_sleep is None
             else round(combined_sleep, 2),
-            "measured_sleep_h_90d": None
+            "measured_sleep_h": None
             if measured_sleep is None
             else round(measured_sleep, 2),
-            "calibrated_self_report_sleep_h_90d": None
+            "calibrated_self_report_sleep_h": None
             if calibrated_sleep is None
             else round(calibrated_sleep, 2),
             "measured_duration_burden": measured_duration_burden,
@@ -2301,7 +2198,7 @@ def build_specs(
                 low_qaly=0.01,
                 high_qaly=0.05,
                 personalization=(
-                    f"Your 90-day duration construct is {_nightly_hours(baseline['derived']['combined_sleep_h_90d'])}; "
+                    f"Your three-month duration construct is {_nightly_hours(baseline['derived']['combined_sleep_h'])}; "
                     "small BP benefit remains because magnesium RCTs are stronger than most supplements."
                 ),
                 rationale=(
@@ -3053,7 +2950,7 @@ def build_additional_specs(
     sleep_airway = baseline["derived"]["sleep_airway"]
     sleep_study = baseline["derived"].get("sleep_study") or {}
     hiit_headroom = baseline["derived"]["hiit_headroom"]
-    training_180 = baseline.get("training_180d", {})
+    training = baseline.get("training_6_months", {})
     stress_multiplier = 0.45 + 0.55 * sleep_need
     metabolic_multiplier = 0.10 + 0.35 * cardio_need
     semaglutide_spec = build_semaglutide_spec(baseline, context.profile)
@@ -3656,9 +3553,13 @@ def build_additional_specs(
                 low_qaly=0.0,
                 high_qaly=0.04,
                 personalization=(
-                    f"Your 180-day Whoop pattern shows avg strain {training_180.get('avg_strain', 0)} with "
-                    f"{round(100 * float(training_180.get('high_strain_share', 0.0)), 1)}% of days at >=14 strain, "
-                    f"so I model one structured interval session as a modest CRF upgrade rather than a big new training load."
+                    (
+                        "Your Whoop has too few nights to show how often you train hard. I"
+                        if training.get("high_strain_share") is None
+                        else f"Your six-month Whoop pattern shows avg strain {training['avg_strain']} with "
+                        f"{round(100 * float(training['high_strain_share']), 1)}% of days at >=14 strain, so I"
+                    )
+                    + " model one structured interval session as a modest CRF upgrade rather than a big new training load."
                 ),
                 rationale=(
                     "One weekly HIIT session looks like a plausible way to improve VO2max/cardiorespiratory fitness a bit without assuming sedentary-person returns."
@@ -3681,7 +3582,7 @@ def build_additional_specs(
                 low_qaly=0.0,
                 high_qaly=0.06,
                 personalization=(
-                    "Two weekly interval sessions can add a bit more CRF upside, but the marginal return is still capped because you already train daily and your Whoop fitness proxies are strong."
+                    "Two weekly interval sessions can add a bit more CRF upside, but the marginal return is still capped because you already train daily."
                 ),
                 rationale=(
                     "Two HIIT sessions per week is still plausible as a small positive, but only if it replaces easier cardio rather than stacking on top of everything."
@@ -5222,35 +5123,45 @@ def render_protocol_optimizer_table(optimizers: dict[str, Any]) -> list[str]:
 
 
 def _nightly_hours(hours: float | None) -> str:
-    return "not measured" if hours is None else f"{hours} h/night"
+    return "unknown" if hours is None else f"{hours} h/night"
 
 
-def sleep_duration_lines(baseline: dict[str, Any]) -> list[str]:
-    """The report's lines on sleep duration and what its burden averages over."""
-    derived, window = baseline["derived"], baseline["sleep_90d"]
+def _average_text(average: float | None, unit: str = "") -> str:
+    """A device's average in a window, as the report prints it."""
+    return "too few nights" if average is None else f"{average}{unit}"
+
+
+def sleep_lines(baseline: dict[str, Any]) -> list[str]:
+    """The report's lines on the wearables' sleep averages and what they leave open."""
+    derived, window = baseline["derived"], baseline["sleep_3_months"]
     sigma = derived["sleep_duration_uncertainty"]
-    eight = _nightly_hours(window["eight_sleep_h"])
-    if window["eight_sleep_h"] is None and window["eight_sleep_h_nights"]:
-        eight = f"under {MIN_EIGHT_NIGHTS} nights"
+    scores = (
+        f"- Three-month Whoop recovery: {_average_text(window['whoop_recovery'])}; "
+        f"Eight Sleep score: {_average_text(window['eight_score'])}"
+    )
     lines = [
-        f"- 90-day sleep duration ({derived['duration_construct']}): "
-        f"{_nightly_hours(derived['combined_sleep_h_90d'])} "
-        f"(measured time asleep: Whoop {_nightly_hours(window['whoop_sleep_h'])}, "
-        f"Eight Sleep {eight})"
+        f"- Three-month sleep duration ({derived['duration_construct']}): "
+        f"{_nightly_hours(derived['combined_sleep_h'])} "
+        f"(measured time asleep: Whoop "
+        f"{_average_text(window['whoop_sleep_h'], ' h/night')}, "
+        f"Eight Sleep {_average_text(window['eight_sleep_h'], ' h/night')})"
     ]
-    if not sigma["nights"]:
+    if not sigma["devices"]:
         return [
             *lines,
-            "- Measured sleep duration: no device recorded one in the window, so it "
-            "is unknown and no loss is charged for it",
+            f"- Measured sleep duration: too few nights. No device recorded {MIN_NIGHTS} "
+            f"in any of the last {SLEEP_MONTHS} full months, so it is unknown and no loss "
+            "is charged for it",
+            scores,
         ]
     return [
         *lines,
-        f"- Measured sleep duration: {derived['measured_sleep_h_90d']} h over "
-        f"{sigma['nights']} nights, {sigma['paired_nights']} of them recorded by "
-        f"both devices. The burden averages over an SD of {sigma['total_sd_h']} h: "
+        f"- Measured sleep duration: {derived['measured_sleep_h']} h. The "
+        f"burden averages over an SD of {sigma['total_sd_h']} h, which joins "
         f"{sigma['construct_sd_h']} h for the duration and "
-        f"{sigma['threshold_sd_h']} h for the 7 h and 9 h thresholds",
+        f"{sigma['threshold_sd_h']} h for the 7 h and 9 h thresholds (as the root of "
+        "the sum of their squares)",
+        scores,
     ]
 
 
@@ -5286,11 +5197,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("## Baseline")
     lines.append("")
     lines.append(f"- Generated: {payload['generated_at']}")
-    lines.extend(sleep_duration_lines(payload["baseline"]))
-    lines.append(
-        f"- 90-day Whoop recovery: {payload['baseline']['sleep_90d']['whoop_recovery']}; "
-        f"Eight Sleep score: {payload['baseline']['sleep_90d']['eight_score']}"
-    )
+    lines.extend(sleep_lines(payload["baseline"]))
     lines.append(
         f"- Modeled annual sleep-burden drag: {payload['baseline']['derived']['sleep_burden_annual_qaly']:.4f} QALY/year "
         f"from direct sleep-related utility loss"

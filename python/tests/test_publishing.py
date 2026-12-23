@@ -112,7 +112,7 @@ def test_other_text_in_the_protocol_file_is_never_published(
     assert not any(NOTE in text for text in published)
     # The report says what the sleep numbers in the other file rest on.
     baseline = json.loads(published[0])["baseline"]
-    assert "\n".join(pgu.sleep_duration_lines(baseline)) in published[1]
+    assert "\n".join(pgu.sleep_lines(baseline)) in published[1]
 
 
 def test_an_item_has_only_these_fields(protocol_file):
