@@ -42,6 +42,10 @@ RATCHET_FILENAMES = (
     "known_unverified_atoms.yaml",
     "known_judgment_atoms.yaml",
 )
+# Harm terms whose size has no primary source. Kept apart from
+# RATCHET_FILENAMES so the lint report keeps its three evidence-debt counts;
+# tests/test_harm_guard.py holds this snapshot to the live set exactly.
+HARM_RATCHET_FILENAME = "known_unsourced_harms.yaml"
 
 TARGET_STUDY_QUALITY_TIERS = frozenset(
     {
@@ -137,6 +141,80 @@ def _entries(
         RatchetEntry(id=entry_id, reason=reasons[entry_id], since=iso_since)
         for entry_id in sorted(reasons)
     ]
+
+
+def generate_known_unsourced_harms(
+    catalog: Mapping[str, CatalogEntry] | None = None,
+    *,
+    since: str | date | datetime | None = None,
+) -> list[RatchetEntry]:
+    """List every harm term whose magnitude has no primary source.
+
+    Covers direct harms, stack interaction rules (once per rule id), and
+    negative quality-of-life claims, classified or not: an unclassified harm is
+    debt too. A harm reclassified as sourced leaves the list.
+    """
+    from .harm_annotations import (
+        NEGATIVE_QOL_EVIDENCE,
+        direct_harm_evidence,
+        interaction_rule_evidence,
+        negative_qol_evidence,
+    )
+
+    def _reason(evidence: Any) -> str | None:
+        if evidence is None:
+            return "unclassified harm term: no entry in harm_annotations"
+        if evidence.sourced:
+            return None
+        return f"{evidence.basis}: {evidence.note}"
+
+    live_catalog = CATALOG if catalog is None else catalog
+    reasons: dict[str, str] = {}
+    rule_ids: set[str] = set()
+    negative_ids = set(NEGATIVE_QOL_EVIDENCE)
+    for item_id, entry in live_catalog.items():
+        for harm in entry.harm_effects:
+            reason = _reason(direct_harm_evidence(item_id, harm.id))
+            if reason is not None:
+                reasons[f"harm:{item_id}:{harm.id}"] = reason
+        rule_ids.update(rule.id for rule in entry.interaction_rules)
+        if entry.claims_qol_loss:
+            negative_ids.add(item_id)
+    for rule_id in rule_ids:
+        reason = _reason(interaction_rule_evidence(rule_id))
+        if reason is not None:
+            reasons[f"rule:{rule_id}"] = reason
+    for item_id in negative_ids:
+        reason = _reason(negative_qol_evidence(item_id))
+        if reason is not None:
+            reasons[f"negative_qol:{item_id}"] = reason
+    return _entries(reasons, since)
+
+
+def write_unsourced_harm_ratchet(
+    entries: Sequence[RatchetEntry] | None = None,
+    directory: str | Path = DEFAULT_RATCHET_DIRECTORY,
+) -> list[RatchetEntry]:
+    """Write the unsourced-harm snapshot, keeping each id's first-seen date."""
+    generated = generate_known_unsourced_harms() if entries is None else entries
+    path = Path(directory) / HARM_RATCHET_FILENAME
+    existing = (
+        {entry.id: entry for entry in read_ratchet(path)} if path.exists() else {}
+    )
+    written = sorted(
+        replace(entry, since=existing.get(entry.id, entry).since) for entry in generated
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        yaml.safe_dump(
+            [asdict(entry) for entry in written],
+            allow_unicode=True,
+            sort_keys=False,
+            width=100,
+        ),
+        encoding="utf-8",
+    )
+    return written
 
 
 def _verified_studies(
@@ -1078,7 +1156,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     snapshots = write_ratchets() if args.write else generate_ratchets()
+    harms = (
+        write_unsourced_harm_ratchet()
+        if args.write
+        else generate_known_unsourced_harms()
+    )
     _print_counts(snapshots)
+    print(f"{HARM_RATCHET_FILENAME.removesuffix('.yaml')}: {len(harms)}")
     return 0
 
 

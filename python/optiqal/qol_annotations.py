@@ -6,11 +6,10 @@ never drift on how a claim's evidence is graded.
 
 Conventions:
 
-- **Positive claims only.** Authored *negative* qol_annual values (e.g. the
-  lean-user GLP-1 penalty) are deliberately left unguarded: shrinking a
-  claimed harm would flatter the intervention, and the repo's convention is
-  that conservatism cuts against the intervention on both sides (direct
-  harm_effects are not evidence-shrunk either).
+- **Positive claims only here.** These annotations grade benefit claims.
+  Authored *negative* qol_annual values (e.g. the lean-user GLP-1 penalty)
+  and direct harm_effects are classified in ``harm_annotations``: an unsourced
+  harm counts at a fixed share of its size and a sourced one in full.
 - **General-QoL claims default to ``authored_shaded``**: the authored means
   already embed a private severity judgment, so they take study-quality
   shrinkage plus a residual-optimism prior only. Re-anchoring one to a
@@ -247,8 +246,15 @@ GENERAL_QOL_EVIDENCE: Dict[str, QolEvidence] = {
     "nasacort_nightly": QolEvidence(
         "rct_placebo_patient_reported",
         "respiratory_airway",
-        note="Robust allergic-rhinitis RCT base; sleep-specific benefit more modest.",
-        sources=("Kiely 2004",),
+        note=(
+            "Robust allergic-rhinitis RCT base; sleep-specific benefit more modest. "
+            "The sleep trials (Kiely 2004, Craig 2003) enrolled people with "
+            "rhinitis, so the effect transports only to congestion-driven symptoms."
+        ),
+        sources=(
+            "Kiely 2004, PMID 14694248",
+            "Craig 2003, PMID 12635578",
+        ),
     ),
     "nasal_strips_nightly": QolEvidence(
         "rct_placebo_patient_reported",
@@ -411,8 +417,17 @@ SLEEP_RELIEF_EVIDENCE: Dict[str, QolEvidence] = {
         "rct_placebo_patient_reported",
         "respiratory_airway",
         _SLEEP,
-        note="Placebo-controlled nasal steroid trials in snorers/rhinitis.",
-        sources=("Kiely 2004",),
+        note=(
+            "Two small placebo-controlled crossover trials of fluticasone, both in "
+            "rhinitis: Kiely 2004 (snorers; AHI fell, sleep quality unchanged) and "
+            "Craig 2003 (perennial allergic rhinitis; subjective sleep improved, AHI "
+            "unchanged). Transport: the relief applies to congestion-driven "
+            "breathing, which the airway target weights carry."
+        ),
+        sources=(
+            "Kiely 2004, PMID 14694248",
+            "Craig 2003, PMID 12635578",
+        ),
     ),
     "nasal_strips_nightly": QolEvidence(
         "rct_placebo_patient_reported",

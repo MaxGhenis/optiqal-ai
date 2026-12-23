@@ -9,10 +9,10 @@ item is held fixed.
 Each state is valued exactly as :func:`protocol_ground_up.evaluate_protocol_state`
 values it: the paired latent draws of every item in the state, plus the shared
 stack interaction computed once on the full id list. The fast path below
-precomputes the draws of the held-fixed items once and adds the subset's draws
-and ``expected_stack_interaction_qaly`` on the full id list, so the only
-per-state work is the interaction call. ``tests/test_sleep_stack.py`` checks the
-fast path against ``evaluate_protocol_state`` to 1e-9.
+averages each item's draws once, so the only per-state work is what the items
+share: ``expected_stack_interaction_qaly`` and the dose-band charges, on the full
+id list. ``tests/test_sleep_stack.py`` checks the fast path against
+``evaluate_protocol_state`` to 1e-9.
 
 Costs are the pipeline's ``modeled_total_cost`` (cash price over the item's
 active years) unless the caller passes ``cost_overrides``, which replaces an
@@ -215,18 +215,8 @@ class SleepStackEvaluator:
             pgu.QALY_DISCOUNT_RATE,
             context.overlap_mode,
         )
-        self.draws = {
-            item_id: pgu.latent_protocol_item_draws(
-                item_id,
-                estimates_by_id[item_id],
-                legacy_entry=(
-                    self.interactions.catalog[item_id]
-                    if context.overlap_mode == "legacy_rank_retention"
-                    else None
-                ),
-            )
-            for item_id in all_ids
-        }
+        self.estimates_by_id = dict(estimates_by_id)
+        self.draws = {item_id: self._item_draws(item_id) for item_id in all_ids}
         self.cost = {
             item_id: float(
                 overrides[item_id]
@@ -235,39 +225,52 @@ class SleepStackEvaluator:
             )
             for item_id in all_ids
         }
-        self.base_draws = np.zeros(pgu.N_SIMULATIONS)
-        for item_id in self.base_ids:
-            self.base_draws += self.draws[item_id]
-        self.base_mean = float(np.mean(self.base_draws))
+        # Averages without the dose-band charges, which depend on the state.
+        self.base_mean = sum(self._rest_mean(item_id) for item_id in self.base_ids)
         self.base_cost = sum(self.cost[item_id] for item_id in self.base_ids)
-        self.universe_mean = [
-            float(np.mean(self.draws[item_id])) for item_id in self.universe_ids
-        ]
+        self.universe_mean = [self._rest_mean(item_id) for item_id in self.universe_ids]
         self.universe_cost = [self.cost[item_id] for item_id in self.universe_ids]
+
+    def _item_draws(
+        self, item_id: str, covered_shares: Mapping[str, float] | None = None
+    ) -> np.ndarray:
+        return pgu.latent_protocol_item_draws(
+            item_id,
+            self.estimates_by_id[item_id],
+            legacy_entry=self.interactions.legacy_entry(item_id),
+            covered_shares=covered_shares,
+        )
+
+    def _rest_mean(self, item_id: str) -> float:
+        qaly_draws = self.estimates_by_id[item_id].get("_qaly_draws")
+        return float(
+            np.mean(self.draws[item_id] if qaly_draws is None else qaly_draws.rest)
+        )
 
     def state_ids(self, subset: Sequence[int]) -> list[str]:
         return self.base_ids + [self.universe_ids[index] for index in subset]
-
-    def interaction_qaly(self, subset: Sequence[int]) -> float:
-        ids = self.state_ids(subset)
-        value, _ = self.interactions.evaluate(ids, details=False)
-        return float(value)
 
     def mean_qaly(self, subset: Sequence[int]) -> float:
         return (
             self.base_mean
             + sum(self.universe_mean[index] for index in subset)
-            + self.interaction_qaly(subset)
+            + self.interactions.charged_qaly(self.state_ids(subset))
         )
 
     def total_cost(self, subset: Sequence[int]) -> float:
         return self.base_cost + sum(self.universe_cost[index] for index in subset)
 
     def state_draws(self, subset: Sequence[int]) -> np.ndarray:
-        draws = self.base_draws.copy()
-        for index in subset:
-            draws += self.draws[self.universe_ids[index]]
-        return draws + self.interaction_qaly(subset)
+        ids = self.state_ids(subset)
+        covered_shares = self.interactions.covered_dose_shares(ids)
+        draws = np.zeros(pgu.N_SIMULATIONS)
+        for item_id in ids:
+            draws += (
+                self._item_draws(item_id, covered_shares[item_id])
+                if item_id in covered_shares
+                else self.draws[item_id]
+            )
+        return draws + self.interactions.shared_qaly(ids)
 
 
 def _group_slots(universe_ids: Sequence[str]) -> list[list[tuple[int, ...]]]:
@@ -574,8 +577,9 @@ def optimize_sleep_stack(
             "Exhaustive search: every feasible subset of the sleep-domain universe "
             "(at most one item per exclusive group) is valued as a full protocol "
             "state with every other current item held fixed. State value = paired "
-            "latent draws of all items + expected_stack_interaction_qaly on the "
-            "full id list, identical to evaluate_protocol_state."
+            "latent draws of all items, less any harm that another item already "
+            "bears, + expected_stack_interaction_qaly on the full id list, "
+            "identical to evaluate_protocol_state."
         ),
         "perspective": perspective
         or ("cash" if not cost_overrides else "custom_costs"),

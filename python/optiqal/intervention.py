@@ -5,9 +5,10 @@ Reads the packaged YAML intervention definitions under
 ``optiqal/data/interventions/``.
 """
 
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Union
 
 import numpy as np
 import yaml
@@ -228,9 +229,56 @@ def validate_effect_timing(name: str, value: Any) -> float:
     return number
 
 
+@dataclass(frozen=True)
+class AgeBandedIncidence:
+    """Annual baseline incidence (events per person-year) by sex and age band.
+
+    ``male`` and ``female`` are ``((lower_age, rate), ...)`` with ascending
+    lower ages; a band runs from its lower age up to the next band's. Ages
+    below the first band take the first band's rate.
+    """
+
+    male: tuple
+    female: tuple
+    source: str
+
+    def __post_init__(self) -> None:
+        for sex in ("male", "female"):
+            bands = getattr(self, sex)
+            if not bands:
+                raise ValueError(f"{sex} incidence bands must be nonempty")
+            lowers = [float(lower) for lower, _ in bands]
+            if lowers != sorted(lowers) or len(set(lowers)) != len(lowers):
+                raise ValueError(f"{sex} incidence bands must ascend by age")
+            if any(not 0 <= float(rate) <= 1 for _, rate in bands):
+                raise ValueError(f"{sex} incidence rates must be in [0, 1]")
+
+    def rates(self, ages: Any, sex: str) -> np.ndarray:
+        """Baseline annual incidence at each age for ``sex``."""
+        if sex not in ("male", "female"):
+            raise ValueError(f"Unknown sex {sex!r}")
+        bands = getattr(self, sex)
+        lowers = np.array([float(lower) for lower, _ in bands])
+        values = np.array([float(rate) for _, rate in bands])
+        index = np.searchsorted(lowers, np.asarray(ages, dtype=float), side="right")
+        return values[np.clip(index - 1, 0, len(values) - 1)]
+
+
 @dataclass
 class HarmEffect:
-    """Direct harm from an intervention while active."""
+    """Direct harm from an intervention while active.
+
+    An incident-condition harm sets ``baseline_incidence``, ``relative_risk``
+    and ``chronic_annual_qaly_loss`` together: in each exposed year
+    ``relative_risk`` multiplies the yearly onset chance (the baseline
+    incidence at that age and sex) of a person still free of the condition,
+    so the excess is the baseline incidence times ``relative_risk - 1``;
+    people who develop it anyway at the baseline rate gain no excess case.
+    After onset the condition costs
+    ``chronic_annual_qaly_loss`` in every remaining year of life, whether or
+    not the intervention continues. Onset does not change survival. See
+    ``simulate.expected_incident_condition_loss``.
+    """
 
     id: str
     description: Optional[str] = None
@@ -239,6 +287,31 @@ class HarmEffect:
     event_qaly_loss: Optional[Distribution] = None
     max_events: int = 1
     source: Optional[str] = None
+    baseline_incidence: Optional[AgeBandedIncidence] = None
+    relative_risk: Optional[Distribution] = None
+    chronic_annual_qaly_loss: Optional[Distribution] = None
+    # Incident-condition harms with the same group are dose bands of one
+    # exposure: a stack takes the highest band, not the sum
+    # (``stack_interactions.shared_dose_bands``).
+    dose_band_group: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        incident_fields = (
+            self.baseline_incidence,
+            self.relative_risk,
+            self.chronic_annual_qaly_loss,
+        )
+        if any(value is not None for value in incident_fields) and any(
+            value is None for value in incident_fields
+        ):
+            raise ValueError(
+                f"Harm {self.id}: baseline_incidence, relative_risk and "
+                "chronic_annual_qaly_loss must be set together"
+            )
+        if self.dose_band_group is not None and self.relative_risk is None:
+            raise ValueError(
+                f"Harm {self.id}: dose_band_group needs an incident-condition harm"
+            )
 
 
 @dataclass
@@ -255,6 +328,17 @@ class InteractionRule:
     event_qaly_loss: Optional[Distribution] = None
     max_events: int = 1
     source: Optional[str] = None
+
+    def matches(self, tag_counts: Mapping[str, int]) -> int:
+        """How many of these tags count toward the rule."""
+        return sum(tag_counts.get(tag, 0) for tag in self.requires_tags)
+
+    def is_set_off_by(self, tag_counts: Mapping[str, int]) -> bool:
+        """Whether these tags, counted over everything taken, trigger the rule."""
+        threshold = self.minimum_matches or len(self.requires_tags)
+        return self.matches(tag_counts) >= threshold and all(
+            tag_counts.get(tag, 0) > 0 for tag in self.requires_tags
+        )
 
 
 def scale_distribution(
@@ -292,6 +376,26 @@ def allocate_interaction_rule(
         annual_qaly_loss=scale_distribution(rule.annual_qaly_loss, share),
         event_probability=scale_distribution(rule.event_probability, share),
     )
+
+
+def item_interaction_rules(
+    rules: Iterable[InteractionRule],
+    item_tags: Iterable[str],
+    other_tags: Optional[Iterable[str]] = None,
+) -> List[InteractionRule]:
+    """One item's share of each rule it helps to set off beside ``other_tags``.
+
+    An item helps when it has a tag that the rule counts. It then takes a share,
+    even where the other tags are enough without it. A rule that counts none of its
+    tags is not its harm, even if the item carries the rule.
+    """
+    item_counts = Counter(item_tags)
+    counts = item_counts + Counter(other_tags or [])
+    return [
+        allocate_interaction_rule(rule, rule.matches(counts))
+        for rule in rules
+        if rule.matches(item_counts) > 0 and rule.is_set_off_by(counts)
+    ]
 
 
 @dataclass
@@ -343,6 +447,11 @@ class Intervention:
 
     # Provenance
     lineage: Optional[InterventionLineage] = None
+
+    def __post_init__(self) -> None:
+        groups = [harm.dose_band_group for harm in self.harm_model]
+        if any(group and groups.count(group) > 1 for group in groups):
+            raise ValueError(f"{self.id}: one item holds one dose of an exposure")
 
     @classmethod
     def from_yaml(cls, path: Union[str, Path]) -> "Intervention":

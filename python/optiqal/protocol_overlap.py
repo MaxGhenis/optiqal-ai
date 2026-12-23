@@ -5,11 +5,17 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Literal
 
-from .catalog import CATALOG
+import numpy as np
+
+from .catalog import CATALOG, CatalogEntry
 from .profile import Profile
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 from .sleep_overlap import SleepOverlapEvaluator
-from .stack_interactions import expected_stack_interaction_qaly
+from .stack_interactions import (
+    covered_dose_shares,
+    expected_stack_interaction_qaly,
+    stack_exposure,
+)
 
 OverlapMode = Literal["component", "legacy_rank_retention"]
 
@@ -30,6 +36,14 @@ class ProtocolInteractionEvaluator:
         self.discount_rate = discount_rate
         self.active_years = item_active_years
         self.catalog = dict(CATALOG)
+        self.dose_band_harms = {
+            item_id: {
+                group: float(np.mean(charge))
+                for group, charge in estimate["_qaly_draws"].dose_band_charges.items()
+            }
+            for item_id, estimate in estimates_by_id.items()
+            if "_qaly_draws" in estimate
+        }
         self.item_qalys = {}
         for item_id, estimate in estimates_by_id.items():
             legacy_qaly = estimate.get(
@@ -63,8 +77,8 @@ class ProtocolInteractionEvaluator:
             }
             self.sleep = SleepOverlapEvaluator(estimates_by_id, discount_rate)
         else:
-            # B2's legacy switch restores its catalog tag edits as well as the
-            # old arithmetic. B1 sedation and B3 residuals have separate controls.
+            # The legacy switch ranks and retains whole items, on these tags. It
+            # takes an item's gains before its losses, as the default does.
             for item_id, tags in {
                 "ashwagandha_600": ["anti_inflammatory"],
                 "apigenin_50": ["anti_inflammatory", "senolytic_support"],
@@ -83,8 +97,38 @@ class ProtocolInteractionEvaluator:
             )
             self.sleep = None
 
+    def legacy_entry(self, item_id: str) -> CatalogEntry | None:
+        """The entry whose tags order the item's draws in the legacy mode."""
+        return self.catalog[item_id] if self.mode == "legacy_rank_retention" else None
+
+    def covered_dose_shares(self, item_ids: list[str]) -> dict[str, dict[str, float]]:
+        return covered_dose_shares(
+            item_ids,
+            self.catalog,
+            self.profile,
+            *stack_exposure(self.profile, self.discount_rate),
+            item_active_years=self.active_years,
+        )
+
+    def shared_qaly(self, item_ids: list[str]) -> float:
+        """``evaluate`` for items whose draws leave out what the stack covers."""
+        return self.evaluate(item_ids, details=False, refund_dose_bands=False)[0]
+
+    def charged_qaly(self, item_ids: list[str]) -> float:
+        """``shared_qaly`` and the average dose-band charges, each exposure once."""
+        covered = self.covered_dose_shares(item_ids)
+        return self.shared_qaly(item_ids) + sum(
+            (1.0 - covered.get(item_id, {}).get(group, 0.0)) * charge
+            for item_id in item_ids
+            for group, charge in self.dose_band_harms.get(item_id, {}).items()
+        )
+
     def evaluate(
-        self, item_ids: list[str], *, details: bool = True
+        self,
+        item_ids: list[str],
+        *,
+        details: bool = True,
+        refund_dose_bands: bool = True,
     ) -> tuple[float, list[dict]]:
         value, rows = expected_stack_interaction_qaly(
             item_ids=item_ids,
@@ -93,6 +137,8 @@ class ProtocolInteractionEvaluator:
             qaly_discount_rate=self.discount_rate,
             item_active_years=self.active_years,
             item_qalys=self.item_qalys,
+            item_dose_band_harms=self.dose_band_harms,
+            refund_dose_bands=refund_dose_bands,
         )
         if self.sleep is not None:
             if details:
