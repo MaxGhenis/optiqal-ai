@@ -29,15 +29,17 @@ SELF_REPORT_ENV = "OPTIQAL_SELF_REPORT"
 SelfReportSource = Literal["self_report"]
 
 
-def _optional_bool(value: Any, name: str) -> bool | None:
+def optional_bool(value: Any, name: str) -> bool | None:
+    """A yes, a no or None; an error doesn't repeat the value."""
     # ``type(...) is bool`` rejects 0 and 1, which compare equal to False and
     # True: a numeric answer is a malformed file, not a yes or no.
     if value is None or type(value) is bool:
         return value
-    raise ValueError(f"{name} must be JSON true, false or null")
+    raise ValueError(f"{name} must be true, false or left out")
 
 
-def _optional_number(value: Any, name: str, high: float = math.inf) -> float | None:
+def optional_number(value: Any, name: str, high: float = math.inf) -> float | None:
+    """A finite float from 0 to ``high``, or None; an error doesn't repeat the value."""
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -74,17 +76,17 @@ class SelfReportedRoutine:
         object.__setattr__(
             self,
             "alcohol_drinks_per_week",
-            _optional_number(self.alcohol_drinks_per_week, "alcohol_drinks_per_week"),
+            optional_number(self.alcohol_drinks_per_week, "alcohol_drinks_per_week"),
         )
         object.__setattr__(
             self,
             "taking_bp_medication",
-            _optional_bool(self.taking_bp_medication, "taking_bp_medication"),
+            optional_bool(self.taking_bp_medication, "taking_bp_medication"),
         )
         object.__setattr__(
             self,
             "hypertension_probability",
-            _optional_number(
+            optional_number(
                 self.hypertension_probability, "hypertension_probability", 1.0
             ),
         )

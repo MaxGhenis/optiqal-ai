@@ -21,7 +21,7 @@ import pytest
 from optiqal import protocol_ground_up as pgu
 from optiqal import publishing as pub
 from optiqal.catalog import CATALOG
-from optiqal.self_report import SelfReportedRoutine
+from optiqal.self_report import SELF_REPORT_ENV, SelfReportedRoutine
 from optiqal.sleep_stack import SLEEP_DOMAIN_TIMES_OF_DAY, sleep_domain_reasons
 
 
@@ -29,6 +29,8 @@ def _answers(profile=None, **routine):
     """One set of private answers: profile fields and declared ones."""
     return profile or {}, SelfReportedRoutine(**routine) if routine else None
 
+
+VALID_REPORT = '{"alcohol_drinks_per_week": 17, "hypertension_probability": 1}'
 
 # Every kind of answer to every question, one at a time, then all together.
 ANSWERS = {
@@ -109,6 +111,11 @@ def test_a_published_run_does_not_open_the_private_logs(monkeypatch):
         pgu.load_baseline(_context(_answers()))
 
 
+def _resolved(context):
+    """``context`` after a private run has written its inputs into the profile."""
+    return pgu.apply_profile_inputs(context, pgu.load_baseline(context))
+
+
 def _loaded(context):
     """What a published run is computed from: its context and its baseline."""
     context = pub.without_private_inputs(context)
@@ -138,7 +145,8 @@ def test_a_published_run_starts_from_the_same_inputs_whatever_the_answer(
     """Everything after this point is computed from these two objects."""
     nothing = _loaded(_context(_answers()))
     assert _loaded(_context(ANSWERS[name])) == nothing
-    assert _loaded(_context(ANSWERS[name], health_db=other_logs)) == nothing
+    logs = _context(ANSWERS[name], health_db=other_logs)
+    assert _loaded(logs) == _loaded(_resolved(logs)) == nothing
 
 
 def test_the_answers_and_logs_do_reach_a_private_run(other_logs):
@@ -224,13 +232,18 @@ def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
     ],
 )
 def test_the_published_files_do_not_change_with_an_answer(
-    tmp_path, nothing, other_logs, name, logs
+    tmp_path, nothing, other_logs, monkeypatch, name, logs
 ):
     """End to end, byte for byte."""
     changes = {"health_db": other_logs, "publish_bp_readings": True} if logs else {}
     context = _context(ANSWERS.get(name) or _answers(), **changes)
+    if logs:
+        # The answers may also be in the profile already, and in the environment.
+        context = _resolved(context)
+        assert context.profile_resolution is not None
+        monkeypatch.setenv(SELF_REPORT_ENV, VALID_REPORT)
     for wrote, reference in zip(_written(context, tmp_path / "out"), nothing):
-        assert wrote.splitlines() == reference.splitlines()
+        assert wrote.splitlines(keepends=True) == reference.splitlines(keepends=True)
 
 
 def test_a_new_context_field_is_sorted_into_private_or_not():
@@ -473,11 +486,14 @@ def test_a_listed_status_and_time_of_day_are_used(protocol_file):
         assert items[item_id]["status"] == pgu.status_for_category(category)
 
 
-@pytest.mark.parametrize("report", ["{", '{"alcohol_drinks_per_week": -5}', "/no/file"])
-def test_a_private_answer_that_cannot_be_read_does_not_stop_a_published_run(
+@pytest.mark.parametrize(
+    "report", ["{", '{"alcohol_drinks_per_week": -5}', "/no/file", VALID_REPORT]
+)
+def test_a_published_run_does_not_read_the_answers_in_the_environment(
     report, monkeypatch
 ):
-    monkeypatch.setenv("OPTIQAL_SELF_REPORT", report)
+    """So one that can't be read doesn't stop it."""
+    monkeypatch.setenv(SELF_REPORT_ENV, report)
 
     class BaselineReachedError(Exception):
         pass
@@ -489,5 +505,8 @@ def test_a_private_answer_that_cannot_be_read_does_not_stop_a_published_run(
     monkeypatch.setattr(pgu, "load_baseline", load_baseline)
     with pytest.raises(BaselineReachedError):
         pgu.main()
-    with pytest.raises(ValueError):
-        pgu.resolve_protocol_context(None)
+    if report == VALID_REPORT:
+        assert pgu.resolve_protocol_context(None).self_reported_routine is not None
+    else:
+        with pytest.raises(ValueError):
+            pgu.resolve_protocol_context(None)

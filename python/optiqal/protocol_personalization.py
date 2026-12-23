@@ -48,9 +48,10 @@ def build_protocol_specs(
 ) -> dict[str, Any]:
     """Build personalized protocol assumptions keyed by item id.
 
-    Uses the same profile as ``protocol_ground_up.main``: the BP and alcohol
-    inputs ``load_baseline`` resolved (``baseline["profile_inputs"]``) are
-    applied first, so an unknown blood pressure reaches these specs.
+    Uses the profile that a private run of ``protocol_ground_up.main`` models: the
+    BP and alcohol inputs ``load_baseline`` resolved (``baseline["profile_inputs"]``)
+    are applied first, so an unknown blood pressure reaches these specs. A published
+    run models the profile without the private answers.
     """
     context = resolve_protocol_context(context)
     baseline = baseline or load_protocol_baseline(context)
@@ -61,11 +62,10 @@ def build_protocol_specs(
 
 
 def load_protocol_profile() -> Profile:
-    """The declared personalized profile, before health.db inputs are resolved.
+    """The profile set in code, before any private input is applied to it.
 
-    This does not read health.db, so its blood-pressure and alcohol fields are
-    the declared ones. ``resolve_protocol_profile`` returns the profile the
-    pipeline actually models.
+    Neither the self-report nor health.db is in its blood-pressure and alcohol
+    fields. ``resolve_protocol_profile`` applies both.
     """
     return load_protocol_context().profile
 
@@ -74,9 +74,9 @@ def resolve_protocol_profile(
     baseline: dict[str, Any] | None = None,
     context: ProtocolContext | None = None,
 ) -> Profile:
-    """The profile the protocol pipeline models.
+    """The profile a private run of the protocol pipeline models.
 
-    The declared profile with the hypertension status (or prior) and alcohol
+    The profile set in code with the hypertension status (or prior) and alcohol
     intake that ``load_baseline`` resolved from health.db and the self-report.
     """
     context = resolve_protocol_context(context)

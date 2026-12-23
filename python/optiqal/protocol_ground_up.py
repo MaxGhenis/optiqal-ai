@@ -767,20 +767,14 @@ def glp1_weight_loss_fraction(
     return raw * GLP1_DURABLE_EFFECT_FRACTION
 
 
-def build_glp1_phenotype_model(
-    baseline: dict[str, Any],
-    profile: Profile,
-) -> dict[str, Any]:
-    """Phenotype-conditioned GLP-1 model for chronic semaglutide therapy."""
+def _glp1_effects(
+    baseline: dict[str, Any], profile: Profile, *, has_hypertension: bool
+) -> dict[str, float]:
+    """What semaglutide does for this person, given their hypertension status."""
     bmi = profile.bmi_midpoint
     a1c = latest_lab_value(baseline, "HbA1c", 5.4)
     glucose = latest_lab_value(baseline, "Glucose", 90.0)
     cardio_need = float(baseline.get("derived", {}).get("cardio_need", 0.0))
-    sleep_breathing_burden = float(
-        baseline.get("derived", {})
-        .get("sleep_component_burdens", {})
-        .get("breathing", 0.0)
-    )
     diabetes_signal = 1.0 if profile.has_diabetes or (a1c or 0) >= 6.5 else 0.0
     prediabetes_signal = max(
         clamp(((a1c or 0.0) - 5.6) / 0.8, 0.0, 1.0),
@@ -789,7 +783,7 @@ def build_glp1_phenotype_model(
     cardiometabolic_signal = clamp(
         0.45 * cardio_need
         + 0.25 * prediabetes_signal
-        + 0.20 * profile.expected_hypertension
+        + 0.20 * float(has_hypertension)
         + 0.20 * diabetes_signal
         + 0.10 * float(profile.smoking_status == "current")
         + 0.10 * clamp((profile.age - 45) / 20.0, 0.0, 1.0),
@@ -835,11 +829,58 @@ def build_glp1_phenotype_model(
         )
         if profile.age < 45 and diabetes_signal == 0.0:
             cv_transport *= 0.55
-    observed_hr = profile_adjusted_observed_hr(GLP1_ALL_CAUSE_PROXY_HR, cv_transport)
 
     adiposity_signal = clamp((bmi - 25.0) / 10.0, 0.0, 1.0)
     weight_loss_signal = clamp(durable_weight_loss_fraction / 0.10, 0.0, 1.0)
-    sleep_relief_signal = adiposity_signal * weight_loss_signal
+    return {
+        "bmi_midpoint": bmi,
+        "a1c": a1c,
+        "glucose": glucose,
+        "cardio_need": cardio_need,
+        "diabetes_signal": diabetes_signal,
+        "prediabetes_signal": prediabetes_signal,
+        "cardiometabolic_signal": cardiometabolic_signal,
+        "durable_weight_loss_fraction": durable_weight_loss_fraction,
+        "excess_bmi_reversal_fraction": excess_bmi_reversal_fraction,
+        "annual_weight_qol_gain": annual_weight_qol_gain,
+        "annual_glycemic_qol_gain": annual_glycemic_qol_gain,
+        "annual_lean_mass_penalty": annual_lean_mass_penalty,
+        "annual_off_label_penalty": annual_off_label_penalty,
+        "net_qol_annual": net_qol_annual,
+        "cv_transport": cv_transport,
+        "sleep_relief_signal": adiposity_signal * weight_loss_signal,
+    }
+
+
+def build_glp1_phenotype_model(
+    baseline: dict[str, Any],
+    profile: Profile,
+) -> dict[str, Any]:
+    """Phenotype-conditioned GLP-1 model for chronic semaglutide therapy.
+
+    An unknown hypertension status takes the average of the effects under each
+    status. The need score and several effects have a cap, so the effect of an
+    average score would be another number. The hazard is averaged on the log scale,
+    which the transport multiplies.
+    """
+    p = profile.expected_hypertension
+    yes, no = (
+        _glp1_effects(baseline, profile, has_hypertension=status)
+        for status in (True, False)
+    )
+    effects = {
+        key: value if value == no[key] else p * value + (1.0 - p) * no[key]
+        for key, value in yes.items()
+    }
+    observed_hr = profile_adjusted_observed_hr(
+        GLP1_ALL_CAUSE_PROXY_HR, effects["cv_transport"]
+    )
+    sleep_breathing_burden = float(
+        baseline.get("derived", {})
+        .get("sleep_component_burdens", {})
+        .get("breathing", 0.0)
+    )
+    sleep_relief_signal = effects["sleep_relief_signal"]
     sleep_component_relief = {
         "breathing": round(0.18 * sleep_relief_signal, 4),
         "daytime": round(0.06 * sleep_relief_signal, 4),
@@ -850,21 +891,23 @@ def build_glp1_phenotype_model(
 
     return {
         "bmi_category": profile.bmi_category,
-        "bmi_midpoint": bmi,
-        "a1c": a1c,
-        "glucose": glucose,
-        "cardio_need": round(cardio_need, 4),
-        "diabetes_signal": round(diabetes_signal, 4),
-        "prediabetes_signal": round(prediabetes_signal, 4),
-        "cardiometabolic_signal": round(cardiometabolic_signal, 4),
-        "durable_weight_loss_fraction": round(durable_weight_loss_fraction, 4),
-        "excess_bmi_reversal_fraction": round(excess_bmi_reversal_fraction, 4),
-        "annual_weight_qol_gain": round(annual_weight_qol_gain, 6),
-        "annual_glycemic_qol_gain": round(annual_glycemic_qol_gain, 6),
-        "annual_lean_mass_penalty": round(annual_lean_mass_penalty, 6),
-        "annual_off_label_penalty": round(annual_off_label_penalty, 6),
-        "net_qol_annual": round(net_qol_annual, 6),
-        "cv_transport": round(cv_transport, 4),
+        **{key: effects[key] for key in ("bmi_midpoint", "a1c", "glucose")},
+        "cardio_need": round(effects["cardio_need"], 4),
+        "diabetes_signal": round(effects["diabetes_signal"], 4),
+        "prediabetes_signal": round(effects["prediabetes_signal"], 4),
+        "cardiometabolic_signal": round(effects["cardiometabolic_signal"], 4),
+        "durable_weight_loss_fraction": round(
+            effects["durable_weight_loss_fraction"], 4
+        ),
+        "excess_bmi_reversal_fraction": round(
+            effects["excess_bmi_reversal_fraction"], 4
+        ),
+        "annual_weight_qol_gain": round(effects["annual_weight_qol_gain"], 6),
+        "annual_glycemic_qol_gain": round(effects["annual_glycemic_qol_gain"], 6),
+        "annual_lean_mass_penalty": round(effects["annual_lean_mass_penalty"], 6),
+        "annual_off_label_penalty": round(effects["annual_off_label_penalty"], 6),
+        "net_qol_annual": round(effects["net_qol_annual"], 6),
+        "cv_transport": round(effects["cv_transport"], 4),
         "observed_hr": round(observed_hr, 6),
         "all_cause_proxy_hr_source": GLP1_ALL_CAUSE_PROXY_HR,
         "sleep_component_relief": sleep_component_relief,
@@ -889,10 +932,10 @@ def build_semaglutide_spec(
         "benefit to carry over, and a small off-label lean-mass/appetite loss is "
         "charged. "
         + (
-            f"Raised blood sugar gives a glycemic gain of {glycemic_gain:.4f} "
+            f"Diabetes or raised blood sugar gives a glycemic gain of {glycemic_gain:.4f} "
             "QALY/year before the evidence guard."
             if glycemic_gain > 0
-            else "No raised blood sugar is on record, so there is no glycemic gain."
+            else "No diabetes or raised blood sugar is on record, so there is no glycemic gain."
         )
     )
     phenotype_note = (
@@ -2028,8 +2071,8 @@ _UNIT_MARKS = str.maketrans("", "", "[]()/._-")
 
 def _bp_reading(row: sqlite3.Row) -> float | None:
     """A reading in mmHg or with no unit, in the range of an adult's blood pressure."""
-    unit = "".join(str(row["unit"] or "").lower().split()).translate(_UNIT_MARKS)
-    if unit not in {"", "mmhg"}:
+    unit = "" if row["unit"] is None else "".join(str(row["unit"]).lower().split())
+    if unit and unit.translate(_UNIT_MARKS) != "mmhg":
         return None
     systolic = row["key"] in BP_SYSTOLIC_KEYS
     return _log_number(
@@ -2043,7 +2086,7 @@ def read_blood_pressure(conn: sqlite3.Connection, as_of: str | None) -> dict[str
     ``as_of`` is the run's last sleep night; newer readings count too. Means are of
     daily means and are not rounded (classification uses them as is).
     ``n_unusable`` counts the readings left out: those whose date can't be read, and
-    those of the window that ``_bp_reading`` turns down.
+    those of the window that ``_bp_reading`` turns down, one without a value included.
     """
     empty = {
         "n_days": 0,
@@ -2062,7 +2105,7 @@ def read_blood_pressure(conn: sqlite3.Connection, as_of: str | None) -> dict[str
     placeholders = ", ".join("?" for _ in keys)
     rows = conn.execute(
         f"SELECT date, LOWER(key) AS key, value, unit FROM metrics "
-        f"WHERE LOWER(key) IN ({placeholders}) AND value IS NOT NULL",
+        f"WHERE LOWER(key) IN ({placeholders})",
         keys,
     ).fetchall()
     first = _window_start(as_of, BP_WINDOW_DAYS)
@@ -2105,7 +2148,8 @@ def read_alcohol_intake(conn: sqlite3.Connection, as_of: str | None) -> dict[str
     """Mean drinks/week over the logged days of the 90 up to ``as_of``, if any.
 
     Days after ``as_of`` count too, and ``n_unusable`` counts the entries left out, as
-    for blood pressure. Entries of one day are added up.
+    for blood pressure. A row with no number of drinks is not an entry. Entries of one
+    day are added up.
     """
     empty = {
         "n_days": 0,
@@ -2253,8 +2297,8 @@ def resolve_hypertension_input(
     them normal. ``has_hypertension=False`` says only that no diagnosis is
     declared; ``hypertension_probability=0`` says that the person does not have
     it. A value on the profile comes before the self-report's (``routine``).
-    ``has_hypertension`` and ``probability`` in the result are what the model uses
-    (``probability`` is set only when the status is not known).
+    ``has_hypertension`` and ``probability`` in the result are what the model uses.
+    While the status is not known, the first is None and the second is set.
     """
     taking_bp_medication, medication_source = resolve_bp_medication(profile, routine)
     diagnosed, probability = _first_status_answer(
@@ -2303,7 +2347,7 @@ def resolve_hypertension_input(
     return {
         **result,
         "status": status,
-        "has_hypertension": status in BP_STATUSES_HYPERTENSIVE,
+        "has_hypertension": status in BP_STATUSES_HYPERTENSIVE if settled else None,
         "probability": None if settled else probability,
         "needs_input": not settled,
     }
@@ -2497,9 +2541,9 @@ def apply_profile_inputs(
     """``context`` with the resolved profile inputs written into its profile.
 
     The declared profile is kept beside it (``context.profile_resolution``), so
-    resolving again never reads a resolved value as a declaration. A baseline
-    without a ``profile_inputs`` block has nothing on record, so whatever the
-    context leaves open is unknown.
+    resolving again never reads a resolved value as a declaration. A baseline may
+    have no ``profile_inputs`` block. What the context leaves open then comes from the
+    self-report the baseline recorded, if any, and is unknown otherwise.
     """
     hypertension = hypertension_input_for(baseline, context)
     alcohol = alcohol_input_for(baseline, context)

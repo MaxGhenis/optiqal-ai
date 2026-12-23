@@ -170,7 +170,7 @@ def test_normal_readings_settle_nothing_until_medication_is_known():
     open_question = _status(rows)
     assert open_question["status"] == "unknown"
     assert open_question["needs_input"] is True
-    assert open_question["has_hypertension"] is False
+    assert open_question["has_hypertension"] is None
     assert open_question["answers"]["measured"] is False
     prior = hypertension_prevalence_prior(45, "male", normal_readings=True)
     assert open_question["probability"] == prior["probability"]
@@ -240,7 +240,9 @@ def test_other_units_and_impossible_values_are_counted_and_left_out(pairs, unit)
     assert bp["mean_systolic"] == pytest.approx(151.0)
 
 
-@pytest.mark.parametrize("unit", ["kPa", "cmHg", "%", "unknown", "1"])
+@pytest.mark.parametrize(
+    "unit", ["kPa", "cmHg", "%", "unknown", "1", "/", "-", "[]", " . "]
+)
 def test_a_reading_in_another_unit_is_left_out_whatever_its_value(unit):
     bp = _read(_pairs([(150, 95), (152, 96)], unit=unit))
     assert (bp["n_days"], bp["n_unusable"]) == (0, 4)
@@ -279,6 +281,16 @@ def test_a_reading_that_is_not_a_number_is_counted_and_left_out(text):
     intake = read_alcohol_intake(_conn(alcohol_rows=drinks), _day(20))
     assert intake["n_days"] == 14 and intake["n_unusable"] == 1
     assert intake["drinks_per_week"] == pytest.approx(7.0)
+
+
+def test_a_reading_without_a_value_is_counted_and_a_day_without_drinks_is_not():
+    """A row of ``nutrition`` holds a day's food, so it may say nothing of drinks."""
+    bp = _read([*_pairs([(150, 95)]), (_day(1), "synthetic", "bp_systolic", None, "")])
+    assert (bp["n_days"], bp["n_unusable"]) == (1, 1)
+    intake = read_alcohol_intake(
+        _conn(alcohol_rows=[(_day(0), 3.0), (_day(1), None)]), _day(1)
+    )
+    assert (intake["n_days"], intake["n_unusable"]) == (1, 0)
 
 
 @pytest.mark.parametrize("day", [None, "", "Jan 5 2026", "2026/01/05", "12/20/2026"])
@@ -343,7 +355,7 @@ def test_declared_probability_beats_readings_and_stays_flagged():
     htn = _status(rows, _profile(hypertension_probability=0.3))
     assert htn["status"] == "declared_probability"
     assert htn["probability"] == 0.3
-    assert htn["has_hypertension"] is False
+    assert htn["has_hypertension"] is None
     assert htn["needs_input"] is True
     [line, _] = render_profile_input_lines({"hypertension": htn, "alcohol": _alcohol()})
     assert "**needs input**" in line and "declared 30.0% chance" in line

@@ -11,6 +11,7 @@ All data here is synthetic.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from dataclasses import replace
 from datetime import date, timedelta
@@ -289,6 +290,25 @@ def test_an_unknown_status_has_its_own_key():
     assert len({no.key_v2, yes.key_v2, unknown.key_v2}) == 3
     for known, p in ((no, 0.0), (yes, 1.0)):
         assert _profile(hypertension_probability=p).key == known.key
+    # Nor is one probability's result another's.
+    likelier = _profile(hypertension_probability=0.9)
+    assert likelier.key != unknown.key and likelier.key_v2 != unknown.key_v2
+
+
+@pytest.mark.parametrize(
+    "field", ["hypertension_probability", "alcohol_drinks_per_week"]
+)
+@pytest.mark.parametrize(
+    "value", ["0", "1", "private", True, -1, float("inf"), float("nan")]
+)
+def test_a_number_on_the_profile_is_a_finite_one(field, value):
+    with pytest.raises(ValueError) as error:
+        _profile(**{field: value})
+    assert str(error.value).startswith(f"{field} must be a")
+    assert "private" not in str(error.value)
+    assert error.value.__cause__ is error.value.__context__ is None
+    # A whole number becomes a float, so the output is the same for 1 and 1.0.
+    assert type(getattr(_profile(**{field: 1}), field)) is float
 
 
 def test_statin_transport_rises_under_the_prior():
@@ -309,7 +329,93 @@ def test_glp1_need_score_uses_the_expectation():
     half = build_glp1_phenotype_model(baseline, _profile(hypertension_probability=0.5))
     low, high = no["cardiometabolic_signal"], yes["cardiometabolic_signal"]
     assert 0 < low < high < 1  # neither end is cut off
-    assert half["cardiometabolic_signal"] == pytest.approx((low + high) / 2)
+    assert half["cardiometabolic_signal"] == pytest.approx((low + high) / 2, abs=1e-4)
+
+
+# People whose results differ with hypertension in different ways: changes to the
+# profile, labs and lipid need. With hypertension the semaglutide need score of the
+# one "at the cap" is cut off at 1, and without it the score is under 1.
+PEOPLE = {
+    "lean": ({}, {}, 0.3),
+    "overweight": ({"bmi_category": "overweight"}, {}, 0.0),
+    "at the cap": (
+        {"age": 50, "bmi_category": "overweight", "has_diabetes": True},
+        {"HbA1c": 6.6, "LDL": 120.0, "Triglycerides": 250.0},
+        1.0,
+    ),
+    "obese": ({"age": 62, "bmi_category": "obese"}, {"HbA1c": 6.1}, 0.8),
+    "severely obese": (
+        {"age": 71, "bmi_category": "severely_obese"},
+        {"HbA1c": 6.1},
+        0.5,
+    ),
+}
+
+
+@pytest.mark.parametrize("p", [0.1, 0.559, 0.9])
+@pytest.mark.parametrize("person", PEOPLE)
+def test_every_item_takes_the_average_over_the_two_statuses(person, p):
+    """The average of the two results, and not the result of an average input."""
+    changes, labs, cardio_need = PEOPLE[person]
+    baseline = load_baseline()
+    baseline = {
+        **baseline,
+        "labs": {**baseline.get("labs", {}), **labs},
+        "derived": {**baseline["derived"], "cardio_need": cardio_need},
+    }
+
+    def effects(**status):
+        profile = _profile(**changes, **status)
+        context = replace(resolve_protocol_context(None), profile=profile)
+        specs = {
+            **build_specs(baseline, context),
+            **pgu.build_additional_specs(baseline, context),
+        }
+        return {
+            (item_id, name): value
+            for item_id, spec in specs.items()
+            for name, value in {
+                "log_hr": math.log(spec.observed_hr or 1.0),
+                "qol": spec.qol_annual or 0.0,
+                "qol_penalty": spec.qol_penalty_annual,
+                **(spec.sleep_component_relief or {}),
+            }.items()
+        }
+
+    yes, no = effects(has_hypertension=True), effects(has_hypertension=False)
+    mixed = effects(hypertension_probability=p)
+    assert yes.keys() == no.keys() == mixed.keys()
+    moved = {key for key, value in yes.items() if value != no[key]}
+    assert {item_id for item_id, _ in moved} == (
+        set() if person == "lean" else {"semaglutide"}
+    )
+    if person == "overweight":
+        relief = {"breathing", "daytime", "quality"}
+        assert {name for _, name in moved} == {"log_hr", "qol", "qol_penalty", *relief}
+    for key, value in mixed.items():
+        # The sleep relief is rounded to 4 decimals, and the rest to 6.
+        rounding = 1e-4 if key[1] in ("breathing", "daytime", "quality") else 2e-6
+        average = p * yes[key] + (1 - p) * no[key]
+        assert value == pytest.approx(average, abs=rounding), key
+
+
+def test_a_need_score_at_its_cap_is_not_read_as_a_diagnosis():
+    changes, labs, cardio_need = PEOPLE["at the cap"]
+    baseline = {"labs": labs, "derived": {"cardio_need": cardio_need}}
+    no, unknown, yes = (
+        build_glp1_phenotype_model(baseline, _profile(**changes, **status))
+        for status in (
+            {},
+            {"hypertension_probability": 0.559},
+            {"has_hypertension": True},
+        )
+    )
+    assert no["cardiometabolic_signal"] == 0.925
+    assert unknown["cardiometabolic_signal"] == 0.9669
+    assert yes["cardiometabolic_signal"] == 1.0
+    for name in ("annual_weight_qol_gain", "annual_lean_mass_penalty", "cv_transport"):
+        assert no[name] < unknown[name] < yes[name]
+    assert no["observed_hr"] > unknown["observed_hr"] > yes["observed_hr"]
 
 
 def test_garlic_text_says_the_estimate_ignores_bp(db_with):
@@ -555,7 +661,8 @@ def test_a_certain_probability_is_an_answer(probability, status):
     )
     assert result["status"] == status
     assert result["needs_input"] is (probability == 0.4)
-    assert result["has_hypertension"] is (probability == 1.0)
+    known = None if probability == 0.4 else probability == 1.0
+    assert result["has_hypertension"] is known
     assert result["probability"] == (0.4 if probability == 0.4 else None)
     # It outranks readings, so 0.0 is how a caller says "no hypertension".
     readings = {"n_days": 5, "mean_systolic": 150.0, "mean_diastolic": 95.0}

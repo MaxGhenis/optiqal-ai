@@ -7,6 +7,8 @@ Defines demographic profiles for precomputation with relative mortality adjustme
 from dataclasses import dataclass
 from typing import Any, Iterator, Literal, Optional
 
+from .self_report import optional_bool, optional_number
+
 
 @dataclass(frozen=True)
 class Profile:
@@ -36,7 +38,7 @@ class Profile:
     # ``has_hypertension`` is the status, except that the ground-up path reads a
     # bare False there as "no diagnosis declared"; 0 here states "does not have
     # it". When set, every hypertension-dependent branch (intervention
-    # modifiers, catalog transport rules, the GLP-1 need score) takes the
+    # modifiers, catalog transport rules, the GLP-1 model) takes the
     # expectation over the two statuses instead of reading an unrecorded blood
     # pressure as normotensive. The public/web profile never sets it, so its
     # default stays ``has_hypertension=False``.
@@ -51,25 +53,27 @@ class Profile:
     taking_bp_medication: Optional[bool] = None
 
     def __post_init__(self) -> None:
-        p = self.hypertension_probability
-        if p is not None and not (0.0 <= float(p) <= 1.0):
-            raise ValueError("hypertension_probability must be in [0, 1]")
-        # ``type(...) is bool``, not ``in (None, True, False)``: the ``in`` test
-        # compares with ``==``, so 0, 1, 0.0 and numpy booleans would pass and
-        # then read as neither "no" nor "unknown" (the untreated prior keys on
-        # ``is False``), and a numpy boolean breaks the JSON output.
-        medication = self.taking_bp_medication
-        if medication is not None and type(medication) is not bool:
-            raise ValueError("taking_bp_medication must be True, False or None")
-        drinks = self.alcohol_drinks_per_week
-        if drinks is not None and not (float(drinks) >= 0.0):
-            raise ValueError("alcohol_drinks_per_week must be >= 0")
+        # The same checks as for a self-report. Numbers are kept as floats, and an
+        # error doesn't repeat the answer.
+        p, drinks = self.hypertension_probability, self.alcohol_drinks_per_week
+        for name, value in {
+            "hypertension_probability": optional_number(
+                p, "hypertension_probability", 1.0
+            ),
+            "alcohol_drinks_per_week": optional_number(
+                drinks, "alcohol_drinks_per_week"
+            ),
+            "taking_bp_medication": optional_bool(
+                self.taking_bp_medication, "taking_bp_medication"
+            ),
+        }.items():
+            object.__setattr__(self, name, value)
 
     @property
     def expected_hypertension(self) -> float:
         """P(hypertension): the declared status, or the prior when unknown."""
         if self.hypertension_probability is not None:
-            return float(self.hypertension_probability)
+            return self.hypertension_probability
         return 1.0 if self.has_hypertension else 0.0
 
     @property
@@ -84,10 +88,9 @@ class Profile:
 
     @property
     def _hypertension_label(self) -> str:
-        """An unknown status has its own label, so no result for a known one matches."""
-        return {0.0: "normotensive", 1.0: "hypertensive"}.get(
-            self.expected_hypertension, "hypertension-unknown"
-        )
+        """An unknown status is labelled by its probability, so no other result matches."""
+        p = self.expected_hypertension
+        return {0.0: "normotensive", 1.0: "hypertensive"}.get(p, f"hypertension-{p}")
 
     @property
     def key(self) -> str:
