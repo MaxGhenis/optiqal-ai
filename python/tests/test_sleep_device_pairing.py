@@ -78,8 +78,8 @@ WINDOWS = [(10, 10, 0), (80, 10, 0), (80, 0, 10), (5, 5, 5), (30, 20, 41), (0, 0
 
 
 def _device(nights):
-    """A device's average, and the most months that could count with these nights."""
-    return nights.mean(), min(3, len(nights) // 10)
+    """A device's average as the files give it, and the most months that could count."""
+    return round(nights.mean(), 1), min(3, len(nights) // 10)
 
 
 def _draws(window, bias_sd, own_noise_sd=0.7, draws=1_500):
@@ -105,7 +105,7 @@ def _draws(window, bias_sd, own_noise_sd=0.7, draws=1_500):
 
 
 @pytest.mark.parametrize("window", [*WINDOWS, (10, 0, 0), (91, 0, 0)])
-def test_the_sampling_sd_is_never_too_narrow(window):
+def test_the_sampling_sd_is_not_too_narrow(window):
     """It is right for ten nights of one device, and otherwise at least the spread."""
     draws = list(_draws(window, DEVICE_BIAS_SD_H))
     actual = statistics.fmean(

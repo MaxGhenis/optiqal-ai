@@ -490,7 +490,8 @@ def _regularity_burden(
     routine_score: Optional[float],
     social_jetlag_min: Optional[float],
 ) -> float:
-    routine = _clamp((85.0 - (routine_score or 85.0)) / 25.0)
+    # A score of 0 is a very low one, and only None is unknown.
+    routine = _clamp((85.0 - (85.0 if routine_score is None else routine_score)) / 25.0)
     jetlag = _clamp(((social_jetlag_min or 0.0) - 20.0) / 60.0)
     return _clamp(0.7 * routine + 0.3 * jetlag)
 
@@ -498,7 +499,9 @@ def _regularity_burden(
 def _daytime_burden(
     recovery_score: Optional[float], sleep_debt_min: Optional[float]
 ) -> float:
-    recovery = _clamp((65.0 - (recovery_score or 65.0)) / 20.0)
+    recovery = _clamp(
+        (65.0 - (65.0 if recovery_score is None else recovery_score)) / 20.0
+    )
     debt = _clamp(((sleep_debt_min or 0.0) - 30.0) / 150.0)
     return _clamp(0.8 * recovery + 0.2 * debt)
 

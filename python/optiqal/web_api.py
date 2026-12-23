@@ -347,6 +347,8 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
         profile_payload["height_cm"], name="height_cm", low=50, high=275
     )
     smoker = bool(profile_payload.get("smoker"))
+    # The public form asks both as yes or no and starts at no, so a field left
+    # out of the request is a no here. Only the ground-up run has "unknown".
     has_diabetes = bool(profile_payload.get("has_diabetes"))
     has_hypertension = bool(profile_payload.get("has_hypertension"))
     activity_level = str(profile_payload.get("activity_level", "light"))

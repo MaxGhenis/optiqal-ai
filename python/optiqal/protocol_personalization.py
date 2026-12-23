@@ -7,6 +7,7 @@ from typing import Any
 from .profile import Profile
 from .protocol_ground_up import (
     ProtocolContext,
+    apply_profile_inputs,
     apply_spec_to_catalog_entry,
     build_additional_specs,
     build_specs,
@@ -45,17 +46,43 @@ def build_protocol_specs(
     baseline: dict[str, Any] | None = None,
     context: ProtocolContext | None = None,
 ) -> dict[str, Any]:
-    """Build personalized protocol assumptions keyed by item id."""
+    """Build personalized protocol assumptions keyed by item id.
+
+    Uses the profile that a private run of ``protocol_ground_up.main`` models: the
+    BP and alcohol inputs ``load_baseline`` resolved (``baseline["profile_inputs"]``)
+    are applied first, so an unknown blood pressure reaches these specs. A published
+    run models the profile without the private answers.
+    """
     context = resolve_protocol_context(context)
     baseline = baseline or load_protocol_baseline(context)
+    context = apply_profile_inputs(context, baseline)
     specs = dict(build_specs(baseline, context))
     specs.update(build_additional_specs(baseline, context))
     return specs
 
 
 def load_protocol_profile() -> Profile:
-    """Load the canonical personalized profile used by the protocol pipeline."""
+    """The profile set in code, before any private input is applied to it.
+
+    Neither the self-report nor health.db is in its blood-pressure and alcohol
+    fields. ``resolve_protocol_profile`` applies both.
+    """
     return load_protocol_context().profile
+
+
+def resolve_protocol_profile(
+    baseline: dict[str, Any] | None = None,
+    context: ProtocolContext | None = None,
+) -> Profile:
+    """The profile a private run of the protocol pipeline models.
+
+    The profile set in code with the hypertension status (or prior) and alcohol
+    intake that ``load_baseline`` resolved from health.db and the self-report. The
+    catalog stops on a status that is still unknown (``Profile.known_hypertension``).
+    """
+    context = resolve_protocol_context(context)
+    baseline = baseline or load_protocol_baseline(context)
+    return apply_profile_inputs(context, baseline).profile
 
 
 def apply_protocol_spec(
