@@ -946,10 +946,10 @@ def test_catalog_rows_are_invariant_to_subset_and_order(
 
 def test_catalog_entry_helper_returns_the_draws_behind_the_row():
     """Same quantity at the source: the helper's draws are the row's draws."""
-    row, draws, _ = catalog_module.simulate_catalog_entry(
+    row, qaly_draws = catalog_module.simulate_catalog_entry(
         CATALOG["creatine_5g"], _profile(), n_simulations=64, random_state=3
     )
     assert row == _row_alone(
         "creatine_5g", profile=_profile(), n_simulations=64, random_state=3
     )
-    _assert_row_summarizes_draws(row, draws)
+    _assert_row_summarizes_draws(row, qaly_draws.net())

@@ -54,6 +54,7 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_QOL_YEARS,
     L_THEANINE_BEDTIME_SLEEP_COMPONENT_RELIEF,
 )
+from .simulate import QalyDraws, SimulationResult
 from .sleep import (
     SLEEP_COMPONENT_BENEFIT_TAGS,
     SleepBurdenEstimate,
@@ -1934,10 +1935,10 @@ OMEGA3_AF_RR_OVER_1G = _lognormal_ratio_from_ci(1.49, 1.04, 2.15)
 # Each omega-3 item carries its own dose band's full relative risk against no
 # omega-3: <=1 g/d for omega3_clo, >1 g/d for omega3_epa_2g. A stack holding
 # both is in the >1 g/d band, so it is charged that band once, not the sum: the
-# harms share ``dose_band_group``, and
-# ``stack_interactions.dose_band_refund_qaly`` gives the lower band's charge back.
-# If the lower dose goes on after the higher one stops, only the share for the
-# years together comes back. That share is worked out at the mean relative risks.
+# harms share ``dose_band_group``, and the stack covers the lower band's charge
+# (``stack_interactions.shared_dose_bands``). If the lower dose goes on after the
+# higher one stops, only the share for the years together is covered. That share is
+# worked out at the mean relative risks.
 OMEGA3_AF_DOSE_BAND_GROUP = "omega3_atrial_fibrillation"
 
 # Baseline incidence: Kjerpeseth et al. 2021, Heart 107:201 (PMID 32820014),
@@ -4632,18 +4633,17 @@ def simulate_catalog_entry(
     annual_qol_override: Optional[float] = None,
     annual_cost_override: Optional[float] = None,
     residual_mode: ResidualMode = "evidence_rule",
-) -> tuple[Dict[str, Any], np.ndarray, Dict[str, np.ndarray]]:
-    """Simulate one catalog entry: its row, its total draws, its dose-band draws.
+) -> tuple[Dict[str, Any], QalyDraws]:
+    """Simulate one catalog entry: its row and its QALY draws.
 
     This is the per-entry body of ``simulate_catalog``, and the decision
     analyzer calls it too, so a decision without overrides reproduces the
-    catalog row exactly. The returned draws are the per-simulation total QALY
+    catalog row exactly. The draws' ``net()`` is the per-simulation total QALY
     change: the mortality-and-harm draws of the vectorized simulation plus the
     QoL-effect draws plus the (deterministic) sleep QoL. ``total_qaly`` is
     their mean, and ``p_benefit``, ``p_harm``, the 95% interval (``ci_low``,
     ``ci_high``, ``total_qaly_ci95``), the 80% ``net_qaly_ci`` and the expected
-    upside and downside are all computed from the same draws. The last item holds,
-    by ``dose_band_group``, the part of the draws that each dose band charges.
+    upside and downside are all computed from the same draws.
 
     The optional overrides describe a changed version of the entry:
 
@@ -4684,7 +4684,7 @@ def simulate_catalog_entry(
     )
     airway_effect_multiplier = entry.airway_effect_multiplier(sleep_estimate)
 
-    def _simulate(hr_multiplier: float):
+    def _simulate(hr_multiplier: float) -> tuple[SimulationResult, QalyDraws]:
         return simulate_qaly_profile_vectorized(
             intervention,
             profile,
@@ -4698,7 +4698,7 @@ def simulate_catalog_entry(
             return_qaly_gains=True,
         )
 
-    r, base_qaly_draws = _simulate(sleep_mortality_hr_multiplier)
+    r, draws = _simulate(sleep_mortality_hr_multiplier)
     hr_corrected = publication_bias_correct(
         entry.hr_observed,
         shrinkage=effective_shrinkage,
@@ -4753,8 +4753,8 @@ def simulate_catalog_entry(
     evidence_discount_qaly = (raw_qol_qaly - qol_qaly) + (
         raw_sleep_qol_qaly - sleep_qol_qaly
     )
-    total_qaly_draws = base_qaly_draws + qol_draws + sleep_qol_qaly
-    total_fields = total_qaly_fields(total_qaly_draws)
+    draws = draws.plus(qol_draws).plus(sleep_qol_qaly)
+    total_fields = total_qaly_fields(draws.net())
     total_qaly = total_fields["total_qaly"]
     # Survival-weighted discounted cost. Uses effective_annual_cost so
     # bundled items (NR, ubiquinol, astaxanthin, etc.) get their allocated
@@ -4821,8 +4821,8 @@ def simulate_catalog_entry(
         "direct_harm_qaly": r.expected_harm_qalys,
         "interaction_harm_qaly": r.expected_interaction_harm_qalys,
         "dose_band_harm_qaly": {
-            group: float(np.mean(draws))
-            for group, draws in r.dose_band_harm_draws.items()
+            group: float(np.mean(charge))
+            for group, charge in draws.dose_band_charges.items()
         },
         "raw_qol_qaly": raw_qol_qaly,
         "qol_qaly": qol_qaly,
@@ -4882,7 +4882,7 @@ def simulate_catalog_entry(
         "expected_discounted_cost_factor": r.expected_discounted_cost_factor,
         "gross_value": total_qaly * wtp - total_cost,
     }
-    return row, total_qaly_draws, dict(r.dose_band_harm_draws)
+    return row, draws
 
 
 def simulate_catalog(

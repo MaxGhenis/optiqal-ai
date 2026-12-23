@@ -199,6 +199,28 @@ class TestCostAwarePortfolioWithPreselectedState:
         ]
 
 
+@pytest.mark.parametrize("effect", [0.0, 1e-11, -1e-11])
+def test_a_search_adds_an_item_only_for_an_effect_of_its_own(effect):
+    """A harm that the stack already covers is charged and given back, which can
+    leave 1e-17 QALYs over. That isn't a reason to add a free item."""
+    charge, rule = 0.03, 0.01
+    inputs = dict(
+        single_qalys={"held": 0.3, "covered": effect - charge},
+        annual_costs={"held": 0.0, "covered": 0.0},
+        preselected=["held"],
+        stack_interaction_penalty_fn=lambda ids: (
+            -rule + charge if "covered" in ids else -rule
+        ),
+    )
+    for search in (
+        find_optimal_portfolio_with_costs,
+        rank_interventions_by_marginal_cost_per_qaly,
+    ):
+        steps = search(**inputs)
+        added = [step["added_intervention"] for step in steps]
+        assert added == (["covered"] if effect > 0 else [])
+
+
 class TestPortfolioQalyCeiling:
     """Soft-cap total portfolio QALY via concave saturation."""
 

@@ -529,9 +529,9 @@ class TestAnalyze:
         for kind in ("add", "drop") if bare else ("add", "drop", "adjust"):
             covered, without = decide(kind, entries), decide(kind, safe)
             assert covered["direct_harm_qaly"] != 0.0 == without["direct_harm_qaly"]
+            assert covered["harm_qaly"] == pytest.approx(0.0, abs=1e-15)
             for field in (
                 "total_qaly",
-                "harm_qaly",
                 "p_benefit",
                 "p_harm",
                 "ci_low",
@@ -541,9 +541,31 @@ class TestAnalyze:
                 "expected_downside_days",
                 "net_value",
             ):
-                assert covered[field] == pytest.approx(without[field], abs=1e-12)
+                assert covered[field] == without[field]
             if bare:
                 assert covered["p_benefit"] == covered["p_harm"] == 0.0
+
+    @pytest.mark.parametrize("effect", [0.0, 1e-19, -1e-19])
+    @pytest.mark.parametrize("kind", ["add", "drop", "adjust"])
+    def test_the_sign_of_an_effect_beside_a_covered_harm(self, config, kind, effect):
+        """No effect is no chance of any, and the smallest effect counts in full.
+
+        The stack also sets off a rule that the item has no part in. Its loss is far
+        larger than the effect, so adding it and taking it off would hide the sign.
+        """
+        clo, epa, sedative = "omega3_clo", "omega3_epa_2g", "trazodone_50mg"
+        entries = {item_id: CATALOG[item_id] for item_id in (clo, epa, sedative)}
+        entries[clo] = replace(CATALOG[clo], has_direct_mortality_effect=False)
+        result = analyze(
+            replace(config, n_simulations=400, active_interaction_tags=["sedating"]),
+            current_stack=[epa, sedative] if kind == "add" else [clo, epa, sedative],
+            decisions=[Decision(kind, item_id=clo, label="x", override_qol=effect)],
+            catalog_entries=entries,
+        )
+        (row,) = result.decisions
+        change = -effect if kind == "drop" else effect
+        assert (row["p_benefit"], row["p_harm"]) == (change > 0, change < 0)
+        assert np.sign(row["total_qaly"]) == np.sign(change)
 
     def test_a_higher_dose_adds_its_draws_less_the_lower_ones(self, config):
         config = replace(config, n_simulations=400)
@@ -562,8 +584,8 @@ class TestAnalyze:
         ).decisions
         low, high = (
             simulate_catalog_entry(entries[item_id], config.profile, n_simulations=400)[
-                2
-            ][OMEGA3_AF_DOSE_BAND_GROUP]
+                1
+            ].dose_band_charges[OMEGA3_AF_DOSE_BAND_GROUP]
             for item_id in (clo, epa)
         )
         step = high - low

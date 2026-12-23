@@ -371,6 +371,17 @@ def _saturate_total_qaly(
     return float(ceiling * (1.0 - np.exp(-gains / ceiling)) - losses)
 
 
+# Two stacks worth the same can differ by about 1e-16 QALYs once their parts are
+# added up. This is the least the searches count: 30 microseconds of life.
+SMALLEST_MARGINAL_QALY = 1e-12
+
+
+def _marginal_qaly(candidate_total: float, current_total: float) -> float:
+    """What a step adds to a stack, zero if it could be rounding alone."""
+    marginal = candidate_total - current_total
+    return marginal if abs(marginal) >= SMALLEST_MARGINAL_QALY else 0.0
+
+
 def find_optimal_portfolio_with_costs(
     single_qalys: Dict[str, float],
     annual_costs: Dict[str, float],
@@ -528,7 +539,7 @@ def find_optimal_portfolio_with_costs(
             candidate_total_qaly = _capped_qaly(
                 candidate_raw_total_qaly, candidate_selected
             )
-            marginal_qaly = candidate_total_qaly - current_total_qaly
+            marginal_qaly = _marginal_qaly(candidate_total_qaly, current_total_qaly)
 
             candidate_total_cost_value = _total_cost_value(candidate_selected)
             marginal_cost_value = candidate_total_cost_value - current_total_cost_value
@@ -682,7 +693,7 @@ def rank_interventions_by_marginal_cost_per_qaly(
             candidate_total_qaly = (
                 candidate_base_total_qaly + candidate_interaction_penalty
             )
-            marginal_qaly = candidate_total_qaly - current_total_qaly
+            marginal_qaly = _marginal_qaly(candidate_total_qaly, current_total_qaly)
             if marginal_qaly <= 0:
                 continue
 

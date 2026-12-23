@@ -292,7 +292,7 @@ class HarmEffect:
     chronic_annual_qaly_loss: Optional[Distribution] = None
     # Incident-condition harms with the same group are dose bands of one
     # exposure: a stack takes the highest band, not the sum
-    # (``stack_interactions.dose_band_refund_qaly``).
+    # (``stack_interactions.shared_dose_bands``).
     dose_band_group: Optional[str] = None
 
     def __post_init__(self) -> None:
@@ -385,8 +385,9 @@ def item_interaction_rules(
 ) -> List[InteractionRule]:
     """One item's share of each rule it helps to set off beside ``other_tags``.
 
-    A rule that the other tags set off without any help from the item is not the
-    item's harm, even if the item carries the rule.
+    An item helps when it has a tag that the rule counts. It then takes a share,
+    even where the other tags are enough without it. A rule that counts none of its
+    tags is not its harm, even if the item carries the rule.
     """
     item_counts = Counter(item_tags)
     counts = item_counts + Counter(other_tags or [])

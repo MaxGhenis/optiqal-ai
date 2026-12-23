@@ -9,7 +9,7 @@ and :func:`simulate_qaly_profile_vectorized`) runs the one integrator in
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Iterable, Literal, Mapping, Optional, Union
 
 import numpy as np
@@ -37,6 +37,30 @@ from .profile import (
     get_baseline_mortality_multiplier,
     get_intervention_modifier,
 )
+
+
+@dataclass(frozen=True)
+class QalyDraws:
+    """An item's QALY draws, with what each dose band charges kept apart.
+
+    A stack pays for one exposure once, so part of a charge can be covered by
+    another item. That part is left out here. Adding it and giving it back would
+    leave rounding errors, and those would count as chances of benefit and harm.
+    """
+
+    rest: np.ndarray
+    # By ``dose_band_group``: zero or less.
+    dose_band_charges: Mapping[str, np.ndarray] = field(default_factory=dict)
+
+    def plus(self, qaly: Union[float, np.ndarray]) -> "QalyDraws":
+        return replace(self, rest=self.rest + qaly)
+
+    def net(self, covered_shares: Optional[Mapping[str, float]] = None) -> np.ndarray:
+        """The draws, charged the uncovered share (default: all) of each charge."""
+        draws = self.rest
+        for group, charge in self.dose_band_charges.items():
+            draws = draws + (1.0 - (covered_shares or {}).get(group, 0.0)) * charge
+        return draws
 
 
 @dataclass
@@ -87,10 +111,6 @@ class SimulationResult:
     expected_qol_weights: tuple[float, ...] = ()
     expected_harm_qalys: float = 0.0
     expected_interaction_harm_qalys: float = 0.0
-    # Draws of the part of the direct harms that each ``dose_band_group`` charges.
-    dose_band_harm_draws: Mapping[str, np.ndarray] = field(
-        default_factory=dict, compare=False, repr=False
-    )
 
     # Adherence / policy views
     annual_persistence: float = 1.0
@@ -142,7 +162,6 @@ def _build_simulation_result(
     expected_qol_weights: tuple[float, ...] = (),
     expected_harm_qalys: float = 0.0,
     expected_interaction_harm_qalys: float = 0.0,
-    dose_band_harm_draws: Optional[Mapping[str, np.ndarray]] = None,
     annual_persistence: float = 1.0,
     continuation_adjusted_mean: float = 0.0,
     continuation_adjusted_life_years_gained: float = 0.0,
@@ -196,7 +215,6 @@ def _build_simulation_result(
         expected_qol_weights=expected_qol_weights,
         expected_harm_qalys=expected_harm_qalys,
         expected_interaction_harm_qalys=expected_interaction_harm_qalys,
-        dose_band_harm_draws=dict(dose_band_harm_draws or {}),
         annual_persistence=annual_persistence,
         continuation_adjusted_mean=continuation_adjusted_mean,
         continuation_adjusted_life_years_gained=continuation_adjusted_life_years_gained,
@@ -886,7 +904,7 @@ def simulate_qaly_profile_vectorized(
     random_state: Optional[int] = None,
     return_qaly_gains: bool = False,
     apply_intervention_modifier: bool = True,
-) -> Union[SimulationResult, tuple[SimulationResult, np.ndarray]]:
+) -> Union[SimulationResult, tuple[SimulationResult, QalyDraws]]:
     """
     Vectorized Monte Carlo simulation - ~100x faster than loop version.
 
@@ -901,12 +919,13 @@ def simulate_qaly_profile_vectorized(
             one-year-only policy views for reversible interventions.
         active_years: Optional hard active-duration window for the primary policy.
             When provided, benefits, harms, and costs are only applied over this
-            many years, with a prorated final year.
+            many years, with a prorated final year. A condition that starts in
+            that time goes on costing QALYs after it.
         apply_intervention_modifier: Whether to apply the profile's intervention
             effect modifier to the sampled HR. Callers that have already baked
             the modifier into the HR (e.g. the combined-intervention path) pass
             False to avoid double-counting it.
-        return_qaly_gains: When true, also return the simulated net QALY draws.
+        return_qaly_gains: When true, also return the simulated QALY draws.
 
     The declared mortality timing (``onset_delay``, ``ramp_up``,
     ``decay_rate``) scales the hazard-ratio effect year by year in the primary,
@@ -945,7 +964,7 @@ def simulate_qaly_profile_vectorized(
             cost_discount_rate=cost_discount_rate,
             annual_persistence=persistence,
         )
-        return (zero, np.zeros(n_simulations)) if return_qaly_gains else zero
+        return (zero, QalyDraws(np.zeros(n_simulations))) if return_qaly_gains else zero
     years = np.arange(n_years)
     ages = profile.age + years
 
@@ -1115,14 +1134,22 @@ def simulate_qaly_profile_vectorized(
         )
 
     direct_harm_draws, interaction_harm_draws = _view_harms(full_survival, full_curve)
-    dose_band_harm_draws = {
-        source.dose_band_group: _harm_draws_for_policy(
-            [harm], full_survival, full_curve, discount, n_simulations
-        )
-        for source, harm in zip(intervention.harm_model, direct_harms)
-        if source.dose_band_group is not None
-    }
-    qaly_gains = qaly_gains + direct_harm_draws + interaction_harm_draws
+    unbanded_harms: list[_SampledHarm] = []
+    dose_band_charges: dict[str, np.ndarray] = {}
+    for source, harm in zip(intervention.harm_model, direct_harms):
+        if source.dose_band_group is None:
+            unbanded_harms.append(harm)
+        else:
+            dose_band_charges[source.dose_band_group] = _harm_draws_for_policy(
+                [harm], full_survival, full_curve, discount, n_simulations
+            )
+    unbanded_harm_draws = _harm_draws_for_policy(
+        unbanded_harms, full_survival, full_curve, discount, n_simulations
+    )
+    qaly_draws = QalyDraws(
+        qaly_gains + unbanded_harm_draws + interaction_harm_draws, dose_band_charges
+    )
+    qaly_gains = qaly_draws.net()
 
     continuation_direct, continuation_interaction = _view_harms(
         continuation_survival, continuation_curve
@@ -1172,7 +1199,6 @@ def simulate_qaly_profile_vectorized(
         expected_qol_weights=tuple(float(weight) for weight in full_qol_weights),
         expected_harm_qalys=float(np.mean(direct_harm_draws)),
         expected_interaction_harm_qalys=float(np.mean(interaction_harm_draws)),
-        dose_band_harm_draws=dose_band_harm_draws,
         annual_persistence=persistence,
         continuation_adjusted_mean=float(np.mean(continuation_qaly_gains)),
         continuation_adjusted_life_years_gained=float(
@@ -1194,7 +1220,7 @@ def simulate_qaly_profile_vectorized(
         cost_discount_rate=cost_discount_rate,
     )
     if return_qaly_gains:
-        return result, qaly_gains
+        return result, qaly_draws
     return result
 
 

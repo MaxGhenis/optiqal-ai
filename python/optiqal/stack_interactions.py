@@ -419,19 +419,22 @@ def dose_band_refund_qaly(
     discount: np.ndarray,
     item_active_years: Optional[Dict[str, float]] = None,
     active_years: Optional[float] = None,
-    item_dose_band_harms: Optional[Mapping[str, Mapping[str, HarmQaly]]] = None,
-) -> Tuple[HarmQaly, List[dict]]:
-    """QALYs to give back when a stack holds several dose bands of one harm.
+    item_dose_band_harms: Optional[Mapping[str, Mapping[str, float]]] = None,
+) -> Tuple[float, List[dict]]:
+    """Expected QALYs to give back when a stack holds several dose bands of one harm.
 
     Each item's own value charges its band's full harm, so the share the other
     bands cover (``shared_dose_bands``) comes back.
 
-    ``item_dose_band_harms`` is what each item was charged, by item and group: zero
-    or less, as a mean or as draws. Draws give the refund draw by draw. An item
-    never gets back more than it paid, so an item that gets something back needs its
-    charge. Without the mapping, the refund is worked out from modeled losses.
+    ``item_dose_band_harms`` is what each item was charged on average, by item and
+    group: zero or less. An item never gets back more than it paid, so an item that
+    gets something back needs its charge. Without the mapping, the refund is worked
+    out from modeled losses.
+
+    This is for expected values. Draws leave a covered charge out instead
+    (``QalyDraws.net``).
     """
-    refunds: Dict[str, HarmQaly] = defaultdict(float)
+    refunds: Dict[str, float] = defaultdict(float)
     members: Dict[str, List[str]] = defaultdict(list)
     for band in shared_dose_bands(
         item_ids,
@@ -450,7 +453,7 @@ def dose_band_refund_qaly(
             if item_dose_band_harms is None
             else -item_dose_band_harms[band.item_id][band.group]
         )
-        refunds[band.group] = refunds[band.group] + band.covered_share * paid
+        refunds[band.group] += band.covered_share * paid
 
     details = [
         {
@@ -459,10 +462,10 @@ def dose_band_refund_qaly(
             "requires_tags": [],
             "matched_tag_count": len(members[group]),
             "item_ids": sorted(members[group]),
-            "penalty_qaly": float(np.mean(refund)),
+            "penalty_qaly": refund,
         }
         for group, refund in refunds.items()
-        if np.mean(refund) > 0
+        if refund > 0
     ]
     return sum(refunds.values(), 0.0), details
 
@@ -476,17 +479,16 @@ def stack_exposure(
     return survival, (1 / (1 + rate)) ** np.arange(len(survival))
 
 
-def _stack_harm(
+def _stack_rules(
     item_ids: List[str],
     catalog_entries: Dict[str, CatalogEntry],
-    profile: Profile,
     survival: np.ndarray,
     discount: np.ndarray,
     active_years: Optional[float],
     item_active_years: Optional[Dict[str, float]],
     extra_tags: Optional[Iterable[str]],
-    item_dose_band_harms: Optional[Mapping[str, Mapping[str, HarmQaly]]],
-) -> Tuple[HarmQaly, List[dict]]:
+) -> Tuple[float, List[dict]]:
+    """The rules the stack sets off, each charged once at its expected loss."""
     outside = Counter(extra_tags or [])
     tag_counts, triggered_rules = _get_triggered_rules(
         item_ids, catalog_entries, outside
@@ -529,7 +531,21 @@ def _stack_harm(
             }
         )
 
-    refund, refund_details = dose_band_refund_qaly(
+    return total, details
+
+
+def covered_dose_shares(
+    item_ids: List[str],
+    catalog_entries: Dict[str, CatalogEntry],
+    profile: Profile,
+    survival: np.ndarray,
+    discount: np.ndarray,
+    item_active_years: Optional[Dict[str, float]] = None,
+    active_years: Optional[float] = None,
+) -> Dict[str, Dict[str, float]]:
+    """By item and dose-band group, the share of a charge the stack covers, if any."""
+    covered: Dict[str, Dict[str, float]] = defaultdict(dict)
+    for band in shared_dose_bands(
         item_ids,
         catalog_entries,
         profile,
@@ -537,9 +553,10 @@ def _stack_harm(
         discount,
         item_active_years=item_active_years,
         active_years=active_years,
-        item_dose_band_harms=item_dose_band_harms,
-    )
-    return total + refund, details + refund_details
+    ):
+        if band.covered_share > 0:
+            covered[band.item_id][band.group] = band.covered_share
+    return dict(covered)
 
 
 def stack_harm_qaly(
@@ -550,27 +567,41 @@ def stack_harm_qaly(
     active_years: Optional[float] = None,
     item_active_years: Optional[Dict[str, float]] = None,
     extra_tags: Optional[Iterable[str]] = None,
-    item_dose_band_harms: Optional[Mapping[str, Mapping[str, HarmQaly]]] = None,
+    *,
+    item_dose_band_harms: Mapping[str, Mapping[str, HarmQaly]],
 ) -> HarmQaly:
-    """What the stack changes about its items' harms, in expected QALYs.
+    """The harms that belong to the stack and not to one item: zero or less.
 
     The rules the items set off together, each charged once at its expected loss,
-    plus the refund for one exposure charged at several dose bands. The arguments
-    are ``expected_stack_interaction_qaly``'s. With ``item_dose_band_harms`` as
-    draws, the result is one value per draw.
+    and each dose-band exposure, charged once at its highest dose.
+    ``item_dose_band_harms`` is what each item would be charged alone, by item and
+    group, as a mean or as draws. Draws give one value per draw. Every item needs
+    an entry, an empty one if it has no such charge, so that none is left out by
+    mistake. The other arguments are ``expected_stack_interaction_qaly``'s.
     """
     survival, discount = stack_exposure(profile, qaly_discount_rate)
-    return _stack_harm(
+    harm: HarmQaly = _stack_rules(
         item_ids,
         catalog_entries,
-        profile,
         survival,
         discount,
         active_years,
         item_active_years,
         extra_tags,
-        item_dose_band_harms,
     )[0]
+    covered = covered_dose_shares(
+        item_ids,
+        catalog_entries,
+        profile,
+        survival,
+        discount,
+        item_active_years=item_active_years,
+        active_years=active_years,
+    )
+    for item_id in item_ids:
+        for group, charge in item_dose_band_harms[item_id].items():
+            harm = harm + (1.0 - covered.get(item_id, {}).get(group, 0.0)) * charge
+    return harm
 
 
 def expected_stack_interaction_qaly(
@@ -584,6 +615,7 @@ def expected_stack_interaction_qaly(
     item_qalys: Optional[Dict[str, float]] = None,
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
     item_dose_band_harms: Optional[Mapping[str, Mapping[str, float]]] = None,
+    refund_dose_bands: bool = True,
 ) -> Tuple[float, List[dict]]:
     """
     Return expected stack-level interaction QALYs and the details behind them.
@@ -596,21 +628,33 @@ def expected_stack_interaction_qaly(
     (``harm_annotations``) is applied here, as in the single-item estimates.
     ``item_qalys`` are the items' gains, before their harms; without them there is
     no overlap. ``item_dose_band_harms`` are the items' own mean charges for a dose
-    band (``dose_band_refund_qaly``). ``extra_tags`` are interaction tags from
-    outside the stack.
+    band (``dose_band_refund_qaly``). ``refund_dose_bands=False`` is for items that
+    are already charged only what the stack doesn't cover. ``extra_tags`` are
+    interaction tags from outside the stack.
     """
     survival, discount = stack_exposure(profile, qaly_discount_rate)
-    harm, details = _stack_harm(
+    harm, details = _stack_rules(
         item_ids,
         catalog_entries,
-        profile,
         survival,
         discount,
         active_years,
         item_active_years,
         extra_tags,
-        item_dose_band_harms,
     )
+    if refund_dose_bands:
+        refund, refund_details = dose_band_refund_qaly(
+            item_ids,
+            catalog_entries,
+            profile,
+            survival,
+            discount,
+            item_active_years=item_active_years,
+            active_years=active_years,
+            item_dose_band_harms=item_dose_band_harms,
+        )
+        harm += refund
+        details.extend(refund_details)
     overlap, overlap_details = _expected_benefit_overlap_qaly(
         item_ids=item_ids,
         catalog_entries=catalog_entries,

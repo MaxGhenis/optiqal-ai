@@ -41,11 +41,16 @@ from optiqal.protocol_ground_up import (
 )
 from optiqal.protocol_overlap import ProtocolInteractionEvaluator
 from optiqal.reference_case import PUBLIC_HEALTH_UTILITY_WEIGHTS
-from optiqal.simulate import expected_incident_condition_loss
+from optiqal.simulate import QalyDraws, expected_incident_condition_loss
+from optiqal.sleep_stack import SleepStackEvaluator
 from optiqal.stack_interactions import (
     _baseline_survival,
+    covered_dose_shares,
     dose_band_refund_qaly,
+    expected_stack_interaction_qaly,
     shared_dose_bands,
+    stack_exposure,
+    stack_harm_qaly,
 )
 
 OMEGA3_IDS = sorted(item_id for item_id in CATALOG if item_id.startswith("omega3"))
@@ -158,7 +163,14 @@ def test_the_dose_band_is_exact_within_a_year(clo_years, part):
     assert both == pytest.approx(_af_loss(high, part), rel=1e-12)
 
 
-def test_an_item_that_gets_something_back_needs_its_charge():
+@pytest.mark.parametrize(
+    "charges",
+    [
+        {},
+        {"omega3_clo": {}, "omega3_epa_2g": {OMEGA3_AF_DOSE_BAND_GROUP: -0.01}},
+    ],
+)
+def test_an_item_that_gets_something_back_needs_its_charge(charges):
     """A missing charge can't be replaced by a modeled loss, which can be larger."""
     with pytest.raises(KeyError):
         dose_band_refund_qaly(
@@ -167,10 +179,7 @@ def test_an_item_that_gets_something_back_needs_its_charge():
             _profile(70),
             np.ones(30),
             np.ones(30),
-            item_dose_band_harms={
-                "omega3_clo": {},
-                "omega3_epa_2g": {OMEGA3_AF_DOSE_BAND_GROUP: -0.01},
-            },
+            item_dose_band_harms=charges,
         )
 
 
@@ -192,18 +201,50 @@ def test_a_dose_the_higher_one_outlasts_is_covered_exactly(years):
 
 
 @pytest.mark.parametrize("clo_years", [None, 25.0])
-def test_a_refund_follows_the_draws_it_gives_back(clo_years):
+def test_the_draws_and_the_means_charge_a_stack_the_same(clo_years):
+    """Draws leave out what is covered. Means charge every dose and refund it."""
     years = {"omega3_epa_2g": 10.0}
     if clo_years is not None:
         years["omega3_clo"] = clo_years
-    draws = -np.array([0.0, 0.001, 0.005])
-    refund = _refund_of_charges((draws, 3 * draws), years)
-    share = refund[1] / 0.001
-    assert 0.0 < share < 1.0
-    np.testing.assert_allclose(refund, -share * draws, atol=1e-18)
-    assert _refund_of_charges((draws.mean(), draws.mean()), years) == pytest.approx(
-        refund.mean()
+    clo, epa = -np.array([0.0, 0.001, 0.005]), -np.array([0.002, 0.003, 0.01])
+    group = OMEGA3_AF_DOSE_BAND_GROUP
+    charged = stack_harm_qaly(
+        OMEGA3_IDS,
+        CATALOG,
+        _profile(70),
+        item_active_years=years,
+        item_dose_band_harms={
+            "omega3_clo": {group: clo},
+            "omega3_epa_2g": {group: epa},
+        },
     )
+    shares = covered_dose_shares(
+        OMEGA3_IDS,
+        CATALOG,
+        _profile(70),
+        *stack_exposure(_profile(70), 0.03),
+        item_active_years=years,
+    )
+    assert list(shares) == ["omega3_clo"]
+    share = shares["omega3_clo"][group]
+    assert 0.0 < share < 1.0
+    np.testing.assert_allclose(charged, (1.0 - share) * clo + epa, atol=1e-18)
+    with pytest.raises(KeyError):
+        stack_harm_qaly(
+            OMEGA3_IDS,
+            CATALOG,
+            _profile(70),
+            item_dose_band_harms={"omega3_clo": {group: clo}},
+        )
+    means = {"omega3_clo": {group: clo.mean()}, "omega3_epa_2g": {group: epa.mean()}}
+    refund = expected_stack_interaction_qaly(
+        OMEGA3_IDS,
+        CATALOG,
+        _profile(70),
+        item_active_years=years,
+        item_dose_band_harms=means,
+    )[0]
+    assert charged.mean() == pytest.approx(clo.mean() + epa.mean() + refund)
 
 
 def test_the_doses_of_one_exposure_describe_one_condition():
@@ -311,42 +352,113 @@ def test_a_personal_stack_is_charged_for_the_high_band_alone(
         row["penalty_qaly"] for row in rows if row["id"].startswith("dose_band:")
     )
     draws = {
-        item_id: estimates[item_id]["_dose_band_harm_draws"][OMEGA3_AF_DOSE_BAND_GROUP]
+        item_id: estimates[item_id]["_qaly_draws"].dose_band_charges[
+            OMEGA3_AF_DOSE_BAND_GROUP
+        ]
         for item_id in OMEGA3_IDS
     }
     low, high = (draws[item_id].mean() for item_id in OMEGA3_IDS)
     assert high < low < 0.0
     assert low + high + refund == pytest.approx(high, abs=1e-12)
 
-    # In every draw of a state, too: with nothing but these harms in the items'
-    # draws, the state's draws are the high band's.
-    bare = {
-        item_id: {**estimates[item_id], "_total_draws": draws[item_id]}
-        for item_id in OMEGA3_IDS
-    }
-    for estimate in bare.values():
-        estimate.pop("_latent_total_draws", None)
-        estimate.update(_benefit_overlap_qaly=0.0, _non_sleep_benefit_overlap_qaly=0.0)
+    # In every draw of a state, too. A charge that the high band covers doesn't even
+    # change which draws of the items go together.
     specs = dict.fromkeys(OMEGA3_IDS, spec)
+    estimates, free = (
+        {
+            item_id: _with_draws(
+                estimates[item_id],
+                estimates[item_id]["_qaly_draws"].rest,
+                (clo_charge if item_id == "omega3_clo" else 1.0) * draws[item_id],
+            )
+            for item_id in OMEGA3_IDS
+        }
+        for clo_charge in (1.0, 0.0)
+    )
     for mode in ("component", "legacy_rank_retention"):
         in_mode = replace(context, overlap_mode=mode)
-        both, alone = (
-            ground_up.evaluate_protocol_state(item_ids, bare, specs, in_mode)["_draws"]
-            for item_ids in (OMEGA3_IDS, ["omega3_epa_2g"])
+        for left_out in ([], ["omega3_clo"]):
+            charged, uncharged = (
+                _state_draws(rows, left_out, specs, in_mode)
+                for rows in (estimates, free)
+            )
+            assert np.std(charged) > 0.0
+            np.testing.assert_array_equal(charged, uncharged)
+        evaluator = ProtocolInteractionEvaluator(
+            free, dict.fromkeys(OMEGA3_IDS, 15.0), _profile(age), 0.03, mode
         )
-        assert np.std(both) > 0.0
-        np.testing.assert_allclose(both, alone, atol=1e-12)
+        paired = sum(
+            ground_up.latent_protocol_item_draws(
+                item_id, free[item_id], legacy_entry=evaluator.legacy_entry(item_id)
+            )
+            for item_id in OMEGA3_IDS
+        )
+        both = _state_draws(estimates, [], specs, in_mode)
+        assert np.std(both - paired) < 1e-12
 
-    # With their other effects, the items' draws still pair up by their totals.
-    both = ground_up.evaluate_protocol_state(OMEGA3_IDS, estimates, specs, context)
-    paired = np.zeros(2_000)
-    for item_id, covered in (("omega3_clo", draws["omega3_clo"]), ("omega3_epa_2g", 0)):
-        total = estimates[item_id]["_total_draws"]
-        order = ground_up.latent_draw_order(
-            total, ground_up.latent_protocol_item_score(item_id)
+
+def _with_draws(estimate, rest, charge):
+    """An estimate with these draws, and no gain for another item to overlap."""
+    draws = QalyDraws(rest, {OMEGA3_AF_DOSE_BAND_GROUP: charge})
+    return {
+        **{key: estimate[key] for key in estimate if "latent" not in key},
+        "_qaly_draws": draws,
+        "_total_draws": draws.net(),
+        "_benefit_overlap_qaly": 0.0,
+        "_non_sleep_benefit_overlap_qaly": 0.0,
+    }
+
+
+def _state_draws(estimates, left_out, specs, context):
+    """A state's draws, the same from the search as from the state itself."""
+    ids = [item_id for item_id in OMEGA3_IDS if item_id not in left_out]
+    state = ground_up.evaluate_protocol_state(ids, estimates, specs, context)["_draws"]
+    search = SleepStackEvaluator([], ids, estimates, specs, context)
+    np.testing.assert_allclose(search.state_draws(range(len(ids))), state, atol=1e-15)
+    assert search.mean_qaly(range(len(ids))) == pytest.approx(state.mean(), abs=1e-15)
+    return state
+
+
+@pytest.mark.parametrize("mode", ["component", "legacy_rank_retention"])
+@pytest.mark.parametrize("sign", [0, 1, -1])
+def test_the_sign_of_a_personal_effect_beside_a_covered_harm(mode, sign, monkeypatch):
+    """No effect is no chance of any, and the smallest effect counts in full."""
+    monkeypatch.setattr(ground_up, "N_SIMULATIONS", 2_000)
+    context = replace(resolve_protocol_context(None), overlap_mode=mode)
+    baseline = load_baseline(context)
+    items = {item["id"]: item for item in load_protocol_items(context)}
+    clo, epa = OMEGA3_IDS
+    spec = replace(build_specs(baseline, context)[clo], observed_hr=1.0, qol_years=15)
+    specs = dict.fromkeys(OMEGA3_IDS, spec)
+    estimates, charges = {}, {}
+    for item_id in OMEGA3_IDS:
+        estimates[item_id] = estimate_item(
+            {**items[clo], "id": item_id}, spec, baseline, context, include_draws=True
         )
-        paired += (total - covered)[order]
-    assert np.std(both["_draws"] - paired) < 1e-12
+        charges[item_id] = estimates[item_id]["_qaly_draws"].dose_band_charges[
+            OMEGA3_AF_DOSE_BAND_GROUP
+        ]
+    # The smallest number that a sum of this size can still show.
+    effect = sign * np.spacing(np.abs(charges[epa]).max())
+    for item_id, rest in ((clo, effect), (epa, 0.0)):
+        estimates[item_id] = _with_draws(
+            estimates[item_id], np.full(2_000, rest), charges[item_id]
+        )
+
+    for status, change in (("taking", -sign), ("considering", sign)):
+        rows = ground_up.build_state_marginal_decision_table(
+            [{"id": clo, "status": status}, {"id": epa, "status": "taking"}],
+            estimates,
+            specs,
+            context,
+        )
+        row = next(row for row in rows if row["id"] == clo)
+        assert row["p_positive"] == (change > 0)
+        assert row["delta_sd"] == 0.0
+    search = SleepStackEvaluator([epa], [clo], estimates, specs, context)
+    change = search.state_draws([0]) - search.state_draws([])
+    np.testing.assert_array_equal(np.sign(change), sign)
+    assert np.sign(search.mean_qaly([0]) - search.mean_qaly([])) == sign
 
 
 def test_the_personal_path_charges_the_published_risk_in_full():
@@ -674,5 +786,5 @@ def test_other_harms_keep_their_draws_when_an_incident_harm_is_added():
         simulate_catalog_entry(item, _profile(), n_simulations=300, random_state=6)
         for item in (entry, extra)
     )
-    np.testing.assert_array_equal(with_extra[1], base[1])
+    np.testing.assert_array_equal(with_extra[1].net(), base[1].net())
     assert base[0]["direct_harm_qaly"] != 0

@@ -571,7 +571,7 @@ A harm can also be a lasting condition the intervention makes more likely, such 
 
 16. **Quality weights**: Age-specific quality weights are population averages and do not account for individual variation in disability, pain, or functional status.
 
-17. **Intervention-specific QoL**: The model does not yet incorporate intervention-specific quality-of-life effects beyond mortality (e.g., improved energy, reduced pain, cognitive benefits).
+17. **Intervention-specific QoL**: Some items carry a yearly quality-of-life effect (`optiqal/qol_annotations.py`). An item without one may still have an effect that the model leaves out.
 
 ### Generalizability
 

@@ -224,9 +224,10 @@ def enumerate_event_loss(survival, exposure, discount, p, loss, max_events):
 def draws(intervention, profile, **kwargs):
     kwargs.setdefault("n_simulations", 16)
     kwargs.setdefault("random_state", 0)
-    return simulate_qaly_profile_vectorized(
+    result, qaly_draws = simulate_qaly_profile_vectorized(
         intervention, profile, return_qaly_gains=True, **kwargs
     )
+    return result, qaly_draws.net()
 
 
 profiles = st.builds(

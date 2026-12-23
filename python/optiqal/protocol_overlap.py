@@ -12,9 +12,8 @@ from .profile import Profile
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 from .sleep_overlap import SleepOverlapEvaluator
 from .stack_interactions import (
-    DoseBand,
+    covered_dose_shares,
     expected_stack_interaction_qaly,
-    shared_dose_bands,
     stack_exposure,
 )
 
@@ -39,10 +38,11 @@ class ProtocolInteractionEvaluator:
         self.catalog = dict(CATALOG)
         self.dose_band_harms = {
             item_id: {
-                group: float(np.mean(draws))
-                for group, draws in estimate.get("_dose_band_harm_draws", {}).items()
+                group: float(np.mean(charge))
+                for group, charge in estimate["_qaly_draws"].dose_band_charges.items()
             }
             for item_id, estimate in estimates_by_id.items()
+            if "_qaly_draws" in estimate
         }
         self.item_qalys = {}
         for item_id, estimate in estimates_by_id.items():
@@ -101,8 +101,8 @@ class ProtocolInteractionEvaluator:
         """The entry whose tags order the item's draws in the legacy mode."""
         return self.catalog[item_id] if self.mode == "legacy_rank_retention" else None
 
-    def shared_dose_bands(self, item_ids: list[str]) -> list[DoseBand]:
-        return shared_dose_bands(
+    def covered_dose_shares(self, item_ids: list[str]) -> dict[str, dict[str, float]]:
+        return covered_dose_shares(
             item_ids,
             self.catalog,
             self.profile,
@@ -110,8 +110,25 @@ class ProtocolInteractionEvaluator:
             item_active_years=self.active_years,
         )
 
+    def shared_qaly(self, item_ids: list[str]) -> float:
+        """``evaluate`` for items whose draws leave out what the stack covers."""
+        return self.evaluate(item_ids, details=False, refund_dose_bands=False)[0]
+
+    def charged_qaly(self, item_ids: list[str]) -> float:
+        """``shared_qaly`` and the average dose-band charges, each exposure once."""
+        covered = self.covered_dose_shares(item_ids)
+        return self.shared_qaly(item_ids) + sum(
+            (1.0 - covered.get(item_id, {}).get(group, 0.0)) * charge
+            for item_id in item_ids
+            for group, charge in self.dose_band_harms.get(item_id, {}).items()
+        )
+
     def evaluate(
-        self, item_ids: list[str], *, details: bool = True
+        self,
+        item_ids: list[str],
+        *,
+        details: bool = True,
+        refund_dose_bands: bool = True,
     ) -> tuple[float, list[dict]]:
         value, rows = expected_stack_interaction_qaly(
             item_ids=item_ids,
@@ -121,6 +138,7 @@ class ProtocolInteractionEvaluator:
             item_active_years=self.active_years,
             item_qalys=self.item_qalys,
             item_dose_band_harms=self.dose_band_harms,
+            refund_dose_bands=refund_dose_bands,
         )
         if self.sleep is not None:
             if details:

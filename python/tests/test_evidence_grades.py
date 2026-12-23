@@ -108,17 +108,17 @@ def test_high_grade_with_linked_rows_needs_a_direct_rct_row():
 def test_grade_never_moves_an_annotated_item_catalog_mean(grade):
     """The per-claim guard replaces the grade multiplier; it never stacks."""
     entry = CATALOG["nasacort_nightly"]
-    base, base_draws, _ = simulate_catalog_entry(
+    base, base_draws = simulate_catalog_entry(
         entry, _profile(), n_simulations=300, random_state=5
     )
-    graded, graded_draws, _ = simulate_catalog_entry(
+    graded, graded_draws = simulate_catalog_entry(
         replace(entry, evidence_quality=grade),
         _profile(),
         n_simulations=300,
         random_state=5,
     )
     assert graded["total_qaly"] == base["total_qaly"]
-    np.testing.assert_array_equal(graded_draws, base_draws)
+    np.testing.assert_array_equal(graded_draws.net(), base_draws.net())
 
 
 @settings(max_examples=40, deadline=None, derandomize=True, database=None)

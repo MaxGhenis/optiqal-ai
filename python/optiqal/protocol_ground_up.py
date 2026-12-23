@@ -12,6 +12,7 @@ import math
 import os
 import sqlite3
 import time
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from pathlib import Path
@@ -1504,27 +1505,23 @@ def latent_protocol_item_score(
     return _standardize_draws(score)
 
 
-def latent_draw_order(draws: np.ndarray, score: np.ndarray) -> np.ndarray:
-    """The index that puts an item's draws in the order of a latent-world score."""
-    draws = np.asarray(draws, dtype=float)
-    if draws.size != score.size:
-        raise ValueError(
-            f"draw/score size mismatch: {draws.size} draws vs {score.size} scores",
-        )
-    if draws.size == 0 or float(np.std(draws)) <= 1e-12:
-        return np.arange(draws.size)
-    index = np.empty(draws.size, dtype=int)
-    index[np.argsort(score, kind="mergesort")] = np.argsort(draws, kind="mergesort")
-    return index
-
-
 def rank_preserving_latent_draws(
     draws: np.ndarray,
     score: np.ndarray,
 ) -> np.ndarray:
     """Reorder item draws by latent-world score without changing the marginal."""
     draws = np.asarray(draws, dtype=float)
-    return draws[latent_draw_order(draws, score)]
+    if draws.size != score.size:
+        raise ValueError(
+            f"draw/score size mismatch: {draws.size} draws vs {score.size} scores",
+        )
+    if draws.size == 0 or float(np.std(draws)) <= 1e-12:
+        return draws.copy()
+    order = np.argsort(score, kind="mergesort")
+    sorted_draws = np.sort(draws)
+    reordered = np.empty_like(draws)
+    reordered[order] = sorted_draws
+    return reordered
 
 
 def latent_protocol_item_draws(
@@ -1532,8 +1529,18 @@ def latent_protocol_item_draws(
     estimate: dict[str, Any],
     *,
     legacy_entry: CatalogEntry | None = None,
+    covered_shares: Mapping[str, float] | None = None,
 ) -> np.ndarray:
-    """Pair draws, keeping the restored legacy tag ordering in its own cache."""
+    """Pair draws, keeping the restored legacy tag ordering in its own cache.
+
+    ``covered_shares`` is what the rest of the stack covers of the item's dose-band
+    charges. The item is then paired by the draws that are left.
+    """
+    if covered_shares:
+        return rank_preserving_latent_draws(
+            estimate["_qaly_draws"].net(covered_shares),
+            latent_protocol_item_score(item_id, entry=legacy_entry),
+        )
     cache_key = (
         "_legacy_latent_total_draws"
         if legacy_entry is not None
@@ -1566,32 +1573,6 @@ def latent_protocol_item_draws(
         # earlier legacy-overlap evaluation; it needs a new latent ordering.
         estimate["_legacy_latent_tag_signature"] = legacy_signature
     return draws
-
-
-def dose_band_refund_spread(
-    item_ids: list[str],
-    estimates_by_id: dict[str, dict[str, Any]],
-    interactions: ProtocolInteractionEvaluator,
-) -> float | np.ndarray:
-    """What the dose-band refund adds to each draw of a state, beyond its mean.
-
-    The interactions count the refund at its mean. In a draw, what comes back is
-    the covered share of that draw's own charge, so a harm that the stack's higher
-    band covers adds nothing to the state's spread. It still counts in the order in
-    which the item's draws are paired with the others'.
-    """
-    spread: float | np.ndarray = 0.0
-    for band in interactions.shared_dose_bands(item_ids):
-        if band.covered_share == 0:
-            continue
-        estimate = estimates_by_id[band.item_id]
-        score = latent_protocol_item_score(
-            band.item_id, entry=interactions.legacy_entry(band.item_id)
-        )
-        charge = -estimate["_dose_band_harm_draws"][band.group]
-        charge = charge[latent_draw_order(estimate["_total_draws"], score)]
-        spread = spread + band.covered_share * (charge - np.mean(charge))
-    return spread
 
 
 def _listed_protocol_entries(path: Path) -> dict[str, dict[str, Any]]:
@@ -4044,7 +4025,6 @@ def simulate_structured_qaly(
     return {
         "mortality_qaly": mortality_qaly,
         "direct_harm_qaly": direct_harm_qaly,
-        "dose_band_harm_draws": dict(result.dose_band_harm_draws),
         "simulated_qaly": float(result.mean),
         "p_benefit": float(result.prob_positive),
         "p_harm": float(result.prob_negative),
@@ -4375,7 +4355,8 @@ def estimate_item(
         sleep_mortality_qaly, 0.0
     )
     benefit_qaly = mortality_gain_qaly + max(qol_qaly - general_loss_qaly, 0.0)
-    total_draws = simulated["qaly_draws"] + general_qol_draws + sleep_qol_draws
+    qaly_draws = simulated["qaly_draws"].plus(general_qol_draws).plus(sleep_qol_draws)
+    total_draws = qaly_draws.net()
     total_qaly = float(np.mean(total_draws))
     p_benefit = float(np.mean(total_draws > 0))
     p_harm = float(np.mean(total_draws < 0))
@@ -4495,10 +4476,10 @@ def estimate_item(
         estimate["assumptions"]["model_details"] = resolved.model_details
     if include_draws:
         estimate["_total_draws"] = total_draws
+        estimate["_qaly_draws"] = qaly_draws
         estimate["_sleep_overlap"] = sleep_overlap
         estimate["_non_sleep_benefit_overlap_qaly"] = estimate["non_sleep_benefit_qaly"]
         estimate["_benefit_overlap_qaly"] = benefit_qaly
-        estimate["_dose_band_harm_draws"] = simulated["dose_band_harm_draws"]
     return estimate
 
 
@@ -4571,6 +4552,7 @@ def evaluate_protocol_state(
         QALY_DISCOUNT_RATE,
         context.overlap_mode,
     )
+    covered_shares = interactions.covered_dose_shares(state_ids)
     draws = np.zeros(N_SIMULATIONS)
     total_cost = 0.0
     additive_qaly = 0.0
@@ -4580,16 +4562,13 @@ def evaluate_protocol_state(
             item_id,
             estimate,
             legacy_entry=interactions.legacy_entry(item_id),
+            covered_shares=covered_shares.get(item_id),
         )
         additive_qaly += float(estimate["total_qaly"])
         total_cost += float(estimate.get("modeled_total_cost") or 0.0)
 
     interaction_qaly, interaction_details = interactions.evaluate(state_ids)
-    state_draws = (
-        draws
-        + interaction_qaly
-        + dose_band_refund_spread(state_ids, estimates_by_id, interactions)
-    )
+    state_draws = draws + interactions.shared_qaly(state_ids)
     total_qaly = float(np.mean(state_draws))
     return {
         "item_ids": state_ids,

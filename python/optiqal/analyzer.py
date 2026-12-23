@@ -30,6 +30,7 @@ from .intervention import Distribution, Intervention, MortalityEffect
 from .product_composition import ProductChange, UnsupportedProductChangeError
 from .profile import Profile
 from .simulate import (
+    QalyDraws,
     effective_hr_for_mortality_qaly,
     mortality_qaly_for_combined_hr,
 )
@@ -301,20 +302,24 @@ def _decision_verdict(net_value: float) -> str:
     return "SKIP"
 
 
-# From an item's id and the draws of its own dose-band harms (by group), the
-# QALYs it adds to the harms that a known stack shares with it.
+# From an item's id and the draws of its own dose-band charges (by group), the
+# change it makes to the harms of a known stack (``stack_harm_qaly``).
 StackHarmFn = Callable[[str, Mapping[str, np.ndarray]], HarmQaly]
 
 
 def _add_stack_harm(
-    row: dict, draws: np.ndarray, stack_harm: HarmQaly, wtp: float
+    row: dict, qaly_draws: QalyDraws, stack_harm: HarmQaly, wtp: float
 ) -> Tuple[dict, np.ndarray]:
-    """The row of an item simulated without rules, with ``stack_harm`` added."""
-    draws = draws + stack_harm
+    """The row and draws of an item simulated without rules, joining a stack.
+
+    ``stack_harm`` takes the place of the item's own dose-band charges.
+    """
+    draws = qaly_draws.rest + stack_harm
     fields = total_qaly_fields(draws)
     total_qaly, total_cost = fields["total_qaly"], row["total_cost"]
     priced = total_qaly > 0 and row["effective_annual_cost"] > 0
-    mean_harm = float(np.mean(stack_harm))
+    own_charges = qaly_draws.dose_band_charges.values()
+    mean_harm = float(np.mean(stack_harm) - sum(np.mean(own) for own in own_charges))
     return {
         **row,
         **fields,
@@ -327,7 +332,7 @@ def _add_stack_harm(
 
 def _simulate_entry(
     entry: CatalogEntry, config: AnalysisConfig, **changes: Any
-) -> Tuple[dict, np.ndarray, Dict[str, np.ndarray]]:
+) -> Tuple[dict, QalyDraws]:
     """``simulate_catalog_entry`` with the analysis's settings."""
     settings: Dict[str, Any] = {
         "n_simulations": config.n_simulations,
@@ -377,19 +382,24 @@ def _evaluate_decision(
         "annual_cost_override": cost_override,
     }
     if stack_harm_fn is None:
-        catalog_row, draws, _ = _simulate_entry(
+        catalog_row, qaly_draws = _simulate_entry(
             entry, config, intervention=intervention, **overrides
         )
+        draws = qaly_draws.net()
     else:
         # The stack's rules, one the item sets off alone included, are the stack harm.
-        catalog_row, draws, own_dose_bands = _simulate_entry(
+        catalog_row, qaly_draws = _simulate_entry(
             entry,
             config,
             intervention=replace(intervention, interaction_rules=[]),
             **overrides,
         )
-        stack_harm = stack_harm_fn(entry.id, own_dose_bands)
-        catalog_row, draws = _add_stack_harm(catalog_row, draws, stack_harm, config.wtp)
+        catalog_row, draws = _add_stack_harm(
+            catalog_row,
+            qaly_draws,
+            stack_harm_fn(entry.id, qaly_draws.dose_band_charges),
+            config.wtp,
+        )
     row = _decision_row(decision.label, catalog_row)
     if decision.type == "drop":
         row = _negate_for_drop(row)
@@ -426,12 +436,12 @@ def evaluate_decisions(
     effect is negated and cost becomes savings.
     ADJUST: Simulate with overridden parameters.
 
-    ``stack_harm_fn`` gives the QALYs an item adds to the harms that a known stack
-    shares with it (``StackHarmFn``): negative where it sets off an interaction
-    rule, positive where the stack already bears part of its harm (a dose band).
-    Its mean becomes the row's ``interaction_harm_qaly``. Without a known stack,
-    that is the item's own share of the rules that
-    ``config.active_interaction_tags`` sets off. How the stack's benefits overlap
+    ``stack_harm_fn`` gives the change an item makes to a known stack's harms
+    (``StackHarmFn``): the rules it sets off, and its dose-band charges as far as
+    the stack doesn't bear them already. The row's ``interaction_harm_qaly`` is what
+    this adds to the item's own harms on average: positive where the stack bears
+    part of them. Without a known stack, it is the item's own share of the rules
+    that ``config.active_interaction_tags`` sets off. How the stack's benefits overlap
     with the item's is not in a decision.
 
     Point estimates, P(benefit), P(harm), the 95% interval (``ci_low``,
@@ -584,9 +594,13 @@ def analyze(
         r["id"]: r["total_qaly"] - max(r["mort_qaly"], 0.0) - r["interaction_harm_qaly"]
         for r in item_results
     }
+    # An item's losses, without the harms that ``_shared_harm_qaly`` charges.
     item_loss_qalys = {
         r["id"]: max(
-            r["benefit_qaly"] - max(r["mort_qaly"], 0.0) - item_qol_qalys[r["id"]],
+            r["benefit_qaly"]
+            - max(r["mort_qaly"], 0.0)
+            - item_qol_qalys[r["id"]]
+            + sum(r["dose_band_harm_qaly"].values()),
             0.0,
         )
         for r in item_results
@@ -614,7 +628,7 @@ def analyze(
     def _shared_harm_qaly(
         item_ids: List[str], dose_band_harms: Mapping[str, Mapping[str, HarmQaly]]
     ) -> HarmQaly:
-        """The harms' part of ``penalty_fn``, by draw if the charges are draws."""
+        """The harms the stack bears once, by draw if the charges are draws."""
         return stack_harm_qaly(
             item_ids,
             all_entries,
@@ -675,9 +689,12 @@ def analyze(
     decision_results = None
     if decisions:
         stack_dose_bands = {
-            item_id: _simulate_entry(entries[item_id], config)[2]
+            item_id: (
+                _simulate_entry(entries[item_id], config)[1].dose_band_charges
+                if dose_band_means[item_id]
+                else {}
+            )
             for item_id in baseline_stack
-            if dose_band_means[item_id]
         }
 
         def _decision_harm(
