@@ -93,14 +93,17 @@ def other_logs(tmp_path_factory):
     return path
 
 
-def test_a_published_run_does_not_open_the_private_logs(monkeypatch):
-    """Not even to throw away what it reads: an error could show a reading."""
-
+def _close_the_private_logs(patch):
     def opened(*args):
         raise AssertionError("a private log was opened")
 
     for reader in ("read_blood_pressure", "read_alcohol_intake"):
-        monkeypatch.setattr(pgu, reader, opened)
+        patch.setattr(pgu, reader, opened)
+
+
+def test_a_published_run_does_not_open_the_private_logs(monkeypatch):
+    """Not even to throw away what it reads: an error could show a reading."""
+    _close_the_private_logs(monkeypatch)
     _loaded(_context(_answers()))
     with pytest.raises(AssertionError, match="a private log was opened"):
         pgu.load_baseline(_context(_answers()))
@@ -159,6 +162,8 @@ def _written(context, folder):
     out = folder / "out.json", folder / "out.md"
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pgu, "N_SIMULATIONS", 64)
+        if not context.publish_personal_inputs:
+            _close_the_private_logs(patch)
         patch.setattr(pgu.time, "perf_counter", lambda: 0.0)
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             pgu.main(replace(context, output_json=out[0], output_md=out[1]))
@@ -202,7 +207,7 @@ def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
     assert payload["profile"]["alcohol_drinks_per_week"] == 14.0
     assert pub.PRIVATE_INPUTS_NOTE not in markdown
     assert "mean 151.0/96.0 mmHg" in markdown
-    assert "- Alcohol intake: 14.0 drinks/week (logged)" in markdown
+    assert "- Alcohol intake: 14.0 drinks/week, logged on 14 days" in markdown
 
 
 @pytest.mark.parametrize(

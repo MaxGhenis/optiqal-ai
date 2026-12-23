@@ -1936,7 +1936,7 @@ BP_MIN_READING_DAYS = 2
 ALCOHOL_WINDOW_DAYS = 90
 ALCOHOL_MIN_LOGGED_DAYS = 14
 # Judgment: more drinks than this in one entry are a typing error.
-ALCOHOL_MAX_DRINKS_PER_DAY = 100.0
+ALCOHOL_MAX_DRINKS_PER_ENTRY = 100.0
 
 
 def _age_band(
@@ -2023,9 +2023,12 @@ def _log_number(value: Any, low: float, high: float) -> float | None:
     return number if low <= number <= high else None
 
 
+_UNIT_MARKS = str.maketrans("", "", "[]()/._-")
+
+
 def _bp_reading(row: sqlite3.Row) -> float | None:
     """A reading in mmHg or with no unit, in the range of an adult's blood pressure."""
-    unit = "".join(c for c in str(row["unit"] or "").lower() if c not in " []()/._")
+    unit = "".join(str(row["unit"] or "").lower().split()).translate(_UNIT_MARKS)
     if unit not in {"", "mmhg"}:
         return None
     systolic = row["key"] in BP_SYSTOLIC_KEYS
@@ -2040,7 +2043,7 @@ def read_blood_pressure(conn: sqlite3.Connection, as_of: str | None) -> dict[str
     ``as_of`` is the run's last sleep night; newer readings count too. Means are of
     daily means and are not rounded (classification uses them as is).
     ``n_unusable`` counts the readings left out: those whose date can't be read, and
-    those that ``_bp_reading`` turns down.
+    those of the window that ``_bp_reading`` turns down.
     """
     empty = {
         "n_days": 0,
@@ -2101,8 +2104,8 @@ def read_blood_pressure(conn: sqlite3.Connection, as_of: str | None) -> dict[str
 def read_alcohol_intake(conn: sqlite3.Connection, as_of: str | None) -> dict[str, Any]:
     """Mean drinks/week over the logged days of the 90 up to ``as_of``, if any.
 
-    As for blood pressure, days after ``as_of`` count too, and ``n_unusable`` counts
-    the entries left out. Entries of one day are added up.
+    Days after ``as_of`` count too, and ``n_unusable`` counts the entries left out, as
+    for blood pressure. Entries of one day are added up.
     """
     empty = {
         "n_days": 0,
@@ -2122,7 +2125,7 @@ def read_alcohol_intake(conn: sqlite3.Connection, as_of: str | None) -> dict[str
         "SELECT date, alcohol_drinks FROM nutrition WHERE alcohol_drinks IS NOT NULL"
     ):
         day = _log_day(row["date"])
-        drinks = _log_number(row["alcohol_drinks"], 0.0, ALCOHOL_MAX_DRINKS_PER_DAY)
+        drinks = _log_number(row["alcohol_drinks"], 0.0, ALCOHOL_MAX_DRINKS_PER_ENTRY)
         if day is not None and day < first:
             continue
         if day is None or drinks is None:
@@ -2479,6 +2482,7 @@ def alcohol_input_for(
         profile,
         {
             "n_days": stored.get("logged_n_days"),
+            "n_unusable": stored.get("logged_n_unusable"),
             "drinks_per_week": stored.get("logged_drinks_per_week"),
             "source": stored.get("logged_source"),
         },
@@ -2577,6 +2581,8 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     context = resolve_protocol_context(context)
     conn = sqlite3.connect(f"file:{context.health_db}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
+    # SQLite's own error for text that isn't UTF-8 repeats the text.
+    conn.text_factory = lambda raw: raw.decode(errors="replace")
 
     anchor_date = conn.execute("SELECT MAX(date) FROM sleep_nights").fetchone()[0]
     sleep, sleep_months = month_averages(
@@ -5924,7 +5930,8 @@ def sleep_lines(baseline: dict[str, Any]) -> list[str]:
 
 
 def _left_out(count: int) -> str:
-    return f" ({count} more could not be used)" if count else ""
+    entries = "entry" if count == 1 else "entries"
+    return f" ({count} {entries} could not be used)" if count else ""
 
 
 def _bp_means_text(readings: dict[str, Any]) -> str:
@@ -5987,7 +5994,7 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
     elif htn["status"] == "declared_probability":
         lines.append(
             "- Blood pressure: **needs input**; modeled as the expectation over a "
-            f"declared {htn['probability']:.0%} chance of hypertension"
+            f"declared {htn['probability']:.1%} chance of hypertension"
         )
     elif htn["status"] == "treated_hypertensive":
         declared_by = "self-report" if medication_from_self_report else "profile"
@@ -6009,14 +6016,16 @@ def _render_alcohol_input_lines(alcohol: dict[str, Any]) -> list[str]:
         return [
             "- Alcohol intake: **needs input**; no self-report, and "
             f"{alcohol['logged_n_days']} logged days"
-            f"{_left_out(alcohol['logged_n_unusable'])} in the {ALCOHOL_WINDOW_DAYS} up "
-            f"to the last sleep night ({ALCOHOL_MIN_LOGGED_DAYS} needed), so intake is "
-            "unknown (not assumed zero)"
+            f"{_left_out(alcohol['logged_n_unusable'])} in the {ALCOHOL_WINDOW_DAYS} to "
+            f"the last sleep night and since ({ALCOHOL_MIN_LOGGED_DAYS} needed), so "
+            "intake is unknown (not assumed zero)"
         ]
-    return [
-        f"- Alcohol intake: {alcohol['drinks_per_week']:.1f} drinks/week "
-        f"({alcohol['status'].replace('_', ' ')})"
-    ]
+    if alcohol["status"] == "logged":
+        source = f", logged on {alcohol['logged_n_days']} days"
+        source += _left_out(alcohol["logged_n_unusable"])
+    else:
+        source = f" ({alcohol['status'].replace('_', ' ')})"
+    return [f"- Alcohol intake: {alcohol['drinks_per_week']:.1f} drinks/week{source}"]
 
 
 def render_markdown(payload: dict[str, Any]) -> str:

@@ -145,8 +145,25 @@ def test_a_few_logged_days_are_not_usual_intake(db_with):
     assert alcohol["logged_n_days"] == ENOUGH - 1
     assert "alcohol_intake" in needs_input_flags(few)
     line = render_profile_input_lines(few["profile_inputs"])[1]
-    assert f"{ENOUGH - 1} logged days in the 90 up to the last sleep night" in line
+    assert (
+        f"{ENOUGH - 1} logged days in the 90 to the last sleep night and since" in line
+    )
     assert f"({ENOUGH} needed)" in line
+
+
+def test_text_in_the_log_that_is_not_utf_8_is_left_out(db_with):
+    """SQLite's own error for it would repeat the text."""
+    context = db_with(alcohol_rows=_daily([1.0] * ENOUGH))
+    with sqlite3.connect(context.health_db) as conn:
+        conn.execute(
+            "UPDATE nutrition SET alcohol_drinks = CAST(x'33ff' AS TEXT) "
+            "WHERE date = (SELECT MAX(date) FROM nutrition)"
+        )
+    baseline = load_baseline(context)
+    few = baseline["profile_inputs"]["alcohol"]
+    assert (few["logged_n_days"], few["logged_n_unusable"]) == (ENOUGH - 1, 1)
+    # An answer worked out again from the same baseline keeps the count.
+    assert pgu.alcohol_input_for(baseline, context) == few
 
 
 def test_a_routine_without_alcohol_leaves_alcohol_unknown(db_with):

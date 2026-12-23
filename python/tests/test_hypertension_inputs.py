@@ -209,7 +209,9 @@ def test_profile_rejects_a_non_boolean_medication_flag():
 KPA = [(18.7, 12.0), (19.0, 12.1)]
 
 
-@pytest.mark.parametrize("unit", ["mmHg", "mm Hg", "mm[Hg]", "MMHG", "", "  ", None])
+@pytest.mark.parametrize(
+    "unit", ["mmHg", "mm Hg", "mm[Hg]", "mm\u00a0Hg", "mm-Hg", "MMHG", "", "  ", None]
+)
 def test_a_reading_in_mmhg_or_with_no_unit_counts(unit):
     bp = _read(_pairs([(150, 95), (152, 96)], unit=unit))
     assert (bp["n_days"], bp["n_unusable"]) == (2, 0)
@@ -230,7 +232,7 @@ def test_other_units_and_impossible_values_are_counted_and_left_out(pairs, unit)
         {"hypertension": unknown, "alcohol": _alcohol()}
     )
     nothing = (
-        "0 days of systolic and 0 of diastolic readings (4 more could not be used)"
+        "0 days of systolic and 0 of diastolic readings (4 entries could not be used)"
     )
     assert f"{nothing} in health.db don't settle it" in line
     bp = _read(other + _pairs([(150, 95), (152, 96)], offset=5))
@@ -272,7 +274,7 @@ def test_a_reading_that_is_not_a_number_is_counted_and_left_out(text):
     assert (htn["readings"]["n_days"], htn["readings"]["n_unusable"]) == (2, 1)
     [line, _] = render_profile_input_lines({"hypertension": htn, "alcohol": _alcohol()})
     # What was left out is said for every status that rests on the readings.
-    assert "from 2 days of systolic and 2 of diastolic readings (1 more could" in line
+    assert "from 2 days of systolic and 2 of diastolic readings (1 entry could" in line
     drinks = [(_day(i), 1.0) for i in range(14)] + [(_day(20), text)]
     intake = read_alcohol_intake(_conn(alcohol_rows=drinks), _day(20))
     assert intake["n_days"] == 14 and intake["n_unusable"] == 1
@@ -294,7 +296,10 @@ def test_only_the_year_up_to_the_run_counts():
     assert _status(high, as_of=_day(BP_WINDOW_DAYS - 1))["readings"]["n_days"] == 2
     assert _status(high, as_of=_day(BP_WINDOW_DAYS))["readings"]["n_days"] == 1
     # Old readings say nothing about now, even when they are the latest ones.
+    # Those that could not be used are not counted either.
+    high += _pairs([(1600, 1000)], offset=0)
     old = _status(high, as_of=_day(BP_WINDOW_DAYS + 1))
+    assert old["readings"]["n_unusable"] == 0
     assert old["status"] == "unknown" and old["readings"]["n_days"] == 0
     # Newer readings than the run's last sleep night count, and so do all of them
     # in a file with no sleep night.
@@ -341,7 +346,7 @@ def test_declared_probability_beats_readings_and_stays_flagged():
     assert htn["has_hypertension"] is False
     assert htn["needs_input"] is True
     [line, _] = render_profile_input_lines({"hypertension": htn, "alcohol": _alcohol()})
-    assert "**needs input**" in line and "declared 30% chance" in line
+    assert "**needs input**" in line and "declared 30.0% chance" in line
 
 
 def test_the_profile_in_the_json_does_not_call_an_open_question_a_no():
@@ -360,6 +365,10 @@ def test_alcohol_reads_only_the_90_days_up_to_the_run():
     assert intake["drinks_per_week"] == pytest.approx(7.0)
     assert read_alcohol_intake(conn, _day(200 + 89))["n_days"] == 7
     assert read_alcohol_intake(conn, _day(200 + 90))["n_days"] == 6
+    # Newer days than the run's last sleep night count too.
+    assert read_alcohol_intake(conn, _day(203))["n_days"] == 7
+    long_ago_and_unusable = _conn(alcohol_rows=[(_day(0), "high")])
+    assert read_alcohol_intake(long_ago_and_unusable, _day(90))["n_unusable"] == 0
     long_ago = read_alcohol_intake(conn, _day(400))
     assert (long_ago["n_days"], long_ago["drinks_per_week"]) == (0, None)
 
@@ -372,12 +381,20 @@ def test_alcohol_counts_days_and_not_entries():
     impossible = read_alcohol_intake(
         _conn(alcohol_rows=[(_day(0), -1.0), (_day(1), 101.0)]), _day(1)
     )
+    most = read_alcohol_intake(_conn(alcohol_rows=[(_day(0), 100.0)]), _day(1))
+    assert (most["n_days"], most["n_unusable"]) == (1, 0)
     assert (impossible["n_days"], impossible["n_unusable"]) == (0, 2)
     alcohol = resolve_alcohol_input(_profile(), impossible)
     lines = render_profile_input_lines(
         {"hypertension": _status(()), "alcohol": alcohol}
     )
-    assert "0 logged days (2 more could not be used) in the 90" in lines[1]
+    assert "0 logged days (2 entries could not be used) in the 90" in lines[1]
+    enough = {"n_days": 14, "n_unusable": 1, "drinks_per_week": 7.0}
+    alcohol = resolve_alcohol_input(_profile(), enough)
+    lines = render_profile_input_lines(
+        {"hypertension": _status(()), "alcohol": alcohol}
+    )
+    assert "7.0 drinks/week, logged on 14 days (1 entry could not be used)" in lines[1]
 
 
 # --- properties of the classifier --------------------------------------------
