@@ -35,7 +35,7 @@ def optional_bool(value: Any, name: str) -> bool | None:
     # True: a numeric answer is a malformed file, not a yes or no.
     if value is None or type(value) is bool:
         return value
-    raise ValueError(f"{name} must be true, false or left out")
+    raise ValueError(f"{name} must be true or false, or null if unknown")
 
 
 def optional_number(value: Any, name: str, high: float = math.inf) -> float | None:
@@ -43,7 +43,7 @@ def optional_number(value: Any, name: str, high: float = math.inf) -> float | No
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{name} must be a number")
+        raise ValueError(f"{name} must be a number, or null if unknown")
     try:
         number = float(value)
     except OverflowError:

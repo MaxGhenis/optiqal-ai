@@ -37,11 +37,11 @@ class Profile:
     # Probability of hypertension when the status is not known. ``None`` means
     # ``has_hypertension`` is the status, except that the ground-up path reads a
     # bare False there as "no diagnosis declared"; 0 here states "does not have
-    # it". When set, every hypertension-dependent branch (intervention
-    # modifiers, catalog transport rules, the GLP-1 model) takes the
-    # expectation over the two statuses instead of reading an unrecorded blood
-    # pressure as normotensive. The public/web profile never sets it, so its
-    # default stays ``has_hypertension=False``.
+    # it". Between 0 and 1 the status is unknown, and ``has_hypertension`` is not
+    # an answer. The ground-up path then averages an item's effects over the two
+    # statuses, the hazard on the log scale. The catalog's own estimates and public
+    # conditions stop where they need ``known_hypertension``. The web profile never
+    # sets this.
     hypertension_probability: Optional[float] = None
     # Usual alcohol intake in US standard drinks per week. ``None`` is unknown
     # ("needs input"), never zero drinking.
@@ -77,6 +77,21 @@ class Profile:
         if self.hypertension_probability is not None:
             return self.hypertension_probability
         return 1.0 if self.has_hypertension else 0.0
+
+    @property
+    def known_hypertension(self) -> bool:
+        """The status, for code that needs a yes or a no.
+
+        An average is right for one factor alone. It isn't once a second factor, a
+        limit or a threshold depends on the status too, so this stops instead.
+        """
+        p = self.expected_hypertension
+        if p not in (0.0, 1.0):
+            raise ValueError(
+                "the hypertension status is unknown, and this needs a yes or a no: "
+                "run it for both and average the results"
+            )
+        return p == 1.0
 
     @property
     def bmi_midpoint(self) -> float:
@@ -206,12 +221,6 @@ BP_STATUSES_KNOWN = (
 )
 
 
-def _expected_hypertension_factor(profile: Profile, factor: float) -> float:
-    """``factor`` if hypertensive and 1 if not, averaged when unknown."""
-    p = profile.expected_hypertension
-    return (1.0 - p) + p * factor
-
-
 # =============================================================================
 # INTERVENTION EFFECT MODIFIERS
 # =============================================================================
@@ -264,9 +273,9 @@ def get_intervention_modifier(profile: Profile, intervention_category: str) -> f
         if profile.age > 70:
             modifier *= 0.90  # ~10% smaller mortality effect
 
-        # Hypertensive individuals see larger BP reduction from exercise.
-        # Unknown status takes the expectation over hypertension_probability.
-        modifier *= _expected_hypertension_factor(profile, 1.10)
+        # Hypertensive individuals see larger BP reduction from exercise
+        if profile.known_hypertension:
+            modifier *= 1.10
 
     elif intervention_category == "diet":
         # Diet interventions more effective for those with poor metabolic health
@@ -278,7 +287,8 @@ def get_intervention_modifier(profile: Profile, intervention_category: str) -> f
             modifier *= 1.15
 
         # Hypertensives benefit more from DASH/Mediterranean patterns
-        modifier *= _expected_hypertension_factor(profile, 1.10)
+        if profile.known_hypertension:
+            modifier *= 1.10
 
     elif intervention_category == "smoking":
         # Smoking cessation: younger quitters benefit more
@@ -349,10 +359,9 @@ def get_intervention_modifier_breakdown(
             components["age_over_70"] = 0.90
             modifier *= 0.90
 
-        if profile.expected_hypertension > 0:
-            factor = _expected_hypertension_factor(profile, 1.10)
-            components["hypertension"] = factor
-            modifier *= factor
+        if profile.known_hypertension:
+            components["hypertension"] = 1.10
+            modifier *= 1.10
 
     elif intervention_category == "diet":
         if profile.bmi_category in ("obese", "severely_obese"):
@@ -363,10 +372,9 @@ def get_intervention_modifier_breakdown(
             components["diabetes"] = 1.15
             modifier *= 1.15
 
-        if profile.expected_hypertension > 0:
-            factor = _expected_hypertension_factor(profile, 1.10)
-            components["hypertension"] = factor
-            modifier *= factor
+        if profile.known_hypertension:
+            components["hypertension"] = 1.10
+            modifier *= 1.10
 
     elif intervention_category == "smoking":
         age_mods = [(35, 1.30), (45, 1.15), (55, 1.00), (65, 0.85), (999, 0.70)]

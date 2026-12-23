@@ -1,9 +1,9 @@
 """Unknown profile inputs are not negatives.
 
 health.db can hold no blood-pressure readings and no alcohol log. On the ground-up
-path hypertension is declared, measured or unknown, and an unknown status takes the
-expectation over a sourced age/sex prevalence prior in every hypertension-dependent
-branch. Alcohol intake is declared, read from ``nutrition.alcohol_drinks`` when
+path hypertension is declared, measured or unknown, and an unknown status averages
+each item's effects over a sourced age/sex prevalence prior. The catalog's own
+estimates need a known status, and stop without one. Alcohol intake is declared, read from ``nutrition.alcohol_drinks`` when
 enough days are logged, or flagged "needs input".
 
 All data here is synthetic.
@@ -21,7 +21,17 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import optiqal.protocol_ground_up as pgu
-from optiqal.catalog import CATALOG
+from optiqal.analyzer import AnalysisConfig, Decision, evaluate_decisions
+from optiqal.catalog import (
+    CATALOG,
+    PUBLIC_CONDITION_SPECS,
+    evaluate_public_condition,
+    simulate_catalog,
+    simulate_catalog_entry,
+)
+from optiqal.combination import combine_intervention_effects, simulate_combined_qaly
+from optiqal.intervention import Distribution, MortalityEffect
+from optiqal.precompute import _simulate_single_profile
 from optiqal.profile import (
     Profile,
     get_intervention_modifier,
@@ -217,35 +227,126 @@ def test_alcohol_rows_give_drinks_per_week(db_with):
     assert profile.alcohol_drinks_per_week == pytest.approx(7.0)
 
 
-# --- every hypertension branch takes the expectation ----------------------
+# --- an unknown status is an average, or an error --------------------------
 
 
-@settings(max_examples=200, deadline=None)
-@given(
-    p=st.floats(min_value=0.0, max_value=1.0),
-    category=st.sampled_from(CATEGORIES),
-    age=st.integers(min_value=18, max_value=90),
-    bmi=st.sampled_from(["normal", "overweight", "obese", "severely_obese"]),
-    activity=st.sampled_from(["sedentary", "light", "moderate", "active"]),
-    diabetes=st.booleans(),
+# Everything on the public path that depends on the status, as a value of a profile.
+_STATIN, _ASPIRIN, _GLP1 = (
+    CATALOG[name] for name in ("statin_5mg", "aspirin_81mg", "semaglutide")
 )
-def test_intervention_modifier_is_the_expectation_over_status(
-    p, category, age, bmi, activity, diabetes
-):
-    base = _profile(
-        age=age, bmi_category=bmi, activity_level=activity, has_diabetes=diabetes
+
+
+def _built(profile, *entries):
+    return [entry.to_intervention(profile=profile) for entry in entries]
+
+
+def _strong_stack(profile):
+    """Five items that together reach the lowest hazard ratio a stack may have."""
+    return [
+        replace(item, id=f"made_up_{i}", mortality=_point_hazard(0.64))
+        for i, item in enumerate(_built(profile, *[_STATIN] * 5))
+    ]
+
+
+def _point_hazard(value):
+    return MortalityEffect(
+        hazard_ratio=Distribution(type="point", params={"value": value})
     )
-    yes = get_intervention_modifier(replace(base, has_hypertension=True), category)
-    no = get_intervention_modifier(replace(base, has_hypertension=False), category)
-    mixed = get_intervention_modifier(
-        replace(base, hypertension_probability=p), category
+
+
+PUBLIC_READERS = {
+    **{
+        f"modifier for {category}": (
+            lambda p, category=category: get_intervention_modifier(p, category)
+        )
+        for category in ("exercise", "diet")
+    },
+    **{
+        f"breakdown for {category}": (
+            lambda p, category=category: get_intervention_modifier_breakdown(
+                p, category
+            )
+        )
+        for category in ("exercise", "diet")
+    },
+    **{
+        f"hazard of {entry.id}": (
+            lambda p, entry=entry: (
+                combine_intervention_effects(_built(p, entry), p).combined_hr
+            )
+        )
+        for entry in (_STATIN, _ASPIRIN, _GLP1)
+    },
+    "hazard of a strong stack": lambda p: (
+        combine_intervention_effects(_strong_stack(p), p).combined_hr
+    ),
+    "simulated stack": lambda p: (
+        simulate_combined_qaly(
+            _built(p, _STATIN, _ASPIRIN), p, n_simulations=16, random_state=1
+        ).mean
+    ),
+    "catalog entry": lambda p: simulate_catalog_entry(_STATIN, p, n_simulations=16)[0][
+        "total_qaly"
+    ],
+    "catalog": lambda p: [
+        (row["id"], row["total_qaly"])
+        for row in simulate_catalog(
+            p, n_simulations=16, catalog_entries={"statin_5mg": _STATIN}
+        )
+    ],
+    "decision": lambda p: str(
+        evaluate_decisions(
+            [Decision("add", "statin_5mg", "Add a statin")],
+            AnalysisConfig(profile=p, n_simulations=16),
+        )
+    ),
+    "stored result": lambda p: _simulate_single_profile(
+        (_built(p, _STATIN)[0], p, 16, 0.03, 1)
+    ),
+    **{
+        f"public condition {name}": (
+            lambda p, spec=spec: evaluate_public_condition(
+                spec, profile=p, sleep_estimate=None
+            )
+        )
+        for name, spec in PUBLIC_CONDITION_SPECS.items()
+        if any(rule.field == "has_hypertension" for rule in spec.profile_rules)
+    },
+}
+
+
+@pytest.mark.parametrize("reader", PUBLIC_READERS)
+def test_the_public_path_needs_a_known_status(reader):
+    """Each applies more than one factor, a limit or a threshold to the status, so an
+    average made before that is another number than the average of the results."""
+    read = PUBLIC_READERS[reader]
+    person = {"age": 50, "activity_level": "light"}
+    for p in (0.001, 0.5, 0.999):
+        with pytest.raises(ValueError, match="status is unknown.*average the results"):
+            read(_profile(**person, hypertension_probability=p))
+    no, yes = (
+        read(_profile(**person, has_hypertension=status)) for status in (False, True)
     )
-    assert mixed == pytest.approx(p * yes + (1 - p) * no, rel=1e-12, abs=1e-15)
-    breakdown = get_intervention_modifier_breakdown(
-        replace(base, hypertension_probability=p), category
-    )
-    if category in ("exercise", "diet", "smoking"):
-        assert breakdown["combined"] == pytest.approx(mixed, rel=1e-12)
+    if not reader.startswith("public condition"):
+        assert no != yes
+    # A probability of 0 or 1 is an answer.
+    assert read(_profile(**person, hypertension_probability=0)) == no
+    assert read(_profile(**person, hypertension_probability=1)) == yes
+
+
+def test_the_message_does_not_repeat_the_probability():
+    with pytest.raises(ValueError) as error:
+        _profile(hypertension_probability=0.123).known_hypertension
+    assert "123" not in str(error.value)
+
+
+@pytest.mark.parametrize("category", ["sleep", "stress", "smoking", "supplement"])
+def test_a_modifier_without_the_status_takes_an_unknown_one(category):
+    unknown = _profile(hypertension_probability=0.5)
+    for profile in (_profile(), _profile(has_hypertension=True)):
+        assert get_intervention_modifier(unknown, category) == (
+            get_intervention_modifier(profile, category)
+        )
 
 
 @settings(max_examples=200, deadline=None)
@@ -408,6 +509,60 @@ def test_every_item_takes_the_average_over_the_two_statuses(person, p):
         rounding = 1e-4 if key[1] in ("breathing", "daytime", "quality") else 2e-6
         average = p * yes[key] + (1 - p) * no[key]
         assert value == pytest.approx(average, abs=rounding), key
+
+
+@pytest.mark.parametrize("p", [0.1, 0.559, 0.9])
+@pytest.mark.parametrize("person", PEOPLE)
+def test_the_hazard_that_a_personal_run_simulates_is_the_average(
+    person, p, monkeypatch
+):
+    """Of every item, after each factor that depends on the status has been applied."""
+    changes, labs, cardio_need = PEOPLE[person]
+    baseline = load_baseline()
+    baseline = {
+        **baseline,
+        "labs": {**baseline.get("labs", {}), **labs},
+        "derived": {**baseline["derived"], "cardio_need": cardio_need},
+    }
+
+    class SimulatedError(Exception):
+        pass
+
+    def simulate(intervention, profile, **settings):
+        raise SimulatedError(
+            math.log(intervention.mortality.hazard_ratio.mean)
+            * get_intervention_modifier(profile, intervention.category)
+        )
+
+    monkeypatch.setattr(pgu, "simulate_qaly_profile_vectorized", simulate)
+
+    def log_hazards(**status):
+        profile = _profile(**changes, **status)
+        context = replace(resolve_protocol_context(None), profile=profile)
+        specs = {
+            **build_specs(baseline, context),
+            **pgu.build_additional_specs(baseline, context),
+        }
+        hazards = {}
+        for item_id, spec in specs.items():
+            with pytest.raises(SimulatedError) as simulated:
+                pgu.simulate_structured_qaly(spec, item_id, None, profile)
+            hazards[item_id] = simulated.value.args[0]
+        return hazards
+
+    yes, no = log_hazards(has_hypertension=True), log_hazards(has_hypertension=False)
+    mixed = log_hazards(hypertension_probability=p)
+    assert yes.keys() == no.keys() == mixed.keys()
+    moved = {item_id for item_id in yes if yes[item_id] != no[item_id]}
+    if person == "lean":
+        assert {"statin_5mg", "aspirin_81mg"} <= moved
+    else:
+        assert "semaglutide" in moved
+    for item_id, value in mixed.items():
+        # Semaglutide's own hazard ratio is rounded to 6 decimals.
+        rounding = 2e-6 if item_id == "semaglutide" else 1e-12
+        average = p * yes[item_id] + (1 - p) * no[item_id]
+        assert value == pytest.approx(average, abs=rounding), item_id
 
 
 def test_a_need_score_at_its_cap_is_not_read_as_a_diagnosis():

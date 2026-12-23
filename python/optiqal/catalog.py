@@ -326,7 +326,9 @@ class PublicProfileScoreRule:
     label: str
 
     def matches(self, profile: Profile) -> bool:
-        field_value = getattr(profile, self.field)
+        # A score can't be averaged, so this field needs a yes or a no.
+        field = "known_hypertension" if self.field == "has_hypertension" else self.field
+        field_value = getattr(profile, field)
         if self.operator == "gte":
             return bool(field_value >= self.value)
         if self.operator == "eq":
@@ -633,7 +635,10 @@ class CatalogEntry:
             rule.has_hypertension is not None for rule in self.profile_effect_rules
         ):
             # Hypertension status unknown: take the expectation over the two
-            # statuses instead of reading an unrecorded BP as normotensive.
+            # statuses instead of reading an unrecorded BP as normotensive. That is
+            # right where this is the only factor that depends on the status, as on
+            # the ground-up path. Where another one does, that one needs a known
+            # status and stops (``Profile.known_hypertension``).
             p = float(p_hypertension)
             with_htn = self.profile_effect_multiplier(
                 replace(profile, has_hypertension=True, hypertension_probability=None)

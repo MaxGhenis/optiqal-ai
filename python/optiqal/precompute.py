@@ -347,7 +347,7 @@ def _simulate_single_profile(args):
         bmi_category=profile.bmi_category,
         smoking_status=profile.smoking_status,
         has_diabetes=profile.has_diabetes,
-        has_hypertension=profile.has_hypertension,
+        has_hypertension=profile.known_hypertension,
         activity_level=profile.activity_level,
         qaly_median=sim_result.median,
         qaly_mean=sim_result.mean,

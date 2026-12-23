@@ -21,6 +21,7 @@ import pytest
 from optiqal import protocol_ground_up as pgu
 from optiqal import publishing as pub
 from optiqal.catalog import CATALOG
+from optiqal.profile import Profile
 from optiqal.self_report import SELF_REPORT_ENV, SelfReportedRoutine
 from optiqal.sleep_stack import SLEEP_DOMAIN_TIMES_OF_DAY, sleep_domain_reasons
 
@@ -164,6 +165,84 @@ def test_the_answers_and_logs_do_reach_a_private_run(other_logs):
     assert logs["profile_inputs"]["alcohol"]["drinks_per_week"] == 14.0
 
 
+def _looked_at(*args):
+    raise AssertionError("a private answer was read")
+
+
+class _Sealed:
+    """Stands for a private object: anything but ``is None`` fails the test."""
+
+    __getattribute__ = __repr__ = __str__ = __format__ = _looked_at
+    __bool__ = __eq__ = __hash__ = __iter__ = __len__ = _looked_at
+
+
+class _SealedProfile(Profile):
+    """A profile whose private fields fail the test when they are read."""
+
+    def __getattribute__(self, name):
+        if name in {*pub.UNANSWERED, "__dict__"} and (
+            "sealed" in object.__getattribute__(self, "__dict__")
+        ):
+            _looked_at()
+        return super().__getattribute__(name)
+
+
+def _sealed(context):
+    """``context`` with its private answers in place, but not to be looked at.
+
+    ``without_private_inputs`` replaces them without a look, and the profile that it
+    makes is open again.
+    """
+    values = {f.name: getattr(context.profile, f.name) for f in fields(Profile)}
+    profile = _SealedProfile(**values)
+    object.__setattr__(profile, "sealed", True)
+    private = ("self_reported_routine", "profile_resolution")
+    hidden = {name: _Sealed() for name in private if getattr(context, name) is not None}
+    return replace(context, profile=profile, **hidden)
+
+
+def test_a_look_at_a_sealed_answer_fails():
+    """The published runs below rest on this."""
+    context = _resolved(_context(ANSWERS["everything"]))
+    sealed = _sealed(context)
+    looks = [
+        *(lambda name=name: getattr(sealed.profile, name) for name in pub.UNANSWERED),
+        lambda: str(sealed.profile),
+        lambda: vars(sealed.profile),
+        lambda: sealed.profile.expected_hypertension,
+        lambda: sealed.self_reported_routine.taking_bp_medication,
+        lambda: f"{sealed.self_reported_routine}",
+        lambda: bool(sealed.profile_resolution),
+        lambda: pgu.load_baseline(sealed),
+    ]
+    for look in looks:
+        with pytest.raises(AssertionError, match="a private answer was read"):
+            look()
+    cleared = pub.without_private_inputs(sealed)
+    assert cleared.profile.has_hypertension is False
+    assert vars(cleared.profile) == vars(pub.without_private_inputs(context).profile)
+
+
+@pytest.mark.parametrize("name", ANSWERS)
+def test_a_published_run_clears_every_answer_without_a_look(name, monkeypatch, capfd):
+    """And it prints nothing before that."""
+    context = _sealed(_resolved(_context(ANSWERS[name])))
+
+    class LoadedError(Exception):
+        pass
+
+    def load(cleared):
+        raise LoadedError(cleared)
+
+    monkeypatch.setattr(pgu, "load_baseline", load)
+    with pytest.raises(LoadedError) as loaded:
+        pgu.main(context)
+    [cleared] = loaded.value.args
+    assert vars(cleared.profile).items() >= pub.UNANSWERED.items()
+    assert cleared.self_reported_routine is cleared.profile_resolution is None
+    assert capfd.readouterr() == ("", "")
+
+
 def _written(context, folder):
     """The bytes of the two files ``main`` writes, and of what it prints."""
     folder.mkdir()
@@ -172,6 +251,7 @@ def _written(context, folder):
         patch.setattr(pgu, "N_SIMULATIONS", 64)
         if not context.publish_personal_inputs:
             _close_the_private_logs(patch)
+            context = _sealed(context)
         patch.setattr(pgu.time, "perf_counter", lambda: 0.0)
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             pgu.main(replace(context, output_json=out[0], output_md=out[1]))
