@@ -8,6 +8,8 @@ import statistics
 from dataclasses import dataclass
 from typing import Literal, Optional, Sequence, Tuple
 
+from .sleep import _normal_cdf, _normal_pdf
+
 DurationConstruct = Literal["calibrated_self_report", "measured"]
 
 # Lauderdale et al. (2008), Epidemiology 19(6):838-45, PMID 18854708. Version
@@ -52,13 +54,26 @@ LAUDERDALE_CALIBRATION_BETA_SE = (
 # Judgment: require ten observed nights for each Eight metric in a window;
 # fewer observations are too sparse to personalize that component reliably.
 MIN_EIGHT_NIGHTS = 10
-# Judgment: a device with fewer than ten nights is left out of the duration when
-# the other has ten or more (symmetric, so relabelling the devices changes
-# nothing), and ten paired nights are needed before their offset is estimated.
-MIN_DEVICE_NIGHTS = MIN_EIGHT_NIGHTS
-MIN_PAIRED_NIGHTS = MIN_EIGHT_NIGHTS
-# Judgment: with fewer than ten nights in all, the spread between those nights says
-# little about the true night-to-night spread, so it is taken as at least 1 h.
+# How far one wearable's average can sit from other wearables', as an SD.
+# Miller et al. (2022), Sensors 22(16):6317, Table 4, gives the mean error in total
+# sleep time of six wearables against polysomnography, 53 adults for one
+# laboratory night: 39.5 (Apple Watch), 43.8 (Garmin), -0.8 (Polar), 1.5 (Oura),
+# -12.2 (WHOOP 3.0) and -5.5 min (Somfit). Their SD is 0.40 h. An error they all
+# share, such as between polysomnography and the actigraphy that Lauderdale used,
+# is not in it.
+# https://pmc.ncbi.nlm.nih.gov/articles/PMC9412437/
+# Judgment: 0.6 h. Six devices leave both the mean and the SD uncertain (95% range
+# of the SD 0.25 to 0.99 h), which makes it 0.56 h for a seventh device. Eight
+# Sleep, a mattress sensor, was not tested, and a device can read one person
+# further off than it reads the average person.
+DEVICE_BIAS_SD_H = 0.6
+
+# Judgment: fewer than ten values say little about their own spread, so it is
+# taken as at least 1 h, both for the hours of a few nights and for the gap
+# between two devices on a few shared nights. For the gap, the same table has the
+# SD of one night's error across the 53 adults: 36 min for WHOOP 3.0 and 38 to
+# 45 min for the others. Two such errors, if independent, give 0.88 to 0.97 h.
+MIN_NIGHTS_FOR_SPREAD = MIN_EIGHT_NIGHTS
 SPARSE_NIGHT_SD_H = 1.0
 
 EIGHT_SLEEP_COLUMNS = {
@@ -130,37 +145,62 @@ def sleep_duration_nights(
 class MeasuredDuration:
     """Measured (wearable-scale) habitual duration and its uncertainty.
 
-    ``device_disagreement_sd_h``: if the two devices' biases against the
-    actigraphy scale are exchangeable, b_W, b_E ~ iid Normal(0, tau^2), their
-    observed offset Delta = b_W - b_E has E[Delta^2] = 2 tau^2, and the midpoint
-    scale carries bias variance tau^2 / 2, estimated by Delta^2 / 4, so
-    SD = |Delta| / 2.
-    Judgment: the exchangeability; neither device is validated against the
-    other here. With one device the disagreement is not estimable and is 0, so
-    the total understates the uncertainty.
+    ``device_difference_mean_h`` is the mean of WHOOP minus Eight over the nights
+    both recorded, None when there is no such night.
 
-    ``sampling_sd_h``: the standard error of ``hours`` as an estimate of habitual
-    duration, from the spread between nights. It ignores night-to-night
-    autocorrelation, which would widen it.
+    ``device_bias_sd_h`` is how far the devices' own errors can move ``hours``, and
+    ``sampling_sd_h`` how far the choice of nights can: the standard error from the
+    spread between them. The second ignores night-to-night autocorrelation, which
+    would widen it.
     """
 
     hours: Optional[float]
-    status: str
     nights: int
     paired_nights: int
     devices: Tuple[str, ...]
     device_difference_mean_h: Optional[float]
-    device_disagreement_sd_h: float
+    device_bias_sd_h: float
     sampling_sd_h: float
 
     @property
     def sd_h(self) -> float:
-        return math.hypot(self.device_disagreement_sd_h, self.sampling_sd_h)
+        return math.hypot(self.device_bias_sd_h, self.sampling_sd_h)
 
 
-def _standard_error(values: Sequence[float], min_sd: float = 0.0) -> float:
+def _standard_error(values: Sequence[float]) -> float:
+    """Standard error of the mean, with a floor under the spread of a few values."""
     spread = statistics.stdev(values) if len(values) > 1 else 0.0
-    return max(spread, min_sd) / math.sqrt(len(values))
+    if len(values) < MIN_NIGHTS_FOR_SPREAD:
+        spread = max(spread, SPARSE_NIGHT_SD_H)
+    return spread / math.sqrt(len(values))
+
+
+def _device_offset(
+    whoop: Sequence[float], eight: Sequence[float], gaps: Sequence[float]
+) -> tuple[float, float]:
+    """Mean and variance of the devices' offset, WHOOP minus Eight.
+
+    Two biases with SD DEVICE_BIAS_SD_H differ by Normal(0, 2 SD^2) before any
+    night is seen. ``gaps``, the nightly differences on shared nights, update
+    that: one night counts for under half of its gap, and many settle it.
+
+    With no shared night, the difference between the two devices' own means may
+    be their offset or a real change between the nights they recorded.
+    Judgment: it then counts for no more than one shared night, with an SD of at
+    least 1 h.
+    """
+    prior = 2.0 * DEVICE_BIAS_SD_H**2
+    if gaps:
+        seen, error = statistics.fmean(gaps), _standard_error(gaps)
+    elif whoop and eight:
+        seen = statistics.fmean(whoop) - statistics.fmean(eight)
+        error = math.hypot(
+            SPARSE_NIGHT_SD_H, _standard_error(whoop), _standard_error(eight)
+        )
+    else:
+        return 0.0, prior
+    weight = prior / (prior + error**2)
+    return weight * seen, weight * error**2
 
 
 def combine_device_nights(
@@ -168,75 +208,53 @@ def combine_device_nights(
 ) -> MeasuredDuration:
     """Combine per-night (WHOOP, Eight) hours into one habitual duration.
 
-    With two devices, their offset Delta = mean(WHOOP - Eight) over nights both
-    reported (at least MIN_PAIRED_NIGHTS) moves single-device nights onto the
-    midpoint scale (WHOOP - Delta/2, Eight + Delta/2), and paired nights use the
-    mean of the two. The estimate is the mean over all nights, so a device's
-    missing nights do not shift it. With too few paired nights it is the mean of
-    the two devices' own means.
+    Every night counts once, on the scale halfway between the two devices:
+    WHOOP - offset/2, Eight + offset/2, and the mean of the two when both
+    recorded. If the offset is the same every night and ten shared nights show
+    it, the nights a device missed do not shift the estimate.
 
-    A device with fewer than MIN_DEVICE_NIGHTS nights is left out if the other
-    has enough. If neither does, every night still counts, with a standard error
-    wide enough for so few nights. ``status`` names the case. Only a window with
-    no nights gives no duration.
+    The devices' errors reach ``hours`` in two ways. The halfway scale has the
+    mean of two biases, with SD DEVICE_BIAS_SD_H / sqrt(2). And an error in the
+    offset moves ``hours`` by (n_E - n_W) / (2 n) times as much, where n_W and n_E
+    are each device's nights and n is all nights. With one device the two combine
+    to DEVICE_BIAS_SD_H.
+
+    Judgment: the first is at least half the offset, which is more once the
+    devices prove to be over 0.85 h apart. An offset that large says that
+    DEVICE_BIAS_SD_H is too small for these two.
+
+    It treats the devices as equally noisy from night to night. Only a window
+    with no measured duration gives no hours.
     """
     whoop = [w for w, _ in nights if w is not None]
     eight = [e for _, e in nights if e is not None]
-    difference = [w - e for w, e in nights if w is not None and e is not None]
-    delta = statistics.fmean(difference) if difference else None
-    devices = tuple(
-        name
-        for name, values in (("whoop", whoop), ("eight", eight))
-        if len(values) >= MIN_DEVICE_NIGHTS
-    )
-    count = sum(1 for w, e in nights if w is not None or e is not None)
-    hours, disagreement, sampling = None, 0.0, 0.0
-    if not count:
-        status = "no_nights"
-    elif not devices:
-        status = "few_nights"
-        devices = tuple(
-            name for name, values in (("whoop", whoop), ("eight", eight)) if values
-        )
-        values = [
-            statistics.fmean(value for value in night if value is not None)
-            for night in nights
-            if night != (None, None)
+    gaps = [w - e for w, e in nights if w is not None and e is not None]
+    if not whoop and not eight:
+        return MeasuredDuration(None, 0, 0, (), None, 0.0, 0.0)
+    offset, offset_variance = _device_offset(whoop, eight, gaps)
+    halfway = [
+        [
+            hours + way * offset / 2.0
+            for hours, way in ((w, -1.0), (e, 1.0))
+            if hours is not None
         ]
-        hours = statistics.fmean(values)
-        sampling = _standard_error(values, min_sd=SPARSE_NIGHT_SD_H)
-        disagreement = abs(delta) / 2.0 if difference else 0.0
-    elif len(devices) == 1:
-        status = "single_device"
-        values = whoop if devices == ("whoop",) else eight
-        count = len(values)
-        hours, sampling = statistics.fmean(values), _standard_error(values)
-    elif len(difference) < MIN_PAIRED_NIGHTS:
-        status = "insufficient_paired_nights"
-        means = statistics.fmean(whoop), statistics.fmean(eight)
-        hours, disagreement = sum(means) / 2.0, abs(means[0] - means[1]) / 2.0
-        sampling = math.hypot(_standard_error(whoop), _standard_error(eight)) / 2.0
-    else:
-        status = "paired"
-        values = []
-        for w, e in nights:
-            if w is not None and e is not None:
-                values.append((w + e) / 2.0)
-            elif w is not None:
-                values.append(w - delta / 2.0)
-            elif e is not None:
-                values.append(e + delta / 2.0)
-        hours, sampling = statistics.fmean(values), _standard_error(values)
-        disagreement = abs(delta) / 2.0
+        for w, e in nights
+    ]
+    values = [statistics.fmean(night) for night in halfway if night]
+    moved_by = (len(eight) - len(whoop)) / (2.0 * len(values))
     return MeasuredDuration(
-        hours=hours,
-        status=status,
-        nights=count,
-        paired_nights=len(difference),
-        devices=devices,
-        device_difference_mean_h=delta,
-        device_disagreement_sd_h=disagreement,
-        sampling_sd_h=sampling,
+        hours=statistics.fmean(values),
+        nights=len(values),
+        paired_nights=len(gaps),
+        devices=tuple(
+            name for name, seen in (("whoop", whoop), ("eight", eight)) if seen
+        ),
+        device_difference_mean_h=statistics.fmean(gaps) if gaps else None,
+        device_bias_sd_h=math.hypot(
+            max(DEVICE_BIAS_SD_H / math.sqrt(2.0), abs(offset) / 2.0),
+            moved_by * math.sqrt(offset_variance),
+        ),
+        sampling_sd_h=_standard_error(values),
     )
 
 
@@ -269,11 +287,29 @@ def self_report_offset_sd_hours(measured: float) -> float:
     return math.hypot(LAUDERDALE_BIAS_SE_H, distance * LAUDERDALE_CALIBRATION_BETA_SE)
 
 
-def self_report_scale_slope(measured: float) -> float:
-    """d(self-report-scale hours) / d(measured hours) at ``measured``."""
-    if _offset_linear_predictor(float(measured)) <= 0.0:
-        return 1.0
-    return LAUDERDALE_CALIBRATION_BETA
+def _self_report_spread_ratio(measured: float, measured_sd: float) -> float:
+    """SD of the self-report-scale hours over the SD of the measured hours.
+
+    The mapping is f(M) = M + c max(0, z - M) with c = 1 - 34/60 and z the
+    7.85 h where the offset reaches zero, for M ~ Normal(measured, measured_sd^2).
+    With u = (z - measured) / measured_sd and Stein's lemma for the covariance,
+
+        Var f(M) / Var M = 1 - 2 c Phi(u)
+            + c^2 (Phi(u) + u^2 Phi(u) Phi(-u) + u phi(u) (1 - 2 Phi(u)) - phi(u)^2).
+
+    It is 34/60 well below 7.85 h, 1 well above, and smooth between.
+    """
+    c = 1.0 - LAUDERDALE_CALIBRATION_BETA
+    # Beyond 40 SDs the smaller tail and the density are zero in double precision.
+    u = max(-40.0, min(40.0, (LAUDERDALE_ZERO_OFFSET_H - measured) / measured_sd))
+    below, above, density = _normal_cdf(u), _normal_cdf(-u), _normal_pdf(u)
+    offset_variance = (
+        below
+        + u * u * below * above
+        + u * density * (1.0 - 2.0 * below)
+        - density * density
+    )
+    return math.sqrt(1.0 - 2.0 * c * below + c * c * offset_variance)
 
 
 def duration_for_construct(
@@ -298,8 +334,11 @@ def duration_sd_for_construct(
 ) -> float | None:
     """SD of habitual duration on the construct's scale.
 
-    Calibrated: measured-scale error passes through the local slope of the
-    self-report mapping, and the offset's own standard error adds in quadrature.
+    Calibrated: the SD of the self-report mapping over the measured hours'
+    spread, with the offset's own standard error added in quadrature. The mean
+    stays the mapping at the measured hours; averaging the mapping too would
+    raise it by at most 0.17 of ``measured_sd``, at 7.85 h, and by next to
+    nothing a few SDs below or above.
     """
     if construct not in ("measured", "calibrated_self_report"):
         raise ValueError(f"Unknown duration construct: {construct}")
@@ -307,10 +346,10 @@ def duration_sd_for_construct(
         return None
     if construct == "measured":
         return float(measured_sd)
-    return math.hypot(
-        self_report_scale_slope(measured) * float(measured_sd),
-        self_report_offset_sd_hours(measured),
-    )
+    spread = float(measured_sd)
+    if spread > 0.0:
+        spread *= _self_report_spread_ratio(float(measured), spread)
+    return math.hypot(spread, self_report_offset_sd_hours(measured))
 
 
 def rounded_window(window: dict) -> dict:

@@ -76,6 +76,7 @@ from .sleep import (
     sleep_utility_lineage,
 )
 from .sleep_baseline import (
+    MIN_EIGHT_NIGHTS,
     WHOOP_ASLEEP_HOURS_SQL,
     DurationConstruct,
     MeasuredDuration,
@@ -85,7 +86,6 @@ from .sleep_baseline import (
     rounded_window,
     self_report_offset_hours,
     self_report_offset_sd_hours,
-    self_report_scale_slope,
     sleep_duration_nights,
     sleep_window,
 )
@@ -1830,36 +1830,32 @@ def sleep_duration_uncertainty_payload(
 ) -> dict[str, Any]:
     """Each named part of the uncertainty in habitual sleep duration.
 
-    Measured-scale parts (device disagreement, sampling) pass through the
-    self-report slope on the calibrated scale, where the offset's standard error
-    adds in quadrature. ``total_sd_h`` adds the threshold SD: it is the SD of the
-    gap between habitual duration and the threshold that the burden averages over.
+    Measured-scale parts (device bias, sampling) pass through the
+    self-report mapping on the calibrated scale, where the offset's standard
+    error adds in quadrature. ``total_sd_h`` adds the threshold SD: it is the SD
+    of the gap between habitual duration and the threshold that the burden
+    averages over.
     """
     measured = measured_duration.hours
-    offset = offset_sd = slope = None
+    offset = offset_sd = None
     if measured is not None:
         offset = self_report_offset_hours(measured)
         offset_sd = self_report_offset_sd_hours(measured)
-        slope = self_report_scale_slope(measured)
     total = None
     if construct_sd is not None:
         total = float(np.hypot(construct_sd, DURATION_THRESHOLD_SD_H))
     return {
-        "pairing_status": measured_duration.status,
         "devices": list(measured_duration.devices),
         "nights": measured_duration.nights,
         "paired_nights": measured_duration.paired_nights,
         "device_difference_whoop_minus_eight_mean_h": _round_or_none(
             measured_duration.device_difference_mean_h
         ),
-        "device_disagreement_sd_h": round(
-            measured_duration.device_disagreement_sd_h, 4
-        ),
+        "device_bias_sd_h": round(measured_duration.device_bias_sd_h, 4),
         "sampling_sd_h": round(measured_duration.sampling_sd_h, 4),
         "measured_sd_h": _round_or_none(measured_sd),
         "self_report_offset_h": _round_or_none(offset),
         "self_report_offset_sd_h": _round_or_none(offset_sd),
-        "self_report_scale_slope": slope,
         "calibrated_self_report_sd_h": _round_or_none(calibrated_sd),
         "construct_sd_h": _round_or_none(construct_sd),
         "threshold_sd_h": round(DURATION_THRESHOLD_SD_H, 4),
@@ -2305,7 +2301,7 @@ def build_specs(
                 low_qaly=0.01,
                 high_qaly=0.05,
                 personalization=(
-                    f"Your 90-day duration construct is {baseline['derived']['combined_sleep_h_90d']} h/night; "
+                    f"Your 90-day duration construct is {_nightly_hours(baseline['derived']['combined_sleep_h_90d'])}; "
                     "small BP benefit remains because magnesium RCTs are stronger than most supplements."
                 ),
                 rationale=(
@@ -5225,22 +5221,37 @@ def render_protocol_optimizer_table(optimizers: dict[str, Any]) -> list[str]:
     return lines
 
 
-def sleep_duration_line(derived: dict[str, Any]) -> str:
-    """The report's line on measured sleep and what its burden averages over."""
+def _nightly_hours(hours: float | None) -> str:
+    return "not measured" if hours is None else f"{hours} h/night"
+
+
+def sleep_duration_lines(baseline: dict[str, Any]) -> list[str]:
+    """The report's lines on sleep duration and what its burden averages over."""
+    derived, window = baseline["derived"], baseline["sleep_90d"]
     sigma = derived["sleep_duration_uncertainty"]
-    if sigma["pairing_status"] == "no_nights":
-        return (
-            "- Measured sleep duration: no nights in the window, so it is unknown "
-            "and no loss is charged for it"
-        )
-    return (
-        f"- Measured sleep duration: {derived['measured_sleep_h_90d']} h "
-        f"({sigma['pairing_status'].replace('_', ' ')}; "
-        f"{sigma['paired_nights']} of {sigma['nights']} nights paired). "
-        f"The burden averages over an SD of {sigma['total_sd_h']} h: "
+    eight = _nightly_hours(window["eight_sleep_h"])
+    if window["eight_sleep_h"] is None and window["eight_sleep_h_nights"]:
+        eight = f"under {MIN_EIGHT_NIGHTS} nights"
+    lines = [
+        f"- 90-day sleep duration ({derived['duration_construct']}): "
+        f"{_nightly_hours(derived['combined_sleep_h_90d'])} "
+        f"(measured time asleep: Whoop {_nightly_hours(window['whoop_sleep_h'])}, "
+        f"Eight Sleep {eight})"
+    ]
+    if not sigma["nights"]:
+        return [
+            *lines,
+            "- Measured sleep duration: no device recorded one in the window, so it "
+            "is unknown and no loss is charged for it",
+        ]
+    return [
+        *lines,
+        f"- Measured sleep duration: {derived['measured_sleep_h_90d']} h over "
+        f"{sigma['nights']} nights, {sigma['paired_nights']} of them recorded by "
+        f"both devices. The burden averages over an SD of {sigma['total_sd_h']} h: "
         f"{sigma['construct_sd_h']} h for the duration and "
-        f"{sigma['threshold_sd_h']} h for the 7 h and 9 h thresholds"
-    )
+        f"{sigma['threshold_sd_h']} h for the 7 h and 9 h thresholds",
+    ]
 
 
 def render_markdown(payload: dict[str, Any]) -> str:
@@ -5275,11 +5286,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("## Baseline")
     lines.append("")
     lines.append(f"- Generated: {payload['generated_at']}")
-    lines.append(
-        f"- 90-day sleep duration ({payload['baseline']['derived']['duration_construct']}): {payload['baseline']['derived']['combined_sleep_h_90d']} h/night "
-        f"(measured time asleep: Whoop {payload['baseline']['sleep_90d']['whoop_sleep_h']} h, Eight Sleep {payload['baseline']['sleep_90d']['eight_sleep_h']} h)"
-    )
-    lines.append(sleep_duration_line(payload["baseline"]["derived"]))
+    lines.extend(sleep_duration_lines(payload["baseline"]))
     lines.append(
         f"- 90-day Whoop recovery: {payload['baseline']['sleep_90d']['whoop_recovery']}; "
         f"Eight Sleep score: {payload['baseline']['sleep_90d']['eight_score']}"

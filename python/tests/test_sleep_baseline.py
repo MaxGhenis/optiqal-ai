@@ -73,6 +73,7 @@ def test_duration_uses_asleep_columns_and_explicit_construct(snapshot):
 def test_the_baseline_pairs_nights_and_reports_each_sigma(snapshot):
     from optiqal.sleep import DURATION_THRESHOLD_SD_H, duration_burden
     from optiqal.sleep_baseline import (
+        DEVICE_BIAS_SD_H,
         LAUDERDALE_BIAS_SE_H,
         LAUDERDALE_CALIBRATION_BETA,
         LAUDERDALE_CALIBRATION_BETA_SE,
@@ -83,10 +84,11 @@ def test_the_baseline_pairs_nights_and_reports_each_sigma(snapshot):
     derived = baseline["derived"]
     sigma = derived["sleep_duration_uncertainty"]
     # Synthetic fixture: WHOOP 6.0 h and Eight 6.5 h on every one of 91 nights.
-    assert sigma["pairing_status"] == "paired"
     assert sigma["paired_nights"] == sigma["nights"] == 91
     assert sigma["device_difference_whoop_minus_eight_mean_h"] == -0.5
-    assert sigma["device_disagreement_sd_h"] == 0.25
+    # Half the 0.5 h offset is less than the two devices' mean bias may be.
+    device_sd = DEVICE_BIAS_SD_H / 2**0.5
+    assert sigma["device_bias_sd_h"] == pytest.approx(device_sd, abs=1e-4)
     assert sigma["sampling_sd_h"] == 0
     assert derived["measured_sleep_h_90d"] == 6.25
     # offset(6.25) = 0.80 - (1 - 34/60) * 0.25 = 0.6917 h
@@ -97,7 +99,10 @@ def test_the_baseline_pairs_nights_and_reports_each_sigma(snapshot):
     offset_sd = (
         LAUDERDALE_BIAS_SE_H**2 + (0.25 * LAUDERDALE_CALIBRATION_BETA_SE) ** 2
     ) ** 0.5
-    calibrated_sd = ((LAUDERDALE_CALIBRATION_BETA * 0.25) ** 2 + offset_sd**2) ** 0.5
+    # Over three SDs below 7.85 h, so the calibration's slope carries the SD.
+    calibrated_sd = (
+        (LAUDERDALE_CALIBRATION_BETA * device_sd) ** 2 + offset_sd**2
+    ) ** 0.5
     assert sigma["self_report_offset_sd_h"] == pytest.approx(offset_sd, abs=1e-4)
     assert sigma["construct_sd_h"] == pytest.approx(calibrated_sd, abs=1e-4)
     assert sigma["threshold_sd_h"] == pytest.approx(DURATION_THRESHOLD_SD_H, abs=1e-4)
@@ -105,7 +110,9 @@ def test_the_baseline_pairs_nights_and_reports_each_sigma(snapshot):
         (calibrated_sd**2 + DURATION_THRESHOLD_SD_H**2) ** 0.5, abs=1e-4
     )
     expected = duration_burden(6.25 + offset, calibrated_sd)
-    assert derived["calibrated_self_report_duration_burden"] == pytest.approx(expected)
+    assert derived["calibrated_self_report_duration_burden"] == pytest.approx(
+        expected, abs=1e-4
+    )
     assert derived["sleep_component_burdens"]["duration"] == pytest.approx(
         expected, abs=1e-3
     )
@@ -142,11 +149,16 @@ def test_sparse_eight_components_fall_back_independently(snapshot):
     conn.commit()
     baseline = load_baseline(context)
     assert baseline["sleep_90d"]["eight_sleep_h"] is None
-    assert baseline["derived"]["measured_sleep_h_90d"] == 6
+    # Too few nights for Eight's own average, but each still counts in the
+    # combined one: nine shared nights put Eight 2 h above WHOOP, and with a 1 h
+    # spread between nights that moves the others by 0.87 h rather than 1 h.
+    weight = 0.72 / (0.72 + 1 / 9)
+    assert baseline["derived"]["measured_sleep_h_90d"] == pytest.approx(
+        (9 * 7 + 82 * (6 + weight)) / 91, abs=0.005
+    )
     sigma = baseline["derived"]["sleep_duration_uncertainty"]
-    assert sigma["pairing_status"] == "single_device"
-    assert sigma["devices"] == ["whoop"]
-    assert sigma["device_disagreement_sd_h"] == 0
+    assert sigma["devices"] == ["whoop", "eight"]
+    assert (sigma["nights"], sigma["paired_nights"]) == (91, 9)
     assert baseline["sleep_90d"]["eight_quality"] is None
     assert baseline["derived"]["sleep_component_burdens"]["quality"] == 0
     assert baseline["sleep_90d"]["eight_waso"] == 20
@@ -170,6 +182,16 @@ def test_empty_windows_preserve_none(snapshot):
     assert baseline["derived"]["combined_sleep_h_90d"] is None
     assert baseline["derived"]["measured_sleep_h_90d"] is None
     assert baseline["derived"]["sleep_component_burdens"]["duration"] == 0
+
+
+def test_an_item_note_says_when_sleep_was_not_measured(snapshot):
+    from optiqal.protocol_ground_up import build_specs
+
+    conn, context = snapshot
+    conn.execute("UPDATE sleep_nights SET whoop_light_min=NULL, eight_sleep_min=NULL")
+    conn.commit()
+    note = build_specs(load_baseline(context), context)["magnesium_200"].personalization
+    assert "duration construct is not measured;" in note
 
 
 def test_duration_construct_is_validated():

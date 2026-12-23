@@ -34,6 +34,7 @@ from optiqal.sleep import (
     COMPONENT_MAX_ANNUAL_QALY_LOSS,
     MORTALITY_COMPONENT_WEIGHTS,
     SleepMetrics,
+    duration_burden,
     estimate_sleep_burden,
     sleep_baseline_mortality_multiplier,
 )
@@ -610,6 +611,22 @@ def test_frontier_reads_profile_hours_as_the_missing_sleep_duration(
     baseline = build_baseline_response(request)["sleep_estimate"]
     for key in ("annual_qaly_loss", "mortality_signal", "component_losses"):
         assert implicit["sleep_estimate"][key] == baseline[key]
+
+
+@pytest.mark.parametrize("hours", [5.5, 7, 9])
+def test_typed_hours_carry_only_the_threshold_uncertainty(hours):
+    """A person who types their hours gives no spread, and none is read."""
+    request = {
+        "profile": {**SLEEP_SENSITIVE_PROFILE, "sleep_hours_per_night": hours},
+        "n_simulations": 8,
+    }
+    frontier = web_api.build_frontier_response(request)["sleep_estimate"]
+    burden = duration_burden(hours, 0.0)
+    assert 0.0 < burden < duration_burden(hours, 0.4) or hours == 5.5
+    assert frontier["component_burdens"]["duration"] == round(burden, 3)
+    assert baseline_sleep_metrics(request).duration_sd_hours is None
+    spread = {**request, "sleep_metrics": {"duration_sd_hours": 0.4}}
+    assert baseline_sleep_metrics(spread).duration_sd_hours is None
 
 
 @pytest.mark.parametrize("hours", [3, 12])

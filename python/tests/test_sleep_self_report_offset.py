@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import math
+
+import numpy as np
 import pytest
-from hypothesis import assume, given
+from hypothesis import given
 from hypothesis import strategies as st
 
 from optiqal.protocol_ground_up import load_baseline
@@ -13,9 +16,9 @@ from optiqal.sleep_baseline import (
     LAUDERDALE_CALIBRATION_BETA_SE,
     LAUDERDALE_ZERO_OFFSET_H,
     duration_for_construct,
+    duration_sd_for_construct,
     self_report_offset_hours,
     self_report_offset_sd_hours,
-    self_report_scale_slope,
 )
 
 measured_hours = st.floats(min_value=0.0, max_value=14.0, allow_nan=False)
@@ -60,15 +63,52 @@ def test_the_measured_construct_takes_no_offset(measured):
     assert duration_for_construct(measured, "measured") == measured
 
 
-@given(measured=st.floats(min_value=0.5, max_value=11.0, allow_nan=False))
-def test_scale_slope_matches_the_mapping_derivative(measured):
-    step = 1e-6
-    assume(abs(measured - LAUDERDALE_ZERO_OFFSET_H) > 2 * step)
-    numeric = (
-        duration_for_construct(measured + step, "calibrated_self_report")
-        - duration_for_construct(measured - step, "calibrated_self_report")
-    ) / (2 * step)
-    assert self_report_scale_slope(measured) == pytest.approx(numeric, abs=1e-6)
+@pytest.mark.parametrize(
+    "measured", [5.0, 7.0, 7.6, LAUDERDALE_ZERO_OFFSET_H, 8.2, 9.5]
+)
+@pytest.mark.parametrize("measured_sd", [0.05, 0.4, 1.0])
+def test_the_sd_is_the_spread_of_the_mapping(measured, measured_sd):
+    """Against numerical integration of the mapping over the measured spread."""
+    grid = np.linspace(-12.0, 12.0, 20_001)
+    density = np.exp(-0.5 * grid**2) / math.sqrt(2.0 * math.pi)
+    mapped = np.array(
+        [
+            duration_for_construct(measured + measured_sd * z, "calibrated_self_report")
+            for z in grid
+        ]
+    )
+    mean = np.trapezoid(density * mapped, grid)
+    spread = math.sqrt(np.trapezoid(density * (mapped - mean) ** 2, grid))
+    assert duration_sd_for_construct(
+        measured, measured_sd, "calibrated_self_report"
+    ) == pytest.approx(
+        math.hypot(spread, self_report_offset_sd_hours(measured)), abs=1e-6
+    )
+    # The mean is the mapping at the measured hours, which is at most this far off.
+    assert (
+        -1e-6
+        <= mean - duration_for_construct(measured, "calibrated_self_report")
+        <= 0.173 * measured_sd + 1e-6
+    )
+
+
+@given(measured_sd=st.floats(min_value=0.0, max_value=3.0, allow_nan=False))
+def test_the_sd_has_the_mapping_slope_away_from_the_join_and_no_jump_at_it(measured_sd):
+    def sd(measured):
+        return duration_sd_for_construct(
+            measured, measured_sd, "calibrated_self_report"
+        )
+
+    far = 60.0 * measured_sd + 1.0
+    for measured, slope in (
+        (LAUDERDALE_ZERO_OFFSET_H - far, LAUDERDALE_CALIBRATION_BETA),
+        (LAUDERDALE_ZERO_OFFSET_H + far, 1.0),
+    ):
+        assert sd(measured) == pytest.approx(
+            math.hypot(slope * measured_sd, self_report_offset_sd_hours(measured))
+        )
+    join = LAUDERDALE_ZERO_OFFSET_H
+    assert sd(join - 1e-9) == pytest.approx(sd(join + 1e-9), abs=1e-6)
 
 
 @given(measured=measured_hours)
@@ -93,5 +133,4 @@ def test_baseline_uses_the_duration_dependent_offset(synthetic_snapshot):
     sigma = new["sleep_duration_uncertainty"]
     assert new["measured_sleep_h_90d"] == 7.0
     assert sigma["self_report_offset_h"] == pytest.approx(0.80 - 26 / 60, abs=1e-4)
-    assert sigma["self_report_scale_slope"] == pytest.approx(34 / 60)
     assert new["calibrated_self_report_sleep_h_90d"] == 7.37

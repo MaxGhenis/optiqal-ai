@@ -50,8 +50,10 @@ class SleepMetrics:
     airway_response_signal: Optional[float] = None
     # Standard deviation of ``duration_hours`` as an estimate of habitual
     # duration on the scale of the 7 h threshold (measurement, sampling and
-    # construct-calibration error). None means no measurement uncertainty is
-    # known: the duration burden then carries only the threshold uncertainty.
+    # construct-calibration error). Only the personal run, which reads devices,
+    # sets it. None means no measurement uncertainty is known, as for hours a
+    # person types into the public tool: the duration burden then carries only
+    # the threshold uncertainty.
     duration_sd_hours: Optional[float] = None
 
 
@@ -397,10 +399,11 @@ LONG_SLEEP_RAMP_H = 2.0
 # So the consensus puts the short-sleep edge in [6, 7] h, with the median vote
 # leaning to 7 h, rules out an edge between 7 and 9 h, and leaves it open above 9.
 # Judgment: DURATION_THRESHOLD_SD_H = 1/sqrt(12) = 0.289 h, the SD of a uniform
-# error over one 1 h voting bin, centred on each edge. Half of that spread falls
-# between 7 and 9 h, which the panel ruled out, so just inside the range the
-# burden is slightly overstated: at most 0.0004 QALY a year, at 7 h. A uniform
-# prior on [6, 7] would ignore the median vote and understate it below 7 h.
+# error over one 1 h voting bin, centred on each edge. duration_burden gives a
+# normal error that SD. Half of that spread falls between 7 and 9 h, which the
+# panel ruled out, so just inside the range the burden is slightly overstated:
+# by about 0.00044 QALY a year at 7 h, where it is largest. A uniform prior on
+# [6, 7] would ignore the median vote and understate it below 7 h.
 DURATION_THRESHOLD_SD_H = 1.0 / math.sqrt(12.0)
 
 

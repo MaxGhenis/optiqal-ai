@@ -24,10 +24,10 @@ from optiqal.sleep import (
     estimate_sleep_burden,
 )
 from optiqal.sleep_baseline import (
+    DEVICE_BIAS_SD_H,
     duration_for_construct,
     duration_sd_for_construct,
     self_report_offset_sd_hours,
-    self_report_scale_slope,
 )
 
 # |E f(X) - f(mu)| <= Lip(f) E|X - mu| = Lip(f) sd sqrt(2/pi); the duration
@@ -115,10 +115,32 @@ def test_closed_form_matches_numerical_integration(mu, sd):
     )
 
 
-def test_threshold_sd_adds_in_quadrature():
-    combined = duration_burden(6.6, 0.3, threshold_sd_hours=0.4)
-    assert combined == pytest.approx(duration_burden(6.6, 0.5, threshold_sd_hours=0.0))
+@pytest.mark.parametrize("mu", [6.6, 8.0, 9.0, 10.8])
+def test_threshold_sd_adds_in_quadrature(mu):
+    combined = duration_burden(mu, 0.3, threshold_sd_hours=0.4)
+    assert combined == pytest.approx(
+        duration_burden(mu, 0.5, threshold_sd_hours=0.0), rel=1e-9
+    )
     assert DURATION_THRESHOLD_SD_H == pytest.approx(1 / math.sqrt(12))
+
+
+@pytest.mark.parametrize("mu", [6.6, 7.0, 8.0, 9.0, 10.8])
+def test_both_uncertainties_reach_both_ramps(mu, sd=0.3, threshold_sd=0.4):
+    """Integrate over the hours and over each threshold, one ramp at a time."""
+    z = np.linspace(-8.0, 8.0, 1601)
+    weight = np.exp(-0.5 * z**2)
+    weight /= weight.sum()
+    slept, error = mu + sd * z[:, None], threshold_sd * z[None, :]
+    expected = 0.0
+    for gap, ramp in (
+        (SHORT_SLEEP_THRESHOLD_H + error - slept, SHORT_SLEEP_RAMP_H),
+        (slept - LONG_SLEEP_THRESHOLD_H - error, LONG_SLEEP_RAMP_H),
+    ):
+        expected += float(weight @ np.clip(gap / ramp, 0.0, 1.0) @ weight)
+    assert expected > 1e-3
+    assert duration_burden(mu, sd, threshold_sd_hours=threshold_sd) == pytest.approx(
+        expected, abs=1e-5
+    )
 
 
 def test_a_sleep_estimate_averages_over_the_threshold():
@@ -148,9 +170,10 @@ def test_construct_sd_combines_components(measured, measured_sd):
     calibrated = duration_sd_for_construct(
         measured, measured_sd, "calibrated_self_report"
     )
-    slope = self_report_scale_slope(measured)
     offset_sd = self_report_offset_sd_hours(measured)
-    assert calibrated == pytest.approx(math.hypot(slope * measured_sd, offset_sd))
+    # The mapping never stretches a difference, nor shrinks it below 34/60.
+    assert calibrated <= math.hypot(measured_sd, offset_sd) + 1e-12
+    assert calibrated >= math.hypot(34 / 60 * measured_sd, offset_sd) - 1e-12
     assert offset_sd > 0.0
     assert duration_sd_for_construct(None, 0.1, "measured") is None
 
@@ -166,7 +189,9 @@ def test_baseline_expected_burden_uses_every_sigma_component(
     sigma = new["sleep_duration_uncertainty"]
     paired_measured = (30 * 6.3 + 61 * 5.5) / 91
     values = [6.3] * 30 + [5.5] * 61
-    measured_sd = math.hypot(0.3, statistics.stdev(values) / math.sqrt(91))
+    measured_sd = math.hypot(
+        DEVICE_BIAS_SD_H / math.sqrt(2), statistics.stdev(values) / math.sqrt(91)
+    )
     assert sigma["measured_sd_h"] == pytest.approx(measured_sd, abs=1e-4)
     calibrated = duration_for_construct(paired_measured, "calibrated_self_report")
     calibrated_sd = duration_sd_for_construct(
