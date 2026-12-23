@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from optiqal.catalog import CATALOG
+from optiqal.harm_annotations import UNSOURCED_HARM_GUARD
 from optiqal.protocol_ground_up import (
     _evidence_scaled_draws,
     build_additional_specs,
@@ -40,7 +41,8 @@ def test_every_positive_general_qol_claim_is_annotated():
     missing = [
         item_id
         for item_id, entry in CATALOG.items()
-        if entry.qol_annual > 0 and item_id not in GENERAL_QOL_EVIDENCE
+        if any(part > 0 for part in entry._qol_annual_parts("authored"))
+        and item_id not in GENERAL_QOL_EVIDENCE
     ]
     assert missing == []
 
@@ -192,11 +194,14 @@ def test_estimate_item_guards_positive_claims_only():
         "supplement_industry_rct"
     )
 
+    # The benefit guard never touches a negative claim: that takes the harm guard.
     negative = estimate_item(items["semaglutide"], specs["semaglutide"], baseline)
     neg_claimed = negative["qol_evidence"]["general_qol_claimed_qaly"]
     assert neg_claimed < 0
-    assert negative["general_qol_qaly"] == pytest.approx(neg_claimed, abs=1e-4)
     assert negative["qol_evidence"]["general_qol"] is None
+    assert negative["general_qol_qaly"] == pytest.approx(
+        neg_claimed * UNSOURCED_HARM_GUARD.multiplier_mean, abs=1e-4
+    )
 
 
 def test_evidence_scaled_draws_preserve_the_guarded_mean():

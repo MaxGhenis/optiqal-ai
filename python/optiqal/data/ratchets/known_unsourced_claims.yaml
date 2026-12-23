@@ -231,8 +231,8 @@
     study row on a matching endpoint
   since: '2026-09-04'
 - id: omega3_epa_2g
-  reason: catalog entry claims a mortality and quality-of-life effect with no linked direct or transport
-    study row on a matching endpoint
+  reason: catalog entry claims a quality-of-life effect with no linked direct or transport study row on
+    a matching endpoint
   since: '2026-09-04'
 - id: oral_appliance_custom
   reason: catalog entry claims a quality-of-life effect with no linked direct or transport study row on

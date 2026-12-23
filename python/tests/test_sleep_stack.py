@@ -343,7 +343,14 @@ def test_markdown_section_renders(synthetic_inputs):
 # --------------------------------------------------------------------------
 # Real pipeline estimates: the fast path must equal evaluate_protocol_state.
 # --------------------------------------------------------------------------
-REAL_BASE = ["vitamin_d_2000", "omega3_clo", "tadalafil_2.5mg", "nac_1200"]
+# Two doses of omega-3, so that a state gives back a harm the higher one covers.
+REAL_BASE = [
+    "vitamin_d_2000",
+    "omega3_clo",
+    "omega3_epa_2g",
+    "tadalafil_2.5mg",
+    "nac_1200",
+]
 REAL_UNIVERSE = [
     "trazodone_50mg",
     "doxepin_3mg",

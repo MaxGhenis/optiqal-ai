@@ -741,7 +741,7 @@ def build_frontier_response_with_policy(
         if item_id in frontier_context_ids
     }
     item_qol_qalys = {
-        item_id: result["total_qaly"] - result["mort_qaly"]
+        item_id: result["total_qaly"] - max(result["mort_qaly"], 0.0)
         for item_id, result in analysis.item_results_by_id.items()
         if item_id in frontier_context_ids
     }
@@ -758,8 +758,15 @@ def build_frontier_response_with_policy(
         catalog_entries=entries,
         profile=config.profile,
         qaly_discount_rate=config.qaly_discount_rate,
-        item_qalys=single_qalys,
+        item_qalys={
+            item_id: analysis.item_results_by_id[item_id]["benefit_qaly"]
+            for item_id in single_qalys
+        },
         benefit_tag_multipliers=config.sleep_overlap_multipliers,
+        item_dose_band_harms={
+            item_id: analysis.item_results_by_id[item_id]["dose_band_harm_qaly"]
+            for item_id in single_qalys
+        },
     )
     frontier = rank_interventions_by_marginal_cost_per_qaly(
         single_qalys=single_qalys,

@@ -272,7 +272,7 @@ def test_seeded_vectorized_run_is_bit_reproducible(
     )
 
     assert first == second
-    assert np.array_equal(first_draws, second_draws)
+    assert np.array_equal(first_draws.net(), second_draws.net())
 
 
 def test_point_null_hr_is_exactly_zero_on_every_simulator(default_profile: Profile):

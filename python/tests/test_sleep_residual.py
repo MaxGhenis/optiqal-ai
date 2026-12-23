@@ -16,6 +16,24 @@ from optiqal.sleep_residual import (
 )
 
 
+def test_a_yearly_penalty_reaches_the_accessors_and_the_exported_assumptions():
+    """Gains and losses are guarded one by one, as the simulation does."""
+    entry = CATALOG["semaglutide"]
+    clean = replace(entry, qol_penalty_annual=0.0)
+    charged = replace(entry, qol_penalty_annual=0.001)
+    assert charged.raw_qol_annual() == pytest.approx(clean.raw_qol_annual() - 0.001)
+    lost = clean.effective_qol_annual() - charged.effective_qol_annual()
+    alone = replace(charged, qol_annual=0.0, qol_effects=[])
+    assert 0.0 < lost <= 0.001
+    assert alone.effective_qol_annual() == pytest.approx(-lost)
+
+    baseline = protocol.load_baseline()
+    specs = protocol.build_specs(baseline)
+    for item_id, exported in protocol_metadata_from_specs(specs).items():
+        penalty = exported["assumptions"]["qol_penalty_annual"]
+        assert penalty == specs[item_id].qol_penalty_annual
+
+
 def test_named_rule_covers_the_adjudicated_bedtime_items():
     assert SLEEP_ONLY_RESIDUAL_ITEMS == {
         "trazodone_50mg",

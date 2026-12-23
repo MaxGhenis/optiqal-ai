@@ -38,13 +38,10 @@ import optiqal.catalog as catalog_module
 from optiqal.analyzer import AnalysisConfig, Decision, analyze, evaluate_decisions
 from optiqal.catalog import CATALOG, get_catalog, simulate_catalog
 from optiqal.combination import (
-    find_optimal_portfolio,
-    find_optimal_portfolio_from_qalys,
     find_optimal_portfolio_with_costs,
     rank_interventions_by_marginal_cost_per_qaly,
 )
 from optiqal.confounding import publication_bias_correct
-from optiqal.intervention import Distribution, Intervention, MortalityEffect
 from optiqal.profile import Profile
 from optiqal.report import format_decision_table
 from optiqal.sleep import SleepMetrics
@@ -602,17 +599,6 @@ def test_analyze_full_catalog_respects_every_exclusive_group(current_stack):
     assert result.selected_ids[: len(current_stack)] == current_stack
 
 
-def _point_intervention(item_id: str) -> Intervention:
-    return Intervention(
-        id=item_id,
-        name=item_id,
-        category="exercise",
-        mortality=MortalityEffect(
-            hazard_ratio=Distribution(type="point", params={"value": 0.9})
-        ),
-    )
-
-
 def _walk(order: list, preselected: list, groups: dict, stop) -> list:
     """Closed-form greedy result for an additive portfolio.
 
@@ -723,26 +709,6 @@ def test_every_optimizer_matches_closed_form_with_exclusive_groups(portfolio):
     for step in ranking:
         _assert_one_per_group(step["selected_interventions"], groups)
 
-    # QALY-only optimizers (no preselection): highest QALY first.
-    expected = _walk(
-        sorted(ids, key=lambda i: (-qalys[i], i)),
-        [],
-        groups,
-        stop=lambda i: qalys[i] <= 0,
-    )
-    from_qalys = find_optimal_portfolio_from_qalys(
-        qalys, max_interventions=len(ids), exclusive_groups=groups
-    )
-    assert [step["added_intervention"] for step in from_qalys] == expected
-    with_objects = find_optimal_portfolio(
-        [_point_intervention(item_id) for item_id in ids],
-        _profile(),
-        max_interventions=len(ids),
-        precomputed_qalys=qalys,
-        exclusive_groups=groups,
-    )
-    assert [selected[-1] for selected, _ in with_objects] == expected
-
 
 @settings(max_examples=60, deadline=None, derandomize=True, database=None)
 @given(
@@ -777,7 +743,12 @@ def test_optimizers_hold_one_member_per_group_under_interactions(
     zero_costs = {item_id: 0.0 for item_id in ids}
     for path in (
         find_optimal_portfolio_with_costs(
-            qalys, zero_costs, wtp=wtp, portfolio_qaly_ceiling=ceiling, **common
+            qalys,
+            zero_costs,
+            wtp=wtp,
+            portfolio_qaly_ceiling=ceiling,
+            stack_loss_fn=lambda item_ids: max(-penalty_fn(item_ids), 0.0),
+            **common,
         ),
         rank_interventions_by_marginal_cost_per_qaly(qalys, zero_costs, **common),
     ):
@@ -795,7 +766,6 @@ import json
 from optiqal.analyzer import AnalysisConfig, Decision, analyze
 from optiqal.catalog import CATALOG
 from optiqal.combination import (
-    find_optimal_portfolio_from_qalys,
     find_optimal_portfolio_with_costs,
     rank_interventions_by_marginal_cost_per_qaly,
 )
@@ -817,7 +787,6 @@ groups = {"a": "g", "b": "g"}
 out = {
     "tie_ranker": ids(rank_interventions_by_marginal_cost_per_qaly(tie, zero)),
     "tie_costs": ids(find_optimal_portfolio_with_costs(tie, zero, wtp=10.0)),
-    "tie_from_qalys": ids(find_optimal_portfolio_from_qalys(tie)),
 }
 ranker = rank_interventions_by_marginal_cost_per_qaly(
     three, zero, exclusive_groups=groups, stack_interaction_penalty_fn=penalty
@@ -899,7 +868,6 @@ def test_outputs_do_not_depend_on_python_hash_seed():
     probe = json.loads(outputs[0])
     assert probe["tie_ranker"] == ["a", "b"]
     assert probe["tie_costs"] == ["a", "b"]
-    assert probe["tie_from_qalys"] == ["a", "b"]
     # 'a' wins the a/b tie; c then loses 1.5 QALYs to the penalty and stops.
     assert probe["exclusive_ranker"] == [["a"], 1.0]
     assert probe["exclusive_costs"] == [["a"], 1.0]
@@ -978,10 +946,10 @@ def test_catalog_rows_are_invariant_to_subset_and_order(
 
 def test_catalog_entry_helper_returns_the_draws_behind_the_row():
     """Same quantity at the source: the helper's draws are the row's draws."""
-    row, draws = catalog_module.simulate_catalog_entry(
+    row, qaly_draws = catalog_module.simulate_catalog_entry(
         CATALOG["creatine_5g"], _profile(), n_simulations=64, random_state=3
     )
     assert row == _row_alone(
         "creatine_5g", profile=_profile(), n_simulations=64, random_state=3
     )
-    _assert_row_summarizes_draws(row, draws)
+    _assert_row_summarizes_draws(row, qaly_draws.net())

@@ -99,6 +99,7 @@ def protocol_metadata_from_specs(
                     sleep_component_relief=resolved.sleep_component_relief,
                 ),
                 "authored_qol_annual": resolved.qol_annual,
+                "qol_penalty_annual": resolved.qol_penalty_annual,
                 "residual_mode": residual_mode,
                 "qol_years": resolved.qol_years,
                 "sleep_component_relief": dict(resolved.sleep_component_relief),

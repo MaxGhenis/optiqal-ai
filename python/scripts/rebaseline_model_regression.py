@@ -86,7 +86,10 @@ def decision_states_fixture() -> dict:
         entries,
         analysis.config.profile,
         analysis.config.qaly_discount_rate,
-        item_qalys=single_qalys,
+        item_qalys={
+            item_id: row["benefit_qaly"]
+            for item_id, row in analysis.item_results_by_id.items()
+        },
         benefit_tag_multipliers=analysis.config.sleep_overlap_multipliers,
     )
     serialized = serialize_decision_state_evaluations(

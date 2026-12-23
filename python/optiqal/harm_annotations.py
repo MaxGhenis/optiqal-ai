@@ -1,0 +1,385 @@
+"""Which harms have a source, and how much of an unsourced harm counts.
+
+Benefit claims are shrunk for weak evidence (``qol_evidence``). Shrinking a harm
+can flatter the intervention, so a harm whose size comes from a primary source
+counts in full. That argument fails for a harm that is itself an authored guess:
+shrinking the guessed benefit while keeping the guessed harm whole biases every
+such item negative.
+
+Each harm is classified (``HarmEvidence.basis``):
+
+- ``primary_source_figure``: every magnitude comes from a primary source (trial
+  adverse-event rate, label table, meta-analysis figure, utility catalogue).
+  Sourced.
+- ``cited_not_quantified``: a source is cited, but it does not give the modeled
+  magnitude. Unsourced.
+- ``fallback_disability_weight``: the magnitude is an authored fraction of a
+  fallback disability weight. Unsourced.
+- ``authored_guess``: no source for the magnitude. Unsourced.
+
+An unsourced harm keeps ``UNSOURCED_HARM_GUARD``'s share of its loss, 67.5%: what
+an authored benefit keeps with the best grade of evidence. The share is the same
+for every item. Tying it to the item's own grade would discount harms hardest
+where the evidence is thinnest, and thin evidence that something works is no
+evidence that it is safe.
+
+The guard scales losses only (``annual_qaly_loss``, ``event_qaly_loss``,
+``chronic_annual_qaly_loss``), never an event probability, so ``max_events``
+keeps its meaning and the expected loss scales exactly. It draws no random
+numbers for harms and rules: their simulated losses are the unguarded ones times
+the share.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
+
+from .intervention import HarmEffect, InteractionRule, scale_distribution
+from .qol_evidence import QolEvidence
+
+HarmBasis = Literal[
+    "primary_source_figure",
+    "cited_not_quantified",
+    "fallback_disability_weight",
+    "authored_guess",
+]
+HARM_BASES: Tuple[HarmBasis, ...] = (
+    "primary_source_figure",
+    "cited_not_quantified",
+    "fallback_disability_weight",
+    "authored_guess",
+)
+HarmKind = Literal["direct", "interaction", "negative_qol"]
+
+# Judgment: what the mildest study-quality shrinkage leaves (90%) times the mean
+# of the prior that authored benefits take (0.75). The category is a label: the
+# ``authored_shaded`` anchor reads no category prior.
+UNSOURCED_HARM_GUARD = QolEvidence(
+    study_quality="rct_objective_endpoint",
+    category="general_vitality",
+    anchor="authored_shaded",
+)
+
+
+@dataclass(frozen=True)
+class HarmEvidence:
+    """Evidence classification for one harm term."""
+
+    basis: HarmBasis
+    note: str
+    sources: Tuple[str, ...] = field(default_factory=tuple)
+
+    def __post_init__(self) -> None:
+        if self.basis not in HARM_BASES:
+            raise ValueError(f"Unknown harm evidence basis {self.basis!r}")
+        if not self.note.strip():
+            raise ValueError("HarmEvidence needs a note")
+        if self.basis == "primary_source_figure" and not self.sources:
+            raise ValueError("A sourced harm must name its primary sources")
+
+    @property
+    def sourced(self) -> bool:
+        return self.basis == "primary_source_figure"
+
+    @property
+    def classification(self) -> str:
+        return "sourced" if self.sourced else "unsourced"
+
+
+def _authored(note: str, *sources: str) -> HarmEvidence:
+    return HarmEvidence(basis="authored_guess", note=note, sources=tuple(sources))
+
+
+def _cited(note: str, *sources: str) -> HarmEvidence:
+    return HarmEvidence(basis="cited_not_quantified", note=note, sources=tuple(sources))
+
+
+_OMEGA3_AF_NOTE = (
+    "Every magnitude is a primary-source figure: AF hazard ratio by dose band "
+    "from the Gencer 2021 RCT meta-analysis, baseline AF incidence by age and "
+    "sex from the Kjerpeseth 2021 Norwegian registry, and the AF EQ-5D-3L "
+    "decrement from the Hvidberg 2023 US catalogue."
+)
+_OMEGA3_AF_SOURCES = (
+    "https://pubmed.ncbi.nlm.nih.gov/34612056/",
+    "https://pubmed.ncbi.nlm.nih.gov/32820014/",
+    "https://pubmed.ncbi.nlm.nih.gov/37330973/",
+)
+
+_NEXT_DAY_SOMNOLENCE_NOTE = (
+    "Authored annual loss for next-day somnolence; no cited source gives the "
+    "modeled magnitude. Utility lineage anchors it to a fallback function weight."
+)
+
+# --------------------------------------------------------------------------
+# Direct harms: (item_id, harm_id) -> evidence. Every catalog HarmEffect must
+# appear here (tests/test_harm_guard.py checks completeness).
+# --------------------------------------------------------------------------
+DIRECT_HARM_EVIDENCE: Dict[Tuple[str, str], HarmEvidence] = {
+    ("finasteride_1.25mg", "sexual_or_mood_side_effects"): _authored(
+        "Authored annual loss charged every active year; no source gives the "
+        "modeled magnitude. Utility lineage maps it to fallback sexual-function "
+        "and stress weights."
+    ),
+    ("tadalafil_2.5mg", "headache_or_hypotension"): _authored(
+        "Authored event probability and per-event loss; no cited source."
+    ),
+    ("trazodone_50mg", "daytime_sedation"): _authored(
+        "Authored annual loss (no source); utility lineage anchors it to a "
+        "fallback function weight."
+    ),
+    ("doxepin_3mg", "antihistamine_hangover"): _authored(
+        "Authored annual loss for low-dose doxepin hangover; no cited source."
+    ),
+    ("daridorexant_25mg", "next_day_somnolence"): _authored(_NEXT_DAY_SOMNOLENCE_NOTE),
+    ("lemborexant_5mg", "next_day_somnolence"): _authored(_NEXT_DAY_SOMNOLENCE_NOTE),
+    ("suvorexant_10mg", "next_day_somnolence"): _authored(_NEXT_DAY_SOMNOLENCE_NOTE),
+    ("mouth_tape_nightly", "mouth_tape_irritation_or_fragmentation"): _authored(
+        "Authored annual loss for skin irritation or sleep fragmentation; no "
+        "cited source."
+    ),
+    ("aspirin_81mg", "bleeding"): _authored(
+        "Calibrated event probability has no cited source in the code and the "
+        "per-event QALY loss is authored."
+    ),
+    ("semaglutide", "ongoing_gi_side_effects"): _authored(
+        "Authored annual GI loss charged for every active year; no cited "
+        "source gives the modeled magnitude."
+    ),
+    ("semaglutide", "gallbladder_or_pancreatitis"): _authored(
+        "Authored event probability and per-event loss; no cited source."
+    ),
+    ("creatine_5g", "gi_water_weight_lab_noise"): _cited(
+        "The cited meta-analysis (PMID 41199218) reports a serum-creatinine "
+        "mean difference, not a QALY loss; the annual loss is authored.",
+        "https://bmcnephrol.biomedcentral.com/articles/10.1186/s12882-025-04558-6",
+    ),
+    ("curcumin_250", "rare_liver_injury"): _authored(
+        "Authored event probability and per-event loss; no cited source."
+    ),
+    ("melatonin_300mcg", "residual_sedation"): _authored(
+        "Authored annual loss for residual sedation; no cited source."
+    ),
+    ("egcg_400", "liver_injury"): _authored(
+        "Authored event probability and per-event loss; no cited source."
+    ),
+    ("ashwagandha_600", "sedation_or_emotional_blunting"): _cited(
+        "NCCIH safety summary is cited; it gives no incidence or QALY loss, so "
+        "the annual loss is authored.",
+        "https://www.nccih.nih.gov/health/ashwagandha",
+    ),
+    ("ashwagandha_600", "gi_intolerance"): _cited(
+        "LiverTox is cited; it gives no GI-intolerance incidence or QALY loss, "
+        "so the event probability and loss are authored.",
+        "https://www.ncbi.nlm.nih.gov/books/NBK548536/",
+    ),
+    ("ashwagandha_600", "thyroid_overactivation"): _cited(
+        "The cited RCT (PMID 28829155, 50 subclinical-hypothyroid patients, 8 "
+        "weeks) shows thyroid indices normalizing, not a thyrotoxicosis "
+        "incidence; the event probability and loss are authored.",
+        "https://pubmed.ncbi.nlm.nih.gov/28829155/",
+    ),
+    ("ashwagandha_600", "rare_liver_injury"): _cited(
+        "LiverTox is cited for case reports; it gives no incidence, so the "
+        "event probability and loss are authored.",
+        "https://www.ncbi.nlm.nih.gov/books/NBK548536/",
+    ),
+    ("hbot_60sessions", "barotrauma_or_oxygen_toxicity"): _authored(
+        "Authored event probability and per-event loss; no cited source."
+    ),
+    ("bpc157_cycle", "gray_market_peptide_quality_risk"): _authored(
+        "Authored annual loss for gray-market product quality; no cited source."
+    ),
+    ("tb500_cycle", "gray_market_tb500_quality_risk"): _authored(
+        "Authored annual loss for gray-market product quality; no cited source."
+    ),
+    ("omega3_clo", "atrial_fibrillation"): HarmEvidence(
+        basis="primary_source_figure",
+        note=_OMEGA3_AF_NOTE + " Dose band <=1 g/d: HR 1.12 (1.03-1.22).",
+        sources=_OMEGA3_AF_SOURCES,
+    ),
+    ("omega3_epa_2g", "atrial_fibrillation"): HarmEvidence(
+        basis="primary_source_figure",
+        note=_OMEGA3_AF_NOTE
+        + " Dose band >1 g/d: HR 1.49 (1.04-2.15), against no omega-3. In a stack"
+        " with omega3_clo the lower band's harm is taken back out, because the"
+        " two bands do not add up.",
+        sources=_OMEGA3_AF_SOURCES,
+    ),
+}
+
+# --------------------------------------------------------------------------
+# Stack interaction rules: rule_id -> evidence. A rule is charged once per
+# stack and deduplicated by id.
+# --------------------------------------------------------------------------
+INTERACTION_RULE_EVIDENCE: Dict[str, HarmEvidence] = {
+    "sedation_stack": _authored(
+        "Unsourced judgment of additive next-day sedation across stacked sedatives."
+    ),
+    "bleeding_stack": _authored(
+        "Authored event probability and loss for stacked antiplatelet items; no "
+        "cited source."
+    ),
+    "duplicate_vitamin_d": _authored(
+        "Authored annual loss for duplicated vitamin D sources; no cited source."
+    ),
+}
+
+# --------------------------------------------------------------------------
+# Negative quality-of-life claims: item_id -> evidence. Covers every catalog
+# entry and every ground-up spec with a QoL loss: a negative ``qol_annual``, a
+# ``qol_penalty_annual`` beside a gain, or a negative named effect.
+# --------------------------------------------------------------------------
+NEGATIVE_QOL_EVIDENCE: Dict[str, HarmEvidence] = {
+    "rapamycin_5mg_wk": _authored(
+        "Authored annual disutility for immunosuppression and side effects; no "
+        "cited source gives the magnitude."
+    ),
+    "acarbose_50mg": HarmEvidence(
+        basis="fallback_disability_weight",
+        note=(
+            "Negative utility is an authored fraction of an IBS fallback "
+            "disability weight for GI burden."
+        ),
+    ),
+    "aspirin_81mg": _authored(
+        "Authored annual disutility; no cited source gives the magnitude."
+    ),
+    "17a_estradiol": _authored(
+        "Authored annual disutility; the catalog notes there are no human data."
+    ),
+    "statin_5mg": _authored(
+        "Authored annual disutility for statin side effects; no cited source "
+        "gives the magnitude."
+    ),
+    "berberine_500": HarmEvidence(
+        basis="fallback_disability_weight",
+        note=(
+            "Negative utility is an authored fraction of an IBS fallback "
+            "disability weight for GI burden."
+        ),
+    ),
+    "semaglutide": _authored(
+        "Ground-up spec charges authored lean-mass and off-label penalty rates; "
+        "no cited source gives their magnitude."
+    ),
+    "hiit_3x_week": _authored(
+        "Ground-up spec charges an authored recovery loss for a third weekly "
+        "session; no cited source gives the magnitude."
+    ),
+}
+
+
+def direct_harm_evidence(item_id: str, harm_id: str) -> Optional[HarmEvidence]:
+    return DIRECT_HARM_EVIDENCE.get((item_id, harm_id))
+
+
+def interaction_rule_evidence(rule_id: str) -> Optional[HarmEvidence]:
+    return INTERACTION_RULE_EVIDENCE.get(rule_id)
+
+
+def negative_qol_evidence(item_id: str) -> Optional[HarmEvidence]:
+    return NEGATIVE_QOL_EVIDENCE.get(item_id)
+
+
+def harm_guard(evidence: Optional[HarmEvidence]) -> Optional[QolEvidence]:
+    """The guard a harm takes, or None if it counts in full.
+
+    Every path reads the rule here. An unclassified harm (``evidence`` None)
+    counts in full; tests keep that set empty.
+    """
+    if evidence is None or evidence.sourced:
+        return None
+    return UNSOURCED_HARM_GUARD
+
+
+def harm_multiplier(evidence: Optional[HarmEvidence]) -> float:
+    """Mean share of a harm's loss that counts."""
+    guard = harm_guard(evidence)
+    return 1.0 if guard is None else guard.multiplier_mean
+
+
+def _scale_losses(harm: Any, multiplier: float) -> Any:
+    if multiplier == 1.0:
+        return harm
+    changes = {
+        "annual_qaly_loss": scale_distribution(harm.annual_qaly_loss, multiplier),
+        "event_qaly_loss": scale_distribution(harm.event_qaly_loss, multiplier),
+    }
+    if getattr(harm, "chronic_annual_qaly_loss", None) is not None:
+        changes["chronic_annual_qaly_loss"] = scale_distribution(
+            harm.chronic_annual_qaly_loss, multiplier
+        )
+    return replace(harm, **changes)
+
+
+def guard_harm_effect(item_id: str, harm: HarmEffect) -> HarmEffect:
+    """``harm`` with its losses shrunk if unsourced, else the same object."""
+    return _scale_losses(harm, harm_multiplier(direct_harm_evidence(item_id, harm.id)))
+
+
+def guard_interaction_rule(rule: InteractionRule) -> InteractionRule:
+    """``rule`` with its losses shrunk if unsourced, else the same object."""
+    return _scale_losses(rule, harm_multiplier(interaction_rule_evidence(rule.id)))
+
+
+def guarded_harm_effects(item_id: str, harms: Iterable[HarmEffect]) -> List[HarmEffect]:
+    return [guard_harm_effect(item_id, harm) for harm in harms]
+
+
+def guarded_interaction_rules(
+    rules: Iterable[InteractionRule],
+) -> List[InteractionRule]:
+    return [guard_interaction_rule(rule) for rule in rules]
+
+
+def _payload_row(
+    harm_id: str,
+    kind: HarmKind,
+    evidence: Optional[HarmEvidence],
+    multiplier: float,
+) -> Dict[str, Any]:
+    return {
+        "id": harm_id,
+        "kind": kind,
+        "classification": (
+            "unclassified" if evidence is None else evidence.classification
+        ),
+        "basis": None if evidence is None else evidence.basis,
+        "multiplier": round(multiplier, 6),
+        "sources": [] if evidence is None else list(evidence.sources),
+        "note": "" if evidence is None else evidence.note,
+    }
+
+
+def item_harm_evidence_payload(
+    item_id: str,
+    harms: Iterable[HarmEffect],
+    rules: Iterable[InteractionRule] = (),
+    *,
+    negative_qol_claimed: bool = False,
+) -> List[Dict[str, Any]]:
+    """One row per harm: its evidence and the share of its loss that counts."""
+    rows = []
+    for harm in harms:
+        evidence = direct_harm_evidence(item_id, harm.id)
+        rows.append(
+            _payload_row(harm.id, "direct", evidence, harm_multiplier(evidence))
+        )
+    for rule in rules:
+        evidence = interaction_rule_evidence(rule.id)
+        rows.append(
+            _payload_row(rule.id, "interaction", evidence, harm_multiplier(evidence))
+        )
+    if negative_qol_claimed:
+        evidence = negative_qol_evidence(item_id)
+        rows.append(
+            _payload_row(
+                "negative_qol_annual",
+                "negative_qol",
+                evidence,
+                harm_multiplier(evidence),
+            )
+        )
+    return rows

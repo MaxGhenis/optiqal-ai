@@ -85,7 +85,7 @@ def test_centenarian_profile_returns_zero_without_crashing(protective_interventi
         assert result.life_years_gained == 0
 
     # The return_qaly_gains tuple contract must still hold at the boundary.
-    result, gains = simulate_qaly_profile_vectorized(
+    result, draws = simulate_qaly_profile_vectorized(
         protective_intervention,
         Profile(
             age=100,
@@ -99,8 +99,7 @@ def test_centenarian_profile_returns_zero_without_crashing(protective_interventi
         return_qaly_gains=True,
     )
     assert isinstance(result, SimulationResult)
-    assert gains.shape == (200,)
-    assert np.all(gains == 0)
+    np.testing.assert_array_equal(draws.net(), np.zeros(200))
 
 
 def _flat_hr_life_years_gained(base_qx, hr):
@@ -361,7 +360,7 @@ class TestSimulateQALY:
     def test_vectorized_can_return_qaly_draws(
         self, protective_intervention, default_profile
     ):
-        result, qaly_gains = simulate_qaly_profile_vectorized(
+        result, draws = simulate_qaly_profile_vectorized(
             protective_intervention,
             default_profile,
             n_simulations=2000,
@@ -370,7 +369,7 @@ class TestSimulateQALY:
         )
 
         assert isinstance(result, SimulationResult)
-        assert isinstance(qaly_gains, np.ndarray)
+        qaly_gains = draws.net()
         assert qaly_gains.shape == (2000,)
         assert np.mean(qaly_gains) == pytest.approx(result.mean, abs=1e-9)
         assert np.mean(qaly_gains > 0) == pytest.approx(result.prob_positive, abs=1e-9)

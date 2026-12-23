@@ -200,8 +200,9 @@ components with different horizons and the bound across their subsets.
 Non-sleep tags retain their existing schedules, applied only to positive
 general QoL and direct-HR mortality benefit. Each item receives only its largest
 non-sleep-tag penalty. `overlap_mode = "legacy_rank_retention"` restores the
-historical retention arithmetic and the benefit-tag changes associated with
-this component-overlap repair. It operates on the supplied baseline and item
+rank-based retention schedule and the benefit-tag changes associated with
+this component-overlap repair. Like the default, it shrinks an item's gains and
+leaves its losses whole. It operates on the supplied baseline and item
 estimates; input repairs and sedation-tag changes remain separate.
 
 `ProtocolContext.residual_mode = "evidence_rule"` applies the shared

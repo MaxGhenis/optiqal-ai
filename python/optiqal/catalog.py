@@ -28,12 +28,14 @@ from .defaults import (
     validate_qaly_discount_rate,
 )
 from .intervention import (
+    AgeBandedIncidence,
     Distribution,
     HarmEffect,
     InteractionRule,
     Intervention,
     InterventionLineage,
     MortalityEffect,
+    item_interaction_rules,
 )
 from .priors import load_priors
 from .profile import Profile
@@ -52,6 +54,7 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_QOL_YEARS,
     L_THEANINE_BEDTIME_SLEEP_COMPONENT_RELIEF,
 )
+from .simulate import QalyDraws, SimulationResult
 from .sleep import (
     SLEEP_COMPONENT_BENEFIT_TAGS,
     SleepBurdenEstimate,
@@ -607,6 +610,10 @@ class CatalogEntry:
     # ``effective_annual_cost()`` so $0 bundled items no longer free-ride.
     bundle_cost_share: float = 0.0
     bundle_id: Optional[str] = None
+    # A yearly quality-of-life loss kept apart from ``qol_annual`` so it takes
+    # the harm guard. The protocol overlay sets it
+    # (``apply_spec_to_catalog_entry``).
+    qol_penalty_annual: float = 0.0
     public_lane: PublicRecommendationLane = "personal_only"
     public_condition: Optional[PublicCondition] = None
     public_display_category_override: Optional[PublicDisplayCategory] = None
@@ -641,32 +648,51 @@ class CatalogEntry:
     def evidence_confidence(self) -> Literal["high", "medium", "low"]:
         return EVIDENCE_CONFIDENCE_LABELS[self.evidence_quality]
 
-    def raw_qol_annual(self, residual_mode: ResidualMode = "evidence_rule") -> float:
-        """Annual non-mortality QALY after the residual rule, before shrinkage."""
+    def _qol_annual_parts(self, residual_mode: ResidualMode) -> list[float]:
+        """The yearly QoL claims the simulation guards one by one."""
         residual = apply_sleep_residual_rule(
             self.id,
             self.qol_annual,
             residual_mode,
             sleep_component_relief=self.sleep_component_relief,
         )
-        return residual + sum(effect.annual_qaly.mean for effect in self.qol_effects)
+        return [
+            residual,
+            -self.qol_penalty_annual,
+            *(effect.annual_qaly.mean for effect in self.qol_effects),
+        ]
+
+    @property
+    def claims_qol_loss(self) -> bool:
+        """Whether any yearly QoL claim, as authored, is a loss."""
+        return any(part < 0 for part in self._qol_annual_parts("authored"))
+
+    def raw_qol_annual(self, residual_mode: ResidualMode = "evidence_rule") -> float:
+        """Annual non-mortality QALY after the residual rule, before shrinkage."""
+        return sum(self._qol_annual_parts(residual_mode))
 
     def effective_qol_annual(
-        self, residual_mode: ResidualMode = "evidence_rule"
+        self,
+        residual_mode: ResidualMode = "evidence_rule",
     ) -> float:
-        # Same replacement rule as the draw path: calibrated guard for
-        # annotated positive claims, legacy flat multiplier otherwise.
+        # Same rule as the draw path, claim by claim: gains take their
+        # annotation's guard, or the evidence grade's flat multiplier without
+        # one; losses take the harm guard and never the grade.
+        from .harm_annotations import harm_multiplier, negative_qol_evidence
         from .qol_annotations import general_qol_evidence_for
 
-        raw = self.raw_qol_annual(residual_mode)
-        evidence = general_qol_evidence_for(
+        legacy = self.evidence_effect_multiplier()
+        gain_evidence = general_qol_evidence_for(
             self.id,
             residual_mode=residual_mode,
             sleep_component_relief=self.sleep_component_relief,
         )
-        if evidence is not None and raw > 0:
-            return raw * evidence.multiplier_mean
-        return raw * self.evidence_effect_multiplier()
+        gain = legacy if gain_evidence is None else gain_evidence.multiplier_mean
+        loss = harm_multiplier(negative_qol_evidence(self.id))
+        return sum(
+            part * (gain if part > 0 else loss)
+            for part in self._qol_annual_parts(residual_mode)
+        )
 
     def raw_sleep_qol_annual(
         self,
@@ -804,7 +830,15 @@ class CatalogEntry:
         pub_bias_shrinkage: float = 0.30,
         profile: Optional[Profile] = None,
     ) -> Intervention:
-        """Convert to an Intervention object with publication bias correction."""
+        """Convert to an Intervention object with publication bias correction.
+
+        Unsourced harms take the harm guard (``harm_annotations``).
+        """
+        from .harm_annotations import (
+            guarded_harm_effects,
+            guarded_interaction_rules,
+        )
+
         hr = self.corrected_hr_observed(pub_bias_shrinkage, profile)
         mortality = None
         confounding_prior = None
@@ -826,9 +860,9 @@ class CatalogEntry:
             name=self.name,
             category="diet",  # Generic; actual confounding prior is explicit
             mortality=mortality,
-            harm_model=list(self.harm_effects),
+            harm_model=guarded_harm_effects(self.id, self.harm_effects),
             interaction_tags=list(self.interaction_tags),
-            interaction_rules=list(self.interaction_rules),
+            interaction_rules=guarded_interaction_rules(self.interaction_rules),
             confounding_prior=confounding_prior,
             evidence_quality=self.evidence_quality,
             lineage=InterventionLineage(
@@ -1250,14 +1284,36 @@ _add(
         notes=(
             "Best-supported for congestion-mediated sleep disturbance and as an adjunct "
             "in nasal-obstruction OSA phenotypes. Main benefit is upper-airway, not "
-            "general prevention."
+            "general prevention. The treatment trials enrolled people with rhinitis: "
+            "the effect transports only to congestion-driven snoring or OSA."
         ),
+        # Young 1997 (PMID 9042068) and Kramer 2004 (PMID 15124166) are
+        # association studies: nasal congestion goes with sleep-disordered
+        # breathing; neither tests a nasal steroid. The treatment evidence is
+        # two small placebo-controlled crossover RCTs of fluticasone, both in
+        # rhinitis:
+        # - Kiely 2004, Thorax 59:50 (PMID 14694248): 24 snorers with rhinitis,
+        #   23 completed; median within-subject AHI change -3.2/h (95% CI -17.7
+        #   to -0.2) vs placebo; snoring and sleep quality unchanged; diary
+        #   congestion and daytime alertness improved.
+        # - Craig 2003, Allergy Asthma Proc 24:53 (PMID 12635578): 32
+        #   subjects with perennial allergic rhinitis; subjective sleep improved
+        #   (p = 0.04) with no change in AHI.
+        # Both trials are cited on the QoL annotations and the ground-up spec.
+        # They stay out of `sources` until an independently verified study row
+        # backs them (a bare catalog citation adds an unverified atom).
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/9042068/",
             "https://pubmed.ncbi.nlm.nih.gov/30154874/",
             "https://pubmed.ncbi.nlm.nih.gov/15124166/",
         ],
-        evidence_quality="high",
+        # Judgment: GRADE-style "low". The cited RCTs start high and are
+        # downgraded twice: imprecision (crossovers of 23 and 32 people) and
+        # indirectness (rhinitis populations). The two trials also disagree:
+        # Kiely found AHI fell with sleep quality unchanged, Craig found
+        # subjective sleep improved with AHI unchanged. The grade was "high"
+        # while the cited sources were association studies.
+        evidence_quality="low",
     )
 )
 _add(
@@ -1851,6 +1907,87 @@ _add(
 )
 
 # ---------------------------------------------------------------------------
+# Omega-3 and incident atrial fibrillation (a sourced harm)
+# ---------------------------------------------------------------------------
+# Relative risk: Gencer et al. 2021, Circulation 144:1981 (PMID 34612056),
+# meta-analysis of 7 cardiovascular-outcome RCTs, 81,210 patients (mean age
+# 65, 39% women, weighted follow-up 4.9 y). Omega-3 vs control raised incident
+# AF: HR 1.25 (95% CI 1.07-1.46) overall; HR 1.12 (1.03-1.22) at <=1 g/d;
+# HR 1.49 (1.04-2.15) at >1 g/d (meta-regression HR 1.11 per +1 g/d).
+_Z_95 = 1.959963984540054
+
+
+def _lognormal_ratio_from_ci(point: float, low: float, high: float) -> Distribution:
+    """Lognormal with median ``point`` and the reported 95% CI on the log scale."""
+    return Distribution(
+        type="lognormal",
+        params={
+            "log_mean": float(np.log(point)),
+            "log_sd": float((np.log(high) - np.log(low)) / (2 * _Z_95)),
+        },
+    )
+
+
+OMEGA3_AF_RR_UP_TO_1G = _lognormal_ratio_from_ci(1.12, 1.03, 1.22)
+OMEGA3_AF_RR_OVER_1G = _lognormal_ratio_from_ci(1.49, 1.04, 2.15)
+
+
+# Each omega-3 item carries its own dose band's full relative risk against no
+# omega-3: <=1 g/d for omega3_clo, >1 g/d for omega3_epa_2g. A stack holding
+# both is in the >1 g/d band, so it is charged that band once, not the sum: the
+# harms share ``dose_band_group``, and the stack covers the lower band's charge
+# (``stack_interactions.shared_dose_bands``). If the lower dose goes on after the
+# higher one stops, only the share for the years together is covered. That share is
+# worked out at the mean relative risks.
+OMEGA3_AF_DOSE_BAND_GROUP = "omega3_atrial_fibrillation"
+
+# Baseline incidence: Kjerpeseth et al. 2021, Heart 107:201 (PMID 32820014),
+# Table 1: age-standardised incidence of inpatient admission or death from AF
+# per 100,000 person-years, whole Norwegian population, 2014. Men 18-44: 35;
+# 45-64: 291; 65-84: 2125; >=85: 6195. Women 18-44: 9; 45-64: 105; 65-84:
+# 1231; >=85: 4066. It counts hospital-diagnosed AF only, so it undercounts
+# all incident AF. Judgment: the rate steps at each band edge, as tabulated.
+AF_BASELINE_INCIDENCE_NORWAY_2014 = AgeBandedIncidence(
+    male=((18, 35e-5), (45, 291e-5), (65, 2125e-5), (85, 6195e-5)),
+    female=((18, 9e-5), (45, 105e-5), (65, 1231e-5), (85, 4066e-5)),
+    source="https://pubmed.ncbi.nlm.nih.gov/32820014/",
+)
+
+# Utility loss with AF: Hvidberg & Hernandez Alava 2023, PharmacoEconomics
+# 41:1287 (PMID 37330973), Table 6, US EQ-5D-3L value set, base ALDVMM
+# (chronic conditions and age), "Atrial fibrillation and flutter" (ICD-10
+# I48), marginal effect for a representative 50-year-old man -0.0159 (SE
+# 0.0036); woman -0.0147 (SE 0.0035). Judgment: the harm's loss distribution
+# is sex-agnostic and uses the male value; the female value lies within one
+# SE of it. Registered as reference_case weight
+# atrial_fibrillation_eq5d_us_base_hvidberg_2023.
+AF_CHRONIC_ANNUAL_QALY_LOSS = Distribution(
+    type="normal", params={"mean": 0.0159, "sd": 0.0036}
+)
+OMEGA3_AF_SOURCES = (
+    "https://pubmed.ncbi.nlm.nih.gov/34612056/",
+    "https://pubmed.ncbi.nlm.nih.gov/32820014/",
+    "https://pubmed.ncbi.nlm.nih.gov/37330973/",
+)
+
+
+def omega3_atrial_fibrillation_harm(relative_risk: Distribution) -> HarmEffect:
+    """Excess incident AF from omega-3 at the item's EPA+DHA dose band."""
+    return HarmEffect(
+        id="atrial_fibrillation",
+        description=(
+            "Excess incident atrial fibrillation while taking omega-3, then the "
+            "EQ-5D utility loss of AF for life."
+        ),
+        source="https://pubmed.ncbi.nlm.nih.gov/34612056/",
+        baseline_incidence=AF_BASELINE_INCIDENCE_NORWAY_2014,
+        relative_risk=relative_risk,
+        chronic_annual_qaly_loss=AF_CHRONIC_ANNUAL_QALY_LOSS,
+        dose_band_group=OMEGA3_AF_DOSE_BAND_GROUP,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Supplements — current stack
 # ---------------------------------------------------------------------------
 _add(
@@ -1862,6 +1999,8 @@ _add(
         log_sd=0.10,
         annual_cost=180,
         qol_annual=0.001,
+        # ~500 mg/d EPA+DHA: Gencer 2021's <=1 g/d band.
+        harm_effects=[omega3_atrial_fibrillation_harm(OMEGA3_AF_RR_UP_TO_1G)],
         interaction_tags=["bleeding_stack"],
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
@@ -2462,11 +2601,44 @@ _add(
         log_sd=0.10,
         annual_cost=227,  # $27.95 / 90 softgels * 2/day = 45 days, * 365/45
         qol_annual=0.002,
+        # 2 g/d (product label, not verified here): Gencer 2021's >1 g/d band.
+        harm_effects=[omega3_atrial_fibrillation_harm(OMEGA3_AF_RR_OVER_1G)],
         interaction_tags=["bleeding_stack"],
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
-        notes="Incremental over CLO. VITAL/REDUCE-IT.",
-        sources=["https://www.amazon.com/dp/B07DX89ZHN"],
+        notes=(
+            "Mortality and quality-of-life figures are the gain over cod liver oil. "
+            "The atrial fibrillation risk is against no omega-3; a stack with both "
+            "is charged it once. VITAL/REDUCE-IT."
+        ),
+        # Trial evidence. REDUCE-IT, VITAL and Cochrane are cited through
+        # verified study rows (STUDY_IDS_BY_ID); STRENGTH and Gencer have no
+        # verified row yet, so the ground-up spec cites them instead.
+        # - REDUCE-IT, Bhatt 2019 (PMID 30415628): 4 g/d icosapent ethyl (pure
+        #   EPA) vs mineral-oil placebo, 8,179 statin-treated high-risk adults
+        #   with raised triglycerides; CV composite HR 0.75 (0.68-0.83).
+        # - STRENGTH, Nicholls 2020 (PMID 33190147): 4 g/d EPA+DHA carboxylic
+        #   acid vs corn oil, 13,078 similar patients; MACE HR 0.99 (0.90-1.09).
+        # - VITAL, Manson 2019 (PMID 30415637): 1 g/d omega-3 vs placebo,
+        #   25,871 primary-prevention adults; major CV events HR 0.92
+        #   (0.80-1.06).
+        # - Cochrane, Abdelhamid 2020 (PMID 32114706): all-cause mortality RR
+        #   0.97 (0.93-1.01), 45 RCTs, high-certainty evidence of little or
+        #   no effect.
+        # - Gencer 2021 (PMID 34612056): atrial fibrillation HR 1.49
+        #   (1.04-2.15) at >1 g/d and 1.12 (1.03-1.22) at <=1 g/d. The harm
+        #   above is the full >1 g/d band; a stack that also holds omega3_clo
+        #   takes the lower band's harm back out.
+        # The benefit HR (0.955) is left as authored: only REDUCE-IT (4 g/d
+        # pure EPA against a mineral-oil comparator) shows a large effect;
+        # STRENGTH and VITAL are null and the Cochrane mortality estimate is
+        # 0.97.
+        sources=[
+            "https://www.amazon.com/dp/B07DX89ZHN",
+            "https://pubmed.ncbi.nlm.nih.gov/30415628/",
+            "https://pubmed.ncbi.nlm.nih.gov/30415637/",
+            "https://pubmed.ncbi.nlm.nih.gov/32114706/",
+        ],
     )
 )
 _add(
@@ -3273,7 +3445,11 @@ STUDY_IDS_BY_ID: Dict[str, List[str]] = {
     "statin_5mg": ["ctt2010_ldl_vascular"],
     "cocoa_flavanols_500": ["sesso2022_cosmos_cvd"],
     "omega3_clo": ["manson2019_vital_cvd", "aung2018_omega3_vascular"],
-    "omega3_epa_2g": ["manson2019_vital_cvd", "bhatt2019_reduceit_primary"],
+    "omega3_epa_2g": [
+        "manson2019_vital_cvd",
+        "bhatt2019_reduceit_primary",
+        "abdelhamid2020_omega3_mortality",
+    ],
     "vitamin_d_2000": ["bjelakovic2014_vitamin_d3_mortality"],
     "vitamin_k2": ["geleijnse2004_k2_mortality"],
     "melatonin_300mcg": ["ferraciolioda2013_melatonin_sleep_quality"],
@@ -4282,8 +4458,13 @@ def _simulate_qol_effect_draws(
     n_simulations: int,
     rng: np.random.Generator,
     residual_mode: ResidualMode = "evidence_rule",
-) -> tuple[np.ndarray, np.ndarray, List[Dict[str, Any]]]:
-    """Sample named QoL components and preserve the legacy scalar component."""
+) -> tuple[np.ndarray, np.ndarray, float, List[Dict[str, Any]]]:
+    """Sample named QoL components and preserve the legacy scalar component.
+
+    Returns the raw draws, the guarded draws, the guarded mean of the gains
+    alone, and the component summaries.
+    """
+    from .harm_annotations import harm_guard, negative_qol_evidence
     from .qol_annotations import general_qol_evidence_for
     from .qol_evidence import stable_seed
 
@@ -4293,8 +4474,8 @@ def _simulate_qol_effect_draws(
 
     # Calibrated per-claim guard replaces the flat evidence multiplier for
     # annotated positive claims (replacement, never stacked). Negative
-    # (harm-side) components keep the legacy multiplier: shrinking a claimed
-    # harm would flatter the intervention.
+    # (harm-side) components take the harm guard if unsourced and count in full
+    # if sourced; the evidence multiplier never touches them.
     residual = apply_sleep_residual_rule(
         entry.id,
         entry.qol_annual,
@@ -4307,8 +4488,19 @@ def _simulate_qol_effect_draws(
         sleep_component_relief=entry.sleep_component_relief,
     )
 
+    loss_evidence = harm_guard(negative_qol_evidence(entry.id))
+
     def _guard(raw_component: np.ndarray, component_name: str) -> np.ndarray:
-        if general_evidence is None or float(np.mean(raw_component)) <= 0:
+        mean_component = float(np.mean(raw_component))
+        if mean_component < 0:
+            if loss_evidence is None:
+                return raw_component
+            theta = loss_evidence.transport_prior.sample(
+                n_simulations,
+                stable_seed(entry.id, component_name, "transport"),
+            )
+            return raw_component * (1.0 - loss_evidence.shrinkage) * theta
+        if general_evidence is None or mean_component <= 0:
             return raw_component * evidence_multiplier
         theta = general_evidence.transport_prior.sample(
             n_simulations,
@@ -4316,11 +4508,18 @@ def _simulate_qol_effect_draws(
         )
         return raw_component * (1.0 - general_evidence.shrinkage) * theta
 
-    if residual != 0:
-        raw_component = np.full(n_simulations, residual * qol_factor)
-        component = _guard(raw_component, "qol_annual")
+    gain_qaly = 0.0
+    for name, annual in (
+        ("qol_annual", residual),
+        ("qol_penalty_annual", -entry.qol_penalty_annual),
+    ):
+        if annual == 0:
+            continue
+        raw_component = np.full(n_simulations, annual * qol_factor)
+        component = _guard(raw_component, name)
         raw_qol_draws += raw_component
         qol_draws += component
+        gain_qaly += max(float(np.mean(component)), 0.0)
 
     for effect in entry.qol_effects:
         annual_draws = _sample_catalog_distribution(
@@ -4332,7 +4531,10 @@ def _simulate_qol_effect_draws(
         component = _guard(raw_component, effect.id)
         raw_qol_draws += raw_component
         qol_draws += component
-        annual_summary = _summarize_qaly_draws(annual_draws * evidence_multiplier)
+        gain_qaly += max(float(np.mean(component)), 0.0)
+        annual_summary = _summarize_qaly_draws(
+            component / qol_factor if qol_factor > 0 else component
+        )
         lifetime_summary = _summarize_qaly_draws(component)
         component_summaries.append(
             {
@@ -4353,7 +4555,7 @@ def _simulate_qol_effect_draws(
             }
         )
 
-    return raw_qol_draws, qol_draws, component_summaries
+    return raw_qol_draws, qol_draws, gain_qaly, component_summaries
 
 
 def _entry_qol_rng(
@@ -4380,6 +4582,39 @@ def _entry_qol_rng(
     )
 
 
+def total_qaly_fields(total_qaly_draws: np.ndarray) -> Dict[str, Any]:
+    """The row fields that describe an item's total-QALY draws.
+
+    ``net_qaly_ci`` is the 80% interval (p10, p90). A percentile interval need
+    not contain the mean: a skewed draw distribution, such as a rare large harm
+    event, can put the mean outside it.
+    """
+    total_qaly = float(np.mean(total_qaly_draws))
+    ci95 = (
+        float(np.percentile(total_qaly_draws, 2.5)),
+        float(np.percentile(total_qaly_draws, 97.5)),
+    )
+    return {
+        "total_qaly": total_qaly,
+        "days": total_qaly * 365.25,
+        "total_qaly_ci95": ci95,
+        "net_qaly_ci": [
+            float(np.percentile(total_qaly_draws, 10)),
+            float(np.percentile(total_qaly_draws, 90)),
+        ],
+        "ci_low": ci95[0] * 365.25,
+        "ci_high": ci95[1] * 365.25,
+        "p_benefit": float(np.mean(total_qaly_draws > 0)),
+        "p_harm": float(np.mean(total_qaly_draws < 0)),
+        "expected_upside_days": float(
+            np.mean(np.clip(total_qaly_draws, 0, None)) * 365.25
+        ),
+        "expected_downside_days": float(
+            np.mean(np.clip(total_qaly_draws, None, 0)) * 365.25
+        ),
+    }
+
+
 def simulate_catalog_entry(
     entry: CatalogEntry,
     profile,
@@ -4398,12 +4633,12 @@ def simulate_catalog_entry(
     annual_qol_override: Optional[float] = None,
     annual_cost_override: Optional[float] = None,
     residual_mode: ResidualMode = "evidence_rule",
-) -> tuple[Dict[str, Any], np.ndarray]:
-    """Simulate one catalog entry and return its row and its total-QALY draws.
+) -> tuple[Dict[str, Any], QalyDraws]:
+    """Simulate one catalog entry: its row and its QALY draws.
 
     This is the per-entry body of ``simulate_catalog``, and the decision
     analyzer calls it too, so a decision without overrides reproduces the
-    catalog row exactly. The returned draws are the per-simulation total QALY
+    catalog row exactly. The draws' ``net()`` is the per-simulation total QALY
     change: the mortality-and-harm draws of the vectorized simulation plus the
     QoL-effect draws plus the (deterministic) sleep QoL. ``total_qaly`` is
     their mean, and ``p_benefit``, ``p_harm``, the 95% interval (``ci_low``,
@@ -4426,6 +4661,7 @@ def simulate_catalog_entry(
     ``residual_mode`` selects the sleep-residual rule for the entry's scalar QoL
     component, as in ``simulate_catalog``.
     """
+    from .harm_annotations import item_harm_evidence_payload
     from .simulate import (
         effective_qol_factor_for_years,
         simulate_qaly_profile_vectorized,
@@ -4447,24 +4683,42 @@ def simulate_catalog_entry(
         sleep_estimate
     )
     airway_effect_multiplier = entry.airway_effect_multiplier(sleep_estimate)
-    r, base_qaly_draws = simulate_qaly_profile_vectorized(
-        intervention,
-        profile,
-        n_simulations=n_simulations,
-        discount_rate=qaly_discount_rate,
-        cost_discount_rate=cost_discount_rate,
-        active_interaction_tags=active_interaction_tags,
-        baseline_hazard_multiplier=baseline_sleep_hazard_multiplier,
-        global_intervention_hr_multiplier=sleep_mortality_hr_multiplier,
-        random_state=random_state,
-        return_qaly_gains=True,
-    )
+
+    def _simulate(hr_multiplier: float) -> tuple[SimulationResult, QalyDraws]:
+        return simulate_qaly_profile_vectorized(
+            intervention,
+            profile,
+            n_simulations=n_simulations,
+            discount_rate=qaly_discount_rate,
+            cost_discount_rate=cost_discount_rate,
+            active_interaction_tags=active_interaction_tags,
+            baseline_hazard_multiplier=baseline_sleep_hazard_multiplier,
+            global_intervention_hr_multiplier=hr_multiplier,
+            random_state=random_state,
+            return_qaly_gains=True,
+        )
+
+    r, draws = _simulate(sleep_mortality_hr_multiplier)
     hr_corrected = publication_bias_correct(
         entry.hr_observed,
         shrinkage=effective_shrinkage,
     )
     harm_qaly = r.expected_harm_qalys + r.expected_interaction_harm_qalys
     mort_qaly = r.mean - harm_qaly
+    mortality_gain_qaly = max(mort_qaly, 0.0)
+    if (
+        sleep_mortality_hr_multiplier < 1.0
+        and intervention.mortality is not None
+        and intervention.mortality.hazard_ratio.mean > 1.0
+    ):
+        # Deaths that better sleep prevents would hide the ones the item causes.
+        own = _simulate(1.0)[0]
+        own_mort_qaly = (
+            own.mean - own.expected_harm_qalys - own.expected_interaction_harm_qalys
+        )
+        mortality_gain_qaly = max(own_mort_qaly, 0.0) + max(
+            mort_qaly - own_mort_qaly, 0.0
+        )
     qol_years = min(float(entry.qol_years), float(horizon_years))
     qol_factor = effective_qol_factor_for_years(
         r.expected_qol_weights,
@@ -4472,7 +4726,12 @@ def simulate_catalog_entry(
         r.expected_qol_factor,
     )
     if annual_qol_override is None:
-        raw_qol_draws, qol_draws, qol_effect_summaries = _simulate_qol_effect_draws(
+        (
+            raw_qol_draws,
+            qol_draws,
+            qol_gain_qaly,
+            qol_effect_summaries,
+        ) = _simulate_qol_effect_draws(
             entry,
             qol_factor=qol_factor,
             evidence_multiplier=evidence_multiplier,
@@ -4483,6 +4742,7 @@ def simulate_catalog_entry(
     else:
         raw_qol_draws = np.full(n_simulations, float(annual_qol_override) * qol_factor)
         qol_draws = raw_qol_draws.copy()
+        qol_gain_qaly = max(float(np.mean(qol_draws)), 0.0)
         qol_effect_summaries = []
     raw_qol_qaly = float(np.mean(raw_qol_draws))
     qol_qaly = float(np.mean(qol_draws))
@@ -4493,25 +4753,9 @@ def simulate_catalog_entry(
     evidence_discount_qaly = (raw_qol_qaly - qol_qaly) + (
         raw_sleep_qol_qaly - sleep_qol_qaly
     )
-    total_qaly_draws = base_qaly_draws + qol_draws + sleep_qol_qaly
-    total_qaly = float(np.mean(total_qaly_draws))
-    total_qaly_ci95 = (
-        float(np.percentile(total_qaly_draws, 2.5)),
-        float(np.percentile(total_qaly_draws, 97.5)),
-    )
-    # 80% interval (p10, p90) of the same total-QALY draws (mortality and
-    # harms + QoL + sleep QoL) whose mean is total_qaly, so the interval and
-    # the point estimate describe the same quantity. A percentile interval
-    # need not contain the mean: a skewed draw distribution, such as a rare
-    # large harm event, can put the mean outside it. Consumed by the frontend
-    # as net_qaly_ci / net_days_ci.
-    if total_qaly_draws is not None and len(total_qaly_draws) > 0:
-        net_qaly_ci = [
-            float(np.percentile(total_qaly_draws, 10)),
-            float(np.percentile(total_qaly_draws, 90)),
-        ]
-    else:
-        net_qaly_ci = [0.0, 0.0]
+    draws = draws.plus(qol_draws).plus(sleep_qol_qaly)
+    total_fields = total_qaly_fields(draws.net())
+    total_qaly = total_fields["total_qaly"]
     # Survival-weighted discounted cost. Uses effective_annual_cost so
     # bundled items (NR, ubiquinol, astaxanthin, etc.) get their allocated
     # share of the Blueprint Essentials bundle price instead of free-riding.
@@ -4576,9 +4820,26 @@ def simulate_catalog_entry(
         "harm_qaly": harm_qaly,
         "direct_harm_qaly": r.expected_harm_qalys,
         "interaction_harm_qaly": r.expected_interaction_harm_qalys,
+        "dose_band_harm_qaly": {
+            group: float(np.mean(charge))
+            for group, charge in draws.dose_band_charges.items()
+        },
         "raw_qol_qaly": raw_qol_qaly,
         "qol_qaly": qol_qaly,
         "residual_mode": residual_mode,
+        "harm_evidence": item_harm_evidence_payload(
+            entry.id,
+            entry.harm_effects,
+            item_interaction_rules(
+                intervention.interaction_rules,
+                intervention.interaction_tags,
+                active_interaction_tags,
+            ),
+            negative_qol_claimed=(
+                annual_qol_override is None
+                and any(part < 0 for part in entry._qol_annual_parts(residual_mode))
+            ),
+        ),
         "qol_effects": qol_effect_summaries,
         "qol_years": qol_years,
         "raw_sleep_qol_annual": raw_sleep_qol_annual,
@@ -4587,14 +4848,14 @@ def simulate_catalog_entry(
         "sleep_qol_qaly": sleep_qol_qaly,
         "evidence_discount_qaly": evidence_discount_qaly,
         "component_breakdown": component_breakdown,
+        # What overlap with other items can shrink: the gains alone. Harms
+        # and negative quality of life stay whole in ``total_qaly``.
+        "benefit_qaly": (
+            mortality_gain_qaly + qol_gain_qaly + max(sleep_qol_qaly, 0.0)
+        ),
         "top_positive_component": top_positive_component,
         "top_negative_component": top_negative_component,
-        "total_qaly": total_qaly,
-        "days": total_qaly * 365.25,
-        "total_qaly_ci95": total_qaly_ci95,
-        "net_qaly_ci": net_qaly_ci,
-        "ci_low": total_qaly_ci95[0] * 365.25,
-        "ci_high": total_qaly_ci95[1] * 365.25,
+        **total_fields,
         # Median QALY of the mortality arm — convexity-invariant
         # diagnostic. Do NOT substitute for total_qaly in ICER / net-
         # monetary-benefit calculations; CEA arithmetic requires expected
@@ -4604,14 +4865,6 @@ def simulate_catalog_entry(
         # Jensen-on-survival bias or heavy-tail harm exposure.
         "mortality_qaly_median": float(r.median),
         "mortality_qaly_mean": float(r.mean),
-        "p_benefit": float(np.mean(total_qaly_draws > 0)),
-        "p_harm": float(np.mean(total_qaly_draws < 0)),
-        "expected_upside_days": float(
-            np.mean(np.clip(total_qaly_draws, 0, None)) * 365.25
-        ),
-        "expected_downside_days": float(
-            np.mean(np.clip(total_qaly_draws, None, 0)) * 365.25
-        ),
         # Patient-facing price. Downstream reports read this field, so
         # insurance has to be applied here too or it never reaches the
         # published tables. A no-op when ``insurance`` is None.
@@ -4629,7 +4882,7 @@ def simulate_catalog_entry(
         "expected_discounted_cost_factor": r.expected_discounted_cost_factor,
         "gross_value": total_qaly * wtp - total_cost,
     }
-    return row, total_qaly_draws
+    return row, draws
 
 
 def simulate_catalog(

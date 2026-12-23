@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+
+from optiqal.catalog import CATALOG, OMEGA3_AF_DOSE_BAND_GROUP
 
 PYTHON_DIR = Path(__file__).resolve().parent.parent
 SCRIPT_PATH = PYTHON_DIR / "scripts" / "web_frontier.py"
@@ -232,6 +235,23 @@ def test_current_conservative_sleep_action_preserves_primary_osa_branch():
     } == {"apap_nightly", "oral_appliance_custom"}
 
 
+FRONTIER_REQUEST = {
+    "profile": {
+        "age": 58,
+        "sex": "male",
+        "weight_kg": 104.0,
+        "height_cm": 172.0,
+        "smoker": False,
+        "has_diabetes": False,
+        "has_hypertension": True,
+        "activity_level": "sedentary",
+        "sleep_hours_per_night": 6.5,
+    },
+    "current_stack_ids": ["hiit_2x_week"],
+    "n_simulations": 400,
+}
+
+
 def test_frontier_ranker_receives_hazard_aware_combination(monkeypatch):
     """The deployed /frontier path must pass the multiplicative-hazard combiner
     to the ranker (not silently fall back to additive QALY summing).
@@ -247,23 +267,7 @@ def test_frontier_ranker_receives_hazard_aware_combination(monkeypatch):
 
     monkeypatch.setattr(web_api, "rank_interventions_by_marginal_cost_per_qaly", spy)
 
-    web_api.build_frontier_response(
-        {
-            "profile": {
-                "age": 58,
-                "sex": "male",
-                "weight_kg": 104.0,
-                "height_cm": 172.0,
-                "smoker": False,
-                "has_diabetes": False,
-                "has_hypertension": True,
-                "activity_level": "sedentary",
-                "sleep_hours_per_night": 6.5,
-            },
-            "current_stack_ids": ["hiit_2x_week"],
-            "n_simulations": 400,
-        }
-    )
+    web_api.build_frontier_response(FRONTIER_REQUEST)
 
     assert captured.get("item_mortality_hrs"), "ranker did not receive item HRs"
     assert captured.get("preselected") == ["hiit_2x_week"]
@@ -273,6 +277,61 @@ def test_frontier_ranker_receives_hazard_aware_combination(monkeypatch):
     # The combiner integrates a joint hazard once, so two HR-0.7 effects yield
     # strictly less than twice one HR-0.7 effect (no shared-survival double-count).
     assert fn(0.7 * 0.7) < 2 * fn(0.7)
+
+
+def test_overlap_shrinks_gains_and_never_refunds_a_harm(monkeypatch):
+    """The stack rule must see each item's gain, not its gain net of harm."""
+    import optiqal.web_api as web_api
+
+    seen: dict = {}
+    for name in (
+        "build_stack_interaction_penalty_fn",
+        "rank_interventions_by_marginal_cost_per_qaly",
+    ):
+
+        def spy(*args, _original=getattr(web_api, name), **kwargs):
+            seen.update(kwargs)
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(web_api, name, spy)
+    # Made up: a current item that raises mortality.
+    current = "hiit_2x_week"
+    entry = replace(
+        CATALOG[current],
+        hr_observed=1.3,
+        has_direct_mortality_effect=True,
+        qol_annual=0.0,
+    )
+    catalog = {**CATALOG, current: entry}
+    monkeypatch.setattr(web_api, "get_catalog", lambda categories=None: catalog)
+    # Also made up: the omega-3 items are public.
+    omega3 = ["omega3_clo", "omega3_epa_2g"]
+    lane = web_api.public_recommendation_lane
+    monkeypatch.setattr(
+        web_api,
+        "public_recommendation_lane",
+        lambda item, **kwargs: (
+            "consumer_public" if item.id in omega3 else lane(item, **kwargs)
+        ),
+    )
+    web_api.build_frontier_response(
+        {**FRONTIER_REQUEST, "current_stack_ids": [current, *omega3]}
+    )
+
+    # A mortality loss has no hazard ratio below 1 to carry it, so it adds here.
+    assert seen["item_mortality_hrs"][current] == 1.0
+    assert seen["item_qol_qalys"][current] == seen["single_qalys"][current] < 0.0
+    charges = seen["item_dose_band_harms"]
+    assert charges.keys() == seen["item_qalys"].keys()
+    assert sorted(i for i, by_group in charges.items() if by_group) == omega3
+    for item_id in omega3:
+        assert charges[item_id][OMEGA3_AF_DOSE_BAND_GROUP] < 0.0
+    harm = {
+        item_id: gain - seen["single_qalys"][item_id]
+        for item_id, gain in seen["item_qalys"].items()
+    }
+    assert min(harm.values()) >= -1e-12
+    assert harm["semaglutide"] > 0
 
 
 def test_current_stack_changes_the_next_action():

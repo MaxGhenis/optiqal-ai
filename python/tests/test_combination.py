@@ -2,14 +2,13 @@
 
 import sys
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, "python")
 
 from optiqal.combination import (
     combine_intervention_effects,
-    estimate_combined_qaly_from_singles,
-    find_optimal_portfolio_from_qalys,
     find_optimal_portfolio_with_costs,
     get_overlap_factor,
     rank_interventions_by_marginal_cost_per_qaly,
@@ -69,131 +68,6 @@ class TestOverlapFactors:
         """Mediterranean diet and fish oil have overlap."""
         overlap = get_overlap_factor("mediterranean_diet", "fish_oil_supplement")
         assert overlap == 0.5
-
-
-class TestCombinedQalyEstimation:
-    """Test QALY combination with overlap."""
-
-    @pytest.fixture
-    def sample_qalys(self):
-        """Sample single-intervention QALYs."""
-        return {
-            "walking_30min_daily": 0.15,
-            "daily_exercise_moderate": 0.35,
-            "mediterranean_diet": 0.50,
-            "meditation_daily": 0.10,
-            "fish_oil_supplement": 0.06,
-        }
-
-    def test_single_intervention_unchanged(self, sample_qalys):
-        """Single intervention returns exact value."""
-        result = estimate_combined_qaly_from_singles(
-            sample_qalys, ["mediterranean_diet"]
-        )
-        assert result == pytest.approx(0.50, rel=0.01)
-
-    def test_non_overlapping_near_additive(self, sample_qalys):
-        """Non-overlapping interventions are additive."""
-        result = estimate_combined_qaly_from_singles(
-            sample_qalys, ["mediterranean_diet", "meditation_daily"]
-        )
-        simple_sum = 0.50 + 0.10
-        assert result == pytest.approx(simple_sum)
-
-    def test_overlapping_reduced(self, sample_qalys):
-        """Overlapping interventions are reduced."""
-        result = estimate_combined_qaly_from_singles(
-            sample_qalys, ["walking_30min_daily", "daily_exercise_moderate"]
-        )
-        simple_sum = 0.15 + 0.35
-        # Should be significantly less due to 0.4 overlap
-        assert result < simple_sum * 0.8
-
-    def test_order_matters_for_overlap(self, sample_qalys):
-        """Order affects which intervention gets overlap penalty - higher value first is better."""
-        # Walking first, exercise second: exercise (higher) gets penalty
-        walking_first = estimate_combined_qaly_from_singles(
-            sample_qalys, ["walking_30min_daily", "daily_exercise_moderate"]
-        )
-        # Exercise first, walking second: walking (lower) gets penalty
-        exercise_first = estimate_combined_qaly_from_singles(
-            sample_qalys, ["daily_exercise_moderate", "walking_30min_daily"]
-        )
-        # Exercise first is better because the penalty is on the smaller value
-        assert exercise_first > walking_first
-
-    def test_no_overlap_option(self, sample_qalys):
-        """Can disable overlap correction."""
-        with_overlap = estimate_combined_qaly_from_singles(
-            sample_qalys,
-            ["walking_30min_daily", "daily_exercise_moderate"],
-            apply_overlap=True,
-        )
-        without_overlap = estimate_combined_qaly_from_singles(
-            sample_qalys,
-            ["walking_30min_daily", "daily_exercise_moderate"],
-            apply_overlap=False,
-        )
-        assert without_overlap > with_overlap
-
-
-class TestOptimalPortfolio:
-    """Test optimal portfolio selection."""
-
-    @pytest.fixture
-    def sample_qalys(self):
-        """Sample single-intervention QALYs."""
-        return {
-            "mediterranean_diet": 0.50,
-            "daily_exercise_moderate": 0.35,
-            "walking_30min_daily": 0.15,
-            "meditation_daily": 0.10,
-            "sleep_8_hours": 0.08,
-        }
-
-    def test_highest_first(self, sample_qalys):
-        """First selection is highest single QALY."""
-        portfolio = find_optimal_portfolio_from_qalys(sample_qalys, max_interventions=1)
-        assert len(portfolio) == 1
-        assert portfolio[0]["added_intervention"] == "mediterranean_diet"
-
-    def test_respects_max_interventions(self, sample_qalys):
-        """Respects max_interventions limit."""
-        portfolio = find_optimal_portfolio_from_qalys(sample_qalys, max_interventions=2)
-        assert len(portfolio) == 2
-
-    def test_respects_exclusions(self, sample_qalys):
-        """Excluded interventions are not selected."""
-        portfolio = find_optimal_portfolio_from_qalys(
-            sample_qalys, exclude=["mediterranean_diet"]
-        )
-        for step in portfolio:
-            assert step["added_intervention"] != "mediterranean_diet"
-
-    def test_marginal_qaly_decreasing(self, sample_qalys):
-        """Marginal QALY generally decreases (with possible exceptions from overlap)."""
-        portfolio = find_optimal_portfolio_from_qalys(sample_qalys, max_interventions=5)
-        # First should always have highest marginal
-        assert portfolio[0]["marginal_qaly"] >= portfolio[1]["marginal_qaly"]
-
-    def test_total_qaly_increasing(self, sample_qalys):
-        """Total QALY always increases."""
-        portfolio = find_optimal_portfolio_from_qalys(sample_qalys, max_interventions=5)
-        totals = [step["total_qaly"] for step in portfolio]
-        for i in range(len(totals) - 1):
-            assert totals[i] < totals[i + 1]
-
-    def test_walking_after_exercise_due_to_overlap(self, sample_qalys):
-        """Walking comes after other interventions due to exercise overlap."""
-        portfolio = find_optimal_portfolio_from_qalys(sample_qalys, max_interventions=5)
-
-        # Find positions
-        positions = {step["added_intervention"]: step["step"] for step in portfolio}
-
-        # Exercise should come before walking (higher raw QALY, no prior overlap)
-        assert positions.get("daily_exercise_moderate", 99) < positions.get(
-            "walking_30min_daily", 99
-        )
 
 
 class TestMarginalCostEffectivenessRanking:
@@ -325,6 +199,28 @@ class TestCostAwarePortfolioWithPreselectedState:
         ]
 
 
+@pytest.mark.parametrize("effect", [0.0, 1e-11, -1e-11])
+def test_a_search_adds_an_item_only_for_an_effect_of_its_own(effect):
+    """A harm that the stack already covers is charged and given back, which can
+    leave 1e-17 QALYs over. That isn't a reason to add a free item."""
+    charge, rule = 0.03, 0.01
+    inputs = dict(
+        single_qalys={"held": 0.3, "covered": effect - charge},
+        annual_costs={"held": 0.0, "covered": 0.0},
+        preselected=["held"],
+        stack_interaction_penalty_fn=lambda ids: (
+            -rule + charge if "covered" in ids else -rule
+        ),
+    )
+    for search in (
+        find_optimal_portfolio_with_costs,
+        rank_interventions_by_marginal_cost_per_qaly,
+    ):
+        steps = search(**inputs)
+        added = [step["added_intervention"] for step in steps]
+        assert added == (["covered"] if effect > 0 else [])
+
+
 class TestPortfolioQalyCeiling:
     """Soft-cap total portfolio QALY via concave saturation."""
 
@@ -348,6 +244,7 @@ class TestPortfolioQalyCeiling:
             cost_values={"a": 10, "b": 10, "c": 10},
             wtp=100_000,
             portfolio_qaly_ceiling=2.0,
+            stack_loss_fn=lambda ids: 0.0,
         )
         last = portfolio[-1]
         # Saturation: 2 * (1 - exp(-3/2)) ≈ 2 * 0.777 ≈ 1.55
@@ -362,8 +259,66 @@ class TestPortfolioQalyCeiling:
             cost_values={"low": 5, "high": 50, "mid": 25},
             wtp=100_000,
             portfolio_qaly_ceiling=1.0,
+            stack_loss_fn=lambda ids: 0.0,
         )
         assert portfolio[0]["added_intervention"] == "high"
+
+    def test_ceiling_leaves_losses_whole(self):
+        """Only the gains saturate, also for a harm inside an item that gains."""
+
+        def total(harm):
+            return find_optimal_portfolio_with_costs(
+                single_qalys={"mixed": 1.0 - harm, "last": 0.5},
+                annual_costs={"mixed": 0, "last": 0},
+                preselected=["mixed"],
+                portfolio_qaly_ceiling=1.0,
+                stack_loss_fn=lambda ids: harm if "mixed" in ids else 0.0,
+            )[-1]["total_qaly"]
+
+        assert total(0.0) == pytest.approx(1.0 - np.exp(-1.5))
+        assert total(0.0) - total(0.2) == pytest.approx(0.2)
+
+    def test_a_ceiling_needs_the_losses(self):
+        """A net value cannot say how much of it is loss."""
+        with pytest.raises(ValueError, match="stack_loss_fn"):
+            find_optimal_portfolio_with_costs(
+                single_qalys={"mixed": 0.8},
+                annual_costs={"mixed": 0},
+                portfolio_qaly_ceiling=1.0,
+            )
+
+    @pytest.mark.parametrize("fish_oil_first", [False, True])
+    def test_overlap_leaves_a_mortality_harm_whole(self, fish_oil_first):
+        """Two items that share a mechanism, one of them made up to raise deaths."""
+
+        def item(item_id, hazard_ratio):
+            return Intervention(
+                id=item_id,
+                name=item_id,
+                category="diet",
+                mortality=MortalityEffect(
+                    hazard_ratio=Distribution("point", {"value": hazard_ratio})
+                ),
+            )
+
+        diet, fish_oil = "mediterranean_diet", "fish_oil_supplement"
+        overlap = get_overlap_factor(diet, fish_oil)
+        assert overlap < 1.0
+
+        def combined(diet_hr, fish_oil_hr):
+            pair = [item(diet, diet_hr), item(fish_oil, fish_oil_hr)]
+            return combine_intervention_effects(pair[::-1] if fish_oil_first else pair)
+
+        harmed = combined(1.0, 1.21)
+        assert harmed.combined_hr == pytest.approx(1.21)
+        assert harmed.overlap_adjustments == {}
+        assert combined(0.8, 1.21).combined_hr == pytest.approx(0.8 * 1.21)
+        assert combined(0.8, 1.0).combined_hr == pytest.approx(0.8)
+        # Between two gains, the second one shrinks.
+        second = 0.8 if fish_oil_first else 0.9
+        assert combined(0.8, 0.9).combined_hr == pytest.approx(
+            0.8 * 0.9 * second ** (overlap - 1.0)
+        )
 
     def test_ceiling_marginal_value_declines(self):
         """Each added item contributes less QALY under saturation."""

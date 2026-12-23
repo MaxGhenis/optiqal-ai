@@ -327,7 +327,11 @@ def test_catalog_study_ids_propagate_to_intervention_lineage():
         "statin_5mg": ["ctt2010_ldl_vascular"],
         "cocoa_flavanols_500": ["sesso2022_cosmos_cvd"],
         "omega3_clo": ["manson2019_vital_cvd", "aung2018_omega3_vascular"],
-        "omega3_epa_2g": ["manson2019_vital_cvd", "bhatt2019_reduceit_primary"],
+        "omega3_epa_2g": [
+            "manson2019_vital_cvd",
+            "bhatt2019_reduceit_primary",
+            "abdelhamid2020_omega3_mortality",
+        ],
         "vitamin_d_2000": ["bjelakovic2014_vitamin_d3_mortality"],
         "vitamin_k2": ["geleijnse2004_k2_mortality"],
         "melatonin_300mcg": ["ferraciolioda2013_melatonin_sleep_quality"],

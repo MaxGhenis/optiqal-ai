@@ -10,7 +10,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .intervention import Distribution, Intervention, MortalityEffect
+from .intervention import Distribution, HarmEffect, Intervention, MortalityEffect
 from .profile import (
     Profile,
     get_intervention_modifier,
@@ -147,11 +147,15 @@ def combine_intervention_effects(
     for i, intervention in enumerate(interventions):
         log_hr = np.log(individual_hrs[intervention.id])
 
-        if apply_overlap and i > 0:
+        # Overlap is about shared gains: a harm to survival stays whole, and an
+        # item without a gain takes nothing from the items after it.
+        if apply_overlap and i > 0 and log_hr < 0:
             # Apply overlap corrections for all previous interventions
             cumulative_overlap = 1.0
             for j in range(i):
                 prev_id = intervention_ids[j]
+                if individual_hrs[prev_id] >= 1.0:
+                    continue
                 overlap = get_overlap_factor(prev_id, intervention.id)
                 if overlap < 1.0:
                     overlap_adjustments[(prev_id, intervention.id)] = overlap
@@ -182,6 +186,23 @@ def combine_intervention_effects(
 # =============================================================================
 
 
+def combined_harm_model(interventions: List[Intervention]) -> List[HarmEffect]:
+    """Every member's own harms, with one dose band per exposure."""
+    harms = [harm for member in interventions for harm in member.harm_model]
+    top_band = {
+        harm.dose_band_group: harm
+        for harm in sorted(
+            (harm for harm in harms if harm.dose_band_group is not None),
+            key=lambda harm: harm.relative_risk.mean,
+        )
+    }
+    return [
+        harm
+        for harm in harms
+        if harm.dose_band_group is None or top_band[harm.dose_band_group] is harm
+    ]
+
+
 def simulate_combined_qaly(
     interventions: List[Intervention],
     profile: Profile,
@@ -203,6 +224,8 @@ def simulate_combined_qaly(
     stack-level convention of
     :func:`optiqal.stack_interactions.expected_stack_interaction_qaly`; charging
     each carrier of a shared rule would count the one stack harm repeatedly.
+    Harms that are dose bands of one exposure (``HarmEffect.dose_band_group``)
+    are likewise charged once, at the band with the highest relative risk.
     The joint HR applies from the first year: members' onset, ramp-up and
     decay timing is not carried into the combined effect.
 
@@ -255,10 +278,7 @@ def simulate_combined_qaly(
     combined_intervention.mortality = MortalityEffect(
         hazard_ratio=Distribution(type="point", params={"value": combined.combined_hr})
     )
-    # Every member's own harms, not only the template's.
-    combined_intervention.harm_model = [
-        deepcopy(harm) for member in interventions for harm in member.harm_model
-    ]
+    combined_intervention.harm_model = deepcopy(combined_harm_model(interventions))
     # All members' tags together are the tag context each member sees inside
     # the stack. Rules are deduplicated by id so a rule several members carry
     # is charged once; the synthetic intervention stands for every contributor,
@@ -288,59 +308,6 @@ def simulate_combined_qaly(
         random_state=random_state,
         apply_intervention_modifier=False,
     )
-
-
-# =============================================================================
-# QUICK COMBINATION ESTIMATE
-# =============================================================================
-
-
-def estimate_combined_qaly_from_singles(
-    single_qalys: Dict[str, float],
-    intervention_ids: List[str],
-    apply_overlap: bool = True,
-) -> float:
-    """
-    Quick estimate of combined QALY from precomputed single QALYs.
-
-    This is an approximation that assumes:
-    - QALY gains are roughly proportional to log(HR)
-    - Overlap corrections apply to the gains
-
-    More accurate than simple addition, less accurate than full simulation.
-
-    Args:
-        single_qalys: Dict mapping intervention ID to single QALY gain
-        intervention_ids: List of intervention IDs to combine
-        apply_overlap: Whether to apply overlap corrections
-
-    Returns:
-        Estimated combined QALY gain
-    """
-    if not intervention_ids:
-        return 0.0
-
-    if len(intervention_ids) == 1:
-        return single_qalys.get(intervention_ids[0], 0.0)
-
-    # Start with sum of individual QALYs
-    total_qaly = 0.0
-
-    for i, int_id in enumerate(intervention_ids):
-        qaly = single_qalys.get(int_id, 0.0)
-
-        if apply_overlap and i > 0:
-            # Apply cumulative overlap
-            cumulative_overlap = 1.0
-            for j in range(i):
-                prev_id = intervention_ids[j]
-                overlap = get_overlap_factor(prev_id, int_id)
-                cumulative_overlap *= overlap
-            qaly *= cumulative_overlap
-
-        total_qaly += qaly
-
-    return total_qaly
 
 
 # =============================================================================
@@ -382,105 +349,37 @@ def _blocked_by_exclusive_group(
     return bool(group) and group in taken_groups
 
 
-def find_optimal_portfolio(
-    interventions: List[Intervention],
-    profile: Profile,
-    max_interventions: int = 5,
-    precomputed_qalys: Optional[Dict[str, float]] = None,
-    exclusive_groups: Optional[Dict[str, str]] = None,
-) -> List[Tuple[List[str], float]]:
-    """
-    Find the optimal portfolio of interventions by marginal QALY gain.
+def _saturate_total_qaly(
+    raw_total: float, ceiling: Optional[float], losses: float = 0.0
+) -> float:
+    """Soft-cap a portfolio's QALY gains at ``ceiling`` with a concave saturation.
 
-    Uses greedy selection: at each step, add the intervention with
-    highest marginal QALY gain given what's already selected. Exact ties go
-    to the first id in sorted order.
+    Uses ``saturated = ceiling * (1 - exp(-gains/ceiling))``. At small gains the
+    saturation is near-linear (slope 1), and as gains → ∞ it approaches
+    ``ceiling``. This encodes the biological reality that no stack of
+    supplements can add unbounded QALYs — the human lifespan imposes a ceiling
+    that greedy additive models don't respect.
 
-    Args:
-        interventions: Available interventions
-        profile: Demographic profile
-        max_interventions: Maximum number of greedy additions. When
-            `preselected` is provided, these are additions beyond the
-            preselected base state.
-        precomputed_qalys: Optional precomputed single QALYs (faster)
-        exclusive_groups: Optional map from intervention ID to a mutually
-            exclusive group; at most one member of a group is selected.
-
-    Returns:
-        List of (intervention_ids, cumulative_qaly) tuples for each step
-    """
-    if precomputed_qalys is None:
-        # Compute single intervention QALYs
-        precomputed_qalys = {}
-        for intervention in interventions:
-            result = simulate_qaly_profile(intervention, profile, n_simulations=1000)
-            precomputed_qalys[intervention.id] = result.median
-
-    intervention_map = {i.id: i for i in interventions}
-    available = set(intervention_map.keys())
-    selected = []
-    portfolio_path = []
-
-    for _ in range(min(max_interventions, len(interventions))):
-        if not available:
-            break
-
-        # Find best next intervention
-        best_id = None
-        best_marginal = -float("inf")
-        best_total = 0.0
-
-        current_total = (
-            estimate_combined_qaly_from_singles(
-                precomputed_qalys,
-                selected,
-            )
-            if selected
-            else 0.0
-        )
-
-        taken_groups = _taken_exclusive_groups(selected, exclusive_groups)
-        for int_id in sorted(available):
-            if _blocked_by_exclusive_group(int_id, taken_groups, exclusive_groups):
-                continue
-            candidate = selected + [int_id]
-            candidate_total = estimate_combined_qaly_from_singles(
-                precomputed_qalys,
-                candidate,
-            )
-            marginal = candidate_total - current_total
-
-            if marginal > best_marginal:
-                best_marginal = marginal
-                best_id = int_id
-                best_total = candidate_total
-
-        if best_id is None or best_marginal <= 0:
-            break
-
-        selected.append(best_id)
-        available.remove(best_id)
-        portfolio_path.append((selected.copy(), best_total))
-
-    return portfolio_path
-
-
-def _saturate_total_qaly(raw_total: float, ceiling: Optional[float]) -> float:
-    """Soft-cap a portfolio QALY total at ``ceiling`` with a concave saturation.
-
-    Uses ``saturated = ceiling * (1 - exp(-raw/ceiling))``. At small raw totals
-    the saturation is near-linear (slope 1), and as raw → ∞ the saturation
-    approaches ``ceiling``. This encodes the biological reality that no stack
-    of supplements can add unbounded QALYs — the human lifespan imposes a
-    ceiling that greedy additive models don't respect.
+    ``raw_total`` is net of ``losses``, the QALYs (zero or more) the portfolio's
+    harms take away. The ceiling is about gains, so losses come off whole.
 
     When ``ceiling`` is None (or non-positive), returns ``raw_total`` unchanged.
     """
-    if ceiling is None or ceiling <= 0:
+    gains = raw_total + losses
+    if ceiling is None or ceiling <= 0 or gains <= 0:
         return float(raw_total)
-    if raw_total <= 0:
-        return float(raw_total)
-    return float(ceiling * (1.0 - np.exp(-raw_total / ceiling)))
+    return float(ceiling * (1.0 - np.exp(-gains / ceiling)) - losses)
+
+
+# Two stacks worth the same can differ by about 1e-16 QALYs once their parts are
+# added up. This is the least the searches count: 30 microseconds of life.
+SMALLEST_MARGINAL_QALY = 1e-12
+
+
+def _marginal_qaly(candidate_total: float, current_total: float) -> float:
+    """What a step adds to a stack, zero if it could be rounding alone."""
+    marginal = candidate_total - current_total
+    return marginal if abs(marginal) >= SMALLEST_MARGINAL_QALY else 0.0
 
 
 def find_optimal_portfolio_with_costs(
@@ -500,6 +399,7 @@ def find_optimal_portfolio_with_costs(
     item_qol_qalys: Optional[Dict[str, float]] = None,
     mortality_qaly_fn: Optional[Callable[[float], float]] = None,
     exclusive_groups: Optional[Dict[str, str]] = None,
+    stack_loss_fn: Optional[Callable[[List[str]], float]] = None,
 ) -> List[Dict]:
     """
     Find optimal portfolio using cost-aware greedy selection.
@@ -539,11 +439,18 @@ def find_optimal_portfolio_with_costs(
         exclusive_groups: Optional map from intervention ID to a mutually
             exclusive group. A candidate is skipped while another member of
             its group is selected, preselected members included.
+        portfolio_qaly_ceiling: Optional soft cap on the selected stack's gains.
+        stack_loss_fn: Callback returning the QALYs (zero or more) that the harms
+            of a set of items take away, already netted in the inputs above. The
+            ceiling leaves them whole, so it needs this: a net value cannot say
+            how much of it is loss.
 
     Returns:
         List of dicts with step, added_intervention, marginal_qaly,
         marginal_net_value, total_qaly, total_cost, interaction_penalty_qaly
     """
+    if portfolio_qaly_ceiling is not None and stack_loss_fn is None:
+        raise ValueError("portfolio_qaly_ceiling needs stack_loss_fn")
     preselected = [
         item_id for item_id in (preselected or []) if item_id in single_qalys
     ]
@@ -579,6 +486,13 @@ def find_optimal_portfolio_with_costs(
             penalty_cache[key] = float(stack_interaction_penalty_fn(item_ids))
         return penalty_cache[key]
 
+    def _capped_qaly(raw_total: float, item_ids: List[str]) -> float:
+        if portfolio_qaly_ceiling is None or stack_loss_fn is None:
+            return raw_total
+        return _saturate_total_qaly(
+            raw_total, portfolio_qaly_ceiling, float(stack_loss_fn(item_ids))
+        )
+
     def _total_cost_value(item_ids: List[str]) -> float:
         if marginal_cost_value_fn is None:
             return sum(cost_values.get(item_id, 0.0) for item_id in item_ids)
@@ -608,9 +522,7 @@ def find_optimal_portfolio_with_costs(
         current_raw_total_qaly = _base_total_qaly(selected) + _interaction_penalty(
             selected
         )
-        current_total_qaly = _saturate_total_qaly(
-            current_raw_total_qaly, portfolio_qaly_ceiling
-        )
+        current_total_qaly = _capped_qaly(current_raw_total_qaly, selected)
         current_interaction_penalty = _interaction_penalty(selected)
         current_total_cost_value = _total_cost_value(selected)
         taken_groups = _taken_exclusive_groups(selected, exclusive_groups)
@@ -624,11 +536,10 @@ def find_optimal_portfolio_with_costs(
             candidate_raw_total_qaly = (
                 candidate_base_total_qaly + candidate_interaction_penalty
             )
-            candidate_total_qaly = _saturate_total_qaly(
-                candidate_raw_total_qaly,
-                portfolio_qaly_ceiling,
+            candidate_total_qaly = _capped_qaly(
+                candidate_raw_total_qaly, candidate_selected
             )
-            marginal_qaly = candidate_total_qaly - current_total_qaly
+            marginal_qaly = _marginal_qaly(candidate_total_qaly, current_total_qaly)
 
             candidate_total_cost_value = _total_cost_value(candidate_selected)
             marginal_cost_value = candidate_total_cost_value - current_total_cost_value
@@ -782,7 +693,7 @@ def rank_interventions_by_marginal_cost_per_qaly(
             candidate_total_qaly = (
                 candidate_base_total_qaly + candidate_interaction_penalty
             )
-            marginal_qaly = candidate_total_qaly - current_total_qaly
+            marginal_qaly = _marginal_qaly(candidate_total_qaly, current_total_qaly)
             if marginal_qaly <= 0:
                 continue
 
@@ -831,83 +742,3 @@ def rank_interventions_by_marginal_cost_per_qaly(
         )
 
     return ranking
-
-
-def find_optimal_portfolio_from_qalys(
-    single_qalys: Dict[str, float],
-    max_interventions: int = 10,
-    exclude: Optional[List[str]] = None,
-    exclusive_groups: Optional[Dict[str, str]] = None,
-) -> List[Dict]:
-    """
-    Find optimal portfolio using only precomputed QALYs (no Intervention objects needed).
-
-    Simplified version for frontend use. Exact ties in marginal QALY go to the
-    first id in sorted order.
-
-    Args:
-        single_qalys: Dict mapping intervention ID to single QALY gain
-        max_interventions: Maximum portfolio size
-        exclude: Intervention IDs to exclude (e.g., quit_smoking for never-smokers)
-        exclusive_groups: Optional map from intervention ID to a mutually
-            exclusive group; at most one member of a group is selected.
-
-    Returns:
-        List of dicts with step, added_intervention, marginal_qaly, total_qaly
-    """
-    exclude = set(exclude or [])
-    available = set(single_qalys.keys()) - exclude
-    selected: List[str] = []
-    portfolio_path: List[Dict] = []
-
-    for step in range(min(max_interventions, len(available))):
-        if not available:
-            break
-
-        # Current total
-        current_total = (
-            estimate_combined_qaly_from_singles(
-                single_qalys,
-                selected,
-            )
-            if selected
-            else 0.0
-        )
-
-        # Find best next intervention
-        best_id = None
-        best_marginal = -float("inf")
-        best_total = 0.0
-
-        taken_groups = _taken_exclusive_groups(selected, exclusive_groups)
-        for int_id in sorted(available):
-            if _blocked_by_exclusive_group(int_id, taken_groups, exclusive_groups):
-                continue
-            candidate = selected + [int_id]
-            candidate_total = estimate_combined_qaly_from_singles(
-                single_qalys,
-                candidate,
-            )
-            marginal = candidate_total - current_total
-
-            if marginal > best_marginal:
-                best_marginal = marginal
-                best_id = int_id
-                best_total = candidate_total
-
-        if best_id is None or best_marginal <= 0:
-            break
-
-        selected.append(best_id)
-        available.remove(best_id)
-        portfolio_path.append(
-            {
-                "step": step + 1,
-                "added_intervention": best_id,
-                "marginal_qaly": best_marginal,
-                "total_qaly": best_total,
-                "selected_interventions": selected.copy(),
-            }
-        )
-
-    return portfolio_path

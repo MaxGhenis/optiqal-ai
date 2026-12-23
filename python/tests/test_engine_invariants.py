@@ -224,9 +224,10 @@ def enumerate_event_loss(survival, exposure, discount, p, loss, max_events):
 def draws(intervention, profile, **kwargs):
     kwargs.setdefault("n_simulations", 16)
     kwargs.setdefault("random_state", 0)
-    return simulate_qaly_profile_vectorized(
+    result, qaly_draws = simulate_qaly_profile_vectorized(
         intervention, profile, return_qaly_gains=True, **kwargs
     )
+    return result, qaly_draws.net()
 
 
 profiles = st.builds(
@@ -1277,7 +1278,7 @@ def test_one_item_stack_matches_the_same_item_with_a_null_partner():
 @pytest.mark.parametrize("allocation", ["per_item", "split_across_matches"])
 def test_shared_interaction_rule_is_charged_once_for_the_stack(allocation):
     rule = InteractionRule(
-        "sedation_stack",
+        "shared_rule",
         requires_tags=["sedating"],
         minimum_matches=2,
         allocation=allocation,

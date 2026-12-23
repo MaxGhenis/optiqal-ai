@@ -56,6 +56,7 @@ from optiqal.protocol_personalization import (
     load_protocol_context,
     load_protocol_profile,
 )
+from optiqal.simulate import QalyDraws
 
 
 def test_protocol_profile_has_single_active_source_of_truth():
@@ -441,13 +442,14 @@ def test_structured_simulation_uses_mean_centered_hr_lognormal(monkeypatch):
 
     def fake_simulate(intervention, *args, **kwargs):
         captured["hazard_ratio"] = intervention.mortality.hazard_ratio
-        return SimpleNamespace(
+        result = SimpleNamespace(
             mean=0.0,
             expected_harm_qalys=0.0,
             expected_interaction_harm_qalys=0.0,
             prob_positive=0.5,
             prob_negative=0.5,
-        ), [0.0]
+        )
+        return result, QalyDraws(np.zeros(1))
 
     monkeypatch.setattr(
         protocol_ground_up,
@@ -1155,7 +1157,7 @@ def test_estimate_item_samples_qol_overlay_uncertainty(monkeypatch):
             "simulated_qaly": 0.0,
             "p_benefit": 0.5,
             "p_harm": 0.5,
-            "qaly_draws": np.zeros(protocol_ground_up.N_SIMULATIONS),
+            "qaly_draws": QalyDraws(np.zeros(protocol_ground_up.N_SIMULATIONS)),
             "profile_effect_multiplier": 1.0,
             "effective_observed_hr": 1.0,
         }
