@@ -13,10 +13,10 @@ import os
 import sqlite3
 import time
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field, replace
-from datetime import date
+from dataclasses import asdict, dataclass, field, fields, replace
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -39,13 +39,18 @@ from .intervention import (
     item_interaction_rules,
 )
 from .priors import load_priors
-from .profile import Profile
+from .profile import BP_STATUSES_HYPERTENSIVE, BP_STATUSES_KNOWN, Profile
 from .protocol_overlap import OverlapMode, ProtocolInteractionEvaluator
 from .provisional_params import (
     EIGHT_SLEEP_POD6_SANITY_RANGE,
     EIGHT_SLEEP_POD6_UPGRADE_ID,
     L_THEANINE_BEDTIME_ID,
     L_THEANINE_BEDTIME_SANITY_RANGE,
+)
+from .publishing import (
+    LOG_NOT_READ,
+    PRIVATE_INPUTS_NOTE,
+    without_private_inputs,
 )
 from .qol_annotations import (
     general_qol_evidence_for,
@@ -56,6 +61,12 @@ from .reference_case import (
     DEFAULT_REFERENCE_CASE,
     get_public_health_utility_weight,
     utility_reference_case_status,
+)
+from .self_report import (
+    SELF_REPORT_ENV,
+    SelfReportedRoutine,
+    self_reported_routine_from_env,
+    self_reported_routine_from_payload,
 )
 from .simulate import simulate_qaly_profile_vectorized
 from .sleep import (
@@ -102,8 +113,11 @@ ACTIONABLE_STATUSES = {"considering", "testing", "watching"}
 CURRENT_STACK_STATUSES = {"taking", "testing"}
 # What a catalog item can take from the protocol file. Both are published, so a
 # value from outside these lists stops the run. An item listed twice takes its
-# last entry, and one with no time of day has none.
-PROTOCOL_STATUSES = tuple(sorted(ACTIONABLE_STATUSES | CURRENT_STACK_STATUSES))
+# last entry, and one with no time of day has none. A stopped item is neither in
+# the stack nor a candidate for it.
+PROTOCOL_STATUSES = tuple(
+    sorted({"stopped"} | ACTIONABLE_STATUSES | CURRENT_STACK_STATUSES)
+)
 PROTOCOL_TIMES_OF_DAY = (
     "anytime",
     "bedtime",
@@ -212,6 +226,27 @@ class ProtocolContext:
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
     residual_mode: ResidualMode = "evidence_rule"
+    # A run that uses the private inputs writes the blood-pressure status and
+    # day counts. This adds the mean readings and their dates.
+    publish_bp_readings: bool = False
+    # Alcohol intake and blood pressure are private. Unless this is set,
+    # ``main`` values its output without them, so the output cannot depend on
+    # them. See optiqal/publishing.py.
+    publish_personal_inputs: bool = False
+    # Off: ``load_baseline`` leaves the blood-pressure and alcohol logs closed.
+    # ``publishing.without_private_inputs`` turns it off.
+    read_private_logs: bool = True
+    # The person's declared answers (alcohol, BP medication, chance of
+    # hypertension; source
+    # "self_report"). One precedence for every answer: a value set on
+    # ``profile`` in code wins, then this self-report, then health.db's log.
+    # None = nothing declared, so each is unknown.
+    self_reported_routine: SelfReportedRoutine | None = None
+    # ``(declared, resolved)`` profiles, kept by ``apply_profile_inputs`` when it
+    # writes the resolved blood-pressure and alcohol inputs into ``profile``.
+    # Those are not declarations, so change an answer with ``update_profile``.
+    # None = ``profile`` is still as declared.
+    profile_resolution: tuple[Profile, Profile] | None = None
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -434,22 +469,27 @@ def _apply_protocol_confounding_priors(
     return resolved
 
 
-def resolve_protocol_context(context: ProtocolContext | None = None) -> ProtocolContext:
+def resolve_protocol_context(
+    context: ProtocolContext | None = None, *, private_answers: bool = True
+) -> ProtocolContext:
     """Return the provided protocol context or the default personalized context.
 
     The default points at Max's personal files under ``~``. Environment
     overrides let CI and other machines (which lack those files) redirect the
     health DB and protocol JSON to fixtures without code changes:
     ``OPTIQAL_HEALTH_DB`` and ``OPTIQAL_PROTOCOL_JSON``.
+
+    The repository is public, so the declared routine of the default context
+    comes from ``OPTIQAL_SELF_REPORT`` (a private JSON file path or inline
+    JSON); unset means nothing is declared. It is read here, on each call, and
+    not at all with ``private_answers=False``: a published run must not depend
+    on it, not even on whether it can be read.
     """
     if context is not None:
         return context
 
     health_db_override = os.environ.get("OPTIQAL_HEALTH_DB")
     protocol_json_override = os.environ.get("OPTIQAL_PROTOCOL_JSON")
-    if not health_db_override and not protocol_json_override:
-        return DEFAULT_PROTOCOL_CONTEXT
-
     return replace(
         DEFAULT_PROTOCOL_CONTEXT,
         health_db=(
@@ -461,6 +501,9 @@ def resolve_protocol_context(context: ProtocolContext | None = None) -> Protocol
             Path(protocol_json_override)
             if protocol_json_override
             else DEFAULT_PROTOCOL_CONTEXT.protocol_json
+        ),
+        self_reported_routine=(
+            self_reported_routine_from_env() if private_answers else None
         ),
     )
 
@@ -746,7 +789,7 @@ def build_glp1_phenotype_model(
     cardiometabolic_signal = clamp(
         0.45 * cardio_need
         + 0.25 * prediabetes_signal
-        + 0.20 * float(profile.has_hypertension)
+        + 0.20 * profile.expected_hypertension
         + 0.20 * diabetes_signal
         + 0.10 * float(profile.smoking_status == "current")
         + 0.10 * clamp((profile.age - 45) / 20.0, 0.0, 1.0),
@@ -840,9 +883,20 @@ def build_semaglutide_spec(
         else SEMAGLUTIDE_NOT_WEIGHT_INDICATED_PRIOR_KEY
     )
     conf_alpha, conf_beta = _protocol_confounding_prior_values(prior_key)
+    glycemic_gain = float(model["annual_glycemic_qol_gain"])
+    normal_weight_note = (
+        "Your BMI is in the normal range, so there is no weight or cardiovascular "
+        "benefit to carry over, and a small off-label lean-mass/appetite loss is "
+        "charged. "
+        + (
+            f"Raised blood sugar gives a glycemic gain of {glycemic_gain:.4f} "
+            "QALY/year before the evidence guard."
+            if glycemic_gain > 0
+            else "No raised blood sugar is on record, so there is no glycemic gain."
+        )
+    )
     phenotype_note = (
-        "No obesity, diabetes, hypertension, or strong cardiometabolic signal is present, "
-        "so benefits are zeroed except for a small off-label lean-mass/appetite downside."
+        normal_weight_note
         if not is_weight_indicated
         else (
             f"Modeled durable weight loss of "
@@ -856,8 +910,7 @@ def build_semaglutide_spec(
         log_sd=0.10,
         conf_alpha=conf_alpha,
         conf_beta=conf_beta,
-        qol_annual=float(model["annual_weight_qol_gain"])
-        + float(model["annual_glycemic_qol_gain"]),
+        qol_annual=float(model["annual_weight_qol_gain"]) + glycemic_gain,
         qol_penalty_annual=float(model["annual_lean_mass_penalty"])
         + float(model["annual_off_label_penalty"]),
         qol_years=10,
@@ -1037,6 +1090,8 @@ def profile_adjusted_observed_hr(observed_hr: float, multiplier: float) -> float
 def profile_payload(profile: Profile) -> dict[str, Any]:
     """Serialize profile fields without leaking derived genetic details."""
     payload = asdict(replace(profile, genetic_profile=None))
+    if profile.hypertension_probability is not None:
+        payload["has_hypertension"] = None  # unknown, and not "no"
     genetic_profile = getattr(profile, "genetic_profile", None)
     if genetic_profile is None:
         payload["genetic_profile"] = None
@@ -1812,6 +1867,664 @@ def _format_rei(sleep_study: dict[str, Any]) -> str:
     return "n/a" if value is None else f"{float(value):.1f}"
 
 
+# Hypertension prevalence, US adults, NHANES August 2021-August 2023.
+# Source: NCHS Data Brief No. 511, https://www.cdc.gov/nchs/products/databriefs/db511.htm
+# Hypertension = SBP >= 130 mm Hg or DBP >= 80 mm Hg or taking BP medication.
+# Men: 18-39 30.0% (26.2-34.1), 40-59 55.9% (50.6-61.1), 60+ 72.7% (68.8-76.4).
+# Women: 18-39 16.4% (12.6-21.0), 40-59 49.0% (45.8-52.3), 60+ 70.6% (67.2-73.8).
+# Rows are (min age, max age or None, prevalence). The brief covers adults; a
+# profile under 18 takes the 18-39 band.
+NCHS_DB511_HYPERTENSION_PREVALENCE: dict[
+    str, tuple[tuple[int, int | None, float], ...]
+] = {
+    "male": ((18, 39, 0.300), (40, 59, 0.559), (60, None, 0.727)),
+    "female": ((18, 39, 0.164), (40, 59, 0.490), (60, None, 0.706)),
+}
+# Hypertension treatment: share of adults WITH hypertension taking prescribed
+# BP medication, same brief and survey ("Data table for Figure 3").
+# Men: 18-39 10.1% (5.1-17.4), 40-59 46.3% (40.9-51.8), 60+ 67.4% (61.9-72.6).
+# Women: 18-39 21.4% (15.2-28.7), 40-59 48.0% (41.7-54.4), 60+ 70.5% (66.7-74.1).
+NCHS_DB511_HYPERTENSION_TREATMENT: dict[
+    str, tuple[tuple[int, int | None, float], ...]
+] = {
+    "male": ((18, 39, 0.101), (40, 59, 0.463), (60, None, 0.674)),
+    "female": ((18, 39, 0.214), (40, 59, 0.480), (60, None, 0.705)),
+}
+# Hypertension control: share of adults WITH hypertension whose readings are
+# under 130/80, same brief ("Data table for Figure 4"). By the brief's definition
+# every one of them takes BP medication.
+# Men: 18-39 3.1% (0.9-7.4), 40-59 13.6% (9.7-18.3), 60+ 32.4% (26.6-38.6).
+# Women: 18-39 7.2% (2.7-15.1), 40-59 23.2% (18.8-28.0), 60+ 26.4% (22.6-30.5).
+# The brief marks both 18-39 figures as below NCHS's standard for reliability.
+NCHS_DB511_HYPERTENSION_CONTROL: dict[
+    str, tuple[tuple[int, int | None, float], ...]
+] = {
+    "male": ((18, 39, 0.031), (40, 59, 0.136), (60, None, 0.324)),
+    "female": ((18, 39, 0.072), (40, 59, 0.232), (60, None, 0.264)),
+}
+NCHS_DB511_URL = "https://www.cdc.gov/nchs/products/databriefs/db511.htm"
+# Same definition as the prior, so a measured status and the prior agree.
+HYPERTENSION_SYSTOLIC_THRESHOLD = 130.0
+HYPERTENSION_DIASTOLIC_THRESHOLD = 80.0
+# health.db ``metrics`` keys accepted as blood pressure readings (mmHg).
+BP_SYSTOLIC_KEYS = (
+    "bp_systolic",
+    "blood_pressure_systolic",
+    "systolic_bp",
+    "systolic",
+)
+BP_DIASTOLIC_KEYS = (
+    "bp_diastolic",
+    "blood_pressure_diastolic",
+    "diastolic_bp",
+    "diastolic",
+)
+# Judgment: a reading outside these is not an adult's blood pressure in mmHg. It
+# is a slip, or another unit with the unit left out (120/80 mmHg is 16/11 kPa).
+BP_SYSTOLIC_RANGE = (60.0, 300.0)
+BP_DIASTOLIC_RANGE = (30.0, 200.0)
+# Judgment: classify on the readings of the last year. Each day's readings are
+# averaged first, then the days, so a day with many cuff readings counts once. A
+# component (systolic or diastolic) is usable only with readings on at least two
+# days. Either usable component at or above its threshold is high; normal needs
+# both usable and below; anything else leaves the readings undecided.
+BP_WINDOW_DAYS = 365
+BP_MIN_READING_DAYS = 2
+# Judgment: usual alcohol intake is the mean over the logged days of the last 90,
+# if there are at least two weeks of them. Unlogged days are unknown, not zero, so
+# a few entries, which are likely to be the days with drinks, say little.
+ALCOHOL_WINDOW_DAYS = 90
+ALCOHOL_MIN_LOGGED_DAYS = 14
+# Judgment: more drinks than this in one entry are a typing error.
+ALCOHOL_MAX_DRINKS_PER_DAY = 100.0
+
+
+def _age_band(
+    bands: tuple[tuple[int, int | None, float], ...], age: int
+) -> tuple[int, int | None, float]:
+    chosen = bands[0]
+    for band in bands:
+        if age >= band[0]:
+            chosen = band
+    return chosen
+
+
+def hypertension_prevalence_prior(
+    age: int, sex: str, *, untreated: bool = False, normal_readings: bool = False
+) -> dict[str, Any]:
+    """NCHS Data Brief 511 hypertension prevalence for an age and sex.
+
+    Give at most one thing that is known about the person: that they take no BP
+    medication (``untreated``), or that their readings are normal. The brief
+    defines hypertension as high readings or medication, so everyone without it is
+    untreated with normal readings, and with s the share of hypertensive adults who
+    look like this person, P(hypertension | looks like this) = p s / (p s + 1 - p).
+    Both together leave no hypertension under that definition.
+    """
+    if untreated and normal_readings:
+        raise ValueError("no BP medication and normal readings settle the status")
+    low, high, prevalence = _age_band(NCHS_DB511_HYPERTENSION_PREVALENCE[sex], age)
+    prior = {
+        "probability": prevalence,
+        "sex": sex,
+        "age_band": f"{low}+" if high is None else f"{low}-{high}",
+        "definition": "SBP >= 130 or DBP >= 80 mm Hg, or taking BP medication",
+        "conditioned_on": None,
+        "source": NCHS_DB511_URL,
+    }
+    if untreated:
+        share = 1.0 - _age_band(NCHS_DB511_HYPERTENSION_TREATMENT[sex], age)[2]
+        known = "taking no BP medication"
+    elif normal_readings:
+        share = _age_band(NCHS_DB511_HYPERTENSION_CONTROL[sex], age)[2]
+        known = "normal readings"
+    else:
+        return prior
+    return {
+        **prior,
+        "probability": prevalence * share / (prevalence * share + 1.0 - prevalence),
+        "population_probability": prevalence,
+        "share_of_hypertensives": share,
+        "conditioned_on": known,
+    }
+
+
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table,),
+        ).fetchone()
+        is not None
+    )
+
+
+def _window_start(as_of: str | None, days: int) -> str:
+    """First ISO date of the ``days`` ending at ``as_of``; no date, no limit."""
+    if as_of is None:
+        return ""
+    return (date.fromisoformat(as_of[:10]) - timedelta(days=days - 1)).isoformat()
+
+
+def _log_day(value: Any) -> str | None:
+    """A log entry's day as an ISO date, or None when its date can't be read."""
+    try:
+        return date.fromisoformat(str(value)[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+def _log_number(value: Any, low: float, high: float) -> float | None:
+    """A logged number from ``low`` to ``high``, or None. No error repeats it."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if low <= number <= high else None
+
+
+def _bp_reading(row: sqlite3.Row) -> float | None:
+    """A reading in mmHg or with no unit, in the range of an adult's blood pressure."""
+    unit = "".join(c for c in str(row["unit"] or "").lower() if c not in " []()/._")
+    if unit not in {"", "mmhg"}:
+        return None
+    systolic = row["key"] in BP_SYSTOLIC_KEYS
+    return _log_number(
+        row["value"], *(BP_SYSTOLIC_RANGE if systolic else BP_DIASTOLIC_RANGE)
+    )
+
+
+def read_blood_pressure(conn: sqlite3.Connection, as_of: str | None) -> dict[str, Any]:
+    """Mean BP over the year of ``metrics`` readings up to ``as_of``, if any.
+
+    ``as_of`` is the run's last sleep night; newer readings count too. Means are of
+    daily means and are not rounded (classification uses them as is).
+    ``n_unusable`` counts the readings left out: those whose date can't be read, and
+    those that ``_bp_reading`` turns down.
+    """
+    empty = {
+        "n_days": 0,
+        "n_systolic_days": 0,
+        "n_diastolic_days": 0,
+        "n_unusable": 0,
+        "mean_systolic": None,
+        "mean_diastolic": None,
+        "first_date": None,
+        "last_date": None,
+        "source": "metrics",
+    }
+    if not _table_exists(conn, "metrics"):
+        return {**empty, "source": "no metrics table"}
+    keys = BP_SYSTOLIC_KEYS + BP_DIASTOLIC_KEYS
+    placeholders = ", ".join("?" for _ in keys)
+    rows = conn.execute(
+        f"SELECT date, LOWER(key) AS key, value, unit FROM metrics "
+        f"WHERE LOWER(key) IN ({placeholders}) AND value IS NOT NULL",
+        keys,
+    ).fetchall()
+    first = _window_start(as_of, BP_WINDOW_DAYS)
+    window, unusable = [], 0
+    for row in rows:
+        day, value = _log_day(row["date"]), _bp_reading(row)
+        if day is not None and day < first:
+            continue
+        if day is None or value is None:
+            unusable += 1
+        else:
+            window.append((day, row["key"], value))
+    if not window:
+        return {**empty, "n_unusable": unusable}
+
+    def daily_means(keys: tuple[str, ...]) -> list[float]:
+        by_day: dict[str, list[float]] = {}
+        for day, key, value in window:
+            if key in keys:
+                by_day.setdefault(day, []).append(value)
+        return [sum(values) / len(values) for values in by_day.values()]
+
+    systolic = daily_means(BP_SYSTOLIC_KEYS)
+    diastolic = daily_means(BP_DIASTOLIC_KEYS)
+    days = {day for day, _, _ in window}
+    return {
+        "n_days": len(days),
+        "n_systolic_days": len(systolic),
+        "n_diastolic_days": len(diastolic),
+        "n_unusable": unusable,
+        "mean_systolic": None if not systolic else sum(systolic) / len(systolic),
+        "mean_diastolic": None if not diastolic else sum(diastolic) / len(diastolic),
+        "first_date": min(days),
+        "last_date": max(days),
+        "source": "metrics",
+    }
+
+
+def read_alcohol_intake(conn: sqlite3.Connection, as_of: str | None) -> dict[str, Any]:
+    """Mean drinks/week over the logged days of the 90 up to ``as_of``, if any.
+
+    As for blood pressure, days after ``as_of`` count too, and ``n_unusable`` counts
+    the entries left out. Entries of one day are added up.
+    """
+    empty = {
+        "n_days": 0,
+        "n_unusable": 0,
+        "drinks_per_week": None,
+        "source": "nutrition.alcohol_drinks",
+    }
+    if not _table_exists(conn, "nutrition"):
+        return {**empty, "source": "no nutrition table"}
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(nutrition)")}
+    if "alcohol_drinks" not in columns:
+        return {**empty, "source": "no nutrition.alcohol_drinks column"}
+    first = _window_start(as_of, ALCOHOL_WINDOW_DAYS)
+    by_day: dict[str, float] = {}
+    unusable = 0
+    for row in conn.execute(
+        "SELECT date, alcohol_drinks FROM nutrition WHERE alcohol_drinks IS NOT NULL"
+    ):
+        day = _log_day(row["date"])
+        drinks = _log_number(row["alcohol_drinks"], 0.0, ALCOHOL_MAX_DRINKS_PER_DAY)
+        if day is not None and day < first:
+            continue
+        if day is None or drinks is None:
+            unusable += 1
+        else:
+            by_day[day] = by_day.get(day, 0.0) + drinks
+    if not by_day:
+        return {**empty, "n_unusable": unusable}
+    return {
+        "n_days": len(by_day),
+        "n_unusable": unusable,
+        "drinks_per_week": sum(by_day.values()) / len(by_day) * 7.0,
+        "source": "nutrition.alcohol_drinks",
+    }
+
+
+def _published_bp_readings(
+    blood_pressure: dict[str, Any], publish_readings: bool
+) -> dict[str, Any]:
+    """The readings block for the payload: counts always; means and dates
+    only when ``publish_readings`` is set."""
+    block = {
+        "n_days": int(blood_pressure.get("n_days") or 0),
+        "n_systolic_days": int(blood_pressure.get("n_systolic_days") or 0),
+        "n_diastolic_days": int(blood_pressure.get("n_diastolic_days") or 0),
+        "n_unusable": int(blood_pressure.get("n_unusable") or 0),
+        "window_days": BP_WINDOW_DAYS,
+        "source": blood_pressure.get("source"),
+        "published": bool(publish_readings),
+    }
+    if publish_readings:
+        for key in ("mean_systolic", "mean_diastolic"):
+            value = blood_pressure.get(key)
+            block[key] = None if value is None else round(float(value), 1)
+        block["first_date"] = blood_pressure.get("first_date")
+        block["last_date"] = blood_pressure.get("last_date")
+    return block
+
+
+def classify_blood_pressure(blood_pressure: dict[str, Any]) -> bool | None:
+    """High readings (True), normal ones (False) or undecided (None).
+
+    A component counts only with readings on ``BP_MIN_READING_DAYS`` days.
+    Either usable component at or above its threshold is high (130/80, as in the
+    NCHS 511 / ACC-AHA definition of hypertension); normal needs both usable and
+    below threshold.
+    """
+
+    def usable(days_key: str, mean_key: str) -> float | None:
+        mean = blood_pressure.get(mean_key)
+        if mean is None or int(blood_pressure.get(days_key) or 0) < BP_MIN_READING_DAYS:
+            return None
+        return float(mean)
+
+    sbp = usable("n_systolic_days", "mean_systolic")
+    dbp = usable("n_diastolic_days", "mean_diastolic")
+    if (sbp is not None and sbp >= HYPERTENSION_SYSTOLIC_THRESHOLD) or (
+        dbp is not None and dbp >= HYPERTENSION_DIASTOLIC_THRESHOLD
+    ):
+        return True
+    if sbp is not None and dbp is not None:
+        return False
+    return None
+
+
+BpMedicationSource = Literal["profile", "self_report"]
+
+
+def resolve_bp_medication(
+    profile: Profile,
+    routine: SelfReportedRoutine | None = None,
+) -> tuple[bool | None, BpMedicationSource | None]:
+    """Whether the person takes BP medication, and where that answer came from.
+
+    A value set on the profile itself (not ``None``) wins; otherwise the
+    declared self-report's ``taking_bp_medication``; otherwise unknown
+    (``(None, None)``). Every reader of the medication flag on the ground-up
+    path goes through this one helper, so they all see the same value.
+    """
+    if profile.taking_bp_medication is not None:
+        return profile.taking_bp_medication, "profile"
+    if routine is not None and routine.taking_bp_medication is not None:
+        return routine.taking_bp_medication, "self_report"
+    return None, None
+
+
+def _first_status_answer(
+    *sources: tuple[bool | None, float | None],
+) -> tuple[bool, float | None]:
+    """The first (diagnosed, probability) pair that says anything."""
+    for diagnosed, probability in sources:
+        if diagnosed or probability is not None:
+            return bool(diagnosed), probability
+    return False, None
+
+
+def _routine_probability(routine: SelfReportedRoutine | None) -> float | None:
+    return None if routine is None else routine.hypertension_probability
+
+
+def resolve_hypertension_input(
+    profile: Profile,
+    blood_pressure: dict[str, Any],
+    *,
+    publish_readings: bool = False,
+    routine: SelfReportedRoutine | None = None,
+    measured: bool | None = None,
+) -> dict[str, Any]:
+    """Hypertension status for the ground-up profile.
+
+    Hypertension is a blood pressure of 130/80 or more, or taking BP medication
+    (the definition of the survey behind the prior). The first of these decides:
+
+    1. a declared diagnosis (``profile.has_hypertension``);
+    2. declared BP medication: treated, whatever the readings say;
+    3. a declared ``hypertension_probability``, where 0 and 1 are answers and
+       settle the status, and anything between stays a guess;
+    4. high readings, or normal readings of a person who says they take no BP
+       medication (``measured`` passes on what readings already showed);
+    5. otherwise the status is unknown and takes the NCHS 511 prevalence for the
+       person's age and sex, among people who take no BP medication or who have
+       normal readings when that much is known.
+
+    Normal readings alone settle nothing, because medication may be what makes
+    them normal. ``has_hypertension=False`` says only that no diagnosis is
+    declared; ``hypertension_probability=0`` says that the person does not have
+    it. A value on the profile comes before the self-report's (``routine``).
+    ``has_hypertension`` and ``probability`` in the result are what the model uses
+    (``probability`` is set only when the status is not known).
+    """
+    taking_bp_medication, medication_source = resolve_bp_medication(profile, routine)
+    diagnosed, probability = _first_status_answer(
+        (profile.has_hypertension, profile.hypertension_probability),
+        (None, _routine_probability(routine)),
+    )
+    if measured is None:
+        measured = classify_blood_pressure(blood_pressure)
+    prior = hypertension_prevalence_prior(
+        profile.age,
+        profile.sex,
+        untreated=taking_bp_medication is False,
+        normal_readings=measured is False and taking_bp_medication is None,
+    )
+    result = {
+        "prior": prior,
+        "taking_bp_medication": taking_bp_medication,
+        "taking_bp_medication_source": medication_source,
+        "readings": _published_bp_readings(blood_pressure, publish_readings),
+        # What was said and measured, kept apart from the status it adds up to:
+        # one of them decides the status and hides the others, and a later reader
+        # may change that one.
+        "answers": {
+            "diagnosed": diagnosed,
+            "probability": probability,
+            "measured": measured,
+        },
+    }
+
+    if diagnosed:
+        status = "declared_hypertensive"
+    elif taking_bp_medication:
+        status = "treated_hypertensive"
+    elif probability is not None:
+        status = {0.0: "declared_normotensive", 1.0: "declared_hypertensive"}.get(
+            probability, "declared_probability"
+        )
+    elif measured:
+        status = "measured_hypertensive"
+    elif measured is False and taking_bp_medication is False:
+        status = "measured_normotensive"
+    else:
+        status = "unknown"
+        probability = prior["probability"]
+    settled = status in BP_STATUSES_KNOWN
+    return {
+        **result,
+        "status": status,
+        "has_hypertension": status in BP_STATUSES_HYPERTENSIVE,
+        "probability": None if settled else probability,
+        "needs_input": not settled,
+    }
+
+
+def resolve_alcohol_input(
+    profile: Profile,
+    intake: dict[str, Any],
+    routine: SelfReportedRoutine | None = None,
+) -> dict[str, Any]:
+    """Alcohol intake for the ground-up profile; unknown is "needs_input".
+
+    Precedence, as for BP medication: a value a caller set on the profile
+    itself; then the declared self-report (``routine``, source
+    ``"self_report"``); then ``nutrition.alcohol_drinks`` with at least
+    ``ALCOHOL_MIN_LOGGED_DAYS`` logged days; then unknown. A declared 0 is no
+    drinking, not unknown.
+    """
+    logged = {
+        "logged_n_days": int(intake.get("n_days") or 0),
+        "logged_n_unusable": int(intake.get("n_unusable") or 0),
+        "logged_drinks_per_week": intake.get("drinks_per_week"),
+        "logged_source": intake.get("source"),
+    }
+    if profile.alcohol_drinks_per_week is not None:
+        return {
+            **logged,
+            "status": "profile",
+            "source": "profile.alcohol_drinks_per_week",
+            "drinks_per_week": float(profile.alcohol_drinks_per_week),
+            "needs_input": False,
+        }
+    if routine is not None and routine.alcohol_drinks_per_week is not None:
+        return {
+            **logged,
+            "status": "self_report",
+            "source": routine.source,
+            "drinks_per_week": float(routine.alcohol_drinks_per_week),
+            "needs_input": False,
+        }
+    if logged["logged_n_days"] >= ALCOHOL_MIN_LOGGED_DAYS:
+        return {
+            **logged,
+            "status": "logged",
+            "source": intake.get("source"),
+            "drinks_per_week": float(intake["drinks_per_week"]),
+            "needs_input": False,
+        }
+    return {
+        **logged,
+        "status": "needs_input",
+        "source": intake.get("source"),
+        "drinks_per_week": None,
+        "needs_input": True,
+        "declared_input_env": SELF_REPORT_ENV,
+    }
+
+
+def declared_profile(context: ProtocolContext) -> Profile:
+    """``context.profile`` without what ``apply_profile_inputs`` wrote to it."""
+    if context.profile_resolution is None:
+        return context.profile
+    declared, resolved = context.profile_resolution
+    if context.profile != resolved:
+        raise ValueError(
+            "this profile was edited after its inputs were resolved, so an answer "
+            "that repeats a resolved value would be lost; use update_profile()"
+        )
+    return declared
+
+
+def update_profile(context: ProtocolContext, **answers: Any) -> ProtocolContext:
+    """``context`` with these profile fields declared, whatever they were before.
+
+    A diagnosis and a hypertension probability answer one question, so giving
+    either takes back the other. The result is as declared: run
+    ``apply_profile_inputs`` on it to resolve it.
+    """
+    status = {"has_hypertension": False, "hypertension_probability": None}
+    if status.keys() & answers.keys():
+        answers = {**status, **answers}
+    return replace(
+        context,
+        profile=replace(declared_profile(context), **answers),
+        profile_resolution=None,
+    )
+
+
+def self_report_for(
+    baseline: dict[str, Any], context: ProtocolContext | None
+) -> SelfReportedRoutine | None:
+    """The declared routine, answer by answer.
+
+    The context's answers win; the ones it leaves open come from the routine the
+    baseline recorded.
+    """
+    recorded = self_reported_routine_from_payload(baseline.get("self_reported_routine"))
+    declared = None if context is None else context.self_reported_routine
+    if declared is None or recorded is None:
+        return declared or recorded
+    return replace(
+        recorded,
+        **{
+            answer.name: getattr(declared, answer.name)
+            for answer in fields(declared)
+            if getattr(declared, answer.name) is not None
+        },
+    )
+
+
+def hypertension_input_for(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> dict[str, Any]:
+    """The hypertension input for ``context`` on ``baseline``.
+
+    Answer by answer, what the context declares wins, and the baseline supplies
+    what the context leaves open: what was measured, or answered when it was
+    loaded. The status is then resolved once, as if each question had had only
+    its latest answer from the start. The one reader of this input on the
+    ground-up path, so a new declaration is never overwritten by an older
+    baseline.
+
+    An open answer is not a "no": ``has_hypertension=False`` alone says nothing,
+    and ``hypertension_probability=0`` says "no". To take an answer back, load
+    the baseline again.
+    """
+    profile = declared_profile(context)
+    routine = context.self_reported_routine
+    stored = (baseline.get("profile_inputs") or {}).get("hypertension") or {}
+    answers = stored.get("answers") or {}
+    # A baseline that records the routine but resolved nothing from it.
+    recorded = self_report_for(baseline, None)
+    medication, source = resolve_bp_medication(profile, routine)
+    if medication is None:
+        medication = stored.get("taking_bp_medication")
+        source = stored.get("taking_bp_medication_source")
+    if medication is None:
+        medication, source = resolve_bp_medication(profile, recorded)
+    diagnosed, probability = _first_status_answer(
+        (profile.has_hypertension, profile.hypertension_probability),
+        (None, _routine_probability(routine)),
+        (answers.get("diagnosed"), answers.get("probability")),
+        (None, _routine_probability(recorded)),
+    )
+    resolved = resolve_hypertension_input(
+        replace(
+            profile,
+            has_hypertension=diagnosed,
+            hypertension_probability=probability,
+            taking_bp_medication=medication,
+        ),
+        {},
+        measured=answers.get("measured"),
+    )
+    resolved["taking_bp_medication_source"] = source
+    if "readings" in stored:
+        resolved["readings"] = stored["readings"]
+    return resolved
+
+
+def alcohol_input_for(
+    baseline: dict[str, Any], context: ProtocolContext
+) -> dict[str, Any]:
+    """The alcohol input for ``context`` on ``baseline``; see
+    :func:`hypertension_input_for`."""
+    stored = (baseline.get("profile_inputs") or {}).get("alcohol") or {}
+    profile = declared_profile(context)
+    routine = context.self_reported_routine
+    if (
+        profile.alcohol_drinks_per_week is None
+        and (routine is None or routine.alcohol_drinks_per_week is None)
+        and stored.get("drinks_per_week") is not None
+    ):
+        return stored
+    return resolve_alcohol_input(
+        profile,
+        {
+            "n_days": stored.get("logged_n_days"),
+            "drinks_per_week": stored.get("logged_drinks_per_week"),
+            "source": stored.get("logged_source"),
+        },
+        self_report_for(baseline, context),
+    )
+
+
+def apply_profile_inputs(
+    context: ProtocolContext,
+    baseline: dict[str, Any],
+) -> ProtocolContext:
+    """``context`` with the resolved profile inputs written into its profile.
+
+    The declared profile is kept beside it (``context.profile_resolution``), so
+    resolving again never reads a resolved value as a declaration. A baseline
+    without a ``profile_inputs`` block has nothing on record, so whatever the
+    context leaves open is unknown.
+    """
+    hypertension = hypertension_input_for(baseline, context)
+    alcohol = alcohol_input_for(baseline, context)
+    declared = declared_profile(context)
+    profile = replace(
+        declared,
+        has_hypertension=bool(hypertension["has_hypertension"]),
+        hypertension_probability=hypertension["probability"],
+        # The resolved medication answer (profile, else self-report), so the
+        # profile payload and later readers carry the value the status used.
+        taking_bp_medication=hypertension["taking_bp_medication"],
+        alcohol_drinks_per_week=alcohol["drinks_per_week"],
+    )
+    if profile == context.profile:
+        return context
+    return replace(context, profile=profile, profile_resolution=(declared, profile))
+
+
+def needs_input_flags(baseline: dict[str, Any]) -> list[str]:
+    """Profile inputs the model had to assume: not on record, or not read."""
+    inputs = baseline.get("profile_inputs") or {}
+    flags = []
+    if (inputs.get("hypertension") or {}).get("needs_input"):
+        flags.append("blood_pressure")
+    if (inputs.get("alcohol") or {}).get("needs_input"):
+        flags.append("alcohol_intake")
+    return flags
+
+
 def query_one(conn: sqlite3.Connection, sql: str) -> sqlite3.Row:
     row = conn.execute(sql).fetchone()
     if row is None:
@@ -1921,7 +2634,26 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         if has_product_mappings
         else {}
     )
+    if context.read_private_logs:
+        blood_pressure = read_blood_pressure(conn, anchor_date)
+        alcohol_intake = read_alcohol_intake(conn, anchor_date)
+    else:
+        blood_pressure = {"n_days": 0, "source": LOG_NOT_READ}
+        alcohol_intake = {"n_days": 0, "source": LOG_NOT_READ}
     conn.close()
+    profile_inputs = {
+        "hypertension": resolve_hypertension_input(
+            declared_profile(context),
+            blood_pressure,
+            publish_readings=(
+                context.publish_bp_readings and context.read_private_logs
+            ),
+            routine=context.self_reported_routine,
+        ),
+        "alcohol": resolve_alcohol_input(
+            declared_profile(context), alcohol_intake, context.self_reported_routine
+        ),
+    }
 
     measured_duration = combine_devices(sleep, sleep_months)
     measured_sleep = measured_duration.hours
@@ -2031,6 +2763,10 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "Creatinine": labs.get("Creatinine"),
         },
         "supplying_products": supplying_products,
+        "profile_inputs": profile_inputs,
+        "self_reported_routine": None
+        if context.self_reported_routine is None
+        else context.self_reported_routine.payload(),
         "derived": {
             "duration_construct": context.duration_construct,
             "combined_sleep_h": None
@@ -2100,6 +2836,28 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "kidney_caution": round(kidney_caution, 3),
         },
     }
+
+
+BP_STATUS_TEXT = {
+    "declared_hypertensive": "declared hypertensive",
+    "treated_hypertensive": "hypertensive, on BP medication",
+    "measured_hypertensive": "measured hypertensive from health.db readings",
+    "measured_normotensive": (
+        "normal health.db readings and no BP medication, so not hypertensive"
+    ),
+    "declared_normotensive": "declared not hypertensive",
+    "declared_probability": "not known (a declared probability)",
+    "unknown": "not known",
+}
+
+
+def garlic_personalization(hypertension_status: str) -> str:
+    """Garlic's personalization text, from the resolved hypertension status."""
+    return (
+        "Scaled by your lipid need (LDL/TG) only. Garlic's BP signal is clearest "
+        "in hypertensive adults, but BP is not a term in this estimate; your BP "
+        f"status: {BP_STATUS_TEXT[hypertension_status]}."
+    )
 
 
 def build_specs(
@@ -2450,8 +3208,8 @@ def build_specs(
                 qol_years=15,
                 low_qaly=0.0,
                 high_qaly=0.03,
-                personalization=(
-                    "Downweighted because garlic's BP signal is clearest in hypertensive adults and you are not documented hypertensive."
+                personalization=garlic_personalization(
+                    hypertension_input_for(baseline, context)["status"]
                 ),
                 rationale=(
                     "Garlic is a plausible small cardiometabolic adjunct, not a major longevity mover for you."
@@ -5165,6 +5923,102 @@ def sleep_lines(baseline: dict[str, Any]) -> list[str]:
     ]
 
 
+def _left_out(count: int) -> str:
+    return f" ({count} more could not be used)" if count else ""
+
+
+def _bp_means_text(readings: dict[str, Any]) -> str:
+    if not readings.get("published"):
+        return "means not published (`publish_bp_readings=False`)"
+    systolic, diastolic = readings["mean_systolic"], readings["mean_diastolic"]
+    if systolic is None or diastolic is None:
+        name, mean = (
+            ("systolic", systolic) if diastolic is None else ("diastolic", diastolic)
+        )
+        return f"mean {name} pressure {mean} mmHg"
+    return f"mean {systolic}/{diastolic} mmHg"
+
+
+def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
+    """Markdown lines for the BP and alcohol inputs; flags what is unknown."""
+    if not inputs:
+        return []
+    lines = []
+    htn = inputs["hypertension"]
+    readings = htn["readings"]
+    counts = (
+        f"{readings['n_systolic_days']} days of systolic and "
+        f"{readings['n_diastolic_days']} of diastolic readings"
+        + _left_out(readings["n_unusable"])
+    )
+    # Say where a declared medication answer came from when it was the
+    # self-report; a profile value keeps the wording it had.
+    medication_from_self_report = htn.get("taking_bp_medication_source") == (
+        "self_report"
+    )
+    if htn["status"] == "unknown":
+        prior = htn["prior"]
+        conditioned = (
+            f", {prior['conditioned_on']}" if prior.get("conditioned_on") else ""
+        )
+        if conditioned and medication_from_self_report:
+            conditioned += ", per the self-report"
+        treatment = (
+            f"modeled as the expectation over a {htn['probability']:.1%} prevalence prior "
+            f"(NCHS Data Brief 511, {prior['sex']} {prior['age_band']}{conditioned})"
+        )
+        if readings["source"] == LOG_NOT_READ:
+            why = f"{LOG_NOT_READ}, so"
+        elif htn["answers"]["measured"] is False:
+            why = (
+                f"{counts} are normal on average, which medication can also explain, so"
+            )
+        else:
+            why = f"{counts} in health.db don't settle it, so"
+        lines.append(
+            f"- Blood pressure: **needs input**; {why} hypertension status is "
+            f"unknown and {treatment}"
+        )
+    elif htn["status"].startswith("measured"):
+        lines.append(
+            f"- Blood pressure: {htn['status'].replace('_', ' ')} from {counts}; "
+            f"{_bp_means_text(readings)}"
+        )
+    elif htn["status"] == "declared_probability":
+        lines.append(
+            "- Blood pressure: **needs input**; modeled as the expectation over a "
+            f"declared {htn['probability']:.0%} chance of hypertension"
+        )
+    elif htn["status"] == "treated_hypertensive":
+        declared_by = "self-report" if medication_from_self_report else "profile"
+        lines.append(
+            f"- Blood pressure: hypertensive, on BP medication ({declared_by})"
+        )
+    else:
+        lines.append(f"- Blood pressure: {htn['status'].replace('_', ' ')}")
+    return lines + _render_alcohol_input_lines(inputs["alcohol"])
+
+
+def _render_alcohol_input_lines(alcohol: dict[str, Any]) -> list[str]:
+    if alcohol["needs_input"] and alcohol.get("source") == LOG_NOT_READ:
+        return [
+            f"- Alcohol intake: **needs input**; {LOG_NOT_READ}, so intake is unknown "
+            "(not assumed zero)"
+        ]
+    if alcohol["needs_input"]:
+        return [
+            "- Alcohol intake: **needs input**; no self-report, and "
+            f"{alcohol['logged_n_days']} logged days"
+            f"{_left_out(alcohol['logged_n_unusable'])} in the {ALCOHOL_WINDOW_DAYS} up "
+            f"to the last sleep night ({ALCOHOL_MIN_LOGGED_DAYS} needed), so intake is "
+            "unknown (not assumed zero)"
+        ]
+    return [
+        f"- Alcohol intake: {alcohol['drinks_per_week']:.1f} drinks/week "
+        f"({alcohol['status'].replace('_', ' ')})"
+    ]
+
+
 def render_markdown(payload: dict[str, Any]) -> str:
     lines: list[str] = []
     lines.append("# Protocol Ground-Up Estimates")
@@ -5218,6 +6072,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"HbA1c {payload['baseline']['labs']['HbA1c']}, Vitamin D {payload['baseline']['labs']['Vitamin D']}, "
         f"eGFR {payload['baseline']['labs']['eGFR']}, creatinine {payload['baseline']['labs']['Creatinine']}"
     )
+    lines.extend(render_profile_input_lines(payload["baseline"].get("profile_inputs")))
+    if payload["summary"].get("private_inputs_note"):
+        lines.append(f"- {payload['summary']['private_inputs_note']}")
     lines.append("")
     lines.append(
         f"- Reference-case audit: {payload['summary']['items_needing_utility_lineage']} "
@@ -5374,8 +6231,14 @@ def render_markdown(payload: dict[str, Any]) -> str:
 
 
 def main(context: ProtocolContext | None = None) -> None:
-    context = resolve_protocol_context(context)
+    # The default context is for publishing, so its private answers stay unread.
+    context = resolve_protocol_context(context, private_answers=False)
+    if not context.publish_personal_inputs:
+        context = without_private_inputs(context)
     baseline = load_baseline(context)
+    # Blood-pressure and alcohol inputs come from health.db; an unknown status
+    # becomes a prior expectation (or needs-input flag), never a silent "no".
+    context = apply_profile_inputs(context, baseline)
     specs = build_specs(baseline, context)
     specs.update(build_additional_specs(baseline, context))
     protocol_items = load_protocol_items(context)
@@ -5473,6 +6336,10 @@ def main(context: ProtocolContext | None = None) -> None:
         },
         "baseline": baseline,
         "summary": {
+            "needs_input": needs_input_flags(baseline),
+            "private_inputs_note": (
+                None if context.publish_personal_inputs else PRIVATE_INPUTS_NOTE
+            ),
             "n_items": len(estimates),
             "total_stack_qaly": current_state["total_qaly"],
             "total_stack_days": current_state["total_days"],

@@ -1,30 +1,252 @@
-"""What a ground-up run publishes from the protocol file.
+"""A published output is the same whatever the private inputs are.
 
-``main`` writes to a public site's data folder by default. Item statuses and times
-of day are published from the protocol file, and no other text in it may be. Every
-protocol entry here is made up.
+``main`` writes to a public site's data folder by default. Unless
+``publish_personal_inputs`` is set it runs without alcohol intake and blood pressure, so
+nothing it writes can depend on them: not a value, a text, a label, or which items are
+listed. All answers and protocol entries here are made up.
 """
 
+import contextlib
+import io
 import json
-from dataclasses import replace
+import shutil
+import sqlite3
+from dataclasses import fields, replace
+from datetime import date, timedelta
 from itertools import cycle
 
+import numpy as np
 import pytest
 
 from optiqal import protocol_ground_up as pgu
+from optiqal import publishing as pub
 from optiqal.catalog import CATALOG
+from optiqal.self_report import SelfReportedRoutine
 from optiqal.sleep_stack import SLEEP_DOMAIN_TIMES_OF_DAY, sleep_domain_reasons
 
 
+def _answers(profile=None, **routine):
+    """One set of private answers: profile fields and declared ones."""
+    return profile or {}, SelfReportedRoutine(**routine) if routine else None
+
+
+# Every kind of answer to every question, one at a time, then all together.
+ANSWERS = {
+    "alcohol_0": _answers(alcohol_drinks_per_week=0),
+    "alcohol_21": _answers(alcohol_drinks_per_week=21),
+    "alcohol_on_profile": _answers({"alcohol_drinks_per_week": 9.0}),
+    "medication_yes": _answers(taking_bp_medication=True),
+    "medication_no": _answers(taking_bp_medication=False),
+    "medication_on_profile": _answers({"taking_bp_medication": True}),
+    "diagnosis": _answers({"has_hypertension": True}),
+    "probability_0": _answers({"hypertension_probability": 0.0}),
+    "probability_guess": _answers({"hypertension_probability": 0.3}),
+    "hypertension_in_the_file": _answers(hypertension_probability=1),
+    "everything": _answers(
+        {"has_hypertension": True, "alcohol_drinks_per_week": 11.0},
+        alcohol_drinks_per_week=4.0,
+        taking_bp_medication=True,
+        hypertension_probability=0,
+    ),
+}
+
+
+def _context(answers, **changes):
+    profile, routine = answers
+    default = pgu.resolve_protocol_context(None)
+    return replace(
+        default,
+        profile=replace(default.profile, **profile),
+        self_reported_routine=routine,
+        **changes,
+    )
+
+
+@pytest.fixture(scope="module")
+def other_logs(tmp_path_factory):
+    """The synthetic health.db with different private logs in it.
+
+    High blood pressure and daily drinks are added; the rest of the file is the
+    same.
+    """
+    path = tmp_path_factory.mktemp("logs") / "other-logs.db"
+    shutil.copy(pgu.resolve_protocol_context(None).health_db, path)
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS metrics (date TEXT, key TEXT, value REAL, unit TEXT)"
+    )
+    conn.execute("DROP TABLE IF EXISTS nutrition")
+    conn.execute("CREATE TABLE nutrition (date TEXT, alcohol_drinks REAL)")
+    for offset in range(pgu.ALCOHOL_MIN_LOGGED_DAYS):
+        day = (date.today() - timedelta(days=offset)).isoformat()
+        for key, value in (
+            (pgu.BP_SYSTOLIC_KEYS[0], 151),
+            (pgu.BP_DIASTOLIC_KEYS[0], 96),
+        ):
+            conn.execute(
+                "INSERT INTO metrics (date, key, value, unit) VALUES (?, ?, ?, 'mmHg')",
+                (day, key, value),
+            )
+        conn.execute("INSERT INTO nutrition VALUES (?, 2)", (day,))
+    conn.commit()
+    conn.close()
+    return path
+
+
+def test_a_published_run_does_not_open_the_private_logs(monkeypatch):
+    """Not even to throw away what it reads: an error could show a reading."""
+
+    def opened(*args):
+        raise AssertionError("a private log was opened")
+
+    for reader in ("read_blood_pressure", "read_alcohol_intake"):
+        monkeypatch.setattr(pgu, reader, opened)
+    _loaded(_context(_answers()))
+    with pytest.raises(AssertionError, match="a private log was opened"):
+        pgu.load_baseline(_context(_answers()))
+
+
+def _loaded(context):
+    """What a published run is computed from: its context and its baseline."""
+    context = pub.without_private_inputs(context)
+    return replace(context, health_db=None), pgu.load_baseline(context)
+
+
+def test_the_private_inputs_are_off_by_default():
+    context = pgu.resolve_protocol_context(None)
+    assert context.publish_personal_inputs is False
+    # Every field that resolving the private inputs writes is cleared.
+    context = _context(ANSWERS["everything"])
+    applied = pgu.apply_profile_inputs(context, pgu.load_baseline(context))
+    for before in (context, _context(_answers())):
+        changed = {
+            field.name
+            for field in fields(applied.profile)
+            if getattr(applied.profile, field.name)
+            != getattr(before.profile, field.name)
+        }
+        assert changed <= pub.UNANSWERED.keys()
+
+
+@pytest.mark.parametrize("name", ANSWERS)
+def test_a_published_run_starts_from_the_same_inputs_whatever_the_answer(
+    name, other_logs
+):
+    """Everything after this point is computed from these two objects."""
+    nothing = _loaded(_context(_answers()))
+    assert _loaded(_context(ANSWERS[name])) == nothing
+    assert _loaded(_context(ANSWERS[name], health_db=other_logs)) == nothing
+
+
+def test_the_answers_and_logs_do_reach_a_private_run(other_logs):
+    """The test above would pass on inputs that no run ever read."""
+    plain = pgu.load_baseline(_context(_answers()))
+    for name in ANSWERS:
+        context = _context(ANSWERS[name])
+        applied = pgu.apply_profile_inputs(context, pgu.load_baseline(context))
+        assert (pgu.load_baseline(context), applied.profile) != (
+            plain,
+            pgu.apply_profile_inputs(_context(_answers()), plain).profile,
+        ), name
+    logs = pgu.load_baseline(_context(_answers(), health_db=other_logs))
+    assert logs["profile_inputs"]["hypertension"]["status"] == "measured_hypertensive"
+    assert logs["profile_inputs"]["alcohol"]["drinks_per_week"] == 14.0
+
+
 def _written(context, folder):
-    """The bytes of the two files ``main`` writes."""
+    """The bytes of the two files ``main`` writes, and of what it prints."""
     folder.mkdir()
     out = folder / "out.json", folder / "out.md"
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pgu, "N_SIMULATIONS", 64)
         patch.setattr(pgu.time, "perf_counter", lambda: 0.0)
-        pgu.main(replace(context, output_json=out[0], output_md=out[1]))
-    return tuple(path.read_bytes() for path in out)
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            pgu.main(replace(context, output_json=out[0], output_md=out[1]))
+    text = printed.getvalue().replace(str(folder), "")
+    return *(path.read_bytes() for path in out), text.encode()
+
+
+@pytest.fixture(scope="module")
+def nothing(tmp_path_factory):
+    """What is published when nothing is answered and the logs are the plain ones."""
+    return _written(_context(_answers()), tmp_path_factory.mktemp("out") / "nothing")
+
+
+def test_a_published_run_says_what_it_leaves_out(nothing):
+    payload, markdown = json.loads(nothing[0]), nothing[1].decode()
+    assert payload["summary"]["private_inputs_note"] == pub.PRIVATE_INPUTS_NOTE
+    assert f"- {pub.PRIVATE_INPUTS_NOTE}" in markdown
+    assert {"blood_pressure", "alcohol_intake"} <= set(
+        payload["summary"]["needs_input"]
+    )
+    assert markdown.count(pub.LOG_NOT_READ) >= 2
+    # What it values is the unknown status, not "no hypertension".
+    profile = pgu.resolve_protocol_context(None).profile
+    prior = pgu.hypertension_prevalence_prior(profile.age, profile.sex)
+    assert payload["profile"]["hypertension_probability"] == prior["probability"]
+
+
+def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
+    context = _context(
+        ANSWERS["medication_no"],
+        health_db=other_logs,
+        publish_personal_inputs=True,
+        publish_bp_readings=True,
+    )
+    written = _written(context, tmp_path / "out")
+    payload, markdown = json.loads(written[0]), written[1].decode()
+    assert payload["summary"]["private_inputs_note"] is None
+    assert payload["summary"]["needs_input"] == []
+    assert payload["profile"]["has_hypertension"] is True
+    assert payload["profile"]["taking_bp_medication"] is False
+    assert payload["profile"]["alcohol_drinks_per_week"] == 14.0
+    assert pub.PRIVATE_INPUTS_NOTE not in markdown
+    assert "mean 151.0/96.0 mmHg" in markdown
+    assert "- Alcohol intake: 14.0 drinks/week (logged)" in markdown
+
+
+@pytest.mark.parametrize(
+    "name, logs",
+    [
+        # One answer to each question, then the logs, then all of it at once.
+        ("alcohol_21", False),
+        ("alcohol_on_profile", False),
+        ("medication_yes", False),
+        ("diagnosis", False),
+        ("probability_0", False),
+        ("nothing", True),
+        ("everything", True),
+    ],
+)
+def test_the_published_files_do_not_change_with_an_answer(
+    tmp_path, nothing, other_logs, name, logs
+):
+    """End to end, byte for byte."""
+    changes = {"health_db": other_logs, "publish_bp_readings": True} if logs else {}
+    context = _context(ANSWERS.get(name) or _answers(), **changes)
+    for wrote, reference in zip(_written(context, tmp_path / "out"), nothing):
+        assert wrote.splitlines() == reference.splitlines()
+
+
+def test_a_new_context_field_is_sorted_into_private_or_not():
+    """A field added later has to be looked at before it can be published."""
+    private = {"profile", "profile_resolution", "self_reported_routine"}
+    private |= {"read_private_logs"}
+    not_private = {
+        "root",
+        "protocol_json",
+        "health_db",
+        "output_json",
+        "output_md",
+        "home_sleep_study",
+        "duration_construct",
+        "breathing_mortality_gate_override",
+        "overlap_mode",
+        "residual_mode",
+        "publish_bp_readings",
+        "publish_personal_inputs",
+    }
+    assert {f.name for f in fields(pgu.ProtocolContext)} == private | not_private
 
 
 @pytest.fixture
@@ -34,7 +256,7 @@ def protocol_file(tmp_path):
     def write(*entries, **sections):
         path = tmp_path / "protocol.json"
         path.write_text(json.dumps({**sections, "supplements": list(entries)}))
-        return replace(pgu.resolve_protocol_context(None), protocol_json=path)
+        return _context(_answers(), protocol_json=path)
 
     return write
 
@@ -77,7 +299,9 @@ def test_other_text_in_the_protocol_file_is_never_published(
     entries = [
         {
             "id": item_id,
-            "status": pgu.status_for_category(item.category),
+            "status": "stopped"
+            if item_id == ITEM
+            else pgu.status_for_category(item.category),
             "time_of_day": next(
                 bedtime if sleep_domain_reasons({"id": item_id}) else daytime
             ),
@@ -129,13 +353,16 @@ def test_an_item_has_only_these_fields(protocol_file):
         }
 
 
-@pytest.mark.parametrize("value", [NOTE, f"taking, {NOTE}", "taking,", "", None, 0, []])
+@pytest.mark.parametrize(
+    "value",
+    [NOTE, f"taking, {NOTE}", "taking,", "taking\u2028", "", None, 0, []],
+)
 def test_a_status_off_the_list_stops_the_run(value, protocol_file):
     with pytest.raises(ValueError) as error:
         pgu.load_protocol_items(protocol_file({"id": ITEM, "status": value}))
     assert str(error.value) == (
         f"{ITEM}: the protocol file's status must be one of "
-        "considering, taking, testing, watching"
+        "considering, stopped, taking, testing, watching"
     )
     assert error.value.__cause__ is error.value.__context__ is None
 
@@ -179,6 +406,54 @@ def test_a_file_that_cannot_be_read_stops_the_run_without_its_text(
     assert error.value.__cause__ is error.value.__context__ is None
 
 
+@pytest.mark.parametrize(
+    "entry", [{"notes": NOTE}, {"id": [NOTE]}, {"id": {NOTE: NOTE}}, NOTE, [NOTE]]
+)
+def test_an_entry_with_no_usable_id_stops_the_run_without_its_text(
+    entry, protocol_file
+):
+    with pytest.raises((KeyError, TypeError)) as error:
+        pgu.load_protocol_items(protocol_file(entry))
+    assert NOTE not in str(error.value)
+
+
+def test_a_stopped_item_is_neither_in_the_stack_nor_a_candidate(
+    protocol_file, monkeypatch
+):
+    listed = [
+        {"id": ITEM, "status": "stopped"},
+        {"id": "vitamin_d_2000", "status": "taking"},
+    ]
+    items = pgu.load_protocol_items(protocol_file(*listed))
+    assert next(item for item in items if item["id"] == ITEM)["status"] == "stopped"
+    assert "vitamin_d_2000" in pgu.active_state_item_ids(items)
+    assert ITEM not in pgu.active_state_item_ids(items)
+    assert ITEM not in pgu.optimizable_protocol_item_ids(items)
+    # Nor does the table of what to add or drop next list it.
+    monkeypatch.setattr(
+        pgu,
+        "evaluate_protocol_state",
+        lambda ids, *_: (
+            {"_draws": np.zeros(2), "modeled_total_cost": len(ids)}
+            | dict.fromkeys(("total_qaly", "stack_interaction_qaly"), 0.0)
+        ),
+    )
+    estimates = {
+        item["id"]: {
+            "name": item["id"],
+            "total_qaly": 0.0,
+            "reference_case_status": "",
+            "qaly_lineage": {"issues": []},
+        }
+        for item in items
+    }
+    rows = pgu.build_state_marginal_decision_table(
+        items, estimates, {}, protocol_file(*listed)
+    )
+    actions = {row["id"]: row["action"] for row in rows}
+    assert actions["vitamin_d_2000"] == "drop" and ITEM not in actions
+
+
 def test_a_listed_status_and_time_of_day_are_used(protocol_file):
     context = protocol_file(
         {"id": ITEM, "status": "watching", "time_of_day": "meal_1, meal_2"},
@@ -191,3 +466,23 @@ def test_a_listed_status_and_time_of_day_are_used(protocol_file):
         assert items[item_id]["time_of_day"] is None
         category = CATALOG[item_id].category
         assert items[item_id]["status"] == pgu.status_for_category(category)
+
+
+@pytest.mark.parametrize("report", ["{", '{"alcohol_drinks_per_week": -5}', "/no/file"])
+def test_a_private_answer_that_cannot_be_read_does_not_stop_a_published_run(
+    report, monkeypatch
+):
+    monkeypatch.setenv("OPTIQAL_SELF_REPORT", report)
+
+    class BaselineReachedError(Exception):
+        pass
+
+    def load_baseline(context):
+        assert context.self_reported_routine is None
+        raise BaselineReachedError
+
+    monkeypatch.setattr(pgu, "load_baseline", load_baseline)
+    with pytest.raises(BaselineReachedError):
+        pgu.main()
+    with pytest.raises(ValueError):
+        pgu.resolve_protocol_context(None)

@@ -7,6 +7,7 @@ from typing import Any
 from .profile import Profile
 from .protocol_ground_up import (
     ProtocolContext,
+    apply_profile_inputs,
     apply_spec_to_catalog_entry,
     build_additional_specs,
     build_specs,
@@ -45,17 +46,42 @@ def build_protocol_specs(
     baseline: dict[str, Any] | None = None,
     context: ProtocolContext | None = None,
 ) -> dict[str, Any]:
-    """Build personalized protocol assumptions keyed by item id."""
+    """Build personalized protocol assumptions keyed by item id.
+
+    Uses the same profile as ``protocol_ground_up.main``: the BP and alcohol
+    inputs ``load_baseline`` resolved (``baseline["profile_inputs"]``) are
+    applied first, so an unknown blood pressure reaches these specs.
+    """
     context = resolve_protocol_context(context)
     baseline = baseline or load_protocol_baseline(context)
+    context = apply_profile_inputs(context, baseline)
     specs = dict(build_specs(baseline, context))
     specs.update(build_additional_specs(baseline, context))
     return specs
 
 
 def load_protocol_profile() -> Profile:
-    """Load the canonical personalized profile used by the protocol pipeline."""
+    """The declared personalized profile, before health.db inputs are resolved.
+
+    This does not read health.db, so its blood-pressure and alcohol fields are
+    the declared ones. ``resolve_protocol_profile`` returns the profile the
+    pipeline actually models.
+    """
     return load_protocol_context().profile
+
+
+def resolve_protocol_profile(
+    baseline: dict[str, Any] | None = None,
+    context: ProtocolContext | None = None,
+) -> Profile:
+    """The profile the protocol pipeline models.
+
+    The declared profile with the hypertension status (or prior) and alcohol
+    intake that ``load_baseline`` resolved from health.db and the self-report.
+    """
+    context = resolve_protocol_context(context)
+    baseline = baseline or load_protocol_baseline(context)
+    return apply_profile_inputs(context, baseline).profile
 
 
 def apply_protocol_spec(

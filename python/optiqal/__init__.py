@@ -90,6 +90,7 @@ from .protocol_personalization import (
     load_protocol_profile,
     protocol_metadata_from_specs,
     protocol_sleep_estimate_from_baseline,
+    resolve_protocol_profile,
 )
 from .public_frontier_benchmark import (
     BENCHMARK_SCENARIOS_PATH,
@@ -244,6 +245,7 @@ __all__ = [
     "load_protocol_profile",
     "protocol_metadata_from_specs",
     "protocol_sleep_estimate_from_baseline",
+    "resolve_protocol_profile",
     "build_stack_interaction_penalty_fn",
     "expected_stack_interaction_qaly",
     "DEFAULT_REFERENCE_CASE",

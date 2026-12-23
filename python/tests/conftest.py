@@ -205,7 +205,12 @@ def pytest_configure(config):
     process *before* any test — including in each pytest-xdist worker, which a
     session-scoped autouse fixture races with. Respects an existing
     OPTIQAL_HEALTH_DB (e.g. a developer pointing at real data).
+
+    A developer's declared answers (OPTIQAL_SELF_REPORT) are always cleared, so
+    the default context declares nothing and tests that need an answer build a
+    synthetic one.
     """
+    os.environ.pop("OPTIQAL_SELF_REPORT", None)
     if os.environ.get("OPTIQAL_HEALTH_DB"):
         return
 
