@@ -320,7 +320,8 @@ def test_a_log_of_less_than_four_weeks_is_unknown(tmp_path):
     conn.close()
     assert not baseline.known
     text = ex.exercise_routine_summary(baseline)
-    assert "under 28 days before the anchor date (27)" in text
+    assert "not used (it starts 27 days before the anchor date" in text
+    assert "a weekly rate takes at least 28" in text
 
 
 def test_fixture_baseline_reads_the_window_ending_at_the_sleep_anchor():
@@ -380,13 +381,13 @@ def test_summary_ranges_are_ordered_and_roundtrip(rows, lift):
     ),
     extra=st.floats(1, 200),
 )
-def test_an_untyped_session_widens_only_the_upper_end(rows, extra):
+def test_an_untyped_session_never_moves_the_lower_end(rows, extra):
     before = ex.summarize_workouts(rows, anchor_date=ANCHOR)
     after = ex.summarize_workouts([*rows, ("activity", extra)], anchor_date=ANCHOR)
     low_before, high_before = before.aerobic_equivalent_minutes_range
     low_after, high_after = after.aerobic_equivalent_minutes_range
     assert low_after == pytest.approx(low_before)
-    assert high_after >= high_before - 1e-12
+    assert high_after > high_before
 
 
 @PROPERTY
@@ -451,6 +452,38 @@ def test_a_run_holds_no_more_than_one_lifting_session(sessions, minutes):
     declared = sr.DeclaredDose(sessions_per_week=sessions, minutes_per_session=20.0)
     routine = sr.SelfReportedRoutine(strength=declared)
     assert ex.lift_minutes_per_running_session(routine, log) == minutes
+
+
+@pytest.mark.parametrize(
+    "label, sessions, minutes",
+    [
+        *(("yoga", 24, 20.0), ("walking", 24, 20.0), ("activity", 24, 20.0)),
+        # Eight lifts in four weeks: the runs hold those that the log doesn't show.
+        *(("weightlifting", 2, 15.0), ("Strength_Training", 20, 0.0)),
+    ],
+)
+def test_only_lifting_the_log_shows_leaves_the_runs(label, sessions, minutes):
+    runs = [("running", 60.0)] * 12
+    routine = sr.SelfReportedRoutine(
+        strength=sr.DeclaredDose(sessions_per_week=2, minutes_per_session=30.0)
+    )
+
+    def lifting(rows):
+        log = ex.summarize_workouts(rows, anchor_date=ANCHOR, window_days=27)
+        return ex.lift_minutes_per_running_session(routine, log)
+
+    assert lifting(runs) == pytest.approx(20.0)
+    assert lifting([*runs, *[(label, 30.0)] * sessions]) == pytest.approx(minutes)
+
+
+def test_a_share_of_workouts_with_lifting_leaves_the_logged_lifts_out():
+    rows = [("running", 60.0)] * 12 + [("weightlifting", 30.0)] * 12
+    log = ex.summarize_workouts(rows, anchor_date=ANCHOR, window_days=27)
+    for share, minutes in ((1.0, 20.0), (0.75, 10.0), (0.5, 0.0)):
+        dose = sr.DeclaredDose(share_of_workouts=share, minutes_per_session=20.0)
+        routine = sr.SelfReportedRoutine(strength=dose)
+        lift = ex.lift_minutes_per_running_session(routine, log)
+        assert lift == pytest.approx(minutes)
 
 
 # ---------------------------------------------------------------------------
@@ -585,6 +618,23 @@ def test_undeclared_strength_uses_the_flagged_population_prior(routine):
     assert sd == pytest.approx(math.sqrt(p * (1 - p)) * -math.log(0.83))
     assert ex.strength_guideline_gain(dose) == pytest.approx(1 - p)
     assert dose.payload()["status"] == "unknown"
+    # The stack says nothing about the rest of the routine.
+    assert ex.strength_observed_hr(dose, in_stack=True) == (hr, sd)
+    assert ex.strength_guideline_gain(dose, in_stack=True) == pytest.approx(1 - p)
+
+
+def test_a_published_run_does_not_say_that_no_routine_is_declared():
+    log = ex.unknown_exercise_baseline(sr.NOT_READ)
+    strength, intervals = (
+        ex.resolve_strength_dose(None, log),
+        ex.resolve_interval_dose(None, log),
+    )
+    assert strength.reason == intervals.reason == sr.NOT_READ
+    for text in (
+        ex.strength_personalization(log, strength, 0.9),
+        ex.cardio_personalization(log, intervals, (0.0, 2.0), 1.0, 0.9),
+    ):
+        assert sr.NOT_READ in text and "Declare your" not in text
 
 
 def test_share_of_workouts_without_a_log_is_unknown():
@@ -646,7 +696,9 @@ def test_unknown_log_uses_the_flagged_population_prior(reason, anchor):
     assert ex.zone2_observed_hr(baseline, in_stack=True)[0] == zone2_hr
     assert ex.zone2_guideline_gain(baseline) == pytest.approx((1 - p_aer) * 0.5)
     summary = ex.exercise_routine_summary(baseline)
-    assert "unavailable" in summary and "population prior" in summary
+    assert "is not used" in summary and "population prior" in summary
+    text = ex.zone2_personalization(baseline, 0.2655, zone2_hr)
+    assert "adds 27% of the guideline to the rest of your routine, averaged" in text
 
 
 def test_missing_workouts_table_flows_to_flagged_specs(tmp_path):
@@ -658,10 +710,36 @@ def test_missing_workouts_table_flows_to_flagged_specs(tmp_path):
     specs = pg.build_exercise_specs(baseline, context)
     for item_id in EXERCISE_IDS:
         text = specs[item_id].personalization
-        assert "unavailable" in text or "unknown" in text, item_id
+        assert "is not used" in text or "unknown" in text, item_id
         assert specs[item_id].observed_hr < 1.0, item_id
     assert "population prior" in specs["strength_maintenance"].personalization
     assert "usually its highest value" in specs["hiit_2x_week"].personalization
+    assert "Declare your weekly" in specs["hiit_2x_week"].personalization
+
+
+def test_every_missing_exercise_input_has_a_line_in_the_report(tmp_path):
+    """A share of workouts is no number of sessions without a log to count them."""
+    no_log = _db_without_workouts(tmp_path)
+    counted = replace(EVERY_WORKOUT_LIFTING, intervals=LOW_ROUTINE.intervals)
+    for routine, missing in (
+        (None, ["Strength routine", "Interval routine", "Workout log"]),
+        (
+            EVERY_WORKOUT_LIFTING,
+            ["Strength routine", "Interval routine", "Workout log"],
+        ),
+        (counted, ["Strength routine", "Workout log"]),
+    ):
+        context = _context(health_db=no_log, self_reported_routine=routine)
+        baseline = pg.load_baseline(context)
+        lines = pg.render_exercise_input_lines(baseline)
+        assert [line[2:].split(":")[0] for line in lines] == missing
+        flags = pg.needs_input_flags(baseline)
+        assert [f for f in flags if "routine" in f or "log" in f] == [
+            name.lower().replace(" ", "_") for name in missing
+        ]
+        assert all("**needs input**" in line for line in lines)
+    context = _context(self_reported_routine=LOW_ROUTINE)
+    assert pg.render_exercise_input_lines(pg.load_baseline(context)) == []
 
 
 # ---------------------------------------------------------------------------
@@ -724,7 +802,24 @@ def test_zone2_text_states_the_lift_and_run_caveat():
     assert "can include lifting" in plain["zone2_cardio_2x_week"].personalization
     lifted = pg.build_exercise_specs(_baseline_for(EVERY_WORKOUT_LIFTING))
     text = lifted["zone2_cardio_2x_week"].personalization
-    assert "declared lifting minutes" in text
+    assert "takes 20 minutes of it out of each" in text
+    log = _log(39, minutes=30.0)
+    text = ex.zone2_personalization(log, 0.0, 0.95)
+    assert "Aerobic volume is 180 moderate-equivalent min/week" in text
+    assert "adds 0% of the guideline to the rest of your routine. Its" in text
+
+
+def test_strength_and_zone2_in_one_stack_add_up():
+    """Nothing they share is counted down, so the stack is worth both."""
+    both = ("strength_maintenance", "zone2_cardio_2x_week")
+    items, estimates, specs, context = _protocol(dict.fromkeys(both, "considering"))
+    assert {item["id"] for item in items} == set(both)
+    alone, together = (
+        [pg.evaluate_protocol_state(ids, estimates, specs, context) for ids in states]
+        for states in ([[both[0]], [both[1]]], [list(both)])
+    )
+    assert all(state["total_qaly"] > 0.0 for state in alone)
+    assert together[0]["_draws"] == pytest.approx(sum(s["_draws"] for s in alone))
 
 
 # ---------------------------------------------------------------------------
@@ -1136,23 +1231,14 @@ def test_the_run_reads_the_stack_for_zone2_and_says_what_a_swap_replaces(
         assert ("The item is in your stack" in text) == (not replaces)
 
 
-@pytest.mark.parametrize(
-    "new_id, taken",
-    [
-        ("doxepin_3mg", ("trazodone_50mg",)),
-        ("doxepin_3mg", ("trazodone_50mg", "suvorexant_10mg")),
-        ("oral_appliance_custom", ("apap_nightly",)),
-    ],
-)
-def test_a_new_item_takes_the_place_of_any_of_its_group_in_the_stack(new_id, taken):
-    """A swap also saves what the replaced items cost."""
+def _protocol(statuses):
+    """The protocol items with these statuses, their estimates and their specs."""
     context = _context()
     baseline = pg.load_baseline(context)
     specs = {
         **pg.build_specs(baseline, context),
         **pg.build_additional_specs(baseline, context),
     }
-    statuses = {**dict.fromkeys(taken, "taking"), new_id: "considering"}
     items = [
         {**item, "status": statuses[item["id"]]}
         for item in pg.load_protocol_items(context)
@@ -1164,6 +1250,21 @@ def test_a_new_item_takes_the_place_of_any_of_its_group_in_the_stack(new_id, tak
         )
         for item in items
     }
+    return items, estimates, specs, context
+
+
+@pytest.mark.parametrize(
+    "new_id, taken",
+    [
+        ("doxepin_3mg", ("trazodone_50mg",)),
+        ("doxepin_3mg", ("trazodone_50mg", "suvorexant_10mg")),
+        ("oral_appliance_custom", ("apap_nightly",)),
+    ],
+)
+def test_a_new_item_takes_the_place_of_any_of_its_group_in_the_stack(new_id, taken):
+    """A swap also saves what the replaced items cost."""
+    statuses = {**dict.fromkeys(taken, "taking"), new_id: "considering"}
+    items, estimates, specs, context = _protocol(statuses)
     table = pg.build_state_marginal_decision_table(items, estimates, specs, context)
     swap = next(row for row in table if row["id"] == new_id)
     assert (swap["action"], sorted(swap["replaces"])) == ("swap", sorted(taken))
@@ -1176,6 +1277,27 @@ def test_a_new_item_takes_the_place_of_any_of_its_group_in_the_stack(new_id, tak
         new["modeled_total_cost"] - old["modeled_total_cost"], abs=0.01
     )
     assert swap["delta_qaly"] == round(float(np.mean(new["_draws"] - old["_draws"])), 4)
+
+
+def test_the_best_stack_is_compared_with_everything_the_person_takes():
+    """Two sleeping pills can be in the stack, and the best stack has one at most."""
+    pills = {"trazodone_50mg": "taking", "doxepin_3mg": "testing"}
+    items, estimates, specs, context = _protocol(pills)
+    best = pg.optimize_protocol_state(
+        items, estimates, specs, context, objective="qaly"
+    )
+    assert set(best["initial_state"]["item_ids"]) == set(pills)
+    kept = set(best["recommended_state"]["item_ids"])
+    assert len(kept) <= 1
+    actions = best["actions_from_current"]
+    assert (actions["add"], set(actions["drop"])) == ([], set(pills) - kept)
+    now, then = (
+        pg.evaluate_protocol_state(ids, estimates, specs, context)
+        for ids in (list(pills), sorted(kept))
+    )
+    gain = float(np.mean(then["_draws"] - now["_draws"]))
+    assert gain > 0.0
+    assert best["delta_qaly"] == round(gain, 4)
 
 
 # ---------------------------------------------------------------------------
@@ -1226,10 +1348,14 @@ def test_hiit_3x_spec_penalty_grows_with_sleep_need(a, b):
 # ---------------------------------------------------------------------------
 # Spec level: mortality legs reach the simulation, null stays exact
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize("case", ["declared_low", "undeclared", "no_log"])
+@pytest.mark.parametrize(
+    "case", ["declared_low", "declared_full", "undeclared", "no_log"]
+)
 def test_specs_carry_mortality_legs_through_the_engine(case, tmp_path):
     if case == "declared_low":
         context = _context(self_reported_routine=LOW_ROUTINE)
+    elif case == "declared_full":
+        context = _context(self_reported_routine=EVERY_WORKOUT_LIFTING)
     elif case == "undeclared":
         context = _context()
     else:
@@ -1255,7 +1381,8 @@ def test_specs_carry_mortality_legs_through_the_engine(case, tmp_path):
             assert not entry.has_direct_mortality_effect, item_id
             assert result["mortality_qaly"] == 0.0, item_id
     for item_id in ("strength_maintenance", *CARDIO_IDS):
-        assert specs[item_id].observed_hr < 1.0, item_id
+        flat = case == "declared_full"
+        assert (specs[item_id].observed_hr == 1.0) == flat, item_id
 
 
 def test_declared_full_routine_makes_strength_and_intervals_flat():
@@ -1306,9 +1433,20 @@ def test_no_exercise_text_claims_a_daily_routine(routine):
         assert "already train" not in text.lower(), text
     for item_id in EXERCISE_IDS:
         assert "daily" not in CATALOG[item_id].notes.lower(), item_id
+
         annotation = GENERAL_QOL_EVIDENCE.get(item_id)
         if annotation is not None:
             assert "daily" not in annotation.note.lower(), item_id
+
+
+@pytest.mark.parametrize("item_id", EXERCISE_IDS)
+def test_a_public_note_says_what_the_item_does_in_plain_words(item_id):
+    """The public site shows these notes."""
+    entry = CATALOG[item_id]
+    for word in ("CRF", "mortality leg", "generic entry", "personal run", "per-MET"):
+        assert word not in entry.notes, word
+    assert ("no effect on mortality" in entry.notes) != (entry.hr_observed < 1.0)
+    assert "mortality" in entry.notes
 
 
 def test_text_is_generated_from_the_declared_routine():
@@ -1391,12 +1529,29 @@ def test_only_exercise_items_take_the_exercise_adjustments():
         assert entry.to_intervention().category == category, item_id
 
 
-def test_an_item_at_the_persons_own_dose_takes_no_activity_adjustment():
+def test_an_item_at_the_persons_own_dose_takes_no_activity_adjustment(monkeypatch):
     """The overlay already compares the item with what the person does."""
-    specs = _specs(_context(self_reported_routine=LOW_ROUTINE))
+    context = _context(self_reported_routine=LOW_ROUTINE)
+    baseline = pg.load_baseline(context)
+    specs = pg.build_exercise_specs(baseline, context)
+    simulated = []
+    simulate = pg.simulate_qaly_profile_vectorized
+
+    def seen(intervention, *args, **kwargs):
+        simulated.append(intervention.category)
+        return simulate(intervention, *args, **kwargs)
+
+    monkeypatch.setattr(pg, "simulate_qaly_profile_vectorized", seen)
     for item_id in EXERCISE_IDS:
         entry = pg.apply_spec_to_catalog_entry(CATALOG[item_id], specs[item_id])
         category = entry.to_intervention().category
+        pg.simulate_structured_qaly(
+            specs[item_id],
+            item_id,
+            sleep_estimate=pg.protocol_sleep_estimate_from_baseline_dict(baseline),
+            profile=context.profile,
+        )
+        assert simulated.pop() == category
         for level in ("sedentary", "light", "moderate", "active"):
             profile = Profile(40, "male", "obese", "never", False, activity_level=level)
             assert get_intervention_modifier(profile, category) == 1.0, item_id
@@ -1458,7 +1613,7 @@ def test_strength_and_aerobic_work_together_match_the_joint_estimate():
     assert 0.54 <= math.exp(both) <= 0.67
 
 
-def test_protocol_strength_qol_at_full_headroom_equals_the_generic_entry():
+def test_protocol_strength_qol_with_no_lifting_equals_the_generic_entry():
     routine = sr.SelfReportedRoutine(strength=sr.DeclaredDose(sessions_per_week=0.0))
     spec = pg.build_exercise_specs(_baseline_for(routine))["strength_maintenance"]
     assert spec.qol_annual == CATALOG["strength_maintenance"].qol_annual
@@ -1550,15 +1705,18 @@ def test_a_routine_with_other_lifting_needs_its_own_baseline():
         EVERY_WORKOUT_LIFTING,
         strength=sr.DeclaredDose(share_of_workouts=1.0, minutes_per_session=30.0),
     )
-    for routine in (None, LOW_ROUTINE, EVERY_WORKOUT_LIFTING, longer):
+    for routine in (None, EVERY_WORKOUT_LIFTING, longer):
         context = _context(self_reported_routine=routine)
         assert pg.build_exercise_specs(_baseline_for(routine), context)
-        for other in (LOW_ROUTINE, EVERY_WORKOUT_LIFTING, longer):
+        for other in (EVERY_WORKOUT_LIFTING, longer):
             if other is not routine:
                 with pytest.raises(ValueError, match="load the baseline with this"):
                     pg.build_exercise_specs(
                         _baseline_for(routine), _context(self_reported_routine=other)
                     )
+    # The log shows more lifts than this routine has, so no run holds one.
+    context = _context(self_reported_routine=LOW_ROUTINE)
+    assert pg.build_exercise_specs(_baseline_for(None), context)
     # A log that gives no aerobic volume has no lifting to take out.
     context = _context(self_reported_routine=longer)
     for log in (ex.unknown_exercise_baseline("no log"), _log(39, minutes=None)):

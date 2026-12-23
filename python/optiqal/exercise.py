@@ -37,7 +37,7 @@ from typing import Any, Collection, Iterable, Literal, Mapping
 
 import numpy as np
 
-from .self_report import DeclaredDose, SelfReportedRoutine
+from .self_report import NOT_READ, DeclaredDose, SelfReportedRoutine
 
 AerobicIntensity = Literal["moderate", "vigorous", "maybe"]
 DoseStatus = Literal["declared", "unknown"]
@@ -74,9 +74,8 @@ POPULATION_SHARE_MEETING_MSA = 0.310
 # own example); the other machine, outdoor and sport modes count as moderate,
 # which can understate a person's aerobic volume. A combined lift-and-run
 # session is often labelled "running", and then its lifting minutes overstate
-# aerobic volume. When the declared routine puts lifting inside workouts, the
-# low end of the aerobic range removes the declared lifting minutes from each
-# running session (``lift_minutes_per_running_session``).
+# aerobic volume. So the low end of the aerobic range takes the routine's lifting
+# out of the running sessions (``lift_minutes_per_running_session``).
 WORKOUT_LABELS: dict[str, AerobicIntensity | None] = {
     "weightlifting": None,
     "weight-lifting": None,
@@ -105,6 +104,13 @@ WORKOUT_LABELS: dict[str, AerobicIntensity | None] = {
     "activity": "maybe",
 }
 RUNNING_LABEL = "running"
+LIFTING_LABELS = (
+    "weightlifting",
+    "weight-lifting",
+    "powerlifting",
+    "strength-training",
+    "resistance-training",
+)
 
 
 def normalize_label(label: Any) -> str:
@@ -122,8 +128,8 @@ class ExerciseBaseline:
     """Weekly workout rates over the window, or an unknown marker.
 
     Every ``*_range`` is ``(low, high)`` per week: ``low`` counts only sessions
-    whose label settles the question (and removes any declared lifting from
-    running sessions), ``high`` adds every ambiguous session.
+    whose label settles the question (and takes out the lifting that running
+    sessions may hold), ``high`` adds every ambiguous session.
 
     A log can show how often someone trains and not for how long. Then
     ``volume_known`` is False, ``reason`` says why, the aerobic minutes are 0
@@ -139,6 +145,8 @@ class ExerciseBaseline:
     unmapped_labels: tuple[str, ...]
     lift_minutes_per_running_session: float = 0.0
     volume_known: bool = True
+    running_sessions: int = 0  # in the whole window, like ``total_sessions``
+    lifting_sessions: int = 0
 
     @property
     def weeks(self) -> float:
@@ -164,6 +172,8 @@ class ExerciseBaseline:
             "anchor_date": self.anchor_date,
             "window_days": self.window_days,
             "total_sessions": self.total_sessions,
+            "running_sessions": self.running_sessions,
+            "lifting_sessions": self.lifting_sessions,
             "aerobic_moderate_equivalent_minutes_per_week_range": pair(
                 self.aerobic_equivalent_minutes_range
             ),
@@ -204,6 +214,8 @@ def exercise_baseline_from_payload(
         anchor_date=payload.get("anchor_date"),
         window_days=int(payload["window_days"]),
         total_sessions=int(payload["total_sessions"]),
+        running_sessions=int(payload["running_sessions"]),
+        lifting_sessions=int(payload["lifting_sessions"]),
         aerobic_equivalent_minutes_range=pair(
             "aerobic_moderate_equivalent_minutes_per_week_range"
         ),
@@ -297,6 +309,7 @@ def summarize_workouts(
     aerobic = [0.0, 0.0]
     unmapped: set[str] = set()
     sessions = _session_lengths(rows)
+    labels = [label for label, _ in sessions]
     total = len(sessions)
     any_length = any(minutes is not None for _, minutes in sessions)
     volume_known = any_length
@@ -342,6 +355,8 @@ def summarize_workouts(
         aerobic_equivalent_minutes_range=(aerobic[0] / weeks, aerobic[1] / weeks),
         unmapped_labels=tuple(sorted(unmapped)),
         lift_minutes_per_running_session=lift,
+        running_sessions=labels.count(RUNNING_LABEL),
+        lifting_sessions=sum(label in LIFTING_LABELS for label in labels),
     )
 
 
@@ -351,7 +366,8 @@ def _logged_window_days(
     """The part of the window that a log started inside it covers, in days.
 
     The days before the first session on record say nothing about the person's
-    routine, so they don't count as weeks without exercise.
+    routine, so they don't count as weeks without exercise. The first session does
+    count, so a weekly habit reads about a tenth high on a log of four weeks.
     """
     first = conn.execute(
         "SELECT MIN(date(date)) FROM workouts WHERE date <= ?", (anchor_date,)
@@ -394,8 +410,8 @@ def load_exercise_baseline(
     window_days = _logged_window_days(conn, anchor_date, window_days)
     if window_days < MIN_WORKOUT_WINDOW_DAYS:
         return unknown_exercise_baseline(
-            f"it starts under {MIN_WORKOUT_WINDOW_DAYS} days before the anchor date "
-            f"({window_days})",
+            f"it starts {window_days} days before the anchor date, and a weekly rate "
+            f"takes at least {MIN_WORKOUT_WINDOW_DAYS}",
             anchor_date,
             window_days,
         )
@@ -445,6 +461,7 @@ class ResolvedDose:
             return None if value is None else round(value, 3)
 
         return {
+            "habit": self.habit,
             "status": self.status,
             "source": "self_report" if self.declared is not None else None,
             "reason": self.reason,
@@ -470,6 +487,8 @@ def resolve_declared_dose(
     positive share with no workout log to count, is unknown; a share of zero
     is zero sessions with or without a log. A declared session length, or else the
     default if there is one, stands even when the number of sessions is unknown.
+    A published run reads neither the log nor the routine, so its reason says that
+    and not that no routine is declared.
     """
     rate = baseline.workout_sessions_per_week
     minutes = None if declared is None else declared.minutes_per_session
@@ -480,7 +499,9 @@ def resolve_declared_dose(
         return ResolvedDose(
             habit=habit,
             status="unknown",
-            reason=f"no {habit} routine is declared",
+            reason=NOT_READ
+            if baseline.reason == NOT_READ
+            else f"no {habit} routine is declared",
             sessions_per_week=None,
             minutes_per_session=minutes,
             minutes_per_session_is_default=is_default,
@@ -497,8 +518,8 @@ def resolve_declared_dose(
             habit=habit,
             status="unknown",
             reason=(
-                f"{habit} is declared as a share of workouts, but there is no "
-                f"workout log to count sessions ({baseline.reason})"
+                f"{habit} is declared as a share of workouts, but the workout log "
+                f"gives no number of sessions ({baseline.reason})"
             ),
             sessions_per_week=None,
             minutes_per_session=minutes,
@@ -613,19 +634,19 @@ def resolve_strength_dose(
 def lift_minutes_per_running_session(
     routine: SelfReportedRoutine | None, baseline: ExerciseBaseline
 ) -> float:
-    """Declared lifting minutes that may sit inside each running session.
+    """The most lifting that a running session holds on average, in minutes.
 
-    Judgment: the declared share of workouts with lifting (a declared weekly
-    count is turned into a share of logged sessions, capped at 1) times the
-    declared or default minutes per session. Used only for the low end of
-    the aerobic range.
+    Judgment: the runs hold every lifting session of the routine that the log
+    doesn't file under a lifting label, one per run at most. The other workouts
+    change nothing. Used only for the low end of the aerobic range.
     """
     dose = resolve_strength_dose(routine, baseline)
-    rate = baseline.workout_sessions_per_week
-    if not dose.known or not rate or dose.minutes_per_session is None:
+    if not (dose.known and baseline.running_sessions and dose.minutes_per_session):
         return 0.0
-    share = min(1.0, float(dose.sessions_per_week) / rate)
-    return share * float(dose.minutes_per_session)
+    lifts = dose.sessions_per_week * baseline.weeks - baseline.lifting_sessions
+    return min(1.0, max(0.0, lifts) / baseline.running_sessions) * (
+        dose.minutes_per_session
+    )
 
 
 def msa_log_rr(minutes_per_week: float) -> float:
@@ -953,7 +974,7 @@ def exercise_routine_summary(
         "guideline, NHIS 2020)."
     )
     if not baseline.known:
-        log = f"Your workout log is unavailable ({baseline.reason}), {prior}"
+        log = f"Your workout log is not used ({baseline.reason}), {prior}"
     elif not baseline.volume_known:
         log = (
             f"Your workout log for the {baseline.window_days + 1} days to "
@@ -978,6 +999,11 @@ def exercise_routine_summary(
             clause = describe_dose(dose)
             text += " " + clause[0].upper() + clause[1:] + "."
     return text
+
+
+def _ask(dose: ResolvedDose, request: str) -> str:
+    """A request for the missing answer, unless the run would not read it."""
+    return "" if dose.reason == NOT_READ else f" {request}"
 
 
 def _stack_note(in_stack: bool, replaces: bool) -> str:
@@ -1019,8 +1045,8 @@ def strength_personalization(
             "adults meet the muscle-strengthening guideline (NHIS 2020). Two weekly "
             f"sessions of {dose.minutes_per_session:.0f} minutes then carry an observed "
             f"HR of {observed_hr:.3f} before "
-            "confounding shrinkage. Declare your weekly strength sessions to replace "
-            "the prior."
+            "confounding shrinkage."
+            + _ask(dose, "Declare your weekly strength sessions to replace the prior.")
         )
     doses = strength_item_minutes(dose, in_stack=in_stack)
     return (
@@ -1044,11 +1070,12 @@ def cardio_personalization(
 ) -> str:
     summary = exercise_routine_summary(baseline, intervals=dose)
     if not dose.known:
-        change = _stack_note(in_stack, replaces) + (
-            " Workout labels cannot show interval work, and no population share of "
+        change = (
+            _stack_note(in_stack, replaces)
+            + " Workout labels cannot show interval work, and no population share of "
             "adults doing it was found, so the item is priced as if you do none "
-            "outside your stack, which is usually its highest value. Declare your "
-            "weekly interval sessions to replace this."
+            "outside your stack, which is usually its highest value."
+            + _ask(dose, "Declare your weekly interval sessions to replace this.")
         )
     else:
         change = describe_change(
@@ -1070,9 +1097,10 @@ def zone2_personalization(
 ) -> str:
     summary = exercise_routine_summary(baseline)
     value = (
-        f" The item is {ZONE2_ITEM_MIN_PER_WEEK:.0f} minutes a week, which fill "
-        f"{guideline_gain:.0%} of the guideline. Its observed HR is {observed_hr:.3f} "
-        "before confounding shrinkage."
+        f" The item is {ZONE2_ITEM_MIN_PER_WEEK:.0f} minutes a week. It adds "
+        f"{guideline_gain:.0%} of the guideline to the rest of your routine"
+        f"{'' if baseline.volume_known else ', averaged over that prior'}. Its "
+        f"observed HR is {observed_hr:.3f} before confounding shrinkage."
     )
     if not baseline.volume_known:
         return summary + _stack_note(in_stack, False) + value
@@ -1080,9 +1108,9 @@ def zone2_personalization(
         value = " The item is in your stack, so it is part of your volume." + value
     volume = baseline.aerobic_equivalent_minutes_range
     caveat = (
-        " Running-labelled sessions can include lifting, so the low end removes "
-        f"up to {baseline.lift_minutes_per_running_session:.0f} declared lifting "
-        "minutes from each, and never more than the session's length."
+        " Running-labelled sessions can include lifting, so the low end takes "
+        f"{baseline.lift_minutes_per_running_session:.0f} minutes of it out of each, "
+        "and never more than the session's length."
         if baseline.lift_minutes_per_running_session > 0
         else " Running-labelled sessions can include lifting, which would make "
         "these minutes overstate aerobic volume."

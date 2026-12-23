@@ -28,9 +28,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .protocol_ground_up import ProtocolContext
 
-# ``source`` of a log that a published run does not open.
-LOG_NOT_READ = "not read for a published output"
-
 PRIVATE_INPUTS_NOTE = (
     "This output does not use private inputs: the declared routine, alcohol "
     "intake, blood pressure and workout log. It values every item as if those "

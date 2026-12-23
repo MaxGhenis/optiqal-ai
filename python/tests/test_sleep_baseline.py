@@ -543,7 +543,7 @@ def test_the_report_says_which_device_has_too_few_nights(snapshot):
     scores = "- Three-month Whoop recovery: too few nights; Eight Sleep score: 75"
     assert scores in sleep_lines(baseline)
     note = build_additional_specs(baseline, context)["hiit_1x_week"].personalization
-    assert "Whoop" not in note
+    assert note.startswith("Your Whoop has too few nights to show how often you train")
 
 
 def test_no_nights_at_all(snapshot):

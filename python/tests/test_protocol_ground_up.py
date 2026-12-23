@@ -162,14 +162,15 @@ def test_bundle_supplied_items_carry_no_standalone_cost():
         assert entry.effective_annual_cost() > 0
 
 
-def test_hiit_three_times_weekly_does_not_exceed_two_for_current_baseline():
+def test_a_third_interval_session_lowers_quality_of_life():
     baseline = load_baseline()
     specs = build_additional_specs(baseline)
 
     hiit_2 = specs["hiit_2x_week"]
     hiit_3 = specs["hiit_3x_week"]
 
-    assert hiit_3.qol_annual <= hiit_2.qol_annual
+    net_2, net_3 = (s.qol_annual - s.qol_penalty_annual for s in (hiit_2, hiit_3))
+    assert net_3 < net_2
     assert hiit_3.high_qaly <= hiit_2.high_qaly
 
 

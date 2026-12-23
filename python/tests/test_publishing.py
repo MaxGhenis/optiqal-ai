@@ -24,7 +24,12 @@ from optiqal import protocol_ground_up as pgu
 from optiqal import publishing as pub
 from optiqal.catalog import CATALOG
 from optiqal.profile import Profile
-from optiqal.self_report import SELF_REPORT_ENV, DeclaredDose, SelfReportedRoutine
+from optiqal.self_report import (
+    NOT_READ,
+    SELF_REPORT_ENV,
+    DeclaredDose,
+    SelfReportedRoutine,
+)
 from optiqal.sleep_stack import SLEEP_DOMAIN_TIMES_OF_DAY, sleep_domain_reasons
 
 
@@ -307,6 +312,13 @@ def nothing(tmp_path_factory):
 
 def test_a_published_run_says_what_it_leaves_out(nothing):
     payload, markdown = json.loads(nothing[0]), nothing[1].decode()
+    # Every missing input has its line, and none says that nothing was declared.
+    missing = payload["summary"]["needs_input"]
+    assert len(missing) == markdown.count("**needs input**") == 5
+    assert "routine is declared" not in markdown and "Declare your" not in markdown
+    # Strength is worth more than the range set before it had a mortality effect.
+    assert payload["summary"]["items_outside_range"] >= 1
+    assert "Outside range" in nothing[2].decode()
     assert payload["summary"]["private_inputs_note"] == pub.PRIVATE_INPUTS_NOTE
     assert f"- {pub.PRIVATE_INPUTS_NOTE}" in markdown
     assert {
@@ -316,7 +328,7 @@ def test_a_published_run_says_what_it_leaves_out(nothing):
         "interval_routine",
         "workout_log",
     } <= set(payload["summary"]["needs_input"])
-    assert markdown.count(pub.LOG_NOT_READ) >= 2
+    assert markdown.count(NOT_READ) >= 2
     # What it values is the unknown status, not "no hypertension".
     profile = pgu.resolve_protocol_context(None).profile
     prior = pgu.hypertension_prevalence_prior(profile.age, profile.sex)

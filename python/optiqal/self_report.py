@@ -34,6 +34,9 @@ from typing import Any, Literal, Mapping
 SELF_REPORT_ENV = "OPTIQAL_SELF_REPORT"
 SelfReportSource = Literal["self_report"]
 
+# Why an answer or a log is unknown in a run that writes a public file.
+NOT_READ = "not read for a published output"
+
 
 def optional_bool(value: Any, name: str) -> bool | None:
     """A yes, a no or None; an error doesn't repeat the value."""

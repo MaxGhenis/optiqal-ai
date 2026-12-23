@@ -49,7 +49,6 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_SANITY_RANGE,
 )
 from .publishing import (
-    LOG_NOT_READ,
     PRIVATE_INPUTS_NOTE,
     without_private_inputs,
 )
@@ -64,6 +63,7 @@ from .reference_case import (
     utility_reference_case_status,
 )
 from .self_report import (
+    NOT_READ,
     SELF_REPORT_ENV,
     SelfReportedRoutine,
     self_reported_routine_from_env,
@@ -2728,9 +2728,9 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         blood_pressure = read_blood_pressure(conn, anchor_date)
         alcohol_intake = read_alcohol_intake(conn, anchor_date)
     else:
-        exercise_baseline = ex.unknown_exercise_baseline(LOG_NOT_READ)
-        blood_pressure = {"n_days": 0, "source": LOG_NOT_READ}
-        alcohol_intake = {"n_days": 0, "source": LOG_NOT_READ}
+        exercise_baseline = ex.unknown_exercise_baseline(NOT_READ)
+        blood_pressure = {"n_days": 0, "source": NOT_READ}
+        alcohol_intake = {"n_days": 0, "source": NOT_READ}
     conn.close()
     profile_inputs = {
         "hypertension": resolve_hypertension_input(
@@ -3860,7 +3860,8 @@ def build_exercise_specs(
     stack = set(active_state_item_ids(load_protocol_items(context)))
     # Only the first interval item prints the strain numbers.
     strain_sentence = (
-        ""
+        "Your Whoop has too few nights to show how often you train hard, so that "
+        "doesn't lower the quality-of-life gain of interval work. "
         if training.get("high_strain_share") is None
         else f"Your six-month Whoop pattern shows avg strain {training['avg_strain']} with about "
         f"{round(100 * float(training['high_strain_share']))}% of days at >=14 strain, "
@@ -5884,12 +5885,16 @@ def optimize_protocol_state(
     max_steps: int = PROTOCOL_OPTIMIZER_MAX_STEPS,
     min_improvement: float = PROTOCOL_OPTIMIZER_MIN_IMPROVEMENT,
 ) -> dict[str, Any]:
-    """Greedy local search over full protocol states with exclusivity constraints."""
+    """Greedy local search over full protocol states with exclusivity constraints.
+
+    A stack can hold two items that don't go together, such as a sleeping pill the
+    person takes and one they test. The search then starts from the first of them,
+    but the changes and the actions are counted from the whole stack.
+    """
     universe_ids = optimizable_protocol_item_ids(protocol_items)
     exclusive_groups = exclusive_group_by_id(universe_ids)
-    initial_ids = feasible_protocol_state(
-        active_state_item_ids(protocol_items), exclusive_groups
-    )
+    stack_ids = _ordered_state_ids(active_state_item_ids(protocol_items))
+    current_ids = feasible_protocol_state(stack_ids, exclusive_groups)
     state_cache: dict[tuple[str, ...], dict[str, Any]] = {}
 
     def evaluate_ids(item_ids: list[str]) -> dict[str, Any]:
@@ -5903,9 +5908,8 @@ def optimize_protocol_state(
             )
         return state_cache[key]
 
-    current_ids = initial_ids
+    initial_state = evaluate_ids(stack_ids)
     current_state = evaluate_ids(current_ids)
-    initial_state = current_state
     current_objective_value = state_objective_value(current_state, objective, wtp)
     path: list[dict[str, Any]] = []
 
@@ -5953,7 +5957,7 @@ def optimize_protocol_state(
     delta_draws = current_state["_draws"] - initial_state["_draws"]
     delta_qaly = float(np.mean(delta_draws))
     delta_cost = protocol_state_cost(current_state) - protocol_state_cost(initial_state)
-    transition = state_transition_actions(initial_ids, current_ids)
+    transition = state_transition_actions(stack_ids, current_ids)
     return {
         "objective": objective,
         "wtp": wtp,
@@ -6124,6 +6128,28 @@ def _bp_means_text(readings: dict[str, Any]) -> str:
     return f"mean {systolic}/{diastolic} mmHg"
 
 
+def render_exercise_input_lines(baseline: dict[str, Any]) -> list[str]:
+    """Markdown lines for the training habits and workout log that are unknown."""
+    doses = baseline.get("exercise_doses") or {}
+    log = baseline.get("exercise_90d") or {}
+    assumed = {
+        "strength": "strength work takes the share of US adults who meet the guideline",
+        "intervals": "interval items are priced as if you do none outside your stack",
+    }
+    lines = [
+        f"- {doses[key]['habit'].capitalize()} routine: **needs input**; "
+        f"{doses[key]['reason']}, so {effect}"
+        for key, effect in assumed.items()
+        if key in doses and doses[key]["status"] == "unknown"
+    ]
+    if log.get("volume_known") is False:
+        lines.append(
+            f"- Workout log: **needs input**; {log['reason']}, so aerobic minutes take "
+            "the share of US adults who meet the guideline"
+        )
+    return lines
+
+
 def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
     """Markdown lines for the BP and alcohol inputs; flags what is unknown."""
     if not inputs:
@@ -6152,8 +6178,8 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
             f"modeled as the expectation over a {htn['probability']:.1%} prevalence prior "
             f"(NCHS Data Brief 511, {prior['sex']} {prior['age_band']}{conditioned})"
         )
-        if readings["source"] == LOG_NOT_READ:
-            why = f"{LOG_NOT_READ}, so"
+        if readings["source"] == NOT_READ:
+            why = f"{NOT_READ}, so"
         elif htn["answers"]["measured"] is False:
             why = (
                 f"{counts} are normal on average, which medication can also explain, so"
@@ -6185,9 +6211,9 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
 
 
 def _render_alcohol_input_lines(alcohol: dict[str, Any]) -> list[str]:
-    if alcohol["needs_input"] and alcohol.get("source") == LOG_NOT_READ:
+    if alcohol["needs_input"] and alcohol.get("source") == NOT_READ:
         return [
-            f"- Alcohol intake: **needs input**; {LOG_NOT_READ}, so intake is unknown "
+            f"- Alcohol intake: **needs input**; {NOT_READ}, so intake is unknown "
             "(not assumed zero)"
         ]
     if alcohol["needs_input"]:
@@ -6260,6 +6286,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"eGFR {payload['baseline']['labs']['eGFR']}, creatinine {payload['baseline']['labs']['Creatinine']}"
     )
     lines.extend(render_profile_input_lines(payload["baseline"].get("profile_inputs")))
+    lines.extend(render_exercise_input_lines(payload["baseline"]))
     if payload["summary"].get("private_inputs_note"):
         lines.append(f"- {payload['summary']['private_inputs_note']}")
     lines.append("")
@@ -6329,6 +6356,11 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.extend(render_current_stack_drop_table(payload["current_stack_drop_table"]))
     lines.append("")
     lines.append("## Decision Slices")
+    lines.append("")
+    lines.append(
+        "Each list values an item on its own. For an item that would replace one in "
+        "the stack, Marginal Decisions has the difference."
+    )
     lines.append("")
     lines.append("### Actionable By Total QALY")
     lines.append("")

@@ -1689,8 +1689,8 @@ _add(
         exclusive_group="cardio_mode",
         notes=(
             "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. "
-            "Modeled through modest CRF/VO2max utility plus a mortality leg: the expected VO2max gain over endurance work "
-            "priced through the per-MET fitness-mortality association, then shrunk by the exercise confounding prior."
+            "It raises fitness (VO2max) more than easy work does. That gain counts toward quality of life, and toward "
+            "mortality by way of cohort studies of fitness, cut for confounding."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/26243014/",
@@ -1712,8 +1712,8 @@ _add(
         exclusive_group="cardio_mode",
         notes=(
             "Structured interval training twice weekly, assumed to replace easier cardio. "
-            "Modeled as a somewhat larger CRF stimulus with diminishing marginal return, with a "
-            "CRF-mediated mortality leg shrunk by the exercise confounding prior."
+            "The second session raises fitness less than the first. The gain counts toward quality of life, and toward "
+            "mortality by way of cohort studies of fitness, cut for confounding."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/26243014/",
@@ -1736,7 +1736,8 @@ _add(
         exclusive_group="cardio_mode",
         notes=(
             "Three structured interval sessions weekly, assumed to replace easier cardio. "
-            "Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners."
+            "Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners. "
+            "It raises fitness no more than two sessions do, so its mortality effect is the same as theirs."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/26243014/",
@@ -1758,9 +1759,8 @@ _add(
         has_direct_mortality_effect=False,
         exclusive_group="cardio_mode",
         notes=(
-            "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace unstructured easier running. "
-            "Modeled as a small CRF and recovery-positive intervention. It replaces easy work at the same volume and "
-            "intensity, so the generic entry has no mortality leg. The personal run counts its 150 minutes as added volume."
+            "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace unstructured easier running "
+            "at the same volume and intensity. So it counts a small gain in quality of life and no effect on mortality."
         ),
         sources=[],
     )
@@ -1779,7 +1779,8 @@ _add(
         exclusive_group="cardio_mode",
         notes=(
             "One threshold/tempo-style run weekly, assumed to replace easier cardio. "
-            "Modeled as intermediate between easy cardio and HIIT for CRF benefit, including the CRF-mediated mortality leg."
+            "It raises fitness more than easy cardio and less than an interval session does. The gain counts toward quality "
+            "of life, and toward mortality by way of cohort studies of fitness, cut for confounding."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/26243014/",
@@ -1800,9 +1801,9 @@ _add(
         has_direct_mortality_effect=True,
         exclusive_group="strength_mode",
         notes=(
-            "Structured resistance training intended to preserve strength. The QoL claim is modeled conservatively because its "
-            "marginal value depends heavily on the training already in your routine. The mortality leg is the cohort "
-            "association of any resistance training vs none, shrunk by the exercise confounding prior."
+            "Structured resistance training intended to preserve strength. Its gain in quality of life is kept small, because "
+            "it depends heavily on the training already in your routine. Its effect on mortality comes from cohort studies "
+            "of any resistance training against none, cut for confounding."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/35599175/",

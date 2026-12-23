@@ -245,9 +245,10 @@ def simulate_combined_qaly(
     This creates a synthetic "combined intervention" with the combined
     hazard ratio and runs the standard simulation. Every member's part of the
     observed hazard ratio is shrunk by that member's own confounding prior. The
-    limit on the combined ratio applies before that, to what was observed. The
-    result for more than one member gives no causal fraction, because they may have
-    different ones.
+    limit on the combined ratio applies before that, to what was observed. So at
+    the limit, one more gain with a small causal share can lower a stack's value.
+    The result for more than one member gives no causal fraction, because they may
+    have different ones.
 
     The synthetic intervention carries every member's direct harms and the
     stack's interaction harms: its interaction tags are all members' tags
