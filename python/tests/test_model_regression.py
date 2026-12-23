@@ -293,7 +293,19 @@ def test_public_sleep_pathway_requires_meaningful_airway_signal():
             "n_simulations": 500,
         }
     )
-    assert no_sleep_issue["sleep_estimate"]["annual_qaly_loss"] == 0.0
+    # The expected duration burden (threshold SD around 7 h) leaves a small
+    # duration-only loss at exactly 7 h; every other component, the airway
+    # pathway included, stays at zero.
+    losses = no_sleep_issue["sleep_estimate"]["component_losses"]
+    assert {k: v for k, v in losses.items() if k != "duration"} == {
+        "continuity": 0.0,
+        "quality": 0.0,
+        "regularity": 0.0,
+        "daytime": 0.0,
+        "breathing": 0.0,
+    }
+    assert no_sleep_issue["sleep_estimate"]["annual_qaly_loss"] == losses["duration"]
+    assert losses["duration"] < 0.001
     assert no_sleep_issue["decision_states"] == []
     assert {
         step["added_intervention"] for step in no_sleep_issue["frontier"]
