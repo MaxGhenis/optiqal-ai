@@ -299,9 +299,20 @@ def test_an_unknown_status_has_its_own_key():
     "field", ["hypertension_probability", "alcohol_drinks_per_week"]
 )
 @pytest.mark.parametrize(
-    "value", ["0", "1", "private", True, -1, float("inf"), float("nan")]
+    "value",
+    [
+        "0",
+        "1",
+        "private",
+        True,
+        -1,
+        float("inf"),
+        float("nan"),
+        pytest.param(10**400, id="huge"),
+    ],
 )
 def test_a_number_on_the_profile_is_a_finite_one(field, value):
+    """And so is one in the self-report, which has the same check."""
     with pytest.raises(ValueError) as error:
         _profile(**{field: value})
     assert str(error.value).startswith(f"{field} must be a")
@@ -686,6 +697,8 @@ def test_the_semaglutide_note_matches_the_person(db_with, changes, glycemic):
     assert "benefits are zeroed" not in spec.personalization
     assert "is present" not in spec.personalization
     assert ("glycemic gain of" in spec.personalization) is glycemic
+    reason = "Diabetes or raised blood sugar gives" if glycemic else "No diabetes or"
+    assert reason in spec.personalization
     assert (spec.qol_annual > 0.0) is glycemic
     assert spec.qol_penalty_annual > 0.0
 

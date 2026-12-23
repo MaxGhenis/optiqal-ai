@@ -198,9 +198,12 @@ def test_declared_untreated_conditions_the_prior_only_when_status_unknown():
     assert measured["status"] == "measured_hypertensive"
 
 
-def test_profile_rejects_a_non_boolean_medication_flag():
-    with pytest.raises(ValueError):
-        _profile(taking_bp_medication="no")
+@pytest.mark.parametrize("answer", ["no", "false", 0, 0.3])
+@pytest.mark.parametrize("field", ["taking_bp_medication", "has_hypertension"])
+def test_profile_rejects_an_answer_that_is_not_yes_or_no(field, answer):
+    """``"no"`` would count as a yes."""
+    with pytest.raises(ValueError, match=f"^{field} must be true"):
+        _profile(**{field: answer})
 
 
 # --- reading the rows -------------------------------------------------------

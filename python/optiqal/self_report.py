@@ -44,7 +44,10 @@ def optional_number(value: Any, name: str, high: float = math.inf) -> float | No
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
     if not (math.isfinite(number) and 0 <= number <= high):
         limits = "0 or more" if math.isinf(high) else f"from 0 to {high:g}"
         raise ValueError(f"{name} must be a finite number, {limits}")

@@ -55,6 +55,8 @@ class Profile:
     def __post_init__(self) -> None:
         # The same checks as for a self-report. Numbers are kept as floats, and an
         # error doesn't repeat the answer.
+        if type(self.has_hypertension) is not bool:
+            raise ValueError("has_hypertension must be true or false")
         p, drinks = self.hypertension_probability, self.alcohol_drinks_per_week
         for name, value in {
             "hypertension_probability": optional_number(

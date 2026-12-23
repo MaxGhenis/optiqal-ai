@@ -859,9 +859,9 @@ def build_glp1_phenotype_model(
     """Phenotype-conditioned GLP-1 model for chronic semaglutide therapy.
 
     An unknown hypertension status takes the average of the effects under each
-    status. The need score and several effects have a cap, so the effect of an
-    average score would be another number. The hazard is averaged on the log scale,
-    which the transport multiplies.
+    status. The need score has a cap, so the effects of an average status would be
+    other numbers. The hazard is averaged on the log scale, which the transport
+    multiplies.
     """
     p = profile.expected_hypertension
     yes, no = (
@@ -2148,8 +2148,8 @@ def read_alcohol_intake(conn: sqlite3.Connection, as_of: str | None) -> dict[str
     """Mean drinks/week over the logged days of the 90 up to ``as_of``, if any.
 
     Days after ``as_of`` count too, and ``n_unusable`` counts the entries left out, as
-    for blood pressure. A row with no number of drinks is not an entry. Entries of one
-    day are added up.
+    for blood pressure. A row with the number of drinks left empty is not an entry.
+    Entries of one day are added up.
     """
     empty = {
         "n_days": 0,
