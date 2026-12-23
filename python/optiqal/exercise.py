@@ -6,12 +6,12 @@ at the rest (:func:`item_doses`). The person's dose comes from two places:
 
 * Strength and interval work come only from the declared routine
   (:class:`optiqal.self_report.SelfReportedRoutine`, source "self_report").
-  The workout log cannot show them: a wearable files a combined lift-and-run
+  The workout log can miss them: a wearable files a combined lift-and-run
   session under one sport label and tags other lifting as a generic
-  "activity", so no label count is evidence for or against either habit. An
-  undeclared habit is unknown and flagged. Strength then takes a population
-  prior. Intervals count as none outside the stack, because no population figure
-  was found.
+  "activity". So no label count sets either dose. Labels for lifting only decide
+  how much of the declared lifting comes out of the runs. An undeclared habit is
+  unknown and flagged. Strength then takes a population prior. Intervals count as
+  none outside the stack, because no population figure was found.
 * Aerobic volume (for zone 2) comes from the ``workouts`` table, read by an
   explicit label table, with ambiguous sessions kept as a stated range.
 
@@ -79,10 +79,11 @@ LIFTING_LABELS = (
 # ``unmapped_labels``.
 # Judgment: only running counts as vigorous for guideline credit (the PAG's
 # own example); the other machine, outdoor and sport modes count as moderate,
-# which can understate a person's aerobic volume. A combined lift-and-run
-# session is often labelled "running", and then its lifting minutes overstate
-# aerobic volume. So the low end of the aerobic range takes the routine's lifting
-# out of the running (``unlogged_lifting_minutes_per_week``).
+# which can understate a person's aerobic volume. An ambiguous session counts as
+# moderate too, so the high end is too low for a run under another label. A
+# combined lift-and-run session is often labelled "running", and then its lifting
+# minutes overstate aerobic volume. So the low end of the aerobic range takes the
+# routine's lifting out of the running (``unlogged_lifting_minutes_per_week``).
 WORKOUT_LABELS: dict[str, AerobicIntensity | None] = {
     **dict.fromkeys(LIFTING_LABELS, None),
     "running": "vigorous",
@@ -125,7 +126,7 @@ class ExerciseBaseline:
 
     Every ``*_range`` is ``(low, high)`` per week: ``low`` counts only sessions
     whose label settles the question (and takes out the lifting that the running
-    may hold), ``high`` adds every ambiguous session.
+    may hold), ``high`` adds every ambiguous session, as moderate work.
 
     A log can show how often someone trains and not for how long. Then
     ``volume_known`` is False, ``reason`` says why, the aerobic minutes are 0
@@ -139,6 +140,7 @@ class ExerciseBaseline:
     total_sessions: int
     aerobic_equivalent_minutes_range: tuple[float, float]
     unmapped_labels: tuple[str, ...]
+    running_minutes_per_week: float = 0.0  # by label, so with any lifting in it
     # The routine's lifting that the running may hold: 0 if the log has no run.
     unlogged_lifting_minutes_per_week: float = 0.0
     volume_known: bool = True
@@ -174,6 +176,7 @@ class ExerciseBaseline:
             "aerobic_moderate_equivalent_minutes_per_week_range": pair(
                 self.aerobic_equivalent_minutes_range
             ),
+            "running_minutes_per_week": round(self.running_minutes_per_week, 3),
             "unlogged_lifting_minutes_per_week": round(
                 self.unlogged_lifting_minutes_per_week, 3
             ),
@@ -217,6 +220,7 @@ def exercise_baseline_from_payload(
             "aerobic_moderate_equivalent_minutes_per_week_range"
         ),
         unmapped_labels=tuple(payload.get("unmapped_labels") or ()),
+        running_minutes_per_week=float(payload["running_minutes_per_week"]),
         unlogged_lifting_minutes_per_week=float(
             payload["unlogged_lifting_minutes_per_week"]
         ),
@@ -244,7 +248,7 @@ def unknown_exercise_baseline(
 def _duration_minutes(duration: Any) -> float | None:
     """The session's length, or None when the log does not give one.
 
-    A session of zero minutes did not happen, so a zero is a missing length.
+    A logged session can't last zero minutes, so a zero is a missing length.
     """
     try:
         parsed = float(duration)
@@ -303,7 +307,8 @@ def summarize_workouts(
 
     Judgment: a log without a single length says too little to show that someone
     does no aerobic work, even when none of its labels is aerobic. When it does give
-    lengths, the sessions that can't be aerobic need none.
+    lengths, the sessions that can't be aerobic need none. Any other session whose
+    length can't be filled in makes the volume unknown.
     """
     weeks = (window_days + 1) / 7.0
     lifting = max(0.0, float(unlogged_lifting_minutes_per_week))
@@ -354,6 +359,7 @@ def summarize_workouts(
         total_sessions=total,
         aerobic_equivalent_minutes_range=(low, high),
         unmapped_labels=tuple(sorted(unmapped)),
+        running_minutes_per_week=running / weeks if volume_known else 0.0,
         unlogged_lifting_minutes_per_week=lifting,
         running_sessions=labels.count(RUNNING_LABEL),
         lifting_sessions=sum(label in LIFTING_LABELS for label in labels),
@@ -555,9 +561,10 @@ def item_doses(
 
     Judgment: an item is its own sessions on top of the rest of the routine,
     whether the person does them now or not. So a drop is the exact opposite of
-    the add that undoes it, and a swap goes from one item's dose to the other's. The
-    exception is a stack item of which the log shows less than the whole dose: the
-    rest is then zero, and not less.
+    the add that undoes it, and a swap goes from one item's dose to the other's. There
+    are two exceptions. When the log or the declared routine shows less than the whole
+    dose of a stack item, the rest is zero, and not less. And a log of both running and
+    other aerobic work can't say which of them was zone 2 (:func:`zone2_rest_range`).
     """
     rest = max(0.0, current - from_stack)
     return rest, rest + item_dose
@@ -882,11 +889,34 @@ def aerobic_guideline_share(minutes_per_week: float) -> float:
     )
 
 
-def zone2_change(curve, minutes_per_week: float, *, in_stack: bool = False) -> float:
-    """``curve`` at the weekly minutes with the item, minus without it."""
-    own = ZONE2_ITEM_MIN_PER_WEEK
-    without, with_item = item_doses(minutes_per_week, own, own if in_stack else 0.0)
+def zone2_change(curve, rest: float) -> float:
+    """``curve`` at the rest of the routine plus the item, minus at the rest."""
+    without, with_item = item_doses(rest, ZONE2_ITEM_MIN_PER_WEEK)
     return curve(with_item) - curve(without)
+
+
+def zone2_rest_range(
+    baseline: ExerciseBaseline, *, in_stack: bool = False
+) -> tuple[float, float]:
+    """The weekly minutes without the item, as a range like the aerobic volume's.
+
+    An item outside the stack leaves the whole volume. A stack item is part of it, and
+    its 150 minutes come off at the weight that the log gave them. The log counts a
+    minute of running as two, though the item is easy work wherever it's done. It doesn't
+    say which sessions were the item. So the low end takes as much of the item as it can
+    out of the running, and the high end as little. An end below zero counts as zero.
+    """
+    low, high = baseline.aerobic_equivalent_minutes_range
+    if not in_stack:
+        return low, high
+    own = ZONE2_ITEM_MIN_PER_WEEK
+    running = baseline.running_minutes_per_week
+    without_lifting = max(0.0, running - baseline.unlogged_lifting_minutes_per_week)
+    other = high - GUIDELINE_VIGOROUS_MINUTE_WEIGHT * running
+    most_run = min(own, without_lifting)
+    least_run = min(running, max(0.0, own - other))
+    extra = GUIDELINE_VIGOROUS_MINUTE_WEIGHT - 1.0
+    return low - own - extra * most_run, high - own - extra * least_run
 
 
 def _zone2_values(curve, baseline: ExerciseBaseline, in_stack: bool):
@@ -903,10 +933,8 @@ def _zone2_values(curve, baseline: ExerciseBaseline, in_stack: bool):
             np.array([share, 1.0 - share]),
         )
 
-    def change(minutes: float) -> float:
-        return zone2_change(curve, minutes, in_stack=in_stack)
-
-    return range_values(change, *baseline.aerobic_equivalent_minutes_range), None
+    rests = zone2_rest_range(baseline, in_stack=in_stack)
+    return range_values(lambda rest: zone2_change(curve, rest), *rests), None
 
 
 def zone2_observed_hr(
@@ -991,8 +1019,11 @@ def exercise_routine_summary(
             f"{baseline.anchor_date} has {baseline.workout_sessions_per_week:.1f} "
             "sessions a week, with "
             f"{_fmt_range(baseline.aerobic_equivalent_minutes_range, 0)} "
-            "moderate-equivalent aerobic minutes a week by label."
+            "moderate-equivalent aerobic minutes a week by label"
         )
+        if baseline.unlogged_lifting_minutes_per_week > 0:
+            log += " (the low end less the lifting that the runs may hold)"
+        log += "."
     doses = [dose for dose in (strength, intervals) if dose is not None]
     known = [describe_dose(dose) for dose in doses if dose.known]
     text = log
@@ -1044,7 +1075,7 @@ def strength_personalization(
         return (
             summary
             + _stack_note(in_stack, False)
-            + " Workout labels cannot show strength work, so the strength "
+            + " Workout labels can miss strength work, so the strength "
             f"leg uses a population prior: {POPULATION_SHARE_MEETING_MSA:.0%} of US "
             "adults meet the muscle-strengthening guideline (NHIS 2020). Two weekly "
             f"sessions of {dose.minutes_per_session:.0f} minutes then carry an observed "
@@ -1076,7 +1107,7 @@ def cardio_personalization(
     if not dose.known:
         change = (
             _stack_note(in_stack, replaces)
-            + " Workout labels cannot show interval work, and no population share of "
+            + " Workout labels can miss interval work, and no population share of "
             "adults doing it was found, so the item is priced as if you do none "
             "outside your stack, which is usually its highest value."
             + _ask(dose, "Declare your weekly interval sessions to replace this.")
@@ -1109,7 +1140,11 @@ def zone2_personalization(
     if not baseline.volume_known:
         return summary + _stack_note(in_stack, False) + value
     if in_stack:
-        value = " The item is in your stack, so it is part of your volume." + value
+        run = " Any of it that you run counts double there, like all running."
+        value = (
+            " The item is in your stack, so it is part of your volume."
+            f"{run if baseline.running_minutes_per_week > 0 else ''}{value}"
+        )
     volume = baseline.aerobic_equivalent_minutes_range
     caveat = (
         " Running-labelled sessions can include lifting. The log doesn't show "
@@ -1121,6 +1156,8 @@ def zone2_personalization(
         if baseline.unlogged_lifting_minutes_per_week > 0
         else " Running-labelled sessions can include lifting, which would make "
         "these minutes overstate aerobic volume."
+        if baseline.running_sessions
+        else ""
     )
     return (
         summary

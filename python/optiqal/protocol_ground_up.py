@@ -3852,7 +3852,7 @@ def build_exercise_specs(
     minus the curve at the dose of the rest of the routine
     (``exercise.item_doses``). That is the same for an item the person takes now
     and for one they could add. Strength and interval doses come
-    from the declared routine, because the workout labels cannot show either;
+    from the declared routine, because the workout labels can miss both;
     zone 2 reads aerobic volume from the log.
     """
     context = resolve_protocol_context(context)

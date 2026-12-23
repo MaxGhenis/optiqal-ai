@@ -40,7 +40,8 @@ def _answers(profile=None, **routine):
 
 VALID_REPORT = (
     '{"alcohol_drinks_per_week": 17, "hypertension_probability": 1, '
-    '"taking_bp_medication": true}'
+    '"taking_bp_medication": true, "intervals": {"share_of_workouts": 0.4}, '
+    '"strength": {"sessions_per_week": 5, "minutes_per_session": 50}}'
 )
 
 # Every kind of answer to every question, one at a time, then all together.

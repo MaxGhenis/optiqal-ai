@@ -4,8 +4,8 @@ Some answers cannot be read from the health database, or are missing there: how
 much strength and interval work a person does, weekly alcohol intake, whether
 they take prescribed blood-pressure medication, and whether they have
 hypertension. A wearable files a combined lift-and-run session under one sport
-label and tags other lifting as a generic "activity", so the workout log cannot
-show the first. The answers come from one declared structure,
+label and tags other lifting as a generic "activity", so the workout log can
+miss the first. The answers come from one declared structure,
 :class:`SelfReportedRoutine`, whose ``source`` is always ``"self_report"``. An
 answer left out of it is unknown, never zero and never "no".
 

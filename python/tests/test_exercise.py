@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 import optiqal.analyzer as analyzer_module
@@ -913,6 +913,12 @@ def test_zone2_text_states_the_lift_and_run_caveat():
     assert minutes > 0
     assert f"doesn't show {minutes:.0f} minutes a week of your routine's" in text
     assert "a session counts as 20 minutes if you gave no length" in text
+    for item_id in EXERCISE_IDS:
+        summary = lifted[item_id].personalization
+        assert "less the lifting that the runs may hold" in summary, item_id
+        assert "that the runs may hold" not in plain[item_id].personalization
+    walks = ex.zone2_personalization(_log(39, "walking"), 0.0, 0.95)
+    assert "Running-labelled" not in walks
     log = _log(39, minutes=30.0)
     text = ex.zone2_personalization(log, 0.0, 0.95)
     assert "Aerobic volume is 180 moderate-equivalent min/week" in text
@@ -1125,9 +1131,16 @@ def test_dropping_an_item_and_adding_it_back_changes_nothing(
 
 
 @PROPERTY
-@given(rest=st.floats(0, 900))
-def test_dropping_zone2_and_adding_it_back_changes_nothing(rest):
-    now, after_the_drop = _aerobic_only(rest + 150.0), _aerobic_only(rest)
+@given(
+    rest=st.just(0.0) | st.floats(0.01, 900),
+    label=st.sampled_from(["walking", "running"]),
+)
+def test_dropping_zone2_and_adding_it_back_changes_nothing(rest, label):
+    """Also for a person who runs it, though the log counts those minutes double."""
+    now, after_the_drop = (
+        _log(39, label, minutes * WEEKS / 39) if minutes else _aerobic_only(0.0)
+        for minutes in (rest + 150.0, rest)
+    )
     for value in (
         ex.zone2_guideline_gain,
         lambda *a, **k: ex.zone2_observed_hr(*a, **k)[0],
@@ -1195,6 +1208,80 @@ def test_zone2_in_the_stack_is_worth_the_last_150_minutes(minutes, gain):
         ex.aerobic_log_rr(now) - ex.aerobic_log_rr(rest)
     )
     assert hr < 1.0
+
+
+@pytest.mark.parametrize(
+    "running, walking, activity, lifting, rests",
+    [
+        (150, 0, 0, 0, (0, 0)),
+        (0, 150, 0, 0, (0, 0)),
+        (210, 0, 0, 0, (120, 120)),
+        (75, 0, 0, 0, (-75, -75)),  # less than the item, so none is left
+        # Ten minutes are left, of walking or of running.
+        (60, 100, 0, 0, (10, 20)),
+        (150, 150, 0, 0, (150, 300)),
+        # The activity is no aerobic work, or it holds the item.
+        (100, 0, 200, 0, (-50, 250)),
+        # An hour of the running is lifting, or none of it is.
+        (200, 0, 0, 60, (-10, 100)),
+        (200, 0, 0, 500, (-150, 100)),
+    ],
+)
+def test_the_stacks_zone2_comes_off_the_log_at_its_weight_there(
+    running, walking, activity, lifting, rests
+):
+    minutes = {"running": running, "walking": walking, "activity": activity}
+    log = ex.summarize_workouts(
+        _weekly(*((label, float(m)) for label, m in minutes.items() if m)),
+        anchor_date=ANCHOR,
+        unlogged_lifting_minutes_per_week=lifting,
+    )
+    assert ex.zone2_rest_range(log, in_stack=True) == pytest.approx(rests)
+    assert ex.zone2_rest_range(log) == log.aerobic_equivalent_minutes_range
+    text = ex.zone2_personalization(log, 0.0, 1.0, in_stack=True)
+    assert ("that you run counts double" in text) == (running > 0)
+
+
+@PROPERTY
+@given(
+    running=st.floats(0, 600),
+    walking=st.floats(0, 600),
+    share=st.just(0.0) | st.just(1.0) | st.floats(0, 1),
+)
+def test_every_way_to_take_zone2_off_the_log_is_in_the_range(running, walking, share):
+    least, most = max(0.0, 150.0 - walking), min(150.0, running)
+    assume(least <= most)
+    run = least + share * (most - least)
+    rest = 2 * (running - run) + walking - (150.0 - run)
+    rows = [("running", running * WEEKS), ("walking", walking * WEEKS)]
+    log = ex.summarize_workouts([r for r in rows if r[1] > 0], anchor_date=ANCHOR)
+    low, high = ex.zone2_rest_range(log, in_stack=True)
+    assert low - 1e-6 <= rest <= high + 1e-6
+    if share in (0.0, 1.0):
+        assert rest == pytest.approx(low if share else high, abs=1e-6)
+
+
+@PROPERTY
+@given(
+    rows=st.lists(
+        st.tuples(label_strategy, st.floats(1, 400)), min_size=1, max_size=20
+    ),
+    extra=st.tuples(label_strategy, st.floats(1, 400)),
+    lift=st.floats(0, 120),
+    in_stack=st.booleans(),
+)
+def test_more_work_never_leaves_less_beside_zone2(rows, extra, lift, in_stack):
+    before, after = (
+        ex.zone2_rest_range(
+            ex.summarize_workouts(
+                log, anchor_date=ANCHOR, unlogged_lifting_minutes_per_week=lift
+            ),
+            in_stack=in_stack,
+        )
+        for log in (rows, [*rows, extra])
+    )
+    assert before[0] <= before[1] + 1e-9
+    assert before[0] <= after[0] + 1e-9 and before[1] <= after[1] + 1e-9
 
 
 def _exercise_table(tmp_path, sessions, *stack):
