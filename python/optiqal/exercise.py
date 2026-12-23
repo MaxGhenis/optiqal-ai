@@ -82,7 +82,7 @@ LIFTING_LABELS = (
 # which can understate a person's aerobic volume. A combined lift-and-run
 # session is often labelled "running", and then its lifting minutes overstate
 # aerobic volume. So the low end of the aerobic range takes the routine's lifting
-# out of the running sessions (``lift_minutes_per_running_session``).
+# out of the running (``unlogged_lifting_minutes_per_week``).
 WORKOUT_LABELS: dict[str, AerobicIntensity | None] = {
     **dict.fromkeys(LIFTING_LABELS, None),
     "running": "vigorous",
@@ -124,8 +124,8 @@ class ExerciseBaseline:
     """Weekly workout rates over the window, or an unknown marker.
 
     Every ``*_range`` is ``(low, high)`` per week: ``low`` counts only sessions
-    whose label settles the question (and takes out the lifting that running
-    sessions may hold), ``high`` adds every ambiguous session.
+    whose label settles the question (and takes out the lifting that the running
+    may hold), ``high`` adds every ambiguous session.
 
     A log can show how often someone trains and not for how long. Then
     ``volume_known`` is False, ``reason`` says why, the aerobic minutes are 0
@@ -139,7 +139,8 @@ class ExerciseBaseline:
     total_sessions: int
     aerobic_equivalent_minutes_range: tuple[float, float]
     unmapped_labels: tuple[str, ...]
-    lift_minutes_per_running_session: float = 0.0
+    # The declared lifting that the log doesn't show, which the running may hold.
+    unlogged_lifting_minutes_per_week: float = 0.0
     volume_known: bool = True
     running_sessions: int = 0  # in the whole window, like ``total_sessions``
     lifting_sessions: int = 0
@@ -173,8 +174,8 @@ class ExerciseBaseline:
             "aerobic_moderate_equivalent_minutes_per_week_range": pair(
                 self.aerobic_equivalent_minutes_range
             ),
-            "lift_minutes_per_running_session": round(
-                self.lift_minutes_per_running_session, 3
+            "unlogged_lifting_minutes_per_week": round(
+                self.unlogged_lifting_minutes_per_week, 3
             ),
             "unmapped_labels": list(self.unmapped_labels),
             "population_prior": None
@@ -196,7 +197,7 @@ def exercise_baseline_from_payload(
         return unknown_exercise_baseline(
             str(payload.get("reason") or "the workout baseline is unknown"),
             payload.get("anchor_date"),
-            int(payload.get("window_days") or WORKOUT_WINDOW_DAYS),
+            int(payload.get("window_days", WORKOUT_WINDOW_DAYS)),
         )
 
     def pair(key: str) -> tuple[float, float]:
@@ -216,8 +217,8 @@ def exercise_baseline_from_payload(
             "aerobic_moderate_equivalent_minutes_per_week_range"
         ),
         unmapped_labels=tuple(payload.get("unmapped_labels") or ()),
-        lift_minutes_per_running_session=float(
-            payload.get("lift_minutes_per_running_session") or 0.0
+        unlogged_lifting_minutes_per_week=float(
+            payload["unlogged_lifting_minutes_per_week"]
         ),
     )
 
@@ -258,8 +259,10 @@ def _session_lengths(
     """``(normalized label, minutes)`` with missing lengths filled in.
 
     Judgment: a missing length is not zero minutes. It is the mean of the
-    sessions with the same label, or else of all the sessions that can be
-    aerobic. It stays None when none of those has a length.
+    sessions with the same label, or else of the sessions that are sure to be
+    aerobic. An ambiguous session takes the mean of all that can be aerobic
+    instead. No other session does, because then an ambiguous session could raise the
+    low end of the range. The length stays None when none of those has one.
     """
     sessions = [
         (normalize_label(activity), _duration_minutes(duration))
@@ -271,11 +274,12 @@ def _session_lengths(
         return math.fsum(logged) / len(logged) if logged else None
 
     aerobic = {label for label, _ in sessions if aerobic_intensity(label) is not None}
-    overall = mean_minutes(aerobic)
+    sure = {label for label in aerobic if aerobic_intensity(label) != "maybe"}
     filled = {}
     for label in {label for label, minutes in sessions if minutes is None}:
-        own = mean_minutes({label})
-        filled[label] = overall if own is None and label in aerobic else own
+        filled[label] = mean_minutes({label})
+        if filled[label] is None and label in aerobic:
+            filled[label] = mean_minutes(sure if label in sure else aerobic)
     return [
         (label, filled[label] if minutes is None else minutes)
         for label, minutes in sessions
@@ -287,22 +291,23 @@ def summarize_workouts(
     *,
     anchor_date: str | None,
     window_days: int = WORKOUT_WINDOW_DAYS,
-    lift_minutes_per_running_session: float = 0.0,
+    unlogged_lifting_minutes_per_week: float = 0.0,
 ) -> ExerciseBaseline:
     """Turn ``(activity, duration_min)`` rows into weekly rates.
 
     A window with no rows is unknown, not zero: a missing log says nothing
     about whether the person exercised. Nor is a session with no length zero
-    minutes: see :func:`_session_lengths`. ``lift_minutes_per_running_session``
-    (from the declared routine) lowers only the low end of the aerobic range.
+    minutes: see :func:`_session_lengths`. ``unlogged_lifting_minutes_per_week``
+    (from the declared routine) lowers only the low end of the aerobic range. It comes
+    out of the running as a whole, so the low end holds for any spread over the runs.
 
     Judgment: a log without a single length says too little to show that someone
     does no aerobic work, even when none of its labels is aerobic. When it does give
     lengths, the sessions that can't be aerobic need none.
     """
     weeks = (window_days + 1) / 7.0
-    lift = max(0.0, float(lift_minutes_per_running_session))
-    aerobic = [0.0, 0.0]
+    lifting = max(0.0, float(unlogged_lifting_minutes_per_week))
+    running = other = maybe = 0.0
     unmapped: set[str] = set()
     sessions = _session_lengths(rows)
     labels = [label for label, _ in sessions]
@@ -317,20 +322,12 @@ def summarize_workouts(
             continue
         if duration_min is None:
             volume_known = False
-            continue
-        if intensity == "vigorous":
-            low_minutes = (
-                max(0.0, duration_min - lift)
-                if normalized == RUNNING_LABEL
-                else duration_min
-            )
-            aerobic[0] += GUIDELINE_VIGOROUS_MINUTE_WEIGHT * low_minutes
-            aerobic[1] += GUIDELINE_VIGOROUS_MINUTE_WEIGHT * duration_min
+        elif intensity == "vigorous":  # only running is
+            running += duration_min
         elif intensity == "moderate":
-            aerobic[0] += duration_min
-            aerobic[1] += duration_min
+            other += duration_min
         else:
-            aerobic[1] += duration_min
+            maybe += duration_min
     if total == 0:
         return unknown_exercise_baseline(
             f"no workouts logged in the {window_days + 1}-day window",
@@ -338,8 +335,15 @@ def summarize_workouts(
             window_days,
         )
     reason = None
-    if not volume_known:
-        which = " that can be aerobic" if any_length else ""
+    low = high = 0.0
+    if volume_known:
+        weight = GUIDELINE_VIGOROUS_MINUTE_WEIGHT
+        low = weight * max(0.0, running / weeks - lifting) + other / weeks
+        high = weight * (running / weeks) + (other + maybe) / weeks
+    else:
+        which = ""
+        if any_length:
+            which = f" that {'are sure to' if maybe else 'can'} be aerobic"
         reason = f"none of its sessions{which} has a length"
     return ExerciseBaseline(
         known=True,
@@ -348,9 +352,9 @@ def summarize_workouts(
         anchor_date=anchor_date,
         window_days=window_days,
         total_sessions=total,
-        aerobic_equivalent_minutes_range=(aerobic[0] / weeks, aerobic[1] / weeks),
+        aerobic_equivalent_minutes_range=(low, high),
         unmapped_labels=tuple(sorted(unmapped)),
-        lift_minutes_per_running_session=lift,
+        unlogged_lifting_minutes_per_week=lifting,
         running_sessions=labels.count(RUNNING_LABEL),
         lifting_sessions=sum(label in LIFTING_LABELS for label in labels),
     )
@@ -416,14 +420,14 @@ def load_exercise_baseline(
     baseline = summarize_workouts(
         rows, anchor_date=anchor_date, window_days=window_days
     )
-    lift = lift_minutes_per_running_session(routine, baseline)
-    if lift <= 0.0:
+    lifting = unlogged_lifting_minutes_per_week(routine, baseline)
+    if lifting <= 0.0:
         return baseline
     return summarize_workouts(
         rows,
         anchor_date=anchor_date,
         window_days=window_days,
-        lift_minutes_per_running_session=lift,
+        unlogged_lifting_minutes_per_week=lifting,
     )
 
 
@@ -628,23 +632,22 @@ def resolve_strength_dose(
     )
 
 
-def lift_minutes_per_running_session(
+def unlogged_lifting_minutes_per_week(
     routine: SelfReportedRoutine | None, baseline: ExerciseBaseline
 ) -> float:
-    """The most lifting that a running session holds on average, in minutes.
+    """The routine's weekly lifting that the log may show as running, in minutes.
 
-    Judgment: the runs hold every lifting session of the routine that the log
-    doesn't file under a lifting label, one per run at most. Other workouts don't
-    hold any, though more of them means more lifting sessions when the routine is
-    declared as a share of workouts. Used only for the low end of the aerobic range.
+    That is every lifting session of the routine that the log doesn't file under a
+    lifting label. Judgment: no aerobic label but running hides lifting. How the lifting
+    is spread over the runs is unknown, and some of it may be in none. So the low end of
+    the aerobic range takes all of it out of the running, down to zero. Other workouts
+    matter only to a routine declared as a share of them.
     """
     dose = resolve_strength_dose(routine, baseline)
     if not (dose.known and baseline.running_sessions and dose.minutes_per_session):
         return 0.0
-    lifts = dose.sessions_per_week * baseline.weeks - baseline.lifting_sessions
-    return min(1.0, max(0.0, lifts) / baseline.running_sessions) * (
-        dose.minutes_per_session
-    )
+    sessions = dose.sessions_per_week - baseline.lifting_sessions / baseline.weeks
+    return max(0.0, sessions) * dose.minutes_per_session
 
 
 def msa_log_rr(minutes_per_week: float) -> float:
@@ -1106,10 +1109,11 @@ def zone2_personalization(
         value = " The item is in your stack, so it is part of your volume." + value
     volume = baseline.aerobic_equivalent_minutes_range
     caveat = (
-        " Running-labelled sessions can include lifting, so the low end takes "
-        f"{baseline.lift_minutes_per_running_session:.0f} minutes of it out of each, "
-        "and never more than the session's length."
-        if baseline.lift_minutes_per_running_session > 0
+        " Running-labelled sessions can include lifting. The log doesn't show "
+        f"{baseline.unlogged_lifting_minutes_per_week:.0f} minutes a week of the lifting "
+        "you declared, so the low end takes them out of the running (all of it, if it "
+        "is less)."
+        if baseline.unlogged_lifting_minutes_per_week > 0
         else " Running-labelled sessions can include lifting, which would make "
         "these minutes overstate aerobic volume."
     )

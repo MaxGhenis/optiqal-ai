@@ -1737,7 +1737,7 @@ _add(
         notes=(
             "Three structured interval sessions weekly, assumed to replace easier cardio. "
             "Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners. "
-            "It raises fitness no more than two sessions do, so its mortality effect is the same as theirs."
+            "It raises fitness no more than two sessions do, so it has the same observed mortality ratio, with more uncertainty around it."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/26243014/",

@@ -8,6 +8,7 @@ synthetic declared routines. No person's routine appears here.
 from __future__ import annotations
 
 import functools
+import itertools
 import json
 import math
 import os
@@ -362,7 +363,7 @@ def test_missing_table_is_unknown(tmp_path):
 @given(rows=st.lists(row_strategy, max_size=40), lift=st.floats(0, 120))
 def test_summary_ranges_are_ordered_and_roundtrip(rows, lift):
     baseline = ex.summarize_workouts(
-        rows, anchor_date=ANCHOR, lift_minutes_per_running_session=lift
+        rows, anchor_date=ANCHOR, unlogged_lifting_minutes_per_week=lift
     )
     if not rows:
         assert not baseline.known
@@ -376,18 +377,56 @@ def test_summary_ranges_are_ordered_and_roundtrip(rows, lift):
 
 @PROPERTY
 @given(
-    rows=st.lists(
-        st.tuples(label_strategy, st.floats(1, 400)), min_size=1, max_size=30
-    ),
-    extra=st.floats(1, 200),
+    rows=st.lists(row_strategy, min_size=1, max_size=30),
+    label=st.sampled_from(["activity", "kayaking", None]),
+    extra=st.none() | st.floats(1, 400),
+    lift=st.floats(0, 120),
 )
-def test_an_untyped_session_never_moves_the_lower_end(rows, extra):
-    before = ex.summarize_workouts(rows, anchor_date=ANCHOR)
-    after = ex.summarize_workouts([*rows, ("activity", extra)], anchor_date=ANCHOR)
+def test_an_ambiguous_session_never_moves_the_lower_end(rows, label, extra, lift):
+    """Not even through the length of a session that has none."""
+    before, after = (
+        ex.summarize_workouts(
+            log, anchor_date=ANCHOR, unlogged_lifting_minutes_per_week=lift
+        )
+        for log in (rows, [*rows, (label, extra)])
+    )
     low_before, high_before = before.aerobic_equivalent_minutes_range
     low_after, high_after = after.aerobic_equivalent_minutes_range
-    assert low_after == pytest.approx(low_before)
-    assert high_after > high_before
+    assert low_after == low_before
+    lengths = [ex._duration_minutes(minutes) for _, minutes in rows]
+    if extra is not None and None not in lengths:
+        assert high_after > high_before
+
+
+def _weekly(*sessions, weeks: int = 13):
+    return [*sessions] * weeks
+
+
+@pytest.mark.parametrize(
+    "extra, high",
+    [
+        ((), 60.0),
+        # A session that may be aerobic adds its own minutes to the high end only.
+        ((("activity", 90.0),), 150.0),
+        ((("activity", None),), 80.0),
+        ((("activity", 90.0), ("kayaking", None)), 205.0),
+    ],
+)
+def test_a_run_without_a_length_takes_it_from_work_that_is_aerobic(extra, high):
+    """A weekly walk of 20 minutes, and a run that is taken to be as long."""
+    rows = _weekly(("walking", 20.0), ("running", None), *extra)
+    log = ex.summarize_workouts(rows, anchor_date=ANCHOR)
+    assert log.volume_known
+    assert log.aerobic_equivalent_minutes_range == pytest.approx((60.0, high))
+
+
+@pytest.mark.parametrize("label", ["running", "walking"])
+def test_an_ambiguous_length_says_nothing_about_an_aerobic_session(label):
+    rows = _weekly((label, None), ("activity", 90.0))
+    log = ex.summarize_workouts(rows, anchor_date=ANCHOR)
+    assert log.known and not log.volume_known
+    assert log.reason == "none of its sessions that are sure to be aerobic has a length"
+    assert log.aerobic_equivalent_minutes_range == (0.0, 0.0)
 
 
 @PROPERTY
@@ -401,10 +440,10 @@ def test_lift_caveat_lowers_only_the_low_aerobic_end(rows, a, b):
     small, large = sorted((a, b))
     none = ex.summarize_workouts(rows, anchor_date=ANCHOR)
     less = ex.summarize_workouts(
-        rows, anchor_date=ANCHOR, lift_minutes_per_running_session=small
+        rows, anchor_date=ANCHOR, unlogged_lifting_minutes_per_week=small
     )
     more = ex.summarize_workouts(
-        rows, anchor_date=ANCHOR, lift_minutes_per_running_session=large
+        rows, anchor_date=ANCHOR, unlogged_lifting_minutes_per_week=large
     )
     assert (
         more.aerobic_equivalent_minutes_range[0]
@@ -433,7 +472,7 @@ def test_every_workout_lifting_removes_its_minutes_from_running_credit(
     lifted = ex.load_exercise_baseline(conn, ANCHOR, EVERY_WORKOUT_LIFTING)
     conn.close()
     lift = ex.STRENGTH_DEFAULT_MINUTES_PER_SESSION
-    assert lifted.lift_minutes_per_running_session == lift
+    assert lifted.unlogged_lifting_minutes_per_week == pytest.approx(lift * 13 / weeks)
     assert plain.aerobic_equivalent_minutes_range == pytest.approx(
         (2 * 60 * 13 / weeks, 2 * 60 * 13 / weeks)
     )
@@ -442,24 +481,71 @@ def test_every_workout_lifting_removes_its_minutes_from_running_credit(
     )
 
 
-@pytest.mark.parametrize("sessions, minutes", [(1.5, 10.0), (3.0, 20.0), (6.0, 20.0)])
-def test_a_run_holds_no_more_than_one_lifting_session(sessions, minutes):
-    """At three workouts a week, six lifting sessions are one in each."""
-    log = ex.summarize_workouts(
-        [("running", 60.0)] * 12, anchor_date=ANCHOR, window_days=27
-    )
-    assert log.workout_sessions_per_week == 3.0
-    declared = sr.DeclaredDose(sessions_per_week=sessions, minutes_per_session=20.0)
-    routine = sr.SelfReportedRoutine(strength=declared)
-    assert ex.lift_minutes_per_running_session(routine, log) == minutes
+def _aerobic_range(rows, dose, window_days=90):
+    """The range that ``load_exercise_baseline`` works out from these workouts."""
+    routine = sr.SelfReportedRoutine(strength=dose)
+    log = ex.summarize_workouts(rows, anchor_date=ANCHOR, window_days=window_days)
+    return ex.summarize_workouts(
+        rows,
+        anchor_date=ANCHOR,
+        window_days=window_days,
+        unlogged_lifting_minutes_per_week=ex.unlogged_lifting_minutes_per_week(
+            routine, log
+        ),
+    ).aerobic_equivalent_minutes_range
+
+
+@pytest.mark.parametrize(
+    "runs, lifts, minutes, low",
+    [
+        ((60.0,), 1, 40.0, 40.0),
+        ((60.0, 10.0), 1, 40.0, 60.0),  # all of it in the long run
+        ((60.0, 10.0), 2, 30.0, 20.0),  # both in the long run
+        ((30.0, 30.0), 1, 60.0, 0.0),  # as long as both runs
+        ((60.0, 10.0), 3, 30.0, 0.0),  # more lifting than running
+        ((60.0, 10.0), 0, 40.0, 140.0),
+    ],
+)
+def test_the_low_end_takes_all_the_lifting_out_of_runs_of_any_length(
+    runs, lifts, minutes, low
+):
+    dose = sr.DeclaredDose(sessions_per_week=lifts, minutes_per_session=minutes)
+    rows = _weekly(*(("running", length) for length in runs))
+    both = (pytest.approx(low), 2 * sum(runs))
+    assert _aerobic_range(rows, dose) == both
+    # A walk adds its own minutes, and yoga none.
+    assert _aerobic_range([*rows, *_weekly(("yoga", 50.0))], dose) == both
+    walked = _aerobic_range([*rows, *_weekly(("walking", 50.0))], dose)
+    assert walked == pytest.approx((low + 50.0, 2 * sum(runs) + 50.0))
+
+
+@PROPERTY
+@given(
+    runs=st.lists(st.floats(1, 120), min_size=1, max_size=4),
+    lifts=st.integers(0, 3),
+    minutes=st.floats(1, 90),
+)
+def test_no_way_to_place_the_lifts_leaves_less_running(runs, lifts, minutes):
+    """Each lift in any run or in none, for as many minutes as the run has left."""
+    weeks = 4
+    dose = sr.DeclaredDose(sessions_per_week=lifts / weeks, minutes_per_session=minutes)
+    rows = [("running", length) for length in runs]
+    low, high = _aerobic_range(rows, dose, window_days=7 * weeks - 1)
+    assert 0.0 <= low <= high == pytest.approx(2 * sum(runs) / weeks)
+    for places in itertools.product([None, *range(len(runs))], repeat=lifts):
+        left = list(runs)
+        for place in places:
+            if place is not None:
+                left[place] = max(0.0, left[place] - minutes)
+        assert low <= 2 * sum(left) / weeks + 1e-9
 
 
 @pytest.mark.parametrize(
     "label, sessions, minutes",
     [
-        *(("yoga", 24, 20.0), ("walking", 24, 20.0), ("activity", 24, 20.0)),
-        # Eight lifts in four weeks: the runs hold those that the log doesn't show.
-        *(("weightlifting", 2, 15.0), ("Strength_Training", 20, 0.0)),
+        *(("yoga", 24, 60.0), ("walking", 24, 60.0), ("activity", 24, 60.0)),
+        # Two lifts a week for four weeks, less those that the log shows.
+        *(("weightlifting", 2, 45.0), ("Strength_Training", 20, 0.0)),
     ],
 )
 def test_only_lifting_the_log_shows_leaves_the_runs(label, sessions, minutes):
@@ -470,10 +556,12 @@ def test_only_lifting_the_log_shows_leaves_the_runs(label, sessions, minutes):
 
     def lifting(rows):
         log = ex.summarize_workouts(rows, anchor_date=ANCHOR, window_days=27)
-        return ex.lift_minutes_per_running_session(routine, log)
+        return ex.unlogged_lifting_minutes_per_week(routine, log)
 
-    assert lifting(runs) == pytest.approx(20.0)
-    assert lifting([*runs, *[(label, 30.0)] * sessions]) == pytest.approx(minutes)
+    assert lifting(runs) == 60.0
+    assert lifting([*runs, *[(label, 30.0)] * sessions]) == minutes
+    # Without a run there is nothing to take it out of.
+    assert lifting([(label, 30.0)] * sessions) == 0.0
 
 
 @pytest.mark.parametrize(
@@ -496,11 +584,10 @@ def test_every_lifting_label_counts_as_a_logged_lift(label):
 def test_a_share_of_workouts_with_lifting_leaves_the_logged_lifts_out():
     rows = [("running", 60.0)] * 12 + [("weightlifting", 30.0)] * 12
     log = ex.summarize_workouts(rows, anchor_date=ANCHOR, window_days=27)
-    for share, minutes in ((1.0, 20.0), (0.75, 10.0), (0.5, 0.0)):
+    for share, minutes in ((1.0, 60.0), (0.75, 30.0), (0.5, 0.0)):
         dose = sr.DeclaredDose(share_of_workouts=share, minutes_per_session=20.0)
         routine = sr.SelfReportedRoutine(strength=dose)
-        lift = ex.lift_minutes_per_running_session(routine, log)
-        assert lift == pytest.approx(minutes)
+        assert ex.unlogged_lifting_minutes_per_week(routine, log) == minutes
 
 
 # ---------------------------------------------------------------------------
@@ -819,9 +906,14 @@ def test_zone2_quality_of_life_does_not_follow_strain():
 def test_zone2_text_states_the_lift_and_run_caveat():
     plain = pg.build_exercise_specs(_fixture_baseline())
     assert "can include lifting" in plain["zone2_cardio_2x_week"].personalization
-    lifted = pg.build_exercise_specs(_baseline_for(EVERY_WORKOUT_LIFTING))
+    baseline = _baseline_for(EVERY_WORKOUT_LIFTING)
+    lifted = pg.build_exercise_specs(baseline)
     text = lifted["zone2_cardio_2x_week"].personalization
-    assert "takes 20 minutes of it out of each" in text
+    minutes = baseline["exercise_90d"]["unlogged_lifting_minutes_per_week"]
+    assert minutes > 0
+    assert (
+        f"doesn't show {minutes:.0f} minutes a week of the lifting you declared" in text
+    )
     log = _log(39, minutes=30.0)
     text = ex.zone2_personalization(log, 0.0, 0.95)
     assert "Aerobic volume is 180 moderate-equivalent min/week" in text
@@ -1569,6 +1661,9 @@ def test_generic_catalog_entries_carry_sourced_mortality_legs():
         assert entry.log_sd == pytest.approx(
             ex.combine_log_sd(BASE_LOG_SD[item_id], ex.crf_log_sd_extra(gain))
         )
+    two, three = CATALOG["hiit_2x_week"], CATALOG["hiit_3x_week"]
+    assert "same observed mortality ratio, with more uncertainty" in three.notes
+    assert three.hr_observed == two.hr_observed and three.log_sd > two.log_sd
     strength = CATALOG["strength_maintenance"]
     assert strength.has_direct_mortality_effect
     # Shailendra 2022: 0.85 (95% CI 0.77 to 0.93).
@@ -1856,6 +1951,12 @@ def test_a_log_with_no_lengths_is_listed_as_a_missing_input(tmp_path):
     baseline = pg.load_baseline(_context(health_db=path))
     assert baseline["exercise_90d"]["known"] is True
     assert "workout_log" in pg.needs_input_flags(baseline)
+
+
+@pytest.mark.parametrize("days", [0, 5, 90])
+def test_a_log_too_short_to_read_keeps_its_window(days):
+    unknown = ex.unknown_exercise_baseline("it is too short", ANCHOR, days)
+    assert ex.exercise_baseline_from_payload(unknown.payload()) == unknown
 
 
 @pytest.mark.parametrize("minutes", [30.0, None])

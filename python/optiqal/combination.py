@@ -248,7 +248,9 @@ def simulate_combined_qaly(
     limit on the combined ratio applies before that, to what was observed. So at
     the limit, one more gain with a small causal share can lower a stack's value.
     The result for more than one member gives no causal fraction, because they may
-    have different ones.
+    have different ones. It also takes the mean of each member's observed ratio, where
+    a single item keeps the spread around it. So the chance of harm of a stack can't be
+    compared with that of one item.
 
     The synthetic intervention carries every member's direct harms and the
     stack's interaction harms: its interaction tags are all members' tags

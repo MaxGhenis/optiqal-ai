@@ -3825,9 +3825,12 @@ def exercise_inputs_from_baseline(
     """
     log = ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
     routine = self_report_for(baseline, context)
-    lift = ex.lift_minutes_per_running_session(routine, log)
+    lifting = ex.unlogged_lifting_minutes_per_week(routine, log)
     # The baseline rounds the minutes to three decimals.
-    if log.volume_known and abs(lift - log.lift_minutes_per_running_session) > 0.001:
+    if (
+        log.volume_known
+        and abs(lifting - log.unlogged_lifting_minutes_per_week) > 0.001
+    ):
         raise ValueError(
             "This routine takes other lifting minutes out of the runs than the one the "
             "baseline was loaded with: load the baseline with this routine"
@@ -6345,7 +6348,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("")
     lines.append(
         "Decision rows are computed as V(new full state) - V(current full state), "
-        "so shared stack effects are counted once. A swap takes out the item that "
+        "so shared stack effects are counted once. A swap takes out every item that "
         "the new one can't be combined with. The table has the best "
         f"{MARGINAL_ROWS_SHOWN} rows, and every swap below them."
     )

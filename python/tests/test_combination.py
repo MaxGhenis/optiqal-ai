@@ -11,6 +11,7 @@ sys.path.insert(0, "python")
 
 from optiqal.catalog import CATALOG
 from optiqal.combination import (
+    _StackHazard,
     combine_intervention_effects,
     find_optimal_portfolio_with_costs,
     get_overlap_factor,
@@ -538,6 +539,20 @@ class TestEveryMemberKeepsItsOwnPrior:
         for one, other in zip(alone.ci95, both.ci95):
             assert other == pytest.approx(one, rel=0.1, abs=0.01)
         assert both.ci95[1] > 2 * both.mean
+
+    def test_members_with_other_priors_have_high_shares_together(self):
+        """In the simulations where one share is high, so is the other."""
+        low, high = ConfoundingPrior(2.0, 8.0), ConfoundingPrior(8.0, 2.0)
+        first, second, both = (
+            np.log(_StackHazard(hrs, priors).sample(500, np.random.default_rng(3)))
+            for hrs, priors in (
+                ([np.log(0.8)], [low]),
+                ([np.log(0.6)], [high]),
+                (np.log([0.8, 0.6]), [low, high]),
+            )
+        )
+        assert (np.argsort(first) == np.argsort(second)).all()
+        assert both == pytest.approx(first + second)
 
     def test_a_member_can_be_in_a_stack_only_once(self):
         member = _with_share("a", 0.8, 0.5)
