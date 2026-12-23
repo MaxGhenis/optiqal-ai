@@ -77,14 +77,15 @@ def set_nights(conn, first, last, **values):
 def snapshot(synthetic_snapshot):
     """Usual nights up to 15 July 2001: April to June are the last three full months.
 
-    WHOOP's deep and REM sleep are 0, so its light sleep is all of its sleep.
+    WHOOP's deep and REM sleep are 0, so its light sleep is all of its sleep. The
+    private logs stay closed, as in a published run.
     """
     conn, context = synthetic_snapshot
     set_nights(conn, "", "9", whoop_deep_min=0.0, whoop_rem_min=0.0, **USUAL)
     # January to June has 40 of 181 days at 14 or more, and 11 of them at 16 or more.
     set_nights(conn, "2001-01-01", "2001-01-29", whoop_strain=14.2)
     set_nights(conn, "2001-02-01", "2001-02-11", whoop_strain=16.2)
-    return conn, context
+    return conn, replace(context, read_private_logs=False)
 
 
 def test_each_average_covers_its_full_months(snapshot):
@@ -476,10 +477,27 @@ def test_a_component_without_an_average_charges_nothing(snapshot):
     assert load_baseline(context)["derived"]["sleep_component_burdens"]["quality"] == 1
 
 
-def test_a_night_without_all_its_stages_has_no_sleep_time(snapshot):
+@pytest.mark.parametrize("stage", ["light", "deep", "rem"])
+def test_a_night_without_all_its_stages_has_no_sleep_time(snapshot, stage):
     conn, context = snapshot
-    set_nights(conn, "", "9", whoop_rem_min=None)
+    set_nights(conn, "", "9", **{f"whoop_{stage}_min": None})
     assert load_baseline(context)["sleep_3_months"]["whoop_sleep_h"] is None
+
+
+@pytest.mark.parametrize(
+    ("column", "component", "weight"),
+    [("eight_routine_score", "regularity", 0.7), ("whoop_recovery", "daytime", 0.8)],
+)
+def test_a_score_that_rounds_to_zero_is_low_and_not_missing(
+    snapshot, column, component, weight
+):
+    conn, context = snapshot
+    set_nights(conn, "", "9", eight_social_jetlag_min=0.0, **{column: 0.4})
+    baseline = load_baseline(context)
+    assert baseline["derived"]["sleep_component_burdens"][component] == weight
+    set_nights(conn, "", "9", **{column: None})
+    baseline = load_baseline(context)
+    assert baseline["derived"]["sleep_component_burdens"][component] == 0
 
 
 def test_heart_readings_without_an_average_say_nothing_about_fitness(snapshot):

@@ -90,7 +90,7 @@ class ProfileEffectRule:
             return False
         if (
             self.has_hypertension is not None
-            and profile.has_hypertension != self.has_hypertension
+            and profile.known_hypertension != self.has_hypertension
         ):
             return False
         if (
@@ -326,7 +326,9 @@ class PublicProfileScoreRule:
     label: str
 
     def matches(self, profile: Profile) -> bool:
-        field_value = getattr(profile, self.field)
+        # A score can't be averaged, so this field needs a yes or a no.
+        field = "known_hypertension" if self.field == "has_hypertension" else self.field
+        field_value = getattr(profile, field)
         if self.operator == "gte":
             return bool(field_value >= self.value)
         if self.operator == "eq":

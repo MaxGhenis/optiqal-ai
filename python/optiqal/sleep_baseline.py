@@ -75,6 +75,7 @@ DEVICE_BIAS_SD_H = 0.6
 # 2026-12-22), 669 adults aged 38 to 50 who wore an actigraph for three days, twice:
 # "a within-subject daily standard deviation (SD) of 1.26 hours" for sleep duration.
 # https://pubmed.ncbi.nlm.nih.gov/17580601/
+# It is the spread of what the actigraph read, its own error on each night included.
 # Judgment: everyone takes this figure. Ten nights give only a rough one of their own.
 NIGHTLY_SD_H = 1.26
 
@@ -197,7 +198,8 @@ def combine_devices(
     Nights of one month resemble each other, so thirty of them say less about a
     person's usual sleep than thirty unrelated nights would. With two devices it is
     that of the one with fewer months. The mean of two averages varies no more than
-    the one that varies more, whichever nights the two share.
+    the one that varies more, whichever nights the two share. Rounding the averages
+    to 0.1 h adds under 0.001 h^2 of variance, which is left out.
     """
     hours = {
         device: averages[f"{device}_sleep_h"]
@@ -256,8 +258,8 @@ def _self_report_spread_ratio(measured: float, measured_sd: float) -> float:
             + c^2 (Phi(u) + u^2 Phi(u) Phi(-u) + u phi(u) (1 - 2 Phi(u)) - phi(u)^2).
 
     It is 34/60 well below 7.85 h, 1 well above, and smooth between.
-    It is exact but for floating-point rounding, which only shows at the join itself
-    for an SD under about 1e-15 h.
+    It is exact but for floating-point rounding of the join, which can only show very
+    close to it and for a tiny SD.
     """
     c = 1.0 - LAUDERDALE_CALIBRATION_BETA
     # Beyond 40 SDs the smaller tail and the density are zero in double precision.
