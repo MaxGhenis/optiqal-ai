@@ -7,6 +7,7 @@ listed. All answers and protocol entries here are made up.
 """
 
 import contextlib
+import copy
 import io
 import json
 import shutil
@@ -31,7 +32,10 @@ def _answers(profile=None, **routine):
     return profile or {}, SelfReportedRoutine(**routine) if routine else None
 
 
-VALID_REPORT = '{"alcohol_drinks_per_week": 17, "hypertension_probability": 1}'
+VALID_REPORT = (
+    '{"alcohol_drinks_per_week": 17, "hypertension_probability": 1, '
+    '"taking_bp_medication": true}'
+)
 
 # Every kind of answer to every question, one at a time, then all together.
 ANSWERS = {
@@ -105,17 +109,20 @@ LOG_READERS = [
 
 @contextlib.contextmanager
 def _watched(context):
-    """Lists every look at a private answer in ``context`` or at a private log.
+    """Lists the looks at a private answer in ``context`` or at a private log.
 
     The answers and logs stay what they are. So a leak changes what a run writes, as
-    it would outside the tests, and code that catches errors can't hide a look.
+    it would outside the tests, and code that catches errors can't hide a look. The
+    list misses ``object.__getattribute__``, the environment and a reader that another
+    module has imported by name. For those there is the comparison of what a run writes.
     """
     looks = []
     answers = [context.self_reported_routine]
     profiles = [context.profile, *(context.profile_resolution or ())]
 
     def look(self, name):
-        private = name in pub.UNANSWERED or name == "__dict__"
+        # A copy or a pickle takes the whole state at once.
+        private = name in {*pub.UNANSWERED, "__dict__", "__getstate__"}
         if any(self is answer for answer in answers) or (
             private and any(self is profile for profile in profiles)
         ):
@@ -200,7 +207,7 @@ def test_the_answers_and_logs_do_reach_a_private_run(other_logs):
     assert logs["profile_inputs"]["alcohol"]["drinks_per_week"] == 14.0
 
 
-def test_every_look_at_a_private_answer_is_seen():
+def test_a_look_at_a_private_answer_is_seen():
     """The published runs below rest on this."""
     context = _resolved(_context(ANSWERS["everything"]))
     profile, routine = context.profile, context.self_reported_routine
@@ -213,6 +220,8 @@ def test_every_look_at_a_private_answer_is_seen():
         *(lambda name=name: getattr(profile, name) for name in pub.UNANSWERED),
         lambda: str(profile),
         lambda: vars(profile),
+        lambda: copy.copy(profile),
+        lambda: copy.deepcopy(context),
         lambda: profile == pgu.resolve_protocol_context(None).profile,
         lambda: profile.expected_hypertension,
         lambda: replace(profile, age=50),
@@ -254,15 +263,22 @@ def test_a_published_run_clears_every_answer_without_a_look(name, monkeypatch, c
 
 
 def _written(context, folder):
-    """The bytes of the two files ``main`` writes, and of what it prints."""
+    """The bytes of the two files ``main`` writes, and of what it prints.
+
+    What it prints includes the errors it logs, and it may write no other file there.
+    """
     folder.mkdir()
     out = folder / "out.json", folder / "out.md"
     with pytest.MonkeyPatch.context() as patch, _watched(context) as looks:
         patch.setattr(pgu, "N_SIMULATIONS", 64)
         patch.setattr(pgu.time, "perf_counter", lambda: 0.0)
-        with contextlib.redirect_stdout(io.StringIO()) as printed:
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+            contextlib.redirect_stderr(printed),
+        ):
             pgu.main(replace(context, output_json=out[0], output_md=out[1]))
     assert bool(looks) == context.publish_personal_inputs, looks
+    assert sorted(folder.rglob("*")) == sorted(out)
     text = printed.getvalue().replace(str(folder), "")
     return *(path.read_bytes() for path in out), text.encode()
 

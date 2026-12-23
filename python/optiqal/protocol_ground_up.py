@@ -1134,8 +1134,8 @@ def expected_profile_effect(entry: CatalogEntry, profile: Profile) -> float:
     """The entry's effect multiplier, averaged when the hypertension status is unknown.
 
     It multiplies the log of the hazard ratio, so this averages the effect on that
-    scale. That holds because no later step of a ground-up estimate applies a factor
-    or a limit that depends on the status.
+    scale. That is right for an item with no other factor or limit that depends on
+    the status. The tests check every item's simulated hazard.
     """
     yes, no = (
         entry.profile_effect_multiplier(

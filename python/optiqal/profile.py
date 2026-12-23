@@ -38,10 +38,10 @@ class Profile:
     # ``has_hypertension`` is the status, except that the ground-up path reads a
     # bare False there as "no diagnosis declared"; 0 here states "does not have
     # it". Between 0 and 1 the status is unknown. The ground-up path then averages
-    # an item's effects over the two statuses, the hazard on the log scale, unless
-    # ``has_hypertension`` is True, which it reads as a declared diagnosis. The
-    # catalog stops where it needs ``known_hypertension``. The web profile never
-    # sets this.
+    # an item's effects over the two statuses, the hazard on the log scale. The
+    # catalog stops where it needs ``known_hypertension``. A private run takes
+    # ``has_hypertension=True`` for a declared diagnosis whatever is here
+    # (``resolve_hypertension_input``). The web profile never sets this.
     hypertension_probability: Optional[float] = None
     # Usual alcohol intake in US standard drinks per week. ``None`` is unknown
     # ("needs input"), never zero drinking.
@@ -89,7 +89,8 @@ class Profile:
         if p not in (0.0, 1.0):
             raise ValueError(
                 "the hypertension status is unknown, and this needs a yes or a no: "
-                "run it once for each and average only final numbers"
+                "run it once for each, and average only the final numbers, "
+                "weighted by the probability"
             )
         return p == 1.0
 
