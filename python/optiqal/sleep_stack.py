@@ -577,8 +577,9 @@ def optimize_sleep_stack(
             "Exhaustive search: every feasible subset of the sleep-domain universe "
             "(at most one item per exclusive group) is valued as a full protocol "
             "state with every other current item held fixed. State value = paired "
-            "latent draws of all items + expected_stack_interaction_qaly on the "
-            "full id list, identical to evaluate_protocol_state."
+            "latent draws of all items, less any harm that another item already "
+            "bears, + expected_stack_interaction_qaly on the full id list, "
+            "identical to evaluate_protocol_state."
         ),
         "perspective": perspective
         or ("cash" if not cost_overrides else "custom_costs"),

@@ -420,16 +420,30 @@ def _state_draws(estimates, left_out, specs, context):
 
 
 @pytest.mark.parametrize("mode", ["component", "legacy_rank_retention"])
-@pytest.mark.parametrize("sign", [0, 1, -1])
-def test_the_sign_of_a_personal_effect_beside_a_covered_harm(mode, sign, monkeypatch):
-    """No effect is no chance of any, and the smallest effect counts in full."""
+@pytest.mark.parametrize(
+    "sign, sedatives",
+    [(0, ()), (0, ("trazodone_50mg", "doxepin_3mg")), (1, ()), (-1, ())],
+)
+@pytest.mark.parametrize("age", [None, 40])
+def test_the_sign_of_a_personal_effect_beside_a_covered_harm(
+    mode, sign, sedatives, age, monkeypatch
+):
+    """No effect is no chance of any, and the smallest effect counts in full.
+
+    How sums round depends on the person. Charging the harm and giving it back shows
+    in the default person's draws, and in the averages of a 40-year-old. The two
+    sedatives set off a rule that the item has no part in. Its loss is too large for
+    the smallest effect to show next to it.
+    """
     monkeypatch.setattr(ground_up, "N_SIMULATIONS", 2_000)
     context = replace(resolve_protocol_context(None), overlap_mode=mode)
+    if age is not None:
+        context = replace(context, profile=_profile(age))
     baseline = load_baseline(context)
     items = {item["id"]: item for item in load_protocol_items(context)}
     clo, epa = OMEGA3_IDS
     spec = replace(build_specs(baseline, context)[clo], observed_hr=1.0, qol_years=15)
-    specs = dict.fromkeys(OMEGA3_IDS, spec)
+    specs = dict.fromkeys((*OMEGA3_IDS, *sedatives), spec)
     estimates, charges = {}, {}
     for item_id in OMEGA3_IDS:
         estimates[item_id] = estimate_item(
@@ -444,10 +458,20 @@ def test_the_sign_of_a_personal_effect_beside_a_covered_harm(mode, sign, monkeyp
         estimates[item_id] = _with_draws(
             estimates[item_id], np.full(2_000, rest), charges[item_id]
         )
+    for item_id in sedatives:
+        estimates[item_id] = _with_draws(
+            estimates[epa], np.zeros(2_000), np.zeros(2_000)
+        )
+    if sedatives:
+        state = ground_up.evaluate_protocol_state(sedatives, estimates, specs, context)
+        assert state["_total_qaly_raw"] < 0.0
 
     for status, change in (("taking", -sign), ("considering", sign)):
         rows = ground_up.build_state_marginal_decision_table(
-            [{"id": clo, "status": status}, {"id": epa, "status": "taking"}],
+            [
+                {"id": clo, "status": status},
+                *({"id": other, "status": "taking"} for other in (epa, *sedatives)),
+            ],
             estimates,
             specs,
             context,
@@ -455,7 +479,7 @@ def test_the_sign_of_a_personal_effect_beside_a_covered_harm(mode, sign, monkeyp
         row = next(row for row in rows if row["id"] == clo)
         assert row["p_positive"] == (change > 0)
         assert row["delta_sd"] == 0.0
-    search = SleepStackEvaluator([epa], [clo], estimates, specs, context)
+    search = SleepStackEvaluator([epa, *sedatives], [clo], estimates, specs, context)
     change = search.state_draws([0]) - search.state_draws([])
     np.testing.assert_array_equal(np.sign(change), sign)
     assert np.sign(search.mean_qaly([0]) - search.mean_qaly([])) == sign

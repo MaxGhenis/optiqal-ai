@@ -545,7 +545,23 @@ class TestAnalyze:
             if bare:
                 assert covered["p_benefit"] == covered["p_harm"] == 0.0
 
-    @pytest.mark.parametrize("effect", [0.0, 1e-19, -1e-19])
+    def test_an_adjusted_item_is_charged_anew(self, config):
+        """It changes how long the person lives, and so its harm."""
+        clo = "omega3_clo"
+        change = Decision("adjust", item_id=clo, label="x", override_hr=0.5)
+        in_the_stack, alone = (
+            analyze(
+                replace(config, n_simulations=400),
+                current_stack=stack,
+                decisions=[change],
+                catalog_entries={clo: CATALOG[clo]},
+            ).decisions[0]
+            for stack in ([clo], None)
+        )
+        for field in ("total_qaly", "p_benefit", "p_harm", "ci_low", "ci_high"):
+            assert in_the_stack[field] == pytest.approx(alone[field], abs=1e-12), field
+
+    @pytest.mark.parametrize("effect", [0.0, 1e-25, -1e-25])
     @pytest.mark.parametrize("kind", ["add", "drop", "adjust"])
     def test_the_sign_of_an_effect_beside_a_covered_harm(self, config, kind, effect):
         """No effect is no chance of any, and the smallest effect counts in full.
