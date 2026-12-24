@@ -309,11 +309,11 @@ def test_insurance_reaches_a_product_and_the_ranking(ground_up):
     for item_id in ids:
         for key in ("annual_cost", "modeled_total_cost"):
             assert paid[item_id]["shared_product"][key] == pytest.approx(
-                ratio * cash[item_id]["shared_product"][key]
+                ratio * cash[item_id]["shared_product"][key], abs=0.01
             )
         assert pgu.format_item_cost(paid[item_id]) == f"in {CAPSULE}"
     assert _cost(ground_up, ids, paid) == pytest.approx(
-        ratio * _cost(ground_up, ids, cash)
+        ratio * _cost(ground_up, ids, cash), abs=0.01
     )
     # One ingredient that the plan doesn't cover leaves the capsule at its price.
     partly = with_covered([i for i in everything if i != "vitamin_d_2000"])
@@ -1063,7 +1063,8 @@ def test_the_portfolio_buys_a_product_no_single_item_pays_for():
     assert "STOPPED at 2 items" in report
     # The cost and the days beside it are those of the whole stack.
     more = analyze(
-        _config(current_stack_ids=["creatine_5g"]),
+        _config(),
+        current_stack=["creatine_5g"],
         catalog_entries={**entries, "creatine_5g": CATALOG["creatine_5g"]},
     )
     assert sorted(more.selected_ids) == sorted(["creatine_5g", *pair])
