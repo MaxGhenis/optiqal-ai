@@ -3,36 +3,22 @@ import { ArrowRight, Pill } from "lucide-react";
 import { LogoLockup } from "@/components/brand/logo";
 import { MobileNav } from "@/components/mobile-nav";
 import { Button } from "@/components/ui/button";
+import homeExample from "@/lib/home-example.json";
 
-const rankedResults = [
-  {
-    rank: "01",
-    name: "HIIT 2x/week",
-    category: "Exercise",
-    days: "+6.4",
-    probability: "Fixed scenario",
-    annualCost: "$0",
-    prescription: false,
-  },
-  {
-    rank: "02",
-    name: "Strength maintenance",
-    category: "Exercise",
-    days: "+0.9",
-    probability: "Fixed scenario",
-    annualCost: "$0",
-    prescription: false,
-  },
-  {
-    rank: "03",
-    name: "Statin",
-    category: "Medication",
-    days: "+142.0",
-    probability: "91%",
-    annualCost: "$120",
-    prescription: true,
-  },
-] as const;
+const categoryNames: Record<string, string> = {
+  exercise: "Exercise",
+  rx: "Medication",
+};
+
+const rankedResults = homeExample.rows.map((row, index) => ({
+  rank: String(index + 1).padStart(2, "0"),
+  name: row.name,
+  category: categoryNames[row.category] ?? row.category,
+  days: `+${row.days.toFixed(1)}`,
+  probability: `${Math.round(row.p_benefit * 100)}%`,
+  annualCost: `$${Math.round(row.annual_cost)}`,
+  prescription: row.category === "rx",
+}));
 
 const rankingSteps = [
   {
@@ -58,21 +44,21 @@ function RankedResultPreview() {
       <div className="flex flex-col gap-5 border-b border-border/80 px-5 py-5 sm:flex-row sm:items-end sm:justify-between sm:px-7 sm:py-6">
         <div>
           <p className="mb-2 text-xs font-medium uppercase tracking-[0.2em] text-primary">
-            Illustrative ranking
+            Example ranking
           </p>
           <h2 className="font-serif text-2xl font-semibold tracking-[-0.025em] sm:text-3xl">
             Most worth doing next
           </h2>
         </div>
         <p className="max-w-[18rem] text-sm leading-relaxed text-muted-foreground sm:text-right">
-          Stylized higher-risk profile
+          {homeExample.person}
         </p>
       </div>
 
       <div className="hidden grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,0.65fr))] gap-4 border-b border-border/60 px-7 py-3 text-[0.68rem] font-medium uppercase tracking-[0.14em] text-muted-foreground sm:grid">
         <span>Next move</span>
-        <span>Quality-adjusted days</span>
-        <span>Net-benefit model</span>
+        <span>Added quality-adjusted days</span>
+        <span>Chance of net benefit</span>
         <span>Annual cost</span>
       </div>
 
@@ -105,7 +91,7 @@ function RankedResultPreview() {
             <dl className="mt-5 grid grid-cols-3 gap-3 sm:contents">
               <div>
                 <dt className="text-[0.64rem] font-medium uppercase tracking-[0.12em] text-muted-foreground sm:sr-only">
-                  Quality-adjusted days
+                  Added quality-adjusted days
                 </dt>
                 <dd className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground sm:mt-0 sm:text-base">
                   {result.days}
@@ -113,7 +99,7 @@ function RankedResultPreview() {
               </div>
               <div>
                 <dt className="text-[0.64rem] font-medium uppercase tracking-[0.12em] text-muted-foreground sm:sr-only">
-                  Net-benefit model
+                  Chance of net benefit
                 </dt>
                 <dd className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground sm:mt-0 sm:text-base">
                   {result.probability}
@@ -134,7 +120,7 @@ function RankedResultPreview() {
 
       <div className="border-t border-border/80 bg-surface-panel-soft/70 px-5 py-4 sm:px-7">
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Ordered by marginal cost per quality-adjusted life year, not by days alone. Exercise rows use fixed scenario assumptions; medication uncertainty is simulated. Values are illustrative and can change with model releases.
+          Ordered by the cost of each quality-adjusted life year, not by days alone. Days are what a row adds to the rows above it. The chance of net benefit is for that option alone. These are model estimates for a made-up person, and they can change with model releases.
         </p>
       </div>
     </div>
