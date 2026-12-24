@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import replace
 
 import numpy as np
@@ -262,9 +263,16 @@ def test_kept_shares_outlive_a_change_to_the_catalog(monkeypatch):
         [clo, epa]
     )
     assert evaluator.covered_dose_shares([epa, clo]) == first
-    for kept in (evaluator.active_years, evaluator.catalog):
-        with pytest.raises(TypeError):
-            kept[epa] = None
+    # What an answer rests on stays as it is, and so does the answer.
+    for name in ("profile", "discount_rate", "active_years"):
+        with pytest.raises(AttributeError):
+            setattr(evaluator, name, None)
+    for kept in (evaluator.active_years, first, first[clo]):
+        before = dict(kept)
+        for change in (dict.update, type(kept).__init__):
+            with contextlib.suppress(TypeError):
+                change(kept, {OMEGA3_AF_DOSE_BAND_GROUP: 0.5})
+        assert dict(kept) == before
 
 
 def test_the_doses_of_one_exposure_describe_one_condition():

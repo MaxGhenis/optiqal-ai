@@ -58,11 +58,12 @@ def test_catalog_mapping_row_order_preserves_sleep_stack_universe():
         assert supplying["l_theanine_200"] == "Blueprint Longevity Mix"
         assert supplying["caakg_2000"] == "Blueprint Longevity Mix"
 
+        # Only the mix has a price that its items share.
         products = {i: item_price(i, 0.0, baseline)[1] for i in state_ids}
-        estimates = {
-            item_id: {"shared_product": product and {"name": product.name}}
-            for item_id, product in products.items()
+        assert {i for i, product in products.items() if product} == {
+            i for i, name in supplying.items() if name == "Blueprint Longevity Mix"
         }
+        estimates = {i: {"_supplying_product": supplying[i]} for i in state_ids}
         result = select_sleep_stack_universe(protocol_items, estimates)
         assert result[0] == ["glycine_2g", "trazodone_50mg"]
         if first_result is None:

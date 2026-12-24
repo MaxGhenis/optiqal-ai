@@ -500,7 +500,8 @@ def find_optimal_portfolio_with_costs(
     Returns:
         List of dicts with step, added_intervention (the step's first item),
         added_interventions (all of them), marginal_qaly, marginal_net_value,
-        total_qaly, total_cost, interaction_penalty_qaly
+        total_qaly, total_cost_value, total_annual_cost, interaction_penalty_qaly
+        and the fields these are worked out from
     """
     if portfolio_qaly_ceiling is not None and stack_loss_fn is None:
         raise ValueError("portfolio_qaly_ceiling needs stack_loss_fn")

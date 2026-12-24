@@ -272,7 +272,7 @@ def test_default_universe_rules():
     ]
     estimates = {item["id"]: {"name": CATALOG[item["id"]].name} for item in items}
     for item_id in ("nac_1200", "curcumin_250", "ginger_400"):
-        estimates[item_id]["shared_product"] = {"name": "Blueprint NAC+Ginger+Curcumin"}
+        estimates[item_id]["_supplying_product"] = "Blueprint NAC+Ginger+Curcumin"
     universe, excluded = select_sleep_stack_universe(items, estimates)
 
     assert universe == ["trazodone_50mg", "doxepin_3mg", "taurine_500_topup"]
@@ -297,7 +297,7 @@ def test_held_fixed_item_blocks_its_exclusive_group():
     items.append({"id": "melatonin_300mcg", "status": "taking"})
     estimates = {item["id"]: {"name": item["id"]} for item in items}
     for item_id in ("trazodone_50mg", "melatonin_300mcg"):
-        estimates[item_id]["shared_product"] = {"name": "Combo"}
+        estimates[item_id]["_supplying_product"] = "Combo"
     universe, excluded = select_sleep_stack_universe(items, estimates)
     assert universe == []
     reasons = {row["id"]: row["reason"] for row in excluded}

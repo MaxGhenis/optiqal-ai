@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from .catalog import UNINSURED
+from .catalog import cash_price_plan
 
 if TYPE_CHECKING:
     from .protocol_ground_up import ProtocolContext
@@ -55,6 +55,6 @@ def without_private_inputs(context: ProtocolContext) -> ProtocolContext:
         profile=replace(context.profile, **UNANSWERED),
         profile_resolution=None,
         self_reported_routine=None,
-        insurance=UNINSURED,
+        insurance=cash_price_plan(),
         read_private_logs=False,
     )

@@ -152,7 +152,7 @@ def _watched(context):
     """
     looks = []
     answers = [context.self_reported_routine]
-    if context.insurance is not UNINSURED:  # which is what a cleared run uses
+    if context.insurance is not UNINSURED:  # the default says nothing
         answers.append(context.insurance)
     profiles = [context.profile, *(context.profile_resolution or ())]
 
@@ -301,7 +301,7 @@ def test_a_published_run_clears_every_answer_without_a_look(name, monkeypatch, c
     [cleared] = loaded.value.args
     assert vars(cleared.profile).items() >= pub.UNANSWERED.items()
     assert cleared.self_reported_routine is cleared.profile_resolution is None
-    assert cleared.insurance is UNINSURED
+    assert cleared.insurance == UNINSURED
     assert capfd.readouterr() == ("", "")
 
 
@@ -338,6 +338,20 @@ def _written(context, folder):
 def nothing(tmp_path_factory):
     """What is published when nothing is answered and the logs are the plain ones."""
     return _written(_context(_answers()), tmp_path_factory.mktemp("out") / "nothing")
+
+
+def test_a_published_run_makes_its_own_cash_price_plan(nothing, tmp_path):
+    """Every caller can reach the default plan, and force a change to it."""
+    context = _context(_answers())
+    assert context.insurance is UNINSURED
+    before = dict(vars(UNINSURED))
+    try:
+        for name, value in (("cost_share", 0.1), ("denial_rate", {"likely": 0.0})):
+            object.__setattr__(UNINSURED, name, value)
+        assert _written(context, tmp_path / "out") == nothing
+    finally:
+        for name, value in before.items():
+            object.__setattr__(UNINSURED, name, value)
 
 
 def test_a_published_run_says_what_it_leaves_out(nothing):

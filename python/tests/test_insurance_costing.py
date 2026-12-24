@@ -10,6 +10,7 @@ expected out-of-pocket cost.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import pickle
 from dataclasses import replace
@@ -88,6 +89,14 @@ def test_coverage_outlook_orders_expected_cost():
     assert costs == sorted(costs), costs
 
 
+def test_an_item_without_a_coverage_estimate_is_never_covered():
+    """Whatever a plan's rates say about ``na``, which means that there is none."""
+    plan = InsuranceContext("A plan", cost_share=0.2, denial_rate={"na": 0.0})
+    for tier in sorted(COVERABLE_TIERS):
+        access = AccessProfile(tier=tier, coverage_outlook="na")
+        assert plan.patient_cost(100.0, access) == 100.0
+
+
 def test_an_outlook_the_plan_does_not_name_is_not_covered():
     plan = InsuranceContext("A plan", cost_share=0.2, denial_rate={"likely": 0.1})
     named, other = (
@@ -121,11 +130,15 @@ def test_a_share_outside_0_to_1_is_refused(bad):
 
 @pytest.mark.parametrize("plan", [UNINSURED, DC_MEDICAID_MANAGED_CARE])
 def test_nobody_can_change_a_plan(plan):
-    """A published run uses ``UNINSURED``, the same one that every caller gets."""
+    """Every caller gets the same ``UNINSURED``."""
+    rates = dict(plan.denial_rate)
     with pytest.raises(TypeError):
         plan.denial_rate["likely"] = 0.123
+    for change in (dict.update, type(plan.denial_rate).__init__):
+        with contextlib.suppress(TypeError):
+            change(plan.denial_rate, {"likely": 0.123})
+    assert plan.denial_rate == rates
     assert copy.deepcopy(plan) == pickle.loads(pickle.dumps(plan)) == plan
-    rates = dict(plan.denial_rate)
     own = replace(plan, name="made-up plan", denial_rate=rates)
     rates["likely"] = 0.123
     assert own.denial_rate == plan.denial_rate

@@ -198,40 +198,60 @@ def test_the_price_on_a_row_is_the_price_charged(ground_up, price, charged):
     assert (estimate["annual_cost"], estimate["shared_product"]) == (charged, None)
 
 
-def test_prices_on_the_rows_come_before_a_guess_about_their_product(ground_up):
-    """Two ingredients listed in one product that the catalog has no price for."""
+@pytest.mark.parametrize(
+    "ids, prices, expected",
+    [
+        # Without prices of their own, each costs its share of the capsule.
+        (["nr_300", "ubiquinol_50"], [None, None], 2 * 596 / 9),
+        (["nr_300", "ubiquinol_50"], [25.0, None], 25 + 596 / 9),
+        (["nr_300", "ubiquinol_50"], [None, 25.0], 25 + 596 / 9),
+        (["nr_300", "ubiquinol_50"], [25.0, 25.0], 50),
+        # Creatine is sold on its own, and its row may have that same price.
+        (["creatine_5g", "nr_300"], [None, 25.0], 120 + 25),
+        (["creatine_5g", "nr_300"], [120.0, 25.0], 120 + 25),
+    ],
+)
+def test_no_item_of_an_unpriced_product_is_counted_twice(
+    ground_up, ids, prices, expected
+):
     context, baseline, specs, items = ground_up
-    ids = ["nr_300", "ubiquinol_50"]
     listed = {**baseline, "supplying_products": dict.fromkeys(ids, "My combo")}
-
-    def total(prices):
-        estimates = {
-            i: pgu.estimate_item(
-                {**items[i], "annual_cost": prices.get(i)},
-                specs[i],
-                listed,
-                context,
-                include_draws=True,
-            )
-            for i in ids
-        }
-        return _cost(ground_up, ids, estimates)
-
-    years = pgu.discount_factor(10, pgu.COST_DISCOUNT_RATE)
-    assert total(dict.fromkeys(ids, 25.0)) == pytest.approx(50 * years, abs=0.02)
-    # Without them the product costs what its items cost in the catalog, once.
-    shares = sum(CATALOG[i].bundle_cost_share for i in ids)
-    assert total({}) == pytest.approx(shares * years, abs=0.01)
+    estimates = {
+        i: pgu.estimate_item(
+            {**items[i], "annual_cost": price},
+            specs[i],
+            listed,
+            context,
+            include_draws=True,
+        )
+        for i, price in zip(ids, prices)
+    }
+    assert sum(e["annual_cost"] for e in estimates.values()) == pytest.approx(expected)
+    both = _cost(ground_up, ids, estimates)
+    for order in (ids, ids[::-1]):
+        first = _cost(ground_up, order[:1], estimates)
+        rows = pgu.build_state_marginal_decision_table(
+            [
+                {**items[order[0]], "status": "taking"},
+                {**items[order[1]], "status": "considering"},
+            ],
+            estimates,
+            specs,
+            context,
+        )
+        (add,) = [row for row in rows if row["action"] == "add"]
+        assert first + add["delta_cost"] == pytest.approx(both, abs=0.01)
 
 
 def test_a_row_of_a_table_cannot_change_a_products_price(ground_up):
     context, _, specs, items = ground_up
     estimates = _estimates(ground_up, ["nr_300"])
+    before = _cost(ground_up, ["nr_300"], estimates)
     (row,) = pgu.build_state_marginal_decision_table(
         [{**items["nr_300"], "status": "taking"}], estimates, specs, context
     )
-    with pytest.raises(TypeError):
-        row["shared_product"]["modeled_total_cost"] = 1.0
+    row["shared_product"]["modeled_total_cost"] = 1.0
+    assert _cost(ground_up, ["nr_300"], estimates) == before > 1.0
 
 
 def test_the_id_of_a_known_product_is_as_good_as_its_name(ground_up):
@@ -380,23 +400,19 @@ def test_an_item_the_person_does_not_take_ties_no_drop(ground_up):
         assert drop["separably_droppable"] is (not tied)
 
 
-def test_an_unpriced_product_with_several_items_is_one_purchase(ground_up):
-    """The model sees one bottle, so dropping one ingredient saves nothing."""
+def test_the_items_of_an_unpriced_product_have_estimated_prices(ground_up):
+    """Nobody knows how its price splits, and none of them can go on its own."""
     context, _, specs, items = ground_up
     ids = ["vitamin_d_2000", "nr_300", "creatine_5g"]
     estimates = _estimates(
         ground_up, ids, supplying_products=dict.fromkeys(ids, "Some other blend")
     )
-    price = sum(CATALOG[i].effective_annual_cost() for i in ids)
-    for estimate in estimates.values():
+    for item_id, estimate in estimates.items():
         assert estimate["price_is_estimate"]
         (_, line) = pgu.estimated_price_lines([estimate, {"name": "Priced"}])
         assert estimate["name"] in line and "Priced" not in line
-        assert estimate["shared_product"]["name"] == "Some other blend"
-        assert estimate["shared_product"]["annual_cost"] == pytest.approx(price)
-        assert estimate["modeled_total_cost"] == 0.0
-    longest = max(e["shared_product"]["modeled_total_cost"] for e in estimates.values())
-    assert _cost(ground_up, ids, estimates) == pytest.approx(longest)
+        assert estimate["shared_product"] is None
+        assert estimate["annual_cost"] == CATALOG[item_id].effective_annual_cost()
     rows = pgu.build_state_marginal_decision_table(
         [{**items[i], "status": "taking"} for i in ids], estimates, specs, context
     )
@@ -404,16 +420,14 @@ def test_an_unpriced_product_with_several_items_is_one_purchase(ground_up):
         assert row["price_is_estimate"]
         assert row["separably_droppable"] is False
         assert set(row["co_packaged_with"]) == set(ids) - {row["id"]}
-
-
-def test_one_dose_from_an_unpriced_bottle_costs_as_much_as_both(ground_up):
-    ids = ["l_theanine_200", "l_theanine_200_bedtime"]
-    estimates = _estimates(
-        ground_up, ids, supplying_products=dict.fromkeys(ids, "Theanine bottle")
+        assert "only with Some other blend (2 others)" in pgu.format_drop_granularity(
+            row
+        )
+    # Alone in it, an item with a price of its own keeps that price.
+    alone = _estimates(
+        ground_up, ["creatine_5g"], supplying_products={"creatine_5g": "My creatine"}
     )
-    both = _cost(ground_up, ids, estimates)
-    assert both > 0.0
-    assert [_cost(ground_up, [i], estimates) for i in ids] == [both, both]
+    assert not alone["creatine_5g"]["price_is_estimate"]
 
 
 def test_a_swap_away_from_an_estimated_price_is_an_estimate(ground_up):
@@ -789,8 +803,7 @@ def test_no_item_is_bought_for_the_catalogs_default_of_40_years(ground_up):
     assert {years[i] for i in mix} == {10}
 
 
-def test_a_plan_that_covers_one_ingredient_leaves_the_bottles_price(ground_up):
-    """So dropping the ingredient it doesn't cover saves nothing."""
+def test_a_plan_pays_for_the_part_it_covers_of_an_unpriced_product(ground_up):
     context, baseline, specs, items = ground_up
     pair = ["trazodone_50mg", "melatonin_300mcg"]
     plan = InsuranceContext(name="made-up", cost_share=0.0, denial_rate={"likely": 0.0})
@@ -799,33 +812,25 @@ def test_a_plan_that_covers_one_ingredient_leaves_the_bottles_price(ground_up):
         pair,
         supplying_products=dict.fromkeys(pair, "Compounded capsule"),
     )
-    price = sum(CATALOG[i].effective_annual_cost() for i in pair)
-    for estimate in estimates.values():
-        assert estimate["shared_product"]["annual_cost"] == pytest.approx(price)
-    rows = pgu.build_state_marginal_decision_table(
-        [{**items[i], "status": "taking"} for i in pair], estimates, specs, context
-    )
-    years = {i: pgu.resolve_stack_spec(specs[i], CATALOG[i]).qol_years for i in pair}
-    assert years[pair[0]] == years[pair[1]]
-    assert [row["delta_cost"] for row in rows] == [0.0, 0.0]
+    assert [estimates[i]["annual_cost"] for i in pair] == [
+        0.0,
+        CATALOG["melatonin_300mcg"].annual_cost,
+    ]
 
 
 def test_the_report_gives_each_shared_products_price_once(ground_up):
     context, _, specs, _ = ground_up
-    blend = ["vitamin_k2", "caakg_2000"]
-    ids = [*CAPSULE_IDS[:3], *blend]
-    estimates = _estimates(
-        ground_up, ids, supplying_products=dict.fromkeys(blend, "Some blend")
-    )
-    state = pgu.evaluate_protocol_state(ids, estimates, specs, context)
-    (_, line) = pgu.shared_product_lines(state, estimates.values())
-    for name, mark in ((CAPSULE, ""), ("Some blend", "about ")):
+    ids = [*CAPSULE_IDS[:3], "vitamin_k2"]
+    state = pgu.evaluate_protocol_state(ids, _estimates(ground_up, ids), specs, context)
+    (_, line) = pgu.shared_product_lines(state)
+    assert len(state["shared_product_costs"]) == 2
+    for name, cost in state["shared_product_costs"].items():
         assert line.count(name) == 1
-        assert f"{name} {mark}${state['shared_product_costs'][name]:,.0f}" in line
+        assert f"{name} ${cost:,.0f}" in line
     alone = pgu.evaluate_protocol_state(
         ["creatine_5g"], _estimates(ground_up, ["creatine_5g"]), specs, context
     )
-    assert pgu.shared_product_lines(alone, []) == []
+    assert pgu.shared_product_lines(alone) == []
 
 
 def test_gains_too_small_to_print_still_count(ground_up):
@@ -881,40 +886,38 @@ def test_the_optimizer_marks_what_it_adds_at_an_estimated_price(ground_up):
 def test_the_sleep_search_names_products_and_marks_estimates(ground_up):
     """Its own row has no price for an item that comes in a product."""
     context, _, specs, items = ground_up
-    ids = ["l_theanine_200", "l_theanine_200_bedtime"]
-    estimates = _estimates(
-        ground_up,
-        [*ids, "trazodone_50mg"],
-        supplying_products=dict.fromkeys(ids, "Theanine bottle"),
-    )
-    statuses = ("stopped", "taking", "considering")
-    chosen = [{**items[i], "status": s} for i, s in zip(estimates, statuses)]
+    mixed, estimated = ids = ["l_theanine_200", "trazodone_50mg"]
+    estimates = _estimates(ground_up, ids)
+    estimates[estimated]["price_is_estimate"] = True
+    chosen = [{**items[i], "status": "taking", "time_of_day": "bedtime"} for i in ids]
 
     def search(**options):
         return optimize_sleep_stack(chosen, estimates, specs, context, **options)
 
     result = search()
     rows = {row["id"]: row for row in result["universe"]}
-    assert rows.keys() == {ids[1], "trazodone_50mg"}
-    assert rows[ids[1]]["modeled_total_cost"] == 0.0
-    assert rows[ids[1]]["shared_product"]["name"] == "Theanine bottle"
-    assert rows["trazodone_50mg"]["shared_product"] is None
+    assert rows.keys() == set(ids)
+    assert rows[mixed]["modeled_total_cost"] == 0.0
+    assert rows[mixed]["shared_product"]["name"] == "Blueprint Longevity Mix"
+    assert rows[estimated]["shared_product"] is None
     assert result["current_state"]["state_cost"] == pytest.approx(
-        rows[ids[1]]["shared_product"]["modeled_total_cost"], abs=0.01
+        rows[mixed]["shared_product"]["modeled_total_cost"]
+        + rows[estimated]["modeled_total_cost"],
+        abs=0.01,
     )
+    # A row of the result is a copy.
+    rows[mixed]["shared_product"]["modeled_total_cost"] = 1.0
+    assert estimates[mixed]["shared_product"]["modeled_total_cost"] > 1.0
     best = next(iter(result["net_benefit"].values()))
     for row in best["single_flip_neighbours"]:
-        assert row["price_is_estimate"] is (row["id"] == ids[1])
+        assert row["price_is_estimate"] is (row["id"] == estimated)
     for row in best["top"]:
-        assert row["price_is_estimate"] is (ids[1] not in row["item_ids"])
-    delta = best["delta_vs_current"]
-    changed = {*delta["actions"]["add"], *delta["actions"]["drop"]}
-    assert delta["price_is_estimate"] is (ids[1] in changed)
-    assert "about " in "\n".join(render_sleep_stack_markdown(result))
-    # At $1 a QALY the bottle isn't worth its price, and that is an estimate.
+        assert row["price_is_estimate"] is (estimated not in row["item_ids"])
+    # At $1 a QALY neither is worth its price, and one of the two is an estimate.
     cheap = search(wtps=(1,))
     (block,) = cheap["net_benefit"].values()
-    assert ids[1] in block["delta_vs_current"]["actions"]["drop"]
+    delta = block["delta_vs_current"]
+    assert set(delta["actions"]["drop"]) == set(ids) and delta["price_is_estimate"]
     (line,) = [
         line
         for line in render_sleep_stack_markdown(cheap)
@@ -922,9 +925,9 @@ def test_the_sleep_search_names_products_and_marks_estimates(ground_up):
     ]
     assert "| about -$" in line and "| about $" in line
     # A price from the caller is the whole price, and no estimate.
-    own = search(cost_overrides={ids[1]: 50.0})
-    (row,) = [row for row in own["universe"] if row["id"] == ids[1]]
-    assert (row["modeled_total_cost"], row["shared_product"]) == (50.0, None)
+    own = search(cost_overrides=dict.fromkeys(ids, 50.0))
+    for row in own["universe"]:
+        assert (row["modeled_total_cost"], row["shared_product"]) == (50.0, None)
     assert "about " not in "\n".join(render_sleep_stack_markdown(own))
 
 

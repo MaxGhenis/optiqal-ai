@@ -1039,6 +1039,19 @@ def build_frontier_response_with_policy(
             for item_id, entry in entries.items()
             if entry.exclusive_group and item_id in decision_single_qalys
         }
+
+        # A choice comes on top of the current stack, whose products are paid for.
+        def added_marginal_cost(selected: list[str], candidate: str) -> float:
+            return marginal_cost_value([*current_stack_ids, *selected], candidate)
+
+        def added_annual_cost(item_ids: list[str]) -> float:
+            return purchase_cost(
+                item_ids, rows, "effective_annual_cost", held=current_stack_ids
+            )
+
+        def added_cost_value(item_ids: list[str]) -> float:
+            return purchase_cost(item_ids, rows, "total_cost", held=current_stack_ids)
+
         raw_decision_states = evaluate_decision_states(
             decision_specs,
             single_qalys=decision_single_qalys,
@@ -1046,9 +1059,9 @@ def build_frontier_response_with_policy(
             cost_values=decision_cost_values,
             horizon_years=config.horizon_years,
             stack_interaction_penalty_fn=stack_penalty_fn,
-            marginal_cost_value_fn=marginal_cost_value,
-            total_annual_cost_fn=total_annual_cost,
-            total_cost_value_fn=total_cost_value,
+            marginal_cost_value_fn=added_marginal_cost,
+            total_annual_cost_fn=added_annual_cost,
+            total_cost_value_fn=added_cost_value,
             exclusive_groups=decision_exclusive_groups,
         )
         serialized_states = serialize_decision_state_evaluations(

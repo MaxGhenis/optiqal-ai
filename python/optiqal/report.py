@@ -78,7 +78,7 @@ def format_portfolio_table(portfolio: List[dict]) -> str:
     lines = [
         "",
         "=" * 110,
-        "GREEDY PORTFOLIO (adding best marginal value, stopping when negative)",
+        "GREEDY PORTFOLIO (best marginal value first, while it is above zero)",
         "=" * 110,
     ]
     for step in portfolio:

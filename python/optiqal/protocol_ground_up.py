@@ -13,6 +13,7 @@ import os
 import sqlite3
 import time
 from collections.abc import Collection, Iterable, Mapping
+from copy import copy
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -25,6 +26,7 @@ from .bundles import BUNDLES, Bundle, purchase_cost, shared_product_costs
 from .catalog import (
     CATALOG,
     UNINSURED,
+    AccessProfile,
     CatalogEntry,
     InsuranceContext,
     public_display_category,
@@ -63,7 +65,6 @@ from .qol_annotations import (
     sleep_relief_evidence_for,
 )
 from .qol_evidence import QolEvidence, guarded_component_relief
-from .read_only import ReadOnlyDict
 from .reference_case import (
     DEFAULT_REFERENCE_CASE,
     get_public_health_utility_weight,
@@ -1116,12 +1117,15 @@ def cost_per_qaly(total_cost: float, total_qaly: float) -> float | None:
 
 
 def is_sticker_perspective(insurance: InsuranceContext) -> bool:
-    """True when the context leaves every price at sticker (no payer share).
+    """True when the plan leaves every price at sticker.
 
-    With ``cost_share >= 1`` a covered claim and a denied one both cost the
-    full sticker, so ``patient_cost`` returns the sticker for every item.
+    That is so when a covered claim costs the full sticker, and when every claim
+    is denied.
     """
-    return float(insurance.cost_share) >= 1.0
+    return all(
+        insurance.patient_cost(1.0, AccessProfile("generic_rx", outlook)) == 1.0
+        for outlook in ("likely", "mixed", "unlikely")
+    )
 
 
 def item_annual_costs(
@@ -1145,13 +1149,19 @@ def item_annual_costs(
 
 
 def cost_perspective_payload(insurance: InsuranceContext) -> dict[str, Any]:
-    """Describe whose costs the $/QALY figures count."""
+    """Describe whose costs the $/QALY figures count.
+
+    A plan's rates are listed only when they lower a price.
+    """
     sticker = is_sticker_perspective(insurance)
+    rates = {
+        "cost_share": float(insurance.cost_share),
+        "denial_rate": dict(insurance.denial_rate),
+    }
     return {
         "insurance_context": insurance.name,
         "perspective": "sticker" if sticker else "patient_out_of_pocket",
-        "cost_share": float(insurance.cost_share),
-        "denial_rate": dict(insurance.denial_rate),
+        **({} if sticker else rates),
         "note": (
             "Every price is cash retail: no insurance plan lowers one. A price the "
             'tables mark as "about" is an estimate.'
@@ -1159,8 +1169,7 @@ def cost_perspective_payload(insurance: InsuranceContext) -> dict[str, Any]:
             else (
                 "Prescriptions, medical equipment and devices with a coverage estimate in "
                 "the catalog are priced at what the person is expected to pay under this "
-                "plan, unless they come in one product with something it doesn't cover. "
-                "Everything else, some prescriptions included, stays at the cash "
+                "plan. Everything else, some prescriptions included, stays at the cash "
                 'price. A price the tables mark as "about" is an estimate. '
                 "Insurance moves who pays, not what the item costs: under a health-sector "
                 "or societal perspective the cash price is still the cost."
@@ -4863,19 +4872,12 @@ def estimated_price_lines(items: Iterable[Mapping[str, Any]]) -> list[str]:
     ]
 
 
-def shared_product_lines(
-    state: Mapping[str, Any], items: Iterable[Mapping[str, Any]]
-) -> list[str]:
+def shared_product_lines(state: Mapping[str, Any]) -> list[str]:
     """What each product that supplies items of the stack costs, counted once."""
     costs = state.get("shared_product_costs") or {}
     if not costs:
         return []
-    marks = {
-        item["shared_product"]["name"]: about(item)
-        for item in items
-        if item.get("shared_product")
-    }
-    listed = [f"{name} {marks.get(name, '')}${costs[name]:,.0f}" for name in costs]
+    listed = [f"{name} ${cost:,.0f}" for name, cost in costs.items()]
     return [
         "",
         "Over the modeled years the stack pays once for each shared product: "
@@ -5412,16 +5414,15 @@ def estimate_item(
             item_annual_costs(member, shared_product.annual_cost, context.insurance)[1]
             for member in shared_product.item_ids
         )
-        # Read-only, because every table that shows the item takes this one.
-        shared_product = ReadOnlyDict(
-            name=shared_product.name,
-            sticker_annual_cost=shared_product.annual_cost,
-            annual_cost=product_annual_cost,
+        shared_product = {
+            "name": shared_product.name,
+            "sticker_annual_cost": shared_product.annual_cost,
+            "annual_cost": product_annual_cost,
             # In whole cents, like an item's own cost, so that the prices shown add up.
-            modeled_total_cost=round(
+            "modeled_total_cost": round(
                 modeled_total_cost(product_annual_cost, resolved.qol_years), 2
             ),
-        )
+        }
     item_cost_per_qaly = cost_per_qaly(total_cost, total_qaly)
     qaly_lineage = qaly_lineage_payload(
         resolved=resolved,
@@ -5457,8 +5458,8 @@ def estimate_item(
         "price_is_estimate": price_is_estimate,
         "insurance_context": context.insurance.name,
         "modeled_total_cost": round(total_cost, 2),
-        # The capsule or powder this ingredient comes in, if others share it.
-        # Its price is not in the item's own cost: a state pays it once.
+        # The capsule or powder this ingredient comes in, if the catalog has a price
+        # for it. That is not in the item's own cost: a state pays it once.
         "shared_product": shared_product,
         # What the item is bought as, for labels only: nothing is priced by it.
         "_supplying_product": product_name(
@@ -5725,33 +5726,6 @@ def product_name(
     return bundle.name if bundle else entry.bundle_id
 
 
-def supplying_product(
-    item_id: str, own_price: float | None, baseline: Mapping[str, Any]
-) -> Bundle | None:
-    """The product an item comes in; None when it is bought on its own.
-
-    A product the catalog prices is found by its name. Any other product that
-    supplies several tracked items is priced at what those items cost in the
-    catalog, so that it too is one purchase. That is a guess, so a price of the
-    row's own, one that the catalog doesn't have, comes before it.
-    """
-    name = product_name(item_id, own_price, baseline)
-    for bundle in BUNDLES.values():
-        if bundle.name == name:
-            return bundle
-    if own_price and own_price != CATALOG[item_id].annual_cost:
-        return None
-    members = tuple(
-        member
-        for member, product in named_products(baseline).items()
-        if product == name and member in CATALOG
-    )
-    if len(members) < 2:
-        return None
-    price = sum(CATALOG[member].effective_annual_cost() for member in members)
-    return Bundle(id=name, name=name, annual_cost=price, item_ids=members)
-
-
 def item_price(
     item_id: str,
     own_price: float | None,
@@ -5762,39 +5736,40 @@ def item_price(
     ``own_price`` is the price on the protocol's row. Without one, the item takes
     the catalog's.
 
-    An ingredient of a shared product has no price of its own: the state pays
-    for the product (``bundles.purchase_cost``). This is the one place that
-    decides it; packaging labels read the estimate's ``shared_product``.
+    An ingredient of a product that the catalog has a price for costs nothing
+    itself: the state pays for the product, once (``bundles.purchase_cost``). This is
+    the one place that decides it.
 
-    The last value says that the price is an estimate and not a sticker price,
-    because the catalog has none for what the item is bought as. An ingredient
-    bought on its own is then charged its share of the shared product, and a
-    product with several items what those items cost in the catalog. Charging
-    nothing would be worse.
+    Any other item pays its own price, also when the person's list puts several in
+    one product that nobody has priced. Then no item needs to know the others'
+    prices, and none is counted twice. An ingredient with no price of its own pays its
+    share of the product that the catalog knows it from. Charging nothing would be
+    worse.
 
-    Each item of an unpriced product carries the price of all of them, so one of
-    two doses from the same bottle costs as much as both.
-
-    A plan that covers only some items of an unpriced product doesn't lower its
-    price: each of them carries what the least covered one would pay.
+    The last value says that the price is an estimate and not a sticker price: a
+    share, or one item's part of a product that nobody has priced.
     """
     entry = CATALOG[item_id]
     if own_price is None:
         own_price = entry.annual_cost
-    product = supplying_product(item_id, own_price, baseline)
-    if product is not None:
-        return 0.0, product, product.id not in BUNDLES
+    name = product_name(item_id, own_price, baseline)
+    for bundle in BUNDLES.values():
+        if bundle.name == name:
+            return 0.0, bundle, False
     if not own_price and entry.annual_cost <= 0:
         share = entry.effective_annual_cost()
         return share, None, share > 0
-    return own_price, None, False
+    listed = [
+        i for i, n in named_products(baseline).items() if n == name and i in CATALOG
+    ]
+    return own_price, None, name is not None and len(listed) > 1
 
 
 def items_by_product(
     item_ids: Iterable[str],
     estimates_by_id: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, list[str]]:
-    """The listed items each shared product supplies, by the product's name."""
+    """The listed items that each product with a price supplies, by its name."""
     by_product: dict[str, list[str]] = {}
     for item_id in _ordered_state_ids(list(item_ids)):
         product = (estimates_by_id.get(item_id) or {}).get("shared_product")
@@ -5812,11 +5787,17 @@ def co_packaged_item_ids(
     Several tracked items arrive in one capsule or powder (Blueprint Essential
     Capsules supplies nine of them). "Stop the vitamin D inside the capsule you
     keep taking" is not an executable action, so drop rows carry this so the
-    report can say which drops only work at product granularity.
+    report can say which drops only work at product granularity. That goes for a
+    product nobody has priced too.
     """
+    by_name: dict[str, list[str]] = {}
+    for item_id in _ordered_state_ids(list(item_ids)):
+        name = (estimates_by_id.get(item_id) or {}).get("_supplying_product")
+        if name:
+            by_name.setdefault(name, []).append(item_id)
     return {
         item_id: [sibling for sibling in members if sibling != item_id]
-        for members in items_by_product(item_ids, estimates_by_id).values()
+        for members in by_name.values()
         if len(members) > 1
         for item_id in members
     }
@@ -5940,7 +5921,7 @@ def build_state_marginal_decision_table(
                     "sticker_annual_cost": estimate.get("sticker_annual_cost"),
                     "patient_annual_cost": estimate.get("patient_annual_cost"),
                     # An ingredient costs 0 itself: this has its product's price.
-                    "shared_product": estimate.get("shared_product"),
+                    "shared_product": copy(estimate.get("shared_product")),
                     "supplying_product": estimate.get("_supplying_product"),
                     "co_packaged_with": siblings,
                     # A drop is only executable on its own if nothing else in
@@ -6737,7 +6718,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
     )
     lines.append("")
     lines.extend(render_current_stack_drop_table(payload["current_stack_drop_table"]))
-    lines.extend(shared_product_lines(payload["current_state"], payload["items"]))
+    lines.extend(shared_product_lines(payload["current_state"]))
     lines.append("")
     lines.append("## Decision Slices")
     lines.append("")

@@ -244,11 +244,18 @@ def test_cost_perspective_payload_names_the_context():
     # A plan that leaves the whole price to the person is no different, by any name.
     no_help = replace(DC_MEDICAID_MANAGED_CARE, cost_share=1.0)
     assert cost_perspective_payload(no_help)["perspective"] == "sticker"
-    little_help = replace(DC_MEDICAID_MANAGED_CARE, cost_share=0.99)
-    assert cost_perspective_payload(little_help)["perspective"] != "sticker"
+    # So is one that denies every claim, though it would pay well.
+    denies_all = replace(DC_MEDICAID_MANAGED_CARE, denial_rate={})
+    assert cost_perspective_payload(denies_all)["perspective"] == "sticker"
+    for little_help in (
+        replace(DC_MEDICAID_MANAGED_CARE, cost_share=0.99),
+        replace(DC_MEDICAID_MANAGED_CARE, denial_rate={"unlikely": 0.99}),
+    ):
+        assert cost_perspective_payload(little_help)["perspective"] != "sticker"
     covered = cost_perspective_payload(DC_MEDICAID_MANAGED_CARE)
     assert covered["insurance_context"] == "dc_medicaid_managed_care"
     assert covered["perspective"] == "patient_out_of_pocket"
+    assert covered["denial_rate"] == DC_MEDICAID_MANAGED_CARE.denial_rate
     assert "health-sector" in covered["note"]
 
 

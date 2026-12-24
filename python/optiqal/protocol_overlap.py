@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import replace
+from types import MappingProxyType
 from typing import Literal, Mapping
 
 import numpy as np
 
 from .catalog import CATALOG, CatalogEntry
 from .profile import Profile
-from .read_only import ReadOnlyDict
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 from .sleep_overlap import SleepOverlapEvaluator
 from .stack_interactions import (
@@ -41,16 +41,16 @@ class ProtocolInteractionEvaluator:
         if overlap_mode not in ("component", "legacy_rank_retention"):
             raise ValueError(f"Unknown overlap mode: {overlap_mode}")
         self.mode = overlap_mode
-        self.profile = profile
-        self.discount_rate = discount_rate
-        self.active_years = ReadOnlyDict(item_active_years)
-        self.dose_band_ids = {
+        self._profile = profile
+        self._discount_rate = discount_rate
+        self._active_years = MappingProxyType(dict(item_active_years))
+        self._dose_band_ids = frozenset(
             item_id
             for item_id, entry in CATALOG.items()
             if any(harm.dose_band_group is not None for harm in entry.harm_effects)
-        }
+        )
         catalog = dict(CATALOG)
-        for item_id in self.dose_band_ids:
+        for item_id in self._dose_band_ids:
             entry = catalog[item_id]
             catalog[item_id] = replace(
                 entry, harm_effects=tuple(deepcopy(entry.harm_effects))
@@ -116,27 +116,33 @@ class ProtocolInteractionEvaluator:
                 ],
             )
             self.sleep = None
-        self.catalog = ReadOnlyDict(catalog)
+        self._catalog = catalog
+
+    # What the kept answers rest on. For another person, rate or list of years, make
+    # another evaluator.
+    profile = property(lambda self: self._profile)
+    discount_rate = property(lambda self: self._discount_rate)
+    active_years = property(lambda self: self._active_years)
 
     def legacy_entry(self, item_id: str) -> CatalogEntry | None:
         """The entry whose tags order the item's draws in the legacy mode."""
-        return self.catalog[item_id] if self.mode == "legacy_rank_retention" else None
+        return self._catalog[item_id] if self.mode == "legacy_rank_retention" else None
 
     def covered_dose_shares(
         self, item_ids: list[str]
     ) -> Mapping[str, Mapping[str, float]]:
         """Read-only, and worked out once for each set of items with a dose band."""
-        banded = tuple(sorted(self.dose_band_ids.intersection(item_ids)))
+        banded = tuple(sorted(self._dose_band_ids.intersection(item_ids)))
         if banded not in self._covered:
             shares = covered_dose_shares(
                 list(banded),
-                self.catalog,
-                self.profile,
-                *stack_exposure(self.profile, self.discount_rate),
-                item_active_years=self.active_years,
+                self._catalog,
+                self._profile,
+                *stack_exposure(self._profile, self._discount_rate),
+                item_active_years=self._active_years,
             )
-            self._covered[banded] = ReadOnlyDict(
-                {item_id: ReadOnlyDict(share) for item_id, share in shares.items()}
+            self._covered[banded] = MappingProxyType(
+                {item_id: MappingProxyType(share) for item_id, share in shares.items()}
             )
         return self._covered[banded]
 
@@ -162,10 +168,10 @@ class ProtocolInteractionEvaluator:
     ) -> tuple[float, list[dict]]:
         value, rows = expected_stack_interaction_qaly(
             item_ids=item_ids,
-            catalog_entries=self.catalog,
-            profile=self.profile,
-            qaly_discount_rate=self.discount_rate,
-            item_active_years=self.active_years,
+            catalog_entries=self._catalog,
+            profile=self._profile,
+            qaly_discount_rate=self._discount_rate,
+            item_active_years=self._active_years,
             item_qalys=self.item_qalys,
             item_dose_band_harms=self.dose_band_harms,
             refund_dose_bands=refund_dose_bands,

@@ -146,13 +146,19 @@ def purchase_cost(
     item_ids: Iterable[str],
     rows: Mapping[str, Mapping[str, Any]],
     key: str,
+    *,
+    held: Iterable[str] = (),
 ) -> float:
     """What buying a set of items costs: own prices, plus each product once.
 
-    Summed exactly, so the same purchases cost the same in any order, and a
-    change that buys nothing else costs exactly 0.
+    With ``held``, it is what the set adds to the cost of those items, which are
+    paid for already, products included. Summed exactly, so the same purchases cost
+    the same in any order, and a change that buys nothing else costs exactly 0.
     """
-    item_ids = list(item_ids)
+    held = list(held)
+    item_ids = [item_id for item_id in item_ids if item_id not in held]
+    paid = shared_product_costs(held, rows, key)
+    products = shared_product_costs([*held, *item_ids], rows, key)
     return math.fsum(
         [
             *(
@@ -160,7 +166,7 @@ def purchase_cost(
                 for item_id in item_ids
                 if not rows[item_id].get("shared_product")
             ),
-            *shared_product_costs(item_ids, rows, key).values(),
+            *(cost - paid.get(name, 0.0) for name, cost in products.items()),
         ]
     )
 

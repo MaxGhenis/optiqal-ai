@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from copy import copy
 from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
@@ -166,7 +167,7 @@ def select_sleep_stack_universe(
                 exclude(
                     item_id,
                     f"supplied through "
-                    f"{estimates_by_id[item_id]['shared_product']['name']} together with "
+                    f"{estimates_by_id[item_id]['_supplying_product']} together with "
                     f"{', '.join(siblings)}; not separably droppable or addable",
                 )
                 continue
@@ -422,7 +423,7 @@ def optimize_sleep_stack(
         raise ValueError("top_n and p_best_top_k must be positive")
     # An overridden cost is the item's own, so no product ties the item to others.
     separable = {
-        item_id: {**estimate, "shared_product": None}
+        item_id: {**estimate, "shared_product": None, "_supplying_product": None}
         if item_id in (cost_overrides or {})
         else estimate
         for item_id, estimate in estimates_by_id.items()
@@ -667,7 +668,7 @@ def optimize_sleep_stack(
                 "shared_product": (
                     None
                     if item_id in (cost_overrides or {})
-                    else estimates_by_id[item_id].get("shared_product")
+                    else copy(estimates_by_id[item_id].get("shared_product"))
                 ),
                 "standalone_total_qaly": estimates_by_id[item_id].get("total_qaly"),
             }

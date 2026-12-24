@@ -12,6 +12,7 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Dict, List, Literal, Mapping, Optional
 
 import numpy as np
@@ -57,7 +58,6 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_QOL_YEARS,
     L_THEANINE_BEDTIME_SLEEP_COMPONENT_RELIEF,
 )
-from .read_only import ReadOnlyDict
 from .simulate import QalyDraws, SimulationResult
 from .sleep import (
     SLEEP_COMPONENT_BENEFIT_TAGS,
@@ -152,8 +152,8 @@ class InsuranceContext:
         sticker * [(1 - p_denied) * cost_share + p_denied * 1.0]
 
     i.e. a covered claim costs ``cost_share`` of sticker, and a denied one
-    reverts to full retail. Items outside ``COVERABLE_TIERS`` always cost
-    sticker.
+    reverts to full retail. Items outside ``COVERABLE_TIERS`` and items without a
+    coverage estimate (outlook ``na``) always cost sticker.
 
     ``denial_rate`` is a modelling prior, not a measured statistic. No payer
     publishes prior-authorization denial rates by coverage outlook, so these
@@ -175,8 +175,7 @@ class InsuranceContext:
     )
 
     def __post_init__(self) -> None:
-        # Read-only: every published run shares ``UNINSURED`` with its callers.
-        rates = ReadOnlyDict(self.denial_rate)
+        rates = MappingProxyType(dict(self.denial_rate))
         object.__setattr__(self, "denial_rate", rates)
         shares = {"cost_share": self.cost_share}
         shares.update({f"denial_rate[{key!r}]": rate for key, rate in rates.items()})
@@ -189,20 +188,29 @@ class InsuranceContext:
                 # The plan is private, so the error doesn't repeat the value.
                 raise ValueError(f"{name} must be a share from 0 to 1")
 
+    def __reduce__(self) -> tuple:
+        """For ``copy`` and ``pickle``, which can't take a read-only mapping."""
+        return type(self), (self.name, self.cost_share, dict(self.denial_rate))
+
     def patient_cost(self, sticker: float, access: AccessProfile) -> float:
         """Expected annual out-of-pocket cost for an item at ``sticker``."""
         if sticker <= 0:
             return 0.0
-        if access.tier not in COVERABLE_TIERS:
+        if access.tier not in COVERABLE_TIERS or access.coverage_outlook == "na":
             return float(sticker)
         p_denied = float(self.denial_rate.get(access.coverage_outlook, 1.0))
         share = (1.0 - p_denied) * float(self.cost_share) + p_denied
         return float(sticker) * share
 
 
-#: No plan is counted, so every price is retail. This is the default. Its name
-#: is about the prices: a published run uses it whatever plan the person has.
-UNINSURED = InsuranceContext(name="cash_price", cost_share=1.0)
+def cash_price_plan() -> InsuranceContext:
+    """A plan that pays nothing, so every price is retail; a new one on each call."""
+    return InsuranceContext(name="cash_price", cost_share=1.0)
+
+
+#: The default. A published run doesn't use this one, which every caller can reach,
+#: but one that it makes for itself.
+UNINSURED = cash_price_plan()
 
 #: DC Medicaid managed care. DHCF states there is no cost sharing for
 #: beneficiaries enrolled in Medicaid managed care, so a covered claim costs

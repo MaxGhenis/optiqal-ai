@@ -124,9 +124,11 @@ def test_legacy_mode_matches_original_rank_retention_to_1e9(real_estimates):
         pgu.QALY_DISCOUNT_RATE,
         "legacy_rank_retention",
     )
-    assert "anti_inflammatory" in evaluator.catalog["ashwagandha_600"].benefit_tags
-    assert "senolytic_support" in evaluator.catalog["apigenin_50"].benefit_tags
-    assert "sleep_quality_support" not in evaluator.catalog["nac_1200"].benefit_tags
+    assert "anti_inflammatory" in evaluator.legacy_entry("ashwagandha_600").benefit_tags
+    assert "senolytic_support" in evaluator.legacy_entry("apigenin_50").benefit_tags
+    assert (
+        "sleep_quality_support" not in evaluator.legacy_entry("nac_1200").benefit_tags
+    )
     for subset in enumerate_feasible_subsets(UNIVERSE_IDS)[::7]:
         ids = BASE_IDS + [UNIVERSE_IDS[index] for index in subset]
         expected, _ = expected_stack_interaction_qaly(

@@ -82,11 +82,11 @@ def test_profile_age_ignores_unusable_birth_dates(monkeypatch, raw):
 
 def test_co_packaged_items_are_not_reported_as_separably_droppable():
     """Ingredients sharing one capsule cannot be stopped one at a time."""
-    capsule = {"shared_product": {"name": "Blueprint Essential Capsules"}}
+    capsule = {"_supplying_product": "Blueprint Essential Capsules"}
     estimates = {
         "vitamin_d_2000": capsule,
         "nr_300": capsule,
-        "trazodone_50mg": {"shared_product": None},
+        "trazodone_50mg": {"_supplying_product": None},
     }
 
     co_packaged = co_packaged_item_ids(estimates, estimates)
@@ -113,8 +113,8 @@ def test_an_unmapped_mix_ingredient_comes_in_the_mix():
     baseline = load_baseline()
     for item_id in ("caakg_2000", "l_lysine_1000"):
         assert item_id not in baseline["supplying_products"]
-        product = protocol_ground_up.supplying_product(item_id, 0.0, baseline)
-        assert product.name == "Blueprint Longevity Mix", item_id
+        price, product, _ = protocol_ground_up.item_price(item_id, 0.0, baseline)
+        assert (price, product.name) == (0.0, "Blueprint Longevity Mix"), item_id
 
 
 def test_bundle_supplied_items_carry_no_standalone_cost():
@@ -1525,6 +1525,7 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
     assert sleep_stack["perspective"] == "cash"
     assert payload["cost_perspective"]["insurance_context"] == "cash_price"
     assert payload["cost_perspective"]["perspective"] == "sticker"
+    assert not {"cost_share", "denial_rate"} & payload["cost_perspective"].keys()
     assert "- Cost perspective: sticker (cash retail)" in out_md.read_text()
     for item in payload["items"]:
         assert item["sticker_annual_cost"] == item["patient_annual_cost"]
