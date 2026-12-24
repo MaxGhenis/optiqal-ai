@@ -72,7 +72,10 @@ GENERAL_QOL_EVIDENCE: Dict[str, QolEvidence] = {
     "hiit_3x_week": QolEvidence(
         "rct_objective_endpoint",
         "fitness_function",
-        note="As hiit_1x_week; marginal dose already discounted by hiit_headroom.",
+        note=(
+            "As hiit_1x_week. The public claim is net of the third session's cost, "
+            "which the personal run charges apart."
+        ),
         sources=("Milanovic 2015",),
     ),
     "tempo_run_1x_week": QolEvidence(
@@ -84,12 +87,12 @@ GENERAL_QOL_EVIDENCE: Dict[str, QolEvidence] = {
     "zone2_cardio_2x_week": QolEvidence(
         "rct_objective_endpoint",
         "fitness_function",
-        note="Moderate-intensity CRF evidence.",
+        note="Moderate-intensity CRF evidence; the personalized claim scales with the share of the aerobic guideline that the item adds to the rest of the routine.",
     ),
     "strength_maintenance": QolEvidence(
         "rct_objective_endpoint",
         "fitness_function",
-        note="Strength gains objective; kept near-flat by authoring because daily lifting already happens.",
+        note="Strength gains are objective; the personalized claim scales with the share of the twice-weekly guideline that the item adds to the rest of the routine.",
     ),
     "magnesium_200": QolEvidence(
         "supplement_industry_rct",

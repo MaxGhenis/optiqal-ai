@@ -20,9 +20,10 @@ from typing import Any, Literal
 
 import numpy as np
 
+from . import exercise as ex
 from .bundles import BUNDLES
 from .catalog import CATALOG, CatalogEntry, public_display_category
-from .confounding import ConfoundingPrior
+from .confounding import CATEGORY_PRIORS, ConfoundingPrior
 from .harm_annotations import (
     UNSOURCED_HARM_GUARD,
     guarded_harm_effects,
@@ -48,7 +49,6 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_SANITY_RANGE,
 )
 from .publishing import (
-    LOG_NOT_READ,
     PRIVATE_INPUTS_NOTE,
     without_private_inputs,
 )
@@ -63,6 +63,7 @@ from .reference_case import (
     utility_reference_case_status,
 )
 from .self_report import (
+    NOT_READ,
     SELF_REPORT_ENV,
     SelfReportedRoutine,
     self_reported_routine_from_env,
@@ -229,18 +230,18 @@ class ProtocolContext:
     # A run that uses the private inputs writes the blood-pressure status and
     # day counts. This adds the mean readings and their dates.
     publish_bp_readings: bool = False
-    # Alcohol intake and blood pressure are private. Unless this is set,
-    # ``main`` values its output without them, so the output cannot depend on
-    # them. See optiqal/publishing.py.
+    # The declared routine, alcohol intake, blood pressure and workout log are
+    # private. Unless this is set, ``main`` values its output without them, so
+    # the output cannot depend on them. See optiqal/publishing.py.
     publish_personal_inputs: bool = False
-    # Off: ``load_baseline`` leaves the blood-pressure and alcohol logs closed.
-    # ``publishing.without_private_inputs`` turns it off.
+    # Off: ``load_baseline`` leaves the workout, blood-pressure and alcohol logs
+    # closed. ``publishing.without_private_inputs`` turns it off.
     read_private_logs: bool = True
-    # The person's declared answers (alcohol, BP medication, chance of
-    # hypertension; source
-    # "self_report"). One precedence for every answer: a value set on
-    # ``profile`` in code wins, then this self-report, then health.db's log.
-    # None = nothing declared, so each is unknown.
+    # The person's declared routine and inputs (strength, intervals, alcohol,
+    # BP medication, chance of hypertension; source "self_report"). One precedence
+    # for every answer: a value set on ``profile`` in code wins, then this
+    # self-report, then health.db's log. None = nothing declared, so every habit is
+    # unknown.
     self_reported_routine: SelfReportedRoutine | None = None
     # ``(declared, resolved)`` profiles, kept by ``apply_profile_inputs`` when it
     # writes the resolved blood-pressure and alcohol inputs into ``profile``.
@@ -415,6 +416,9 @@ class StackSpec:
     # loss takes the harm guard; netting them first would hand the loss the
     # gain's multiplier.
     qol_penalty_annual: float = 0.0
+    # None keeps the catalog entry's flag; True lets a personalized overlay
+    # carry a mortality leg the generic entry lacks (still null at HR 1.0).
+    has_direct_mortality_effect: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -438,6 +442,7 @@ class ResolvedStackSpec:
     apply_profile_effect_rules: bool = True
     model_details: dict[str, Any] | None = None
     qol_penalty_annual: float = 0.0
+    has_direct_mortality_effect: bool | None = None
 
 
 def _protocol_confounding_prior_values(prior_key: str) -> tuple[float, float]:
@@ -528,6 +533,7 @@ def make_spec(
     apply_profile_effect_rules: bool = True,
     model_details: dict[str, Any] | None = None,
     qol_penalty_annual: float = 0.0,
+    has_direct_mortality_effect: bool | None = None,
 ) -> StackSpec:
     if not qol_penalty_annual >= 0.0:
         raise ValueError(
@@ -561,6 +567,7 @@ def make_spec(
         apply_profile_effect_rules=apply_profile_effect_rules,
         model_details=None if model_details is None else dict(model_details),
         qol_penalty_annual=float(qol_penalty_annual),
+        has_direct_mortality_effect=has_direct_mortality_effect,
     )
 
 
@@ -674,6 +681,7 @@ def resolve_stack_spec(
         apply_profile_effect_rules=spec.apply_profile_effect_rules,
         model_details=None if spec.model_details is None else dict(spec.model_details),
         qol_penalty_annual=spec.qol_penalty_annual,
+        has_direct_mortality_effect=spec.has_direct_mortality_effect,
     )
 
 
@@ -697,8 +705,14 @@ def apply_spec_to_catalog_entry(
         qol_annual=resolved.qol_annual,
         qol_years=resolved.qol_years,
         qol_penalty_annual=resolved.qol_penalty_annual,
+        at_own_dose=True,
+        exclusive_group=exclusive_group(base_entry),
         has_direct_mortality_effect=(
-            base_entry.has_direct_mortality_effect
+            (
+                base_entry.has_direct_mortality_effect
+                if resolved.has_direct_mortality_effect is None
+                else resolved.has_direct_mortality_effect
+            )
             and not math.isclose(resolved.observed_hr, 1.0, rel_tol=0.0, abs_tol=1e-12)
         ),
         profile_effect_rules=[],
@@ -1150,7 +1164,9 @@ def expected_profile_effect(entry: CatalogEntry, profile: Profile) -> float:
 def profile_payload(profile: Profile) -> dict[str, Any]:
     """Serialize profile fields without leaking derived genetic details."""
     payload = asdict(replace(profile, genetic_profile=None))
-    if profile.hypertension_probability is not None:
+    if profile.hypertension_probability in (0.0, 1.0):
+        payload["has_hypertension"] = profile.known_hypertension
+    elif profile.hypertension_probability is not None:
         payload["has_hypertension"] = None  # unknown, and not "no"
     genetic_profile = getattr(profile, "genetic_profile", None)
     if genetic_profile is None:
@@ -2587,6 +2603,10 @@ def needs_input_flags(baseline: dict[str, Any]) -> list[str]:
         flags.append("blood_pressure")
     if (inputs.get("alcohol") or {}).get("needs_input"):
         flags.append("alcohol_intake")
+    habits = (baseline.get("exercise_doses") or {}).get("needs_input") or []
+    flags.extend(f"{habit}_routine" for habit in habits)
+    if (baseline.get("exercise_90d") or {}).get("volume_known") is False:
+        flags.append("workout_log")
     return flags
 
 
@@ -2702,11 +2722,15 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         else {}
     )
     if context.read_private_logs:
+        exercise_baseline = ex.load_exercise_baseline(
+            conn, anchor_date, context.self_reported_routine
+        )
         blood_pressure = read_blood_pressure(conn, anchor_date)
         alcohol_intake = read_alcohol_intake(conn, anchor_date)
     else:
-        blood_pressure = {"n_days": 0, "source": LOG_NOT_READ}
-        alcohol_intake = {"n_days": 0, "source": LOG_NOT_READ}
+        exercise_baseline = ex.unknown_exercise_baseline(NOT_READ)
+        blood_pressure = {"n_days": 0, "source": NOT_READ}
+        alcohol_intake = {"n_days": 0, "source": NOT_READ}
     conn.close()
     profile_inputs = {
         "hypertension": resolve_hypertension_input(
@@ -2803,6 +2827,12 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     hiit_headroom = clamp(
         structured_intensity_headroom * (1.0 - 0.35 * fitness_signal), 0.15, 1.0
     )
+    strength_dose = ex.resolve_strength_dose(
+        context.self_reported_routine, exercise_baseline
+    )
+    interval_dose = ex.resolve_interval_dose(
+        context.self_reported_routine, exercise_baseline
+    )
     vitamin_d_need = clamp((30.0 - float(labs.get("Vitamin D", 51.5))) / 20.0, 0.0, 1.0)
     kidney_caution = clamp(
         max(
@@ -2817,6 +2847,18 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         "window_end_date": window_end,
         "sleep_3_months": sleep,
         "training_6_months": training,
+        "exercise_90d": exercise_baseline.payload(),
+        "self_reported_routine": None
+        if context.self_reported_routine is None
+        else context.self_reported_routine.payload(),
+        "exercise_doses": {
+            "strength": strength_dose.payload(),
+            "intervals": interval_dose.payload(),
+            "needs_input": [
+                dose.habit for dose in (strength_dose, interval_dose) if not dose.known
+            ],
+            "declared_input_env": SELF_REPORT_ENV,
+        },
         "latest_lab_date": latest_lab_date,
         "labs": {
             "LDL": labs.get("LDL"),
@@ -2831,9 +2873,6 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         },
         "supplying_products": supplying_products,
         "profile_inputs": profile_inputs,
-        "self_reported_routine": None
-        if context.self_reported_routine is None
-        else context.self_reported_routine.payload(),
         "derived": {
             "duration_construct": context.duration_construct,
             "combined_sleep_h": None
@@ -3765,6 +3804,209 @@ def build_specs(
     )
 
 
+# Every exercise mortality leg shrinks with the calibrated exercise category
+# prior (Ballin 2021 RCT review, Finnish Twin Cohort, Mendelian randomization).
+EXERCISE_CONFOUNDING_PRIOR = CATEGORY_PRIORS["exercise"]
+# Judgment: the yearly QoL gain of meeting the aerobic guideline with easy work.
+# The size is authored, not sourced.
+ZONE2_QOL_AT_GUIDELINE = 0.0018
+
+
+def exercise_inputs_from_baseline(
+    baseline: dict[str, Any],
+    context: ProtocolContext | None = None,
+) -> tuple[ex.ExerciseBaseline, ex.ResolvedDose, ex.ResolvedDose]:
+    """The workout log and the declared strength and interval doses.
+
+    A routine the context declares wins over the one the baseline recorded. It raises
+    an error if it has more or less lifting that the log doesn't show, because the
+    baseline's aerobic range was worked out with the first routine's.
+    """
+    log = ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
+    routine = self_report_for(baseline, context)
+    lifting = ex.unlogged_lifting_minutes_per_week(routine, log)
+    # The baseline rounds the minutes to three decimals.
+    if (
+        log.volume_known
+        and abs(lifting - log.unlogged_lifting_minutes_per_week) > 0.001
+    ):
+        raise ValueError(
+            "This routine has more or less lifting that the log doesn't show than the "
+            "one the baseline was loaded with: load the baseline with this routine"
+        )
+    return (
+        log,
+        ex.resolve_strength_dose(routine, log),
+        ex.resolve_interval_dose(routine, log),
+    )
+
+
+def build_exercise_specs(
+    baseline: dict[str, Any],
+    context: ProtocolContext | None = None,
+) -> dict[str, StackSpec]:
+    """Exercise items, from the declared routine and the workout log.
+
+    Each item is worth its dose-response curve at the weekly dose with the item,
+    minus the curve at the dose of the rest of the routine
+    (``exercise.item_doses``). That is the same for an item the person takes now
+    and for one they could add. Strength and interval doses come
+    from the declared routine, because the workout labels can miss both;
+    zone 2 reads aerobic volume from the log.
+    """
+    context = resolve_protocol_context(context)
+    derived = baseline["derived"]
+    sleep_need = float(derived["sleep_need"])
+    hiit_headroom = float(derived["hiit_headroom"])
+    training = baseline.get("training_6_months", {})
+    log, strength_dose, interval_dose = exercise_inputs_from_baseline(baseline, context)
+    stack = set(active_state_item_ids(load_protocol_items(context)))
+    # Only the first interval item prints the strain numbers.
+    strain_sentence = (
+        "Your Whoop has too few nights to show how often you train hard, so that "
+        "doesn't lower the quality-of-life gain of interval work. "
+        if training.get("high_strain_share") is None
+        else f"Your six-month Whoop pattern shows avg strain {training['avg_strain']} with about "
+        f"{round(100 * float(training['high_strain_share']))}% of days at >=14 strain, "
+        "which scales the quality-of-life gain of interval work. "
+    )
+
+    def leg(
+        observed_hr: float, base_log_sd: float, extra_sd: float = 0.0
+    ) -> dict[str, Any]:
+        return {
+            "observed_hr": observed_hr,
+            "log_sd": ex.combine_log_sd(base_log_sd, extra_sd),
+            "conf_alpha": EXERCISE_CONFOUNDING_PRIOR.alpha,
+            "conf_beta": EXERCISE_CONFOUNDING_PRIOR.beta,
+            "has_direct_mortality_effect": True,
+        }
+
+    cardio_sources = (
+        "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+        "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+        "https://pubmed.ncbi.nlm.nih.gov/2204507/",
+        "https://pubmed.ncbi.nlm.nih.gov/40976973/",
+    )
+    function_lineage = "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
+    specs: dict[str, StackSpec] = {}
+    cardio_meta = {
+        "hiit_1x_week": (
+            0.06,
+            0.0,
+            0.04,
+            "One weekly HIIT session looks like a plausible way to improve VO2max/cardiorespiratory fitness a bit without assuming sedentary-person returns.",
+        ),
+        "hiit_2x_week": (
+            0.07,
+            0.0,
+            0.06,
+            "Two HIIT sessions per week is still plausible as a small positive, but only if it replaces easier cardio rather than stacking on top of everything.",
+        ),
+        "hiit_3x_week": (
+            0.08,
+            -0.005,
+            0.05,
+            "A third interval session adds no expected VO2max over two (a 2025 frequency study found no clear extra benefit from 3x over 2x in recreational runners) and carries a recovery cost that grows with sleep need.",
+        ),
+        "tempo_run_1x_week": (
+            0.06,
+            0.0,
+            0.045,
+            "A weekly tempo run is a credible middle-ground training intervention with modest expected upside, between easy running and true intervals.",
+        ),
+    }
+    for item_id, (base_log_sd, low_qaly, high_qaly, rationale) in cardio_meta.items():
+        doses = without, with_item = ex.interval_item_doses(
+            item_id, interval_dose, stack
+        )
+        gain = ex.interval_vo2_gain(with_item) - ex.interval_vo2_gain(without)
+        observed_hr = ex.crf_observed_hr(gain)
+        qol = ex.interval_qol(with_item) - ex.interval_qol(without)
+        if item_id == "tempo_run_1x_week":
+            qol += ex.TEMPO_QOL_BESIDE_INTERVALS
+        specs[item_id] = make_spec(
+            item_id,
+            **leg(observed_hr, base_log_sd, ex.crf_log_sd_extra(gain)),
+            qol_annual=hiit_headroom * qol,
+            qol_penalty_annual=ex.interval_loss(with_item, sleep_need)
+            - ex.interval_loss(without, sleep_need),
+            qol_years=12,
+            general_qol_utility_weight_ids=FUNCTION_QOL,
+            general_qol_lineage_note=function_lineage,
+            low_qaly=low_qaly,
+            high_qaly=high_qaly,
+            personalization=(strain_sentence if item_id == "hiit_1x_week" else "")
+            + ex.cardio_personalization(
+                log,
+                interval_dose,
+                doses,
+                gain,
+                observed_hr,
+                in_stack=item_id in stack,
+                replaces=not stack.isdisjoint(ex.INTERVAL_ITEM_SESSIONS),
+            ),
+            rationale=rationale,
+            sources=(
+                cardio_sources
+                if item_id != "tempo_run_1x_week"
+                else tuple(s for s in cardio_sources if "40976973" not in s)
+            ),
+        )
+
+    in_stack = "zone2_cardio_2x_week" in stack
+    zone2_gain = ex.zone2_guideline_gain(log, in_stack=in_stack)
+    zone2_hr, zone2_sd = ex.zone2_observed_hr(log, in_stack=in_stack)
+    specs["zone2_cardio_2x_week"] = make_spec(
+        "zone2_cardio_2x_week",
+        **leg(zone2_hr, 0.05, zone2_sd),
+        qol_annual=ZONE2_QOL_AT_GUIDELINE * zone2_gain,
+        qol_years=12,
+        general_qol_utility_weight_ids=FUNCTION_QOL,
+        general_qol_lineage_note=function_lineage,
+        low_qaly=0.0,
+        high_qaly=0.025,
+        personalization=ex.zone2_personalization(
+            log, zone2_gain, zone2_hr, in_stack=in_stack
+        ),
+        rationale="Added easy volume helps most below the aerobic guideline. Past it, the same minutes lower the risk less.",
+        sources=(
+            "https://pubmed.ncbi.nlm.nih.gov/25844730/",
+            "https://pubmed.ncbi.nlm.nih.gov/35876019/",
+            "https://www.cdc.gov/nchs/products/databriefs/db443.htm",
+        ),
+    )
+
+    in_stack = "strength_maintenance" in stack
+    strength_gain = ex.strength_guideline_gain(strength_dose, in_stack=in_stack)
+    strength_hr, strength_sd = ex.strength_observed_hr(strength_dose, in_stack=in_stack)
+    specs["strength_maintenance"] = make_spec(
+        "strength_maintenance",
+        **leg(strength_hr, 0.04, strength_sd),
+        qol_annual=ex.STRENGTH_QOL_AT_GUIDELINE * strength_gain,
+        qol_years=12,
+        general_qol_utility_weight_ids=FUNCTION_QOL,
+        general_qol_lineage_note=(
+            "Strength/function utility is anchored to a mild motor-impairment fallback weight."
+        ),
+        # The predeclared range. The modeled value can be above it, and the run
+        # then reports that.
+        low_qaly=0.0,
+        high_qaly=0.01,
+        personalization=ex.strength_personalization(
+            log, strength_dose, strength_hr, in_stack=in_stack
+        ),
+        rationale="Two weekly strength sessions are worth most to someone who does little muscle-strengthening work now; past ~40 min/week the cohort dose-response gives no further mortality gain.",
+        sources=(
+            "https://pubmed.ncbi.nlm.nih.gov/35228201/",
+            "https://pubmed.ncbi.nlm.nih.gov/35599175/",
+            "https://odphp.health.gov/sites/default/files/2019-10/PAG_ExecutiveSummary.pdf",
+            "https://www.cdc.gov/nchs/products/databriefs/db443.htm",
+        ),
+    )
+    return specs
+
+
 def build_additional_specs(
     baseline: dict[str, Any],
     context: ProtocolContext | None = None,
@@ -3774,8 +4016,6 @@ def build_additional_specs(
     cardio_need = baseline["derived"]["cardio_need"]
     sleep_airway = baseline["derived"]["sleep_airway"]
     sleep_study = baseline["derived"].get("sleep_study") or {}
-    hiit_headroom = baseline["derived"]["hiit_headroom"]
-    training = baseline.get("training_6_months", {})
     stress_multiplier = 0.45 + 0.55 * sleep_need
     metabolic_multiplier = 0.10 + 0.35 * cardio_need
     semaglutide_spec = build_semaglutide_spec(baseline, context.profile)
@@ -4365,147 +4605,7 @@ def build_additional_specs(
                     "https://www.drugs.com/pro/belsomra.html",
                 ),
             ),
-            "hiit_1x_week": make_spec(
-                "hiit_1x_week",
-                observed_hr=1.0,
-                log_sd=0.06,
-                qol_annual=0.0028 * hiit_headroom,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=0.0,
-                high_qaly=0.04,
-                personalization=(
-                    (
-                        "Your Whoop has too few nights to show how often you train hard. I"
-                        if training.get("high_strain_share") is None
-                        else f"Your six-month Whoop pattern shows avg strain {training['avg_strain']} with "
-                        f"{round(100 * float(training['high_strain_share']), 1)}% of days at >=14 strain, so I"
-                    )
-                    + " model one structured interval session as a modest CRF upgrade rather than a big new training load."
-                ),
-                rationale=(
-                    "One weekly HIIT session looks like a plausible way to improve VO2max/cardiorespiratory fitness a bit without assuming sedentary-person returns."
-                ),
-                sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-                    "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-                ),
-            ),
-            "hiit_2x_week": make_spec(
-                "hiit_2x_week",
-                observed_hr=1.0,
-                log_sd=0.07,
-                qol_annual=0.0045 * hiit_headroom,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=0.0,
-                high_qaly=0.06,
-                personalization=(
-                    "Two weekly interval sessions can add a bit more CRF upside, but the marginal return is still capped because you already train daily."
-                ),
-                rationale=(
-                    "Two HIIT sessions per week is still plausible as a small positive, but only if it replaces easier cardio rather than stacking on top of everything."
-                ),
-                sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-                    "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-                    "https://pubmed.ncbi.nlm.nih.gov/40976973/",
-                ),
-            ),
-            "hiit_3x_week": make_spec(
-                "hiit_3x_week",
-                observed_hr=1.0,
-                log_sd=0.08,
-                qol_annual=0.0038 * hiit_headroom,
-                qol_penalty_annual=0.0008 * (1.0 - sleep_need),
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=-0.005,
-                high_qaly=0.05,
-                personalization=(
-                    "I allow a third interval session only as a near-flat extension of 2x/week, because your training load is already high and a 2025 frequency study found no clear extra benefit from 3x over 2x in recreational runners."
-                ),
-                rationale=(
-                    "Three HIIT sessions per week could be fine for some people, but for you I model it as roughly flat to slightly worse than 2x/week unless the extra stimulus clearly outperforms the recovery cost."
-                ),
-                sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-                    "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-                    "https://pubmed.ncbi.nlm.nih.gov/40976973/",
-                ),
-            ),
-            "zone2_cardio_2x_week": make_spec(
-                "zone2_cardio_2x_week",
-                observed_hr=1.0,
-                log_sd=0.05,
-                qol_annual=0.0018 * hiit_headroom,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=0.0,
-                high_qaly=0.025,
-                personalization=(
-                    "Because you already run and train daily, I only give a small positive for making some cardio more intentionally aerobic and structured."
-                ),
-                rationale=(
-                    "Structured zone-2 work is still plausible as a small positive, but less likely than HIIT to create a meaningful new stimulus in your current routine."
-                ),
-                sources=("https://pubmed.ncbi.nlm.nih.gov/38599681/",),
-            ),
-            "tempo_run_1x_week": make_spec(
-                "tempo_run_1x_week",
-                observed_hr=1.0,
-                log_sd=0.06,
-                qol_annual=0.0034 * hiit_headroom,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Exercise-function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=0.0,
-                high_qaly=0.045,
-                personalization=(
-                    "I place tempo work between zone 2 and HIIT: probably more additive than easy running, but not as distinct a VO2max stimulus as true intervals."
-                ),
-                rationale=(
-                    "A weekly tempo run is a credible middle-ground training intervention with modest expected upside."
-                ),
-                sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-                    "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-                ),
-            ),
-            "strength_maintenance": make_spec(
-                "strength_maintenance",
-                observed_hr=1.0,
-                log_sd=0.04,
-                qol_annual=0.0003,
-                qol_years=12,
-                general_qol_utility_weight_ids=FUNCTION_QOL,
-                general_qol_lineage_note=(
-                    "Strength/function utility is anchored to a mild motor-impairment fallback weight."
-                ),
-                low_qaly=0.0,
-                high_qaly=0.01,
-                personalization=(
-                    "Near flat because your described routine already contains daily strength work, so a separate strength-maintenance intervention adds little."
-                ),
-                rationale=(
-                    "Strength is important in general, but your marginal gain from formalizing it further appears small."
-                ),
-                sources=("https://pubmed.ncbi.nlm.nih.gov/38599681/",),
-            ),
+            **build_exercise_specs(baseline, context),
             "traditional_sauna_4x_week": make_spec(
                 "traditional_sauna_4x_week",
                 observed_hr=1.0,
@@ -4520,7 +4620,10 @@ def build_additional_specs(
                 low_qaly=0.0,
                 high_qaly=0.03,
                 personalization=(
-                    "You already exercise daily and your cardiometabolic baseline is good, so I treat sauna as a modest relaxation/recovery and BP-surrogate intervention rather than as a real direct-longevity claim."
+                    ex.exercise_routine_summary(
+                        *exercise_inputs_from_baseline(baseline, context)
+                    )
+                    + " I treat sauna as a modest relaxation/recovery and BP-surrogate intervention rather than as a real direct-longevity claim."
                 ),
                 rationale=(
                     "Traditional dry sauna is the most plausible of the classic biohacker add-ons, but the credible benefit for you still looks modest."
@@ -5476,8 +5579,13 @@ def build_state_marginal_decision_table(
     context: ProtocolContext,
     baseline: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Compute add/drop decisions as V(new full state) - V(current full state)."""
+    """Value each add, drop and swap as V(new full state) - V(current full state).
+
+    An item the stack doesn't have takes the place of any in its exclusive group.
+    That row is a "swap", and ``replaces`` lists the items it takes out.
+    """
     current_ids = active_state_item_ids(protocol_items)
+    groups = exclusive_group_by_id([str(item["id"]) for item in protocol_items])
     current_state = evaluate_protocol_state(
         current_ids, estimates_by_id, specs, context
     )
@@ -5490,12 +5598,19 @@ def build_state_marginal_decision_table(
     for item in protocol_items:
         item_id = str(item["id"])
         status = str(item.get("status", ""))
+        replaces: list[str] = []
         if status in CURRENT_STACK_STATUSES:
             action = "drop"
             new_ids = [state_id for state_id in current_ids if state_id != item_id]
         elif is_actionable_item(item):
-            action = "add"
-            new_ids = current_ids + [item_id]
+            if item_id in groups:
+                replaces = [
+                    state_id
+                    for state_id in current_ids
+                    if groups.get(state_id) == groups[item_id]
+                ]
+            action = "swap" if replaces else "add"
+            new_ids = [i for i in current_ids if i not in replaces] + [item_id]
         else:
             continue
 
@@ -5513,6 +5628,7 @@ def build_state_marginal_decision_table(
             "id": item_id,
             "name": estimate["name"],
             "action": action,
+            "replaces": replaces,
             "status": status,
             "display_category": estimate.get("display_category"),
             "standalone_total_qaly": estimate["total_qaly"],
@@ -5578,12 +5694,21 @@ def optimizable_protocol_item_ids(protocol_items: list[dict[str, Any]]) -> list[
     )
 
 
+def exclusive_group(entry: CatalogEntry | None) -> str | None:
+    """The group, if any, that a state holds at most one item of.
+
+    In this run zone 2 is added weekly volume, and an interval item is intensity at
+    the same volume, so the two go together. The public zone 2 entry adds no
+    volume, and there it stays an alternative to the interval items.
+    """
+    if entry is None or entry.id == "zone2_cardio_2x_week":
+        return None
+    return entry.exclusive_group
+
+
 def exclusive_group_by_id(item_ids: list[str]) -> dict[str, str]:
-    return {
-        item_id: CATALOG[item_id].exclusive_group
-        for item_id in item_ids
-        if item_id in CATALOG and CATALOG[item_id].exclusive_group
-    }
+    groups = {item_id: exclusive_group(CATALOG.get(item_id)) for item_id in item_ids}
+    return {item_id: group for item_id, group in groups.items() if group}
 
 
 def feasible_protocol_state(
@@ -5611,21 +5736,13 @@ def state_transition_actions(
     target = set(target_ids)
     added = sorted(target - current)
     dropped = sorted(current - target)
-    swaps: list[str] = []
-    for added_id in added:
-        added_group = (
-            CATALOG.get(added_id).exclusive_group if added_id in CATALOG else None
-        )
-        if not added_group:
-            continue
-        for dropped_id in dropped:
-            dropped_group = (
-                CATALOG.get(dropped_id).exclusive_group
-                if dropped_id in CATALOG
-                else None
-            )
-            if dropped_group == added_group:
-                swaps.append(f"{dropped_id}->{added_id}")
+    groups = exclusive_group_by_id([*current_ids, *target_ids])
+    swaps = [
+        f"{dropped_id}->{added_id}"
+        for added_id in added
+        for dropped_id in dropped
+        if added_id in groups and groups.get(dropped_id) == groups[added_id]
+    ]
     return {
         "add": added,
         "drop": dropped,
@@ -5771,12 +5888,17 @@ def optimize_protocol_state(
     max_steps: int = PROTOCOL_OPTIMIZER_MAX_STEPS,
     min_improvement: float = PROTOCOL_OPTIMIZER_MIN_IMPROVEMENT,
 ) -> dict[str, Any]:
-    """Greedy local search over full protocol states with exclusivity constraints."""
+    """Greedy local search over full protocol states with exclusivity constraints.
+
+    A stack can hold two items that don't go together, such as a sleeping pill the
+    person takes and one they test. The search then starts from the first of them,
+    and ``search_starts_without`` lists the others. The steps in ``path`` are counted
+    from that start, and the result's own changes and actions from the whole stack.
+    """
     universe_ids = optimizable_protocol_item_ids(protocol_items)
     exclusive_groups = exclusive_group_by_id(universe_ids)
-    initial_ids = feasible_protocol_state(
-        active_state_item_ids(protocol_items), exclusive_groups
-    )
+    stack_ids = _ordered_state_ids(active_state_item_ids(protocol_items))
+    current_ids = start_ids = feasible_protocol_state(stack_ids, exclusive_groups)
     state_cache: dict[tuple[str, ...], dict[str, Any]] = {}
 
     def evaluate_ids(item_ids: list[str]) -> dict[str, Any]:
@@ -5790,9 +5912,8 @@ def optimize_protocol_state(
             )
         return state_cache[key]
 
-    current_ids = initial_ids
+    initial_state = evaluate_ids(stack_ids)
     current_state = evaluate_ids(current_ids)
-    initial_state = current_state
     current_objective_value = state_objective_value(current_state, objective, wtp)
     path: list[dict[str, Any]] = []
 
@@ -5840,12 +5961,13 @@ def optimize_protocol_state(
     delta_draws = current_state["_draws"] - initial_state["_draws"]
     delta_qaly = float(np.mean(delta_draws))
     delta_cost = protocol_state_cost(current_state) - protocol_state_cost(initial_state)
-    transition = state_transition_actions(initial_ids, current_ids)
+    transition = state_transition_actions(stack_ids, current_ids)
     return {
         "objective": objective,
         "wtp": wtp,
         "search_strategy": "greedy_full_state_local_search",
         "max_steps": max_steps,
+        "search_starts_without": state_transition_actions(stack_ids, start_ids)["drop"],
         "steps_taken": len(path),
         "initial_state": public_state_payload(initial_state),
         "recommended_state": public_state_payload(current_state),
@@ -5908,6 +6030,15 @@ def public_state_payload(state: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in state.items() if not key.startswith("_")}
 
 
+MARGINAL_ROWS_SHOWN = 30
+
+
+def marginal_rows_shown(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The best rows, and every swap: the other lists send the reader to those."""
+    rest = rows[MARGINAL_ROWS_SHOWN:]
+    return rows[:MARGINAL_ROWS_SHOWN] + [row for row in rest if row["action"] == "swap"]
+
+
 def render_state_marginal_decision_table(rows: list[dict[str, Any]]) -> list[str]:
     if not rows:
         return ["_None._"]
@@ -5916,8 +6047,12 @@ def render_state_marginal_decision_table(rows: list[dict[str, Any]]) -> list[str
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in rows:
+        name = row["name"]
+        if row.get("replaces"):
+            replaced = " and ".join(CATALOG[i].name for i in row["replaces"])
+            name += f" (replaces {replaced})"
         lines.append(
-            f"| {row['action']} | {row['name']} | {row['delta_qaly']:+.4f} | "
+            f"| {row['action']} | {name} | {row['delta_qaly']:+.4f} | "
             f"{row['delta_days']:+.1f} | {row['p_positive']:.1%} | "
             f"${row['delta_cost']:,.0f} | {format_marginal_cost_per_qaly(row)} | "
             f"{row['state_interaction_delta_qaly']:+.4f} |"
@@ -5944,6 +6079,15 @@ def render_protocol_optimizer_table(optimizers: dict[str, Any]) -> list[str]:
             f"${result['delta_cost']:,.0f} | ${result['delta_net_benefit']:,.0f} | "
             f"{adds} | {drops} | {result['steps_taken']} |"
         )
+    # Both searches start from the same stack.
+    left_out = next(iter(optimizers.values()))["search_starts_without"]
+    if left_out:
+        names = " and ".join(CATALOG[item_id].name for item_id in left_out)
+        lines += [
+            "",
+            "The current stack holds items that can't be combined. The search starts "
+            f"without {names}, and the changes above are counted from the whole stack.",
+        ]
     return lines
 
 
@@ -6007,6 +6151,32 @@ def _bp_means_text(readings: dict[str, Any]) -> str:
     return f"mean {systolic}/{diastolic} mmHg"
 
 
+def render_exercise_input_lines(baseline: dict[str, Any]) -> list[str]:
+    """Markdown lines for the training habits and workout log that are unknown."""
+    doses = baseline.get("exercise_doses") or {}
+    log = baseline.get("exercise_90d") or {}
+    assumed = {
+        "strength": (
+            "strength work is valued as an average over US adults, of whom "
+            f"{ex.POPULATION_SHARE_MEETING_MSA:.0%} meet the guideline"
+        ),
+        "intervals": "interval items are priced as if you do none outside your stack",
+    }
+    lines = [
+        f"- {doses[key]['habit'].capitalize()} routine: **needs input**; "
+        f"{doses[key]['reason']}, so {effect}"
+        for key, effect in assumed.items()
+        if key in doses and doses[key]["status"] == "unknown"
+    ]
+    if log.get("volume_known") is False:
+        lines.append(
+            f"- Workout log: **needs input**; {log['reason']}, so zone 2 work is valued "
+            "as an average over US adults, of whom "
+            f"{ex.POPULATION_SHARE_MEETING_AEROBIC:.0%} meet the aerobic guideline"
+        )
+    return lines
+
+
 def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
     """Markdown lines for the BP and alcohol inputs; flags what is unknown."""
     if not inputs:
@@ -6035,8 +6205,8 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
             f"modeled as the expectation over a {htn['probability']:.1%} prevalence prior "
             f"(NCHS Data Brief 511, {prior['sex']} {prior['age_band']}{conditioned})"
         )
-        if readings["source"] == LOG_NOT_READ:
-            why = f"{LOG_NOT_READ}, so"
+        if readings["source"] == NOT_READ:
+            why = f"{NOT_READ}, so"
         elif htn["answers"]["measured"] is False:
             why = (
                 f"{counts} are normal on average, which medication can also explain, so"
@@ -6068,9 +6238,9 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
 
 
 def _render_alcohol_input_lines(alcohol: dict[str, Any]) -> list[str]:
-    if alcohol["needs_input"] and alcohol.get("source") == LOG_NOT_READ:
+    if alcohol["needs_input"] and alcohol.get("source") == NOT_READ:
         return [
-            f"- Alcohol intake: **needs input**; {LOG_NOT_READ}, so intake is unknown "
+            f"- Alcohol intake: **needs input**; {NOT_READ}, so intake is unknown "
             "(not assumed zero)"
         ]
     if alcohol["needs_input"]:
@@ -6143,6 +6313,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"eGFR {payload['baseline']['labs']['eGFR']}, creatinine {payload['baseline']['labs']['Creatinine']}"
     )
     lines.extend(render_profile_input_lines(payload["baseline"].get("profile_inputs")))
+    lines.extend(render_exercise_input_lines(payload["baseline"]))
     if payload["summary"].get("private_inputs_note"):
         lines.append(f"- {payload['summary']['private_inputs_note']}")
     lines.append("")
@@ -6176,18 +6347,22 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("")
     lines.append(
         "Decision rows are computed as V(new full state) - V(current full state), "
-        "so shared stack effects are counted once."
+        "so shared stack effects are counted once. A swap takes out every item that "
+        "the new one can't be combined with. The table has the best "
+        f"{MARGINAL_ROWS_SHOWN} rows, and every swap below them."
     )
     lines.append("")
     lines.extend(
-        render_state_marginal_decision_table(payload["state_marginal_decisions"][:30])
+        render_state_marginal_decision_table(
+            marginal_rows_shown(payload["state_marginal_decisions"])
+        )
     )
     lines.append("")
     lines.append("## Constrained Optimizer")
     lines.append("")
     lines.append(
         "The optimizer searches full protocol states with exclusive groups enforced "
-        "(for example, one cardio mode and one primary OSA therapy), rather than "
+        "(for example, one interval item and one primary OSA therapy), rather than "
         "treating every positive marginal as independently addable."
     )
     lines.append("")
@@ -6211,6 +6386,11 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.extend(render_current_stack_drop_table(payload["current_stack_drop_table"]))
     lines.append("")
     lines.append("## Decision Slices")
+    lines.append("")
+    lines.append(
+        "Each list values an item on its own. For an item that would replace one in "
+        "the stack, Marginal Decisions has the difference."
+    )
     lines.append("")
     lines.append("### Actionable By Total QALY")
     lines.append("")
@@ -6502,9 +6682,9 @@ def main(context: ProtocolContext | None = None) -> None:
     outside = [item for item in estimates if not item["within_range"]]
     if outside:
         print(
-            "Outside range (expected where the evidence guard moved totals "
-            "below pre-guard authored expectations — ranges deliberately NOT "
-            "rewritten to match):"
+            "Outside range (the ranges were authored before the evidence "
+            "discounts and the exercise mortality effects, and are deliberately "
+            "NOT rewritten to match):"
         )
         for item in outside:
             print(

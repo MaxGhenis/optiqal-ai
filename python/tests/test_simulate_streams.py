@@ -310,9 +310,13 @@ def test_point_null_hr_is_exactly_zero_on_every_simulator(default_profile: Profi
     assert profile_loop.mean == 0.0
 
 
-def _analyze_hiit(default_profile: Profile, decision: Decision):
-    """Run one decision against the QoL-only ``hiit_2x_week`` entry."""
-    entry = CATALOG["hiit_2x_week"]
+# Zone 2 is the only exercise entry without a mortality effect, so it stands in for "an entry with no mortality arm".
+QOL_ONLY_ID = "zone2_cardio_2x_week"
+
+
+def _analyze_qol_only(default_profile: Profile, decision: Decision):
+    """Run one decision against the QoL-only ``zone2_cardio_2x_week`` entry."""
+    entry = CATALOG[QOL_ONLY_ID]
     assert not entry.has_direct_mortality_effect
     return analyze(
         AnalysisConfig(
@@ -326,8 +330,8 @@ def _analyze_hiit(default_profile: Profile, decision: Decision):
 
 
 def test_catalog_null_mortality_is_exact_through_analyzer(default_profile: Profile):
-    entry = CATALOG["hiit_2x_week"]
-    result = _analyze_hiit(
+    entry = CATALOG[QOL_ONLY_ID]
+    result = _analyze_qol_only(
         default_profile,
         Decision(type="add", item_id=entry.id, label=f"ADD: {entry.name}"),
     )
@@ -341,15 +345,15 @@ def test_qol_only_item_keeps_its_mortality_arm_under_an_hr_override(
 ):
     """An explicit ``override_hr`` is a mortality claim about the adjusted item.
 
-    ``hiit_2x_week`` carries ``has_direct_mortality_effect=False``, so both the
+    ``zone2_cardio_2x_week`` carries ``has_direct_mortality_effect=False``, so both the
     catalog path and an un-overridden decision are exactly zero. A decision that
     supplies a hazard ratio is asking what the item would be worth carrying that
     hazard ratio, so the decision path must simulate the arm instead of dropping
     it. Before this fix the override was computed and then discarded, and the
     decision returned exactly 0.0.
     """
-    entry = CATALOG["hiit_2x_week"]
-    overridden = _analyze_hiit(
+    entry = CATALOG[QOL_ONLY_ID]
+    overridden = _analyze_qol_only(
         default_profile,
         Decision(
             type="adjust",
@@ -370,8 +374,8 @@ def test_qol_only_item_keeps_its_mortality_arm_under_an_added_hr_override(
     default_profile: Profile,
 ):
     """The ADD branch computes an overridden hazard ratio the same way."""
-    entry = CATALOG["hiit_2x_week"]
-    added = _analyze_hiit(
+    entry = CATALOG[QOL_ONLY_ID]
+    added = _analyze_qol_only(
         default_profile,
         Decision(
             type="add",
@@ -389,8 +393,8 @@ def test_qol_only_item_stays_exactly_zero_for_a_null_hr_override(
     default_profile: Profile,
 ):
     """An override of exactly 1.0 is still a null arm and must stay exact."""
-    entry = CATALOG["hiit_2x_week"]
-    result = _analyze_hiit(
+    entry = CATALOG[QOL_ONLY_ID]
+    result = _analyze_qol_only(
         default_profile,
         Decision(
             type="adjust",

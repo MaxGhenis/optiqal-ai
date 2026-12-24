@@ -32,6 +32,7 @@ from optiqal.protocol_ground_up import (
 )
 from optiqal.self_report import (
     SELF_REPORT_ENV,
+    DeclaredDose,
     SelfReportedRoutine,
     parse_self_report,
     self_reported_routine_from_env,
@@ -167,7 +168,9 @@ def test_text_in_the_log_that_is_not_utf_8_is_left_out(db_with):
 
 
 def test_a_routine_without_alcohol_leaves_alcohol_unknown(db_with):
-    context = db_with(routine=SelfReportedRoutine(taking_bp_medication=False))
+    context = db_with(
+        routine=SelfReportedRoutine(strength=DeclaredDose(sessions_per_week=3))
+    )
     alcohol = load_baseline(context)["profile_inputs"]["alcohol"]
     assert alcohol["status"] == "needs_input"
     assert alcohol["needs_input"] is True
@@ -229,11 +232,12 @@ def test_parse_self_report_reads_inline_json_and_files(tmp_path):
 
     path = tmp_path / "self-report.json"
     path.write_text(
-        json.dumps({"alcohol_drinks_per_week": 2, "taking_bp_medication": True})
+        json.dumps({"alcohol_drinks_per_week": 2, "strength": {"sessions_per_week": 3}})
     )
     from_file = parse_self_report(f" {path}\n")
     assert from_file.alcohol_drinks_per_week == 2.0
-    assert from_file.taking_bp_medication is True
+    # The exercise model reads the routine keys; here they only have to parse.
+    assert from_file.strength == DeclaredDose(sessions_per_week=3)
     assert self_reported_routine_from_payload(from_file.payload()) == from_file
     assert self_reported_routine_from_payload(None) is None
 
@@ -249,6 +253,12 @@ def test_parse_self_report_reads_inline_json_and_files(tmp_path):
         '{"taking_bp_medication": "made-up"}',
         '{"hypertension_probability": 1.01}',
         '{"hypertension_probability": true}',
+        '{"strength": "made-up"}',
+        '{"strength": {}}',
+        '{"strength": {"made-up": 1}}',
+        '{"strength": {"share_of_workouts": 1.01}}',
+        '{"intervals": {"sessions_per_week": "made-up"}}',
+        '{"intervals": {"sessions_per_week": 1, "minutes_per_session": 0}}',
         '{"made-up": 0}',
         '{"source": "made-up"}',
         '{"taking_bp_medication": "made-up',
@@ -291,10 +301,12 @@ def test_default_context_reads_the_environment(monkeypatch):
 
 
 def test_routine_is_hashable_and_frozen():
-    routine = SelfReportedRoutine(alcohol_drinks_per_week=0)
+    routine = SelfReportedRoutine(
+        alcohol_drinks_per_week=0, strength=DeclaredDose(sessions_per_week=1)
+    )
     hash(routine)
     with pytest.raises(FrozenInstanceError):
-        routine.alcohol_drinks_per_week = 2  # type: ignore[misc]
+        routine.strength.sessions_per_week = 2  # type: ignore[misc]
 
 
 # --- output ---------------------------------------------------------------

@@ -38,6 +38,7 @@ from optiqal.protocol_ground_up import (
     resolve_protocol_context,
 )
 from optiqal.self_report import (
+    DeclaredDose,
     SelfReportedRoutine,
     parse_self_report,
     self_reported_routine_from_payload,
@@ -112,6 +113,7 @@ def test_parse_reads_the_key_from_a_file(tmp_path):
     path.write_text(
         json.dumps(
             {
+                "strength": {"sessions_per_week": 2},
                 "alcohol_drinks_per_week": 1,
                 "taking_bp_medication": False,
             }
@@ -119,6 +121,7 @@ def test_parse_reads_the_key_from_a_file(tmp_path):
     )
     routine = parse_self_report(str(path))
     assert routine.taking_bp_medication is False
+    assert routine.strength == DeclaredDose(sessions_per_week=2)
     assert routine.alcohol_drinks_per_week == 1.0
 
 
@@ -132,6 +135,7 @@ def test_routine_with_the_flag_is_frozen_and_hashable():
 @pytest.mark.parametrize("taking", [None, True, False])
 def test_payload_round_trips(taking):
     routine = SelfReportedRoutine(
+        strength=DeclaredDose(share_of_workouts=0.5),
         alcohol_drinks_per_week=2,
         taking_bp_medication=taking,
         hypertension_probability=0.25,

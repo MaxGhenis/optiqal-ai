@@ -57,6 +57,36 @@ def test_frontier_rejects_out_of_range_profile(field, value):
     "builder",
     [web_api.build_baseline_response, web_api.build_frontier_response],
 )
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"has_hypertension": None},
+        {"has_hypertension": "unknown"},
+        {"has_hypertension": None, "hypertension_probability": 0.5},
+        {"hypertension_probability": 0.5},
+        {"hypertension_probability": 1},
+    ],
+)
+def test_an_unknown_hypertension_status_is_not_read_as_a_no(builder, answer):
+    """A field left out is a no, because that is where the public form starts."""
+    left_out = {k: v for k, v in VALID_PROFILE.items() if k != "has_hypertension"}
+    with pytest.raises(ValueError, match="hypertension"):
+        builder({"profile": left_out | answer, "n_simulations": 16})
+
+
+def test_a_hypertension_field_left_out_is_a_no():
+    left_out = {k: v for k, v in VALID_PROFILE.items() if k != "has_hypertension"}
+    answered, not_answered, yes = (
+        web_api.build_baseline_response({"profile": profile})
+        for profile in (VALID_PROFILE, left_out, left_out | {"has_hypertension": True})
+    )
+    assert not_answered == answered != yes
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [web_api.build_baseline_response, web_api.build_frontier_response],
+)
 @pytest.mark.parametrize("sleep_hours", [-1, 25, 1_000_000])
 @pytest.mark.parametrize(
     "sleep_metrics",
