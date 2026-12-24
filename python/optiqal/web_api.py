@@ -901,12 +901,26 @@ def build_frontier_response_with_policy(
     ]
 
     frontier_rows = []
-    # Each step's cost is the difference of the totals shown. So what the current
-    # stack costs and this column add up to the last total to the cent.
-    shown_cost_value = round(total_cost_value(current_stack_ids), 2)
+    # Each total adds up prices in whole cents, as shown, and each step's cost is the
+    # difference of two totals. So what the current stack costs and this column add
+    # up to the last total to the cent.
+    shown_rows = {
+        item_id: {
+            "total_cost": round(float(row["total_cost"]), 2),
+            "shared_product": product
+            and {**product, "total_cost": round(float(product["total_cost"]), 2)},
+        }
+        for item_id, row in rows.items()
+        for product in [row.get("shared_product")]
+    }
+
+    def shown_total(item_ids: list[str]) -> float:
+        return round(purchase_cost(item_ids, shown_rows, "total_cost"), 2)
+
+    shown_cost_value = shown_total(current_stack_ids)
     for step in frontier:
         previous_cost_value = shown_cost_value
-        shown_cost_value = round(float(step["total_cost_value"]), 2)
+        shown_cost_value = shown_total(step["selected_interventions"])
         item_id = step["added_intervention"]
         item = items_by_id[item_id]
         frontier_rows.append(

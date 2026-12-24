@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import optiqal.protocol_ground_up as protocol_ground_up
+import optiqal.sleep_stack as sleep_stack
 from optiqal.catalog import CATALOG
 from optiqal.protocol_ground_up import (
     build_additional_specs,
@@ -301,6 +302,46 @@ def test_held_fixed_item_blocks_its_exclusive_group():
     assert universe == []
     reasons = {row["id"]: row["reason"] for row in excluded}
     assert "occupied by held-fixed item trazodone_50mg" in reasons["doxepin_3mg"]
+
+
+def test_the_sleep_items_of_the_whole_catalog_fit_one_search():
+    """So a run finds a sleep stack whatever else the person takes at bedtime."""
+    sleep_ids = [
+        item_id for item_id in CATALOG if sleep_domain_reasons({"id": item_id})
+    ]
+    assert expected_state_count(sleep_ids) <= sleep_stack.SLEEP_STACK_MAX_STATES
+
+
+def test_what_only_shares_the_hour_stays_as_it_is_when_there_is_too_much_to_try(
+    synthetic_inputs, monkeypatch
+):
+    protocol_items, *rest = synthetic_inputs
+    # One the person takes and one they don't. Neither is modeled to change sleep.
+    shares_hour = {"omega3_clo": "taking", "vitamin_d_2000": "considering"}
+    items = [
+        {**item, "status": shares_hour[item["id"]], "time_of_day": "bedtime"}
+        if item["id"] in shares_hour
+        else item
+        for item in protocol_items
+    ]
+    inputs = (items, *rest)
+    monkeypatch.setattr(sleep_stack, "SLEEP_STACK_MAX_STATES", 4 * 96)
+    assert _small_result(inputs)["state_count"] == 4 * 96
+
+    monkeypatch.setattr(sleep_stack, "SLEEP_STACK_MAX_STATES", 4 * 96 - 1)
+    result = _small_result(inputs)
+    assert result["state_count"] == result["expected_state_count"] == 96
+    assert result["held_fixed_item_count"] == 1  # the one they take
+    assert {row["id"] for row in result["excluded"]} == set(shares_hour)
+    assert all("too many combinations" in r["reason"] for r in result["excluded"])
+    assert "too many combinations" in "\n".join(render_sleep_stack_markdown(result))
+
+    # Nothing is left out unasked of a list that the caller chose.
+    with pytest.raises(ValueError, match="384 sleep-stack states exceed"):
+        _small_result(inputs, universe_ids=[item["id"] for item in items])
+    monkeypatch.setattr(sleep_stack, "SLEEP_STACK_MAX_STATES", 95)
+    with pytest.raises(ValueError, match="96 sleep-stack states exceed"):
+        _small_result(inputs)
 
 
 def test_explicit_universe_is_validated(synthetic_inputs):

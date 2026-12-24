@@ -34,8 +34,6 @@ SHARE_NOTE = (
 
 def _item_price(row: Mapping[str, Any]) -> str:
     """An item's price a year, the one its gross value counts."""
-    if row["annual_cost"]:
-        return f"{row['annual_cost']}"
     return f"{row['effective_annual_cost']:.0f}"
 
 
@@ -261,7 +259,6 @@ def serialize_ranked_steps(
     ranking: Sequence[Mapping[str, Any]],
     *,
     item_name_by_id: Mapping[str, str],
-    include_cost_details: bool = False,
 ) -> List[dict[str, Any]]:
     """Serialize ranked intervention steps for JSON/report output."""
     rows: List[dict[str, Any]] = []
@@ -285,12 +282,6 @@ def serialize_ranked_steps(
             "cumulative_days": round(step["total_qaly"] * DAYS_PER_QALY, 1),
             "total_annual_cost": round(step["total_annual_cost"]),
         }
-        if include_cost_details:
-            row["interaction_penalty_days"] = round(
-                step.get("interaction_penalty_qaly", 0) * DAYS_PER_QALY, 1
-            )
-            row["marginal_cost_value"] = round(step.get("marginal_cost_value", 0))
-            row["total_cost_value"] = round(step.get("total_cost_value", 0))
         rows.append(row)
     return rows
 

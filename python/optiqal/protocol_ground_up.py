@@ -5613,17 +5613,19 @@ def evaluate_protocol_state(
 ) -> dict[str, Any]:
     """Evaluate a full protocol state once, including shared stack effects."""
     state_ids = _ordered_state_ids(item_ids)
+    # Added up in one order, so that a drop is the exact opposite of its add.
+    sorted_ids = sorted(state_ids)
     interactions = ProtocolInteractionEvaluator(
-        {item_id: estimates_by_id[item_id] for item_id in state_ids},
-        _state_item_active_years(state_ids, specs),
+        {item_id: estimates_by_id[item_id] for item_id in sorted_ids},
+        _state_item_active_years(sorted_ids, specs),
         context.profile,
         QALY_DISCOUNT_RATE,
         context.overlap_mode,
     )
-    covered_shares = interactions.covered_dose_shares(state_ids)
+    covered_shares = interactions.covered_dose_shares(sorted_ids)
     draws = np.zeros(N_SIMULATIONS)
     additive_qaly = 0.0
-    for item_id in state_ids:
+    for item_id in sorted_ids:
         estimate = estimates_by_id[item_id]
         draws += latent_protocol_item_draws(
             item_id,
@@ -5639,7 +5641,7 @@ def evaluate_protocol_state(
 
     interaction_qaly, interaction_details = interactions.evaluate(state_ids)
     # Worked out again, because taking the refund off the total above leaves rounding.
-    state_draws = draws + interactions.shared_qaly(state_ids)
+    state_draws = draws + interactions.shared_qaly(sorted_ids)
     total_qaly = float(np.mean(state_draws))
     return {
         "item_ids": state_ids,
@@ -5690,9 +5692,13 @@ def resolve_supplying_products(
     membership by id. Resolve missing mappings through the explicit bundle
     catalog: a standalone product supplying one member cannot rename a bundle.
     An unmapped item with a price of its own is bought on its own, so it gets
-    no bundle.
+    no bundle. A blank name maps nothing.
     """
-    supplying = dict(baseline.get("supplying_products") or {})
+    supplying = {
+        item_id: name.strip()
+        for item_id, name in (baseline.get("supplying_products") or {}).items()
+        if name and name.strip()
+    }
     bundle_product_names = {
         bundle_id: bundle.name for bundle_id, bundle in BUNDLES.items()
     }
@@ -5714,7 +5720,8 @@ def supplying_product(item_id: str, baseline: dict[str, Any]) -> Bundle | None:
     supplies several tracked items is priced at what those items cost in the
     catalog, so that it too is one purchase.
     """
-    name = resolve_supplying_products(baseline, [item_id]).get(item_id)
+    supplying = resolve_supplying_products(baseline, [item_id])
+    name = supplying.get(item_id)
     if name is None:
         return None
     for bundle in BUNDLES.values():
@@ -5722,7 +5729,7 @@ def supplying_product(item_id: str, baseline: dict[str, Any]) -> Bundle | None:
             return bundle
     members = tuple(
         member
-        for member, product in (baseline.get("supplying_products") or {}).items()
+        for member, product in supplying.items()
         if product == name and member in CATALOG
     )
     if len(members) < 2:
@@ -6171,7 +6178,6 @@ def optimize_protocol_state(
     *,
     objective: str = "net_benefit",
     wtp: float = PROTOCOL_OPTIMIZER_WTP,
-    min_improvement: float = PROTOCOL_OPTIMIZER_MIN_IMPROVEMENT,
 ) -> dict[str, Any]:
     """Greedy local search over full protocol states with exclusivity constraints.
 
@@ -6200,7 +6206,8 @@ def optimize_protocol_state(
     worth_adding = {
         item_id
         for item_id in universe_ids
-        if estimates_by_id[item_id]["total_qaly"] > 0
+        # Not the rounded gain: several small ones can be worth a product together.
+        if np.mean(latent_protocol_item_draws(item_id, estimates_by_id[item_id])) > 0
     }
     state_cache: dict[tuple[str, ...], dict[str, Any]] = {}
 
@@ -6235,7 +6242,10 @@ def optimize_protocol_state(
                     objective,
                     wtp,
                 )
-                if neighbor_objective_value > best_objective_value + min_improvement:
+                if (
+                    neighbor_objective_value
+                    > best_objective_value + PROTOCOL_OPTIMIZER_MIN_IMPROVEMENT
+                ):
                     best_ids = neighbor_ids
                     best_state = neighbor_state
                     best_objective_value = neighbor_objective_value

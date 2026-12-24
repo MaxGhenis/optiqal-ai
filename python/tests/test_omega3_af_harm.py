@@ -247,6 +247,19 @@ def test_the_draws_and_the_means_charge_a_stack_the_same(clo_years):
     assert charged.mean() == pytest.approx(clo.mean() + epa.mean() + refund)
 
 
+def test_kept_shares_outlive_a_change_to_the_catalog(monkeypatch):
+    """The evaluator answers by the harms it was made with, new questions too."""
+    clo, epa = OMEGA3_IDS
+    entry = replace(CATALOG[epa], harm_effects=list(CATALOG[epa].harm_effects))
+    monkeypatch.setitem(CATALOG, epa, entry)
+    evaluator = ProtocolInteractionEvaluator({}, {}, _profile(70), 0.03, "component")
+    first = evaluator.covered_dose_shares([clo, epa])
+    assert first[clo][OMEGA3_AF_DOSE_BAND_GROUP] == 1.0
+    entry.harm_effects.clear()
+    assert evaluator.covered_dose_shares([clo, epa]) == first
+    assert evaluator.covered_dose_shares([epa, clo]) == first
+
+
 def test_the_doses_of_one_exposure_describe_one_condition():
     """The shares price every dose with one incidence and one yearly loss."""
     groups = {}

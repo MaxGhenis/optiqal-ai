@@ -160,6 +160,20 @@ def test_the_cost_column_adds_up_to_the_total_shown(responses, name):
         )
 
 
+def test_the_prices_of_a_stack_and_the_steps_add_up_to_the_cent():
+    """Both prices round down here, and their unrounded sum rounds up."""
+    held = ["metformin_500mg", "semaglutide"]
+    response = build_frontier_response(
+        {"profile": _profile(), "current_stack_ids": held, "n_simulations": 64}
+    )
+    shown = {item["id"]: item["total_cost"] for item in response["items"]}
+    total = sum(shown[item_id] for item_id in held)
+    assert response["frontier"]
+    for step in response["frontier"]:
+        total += step["marginal_cost_value"]
+        assert round(total, 2) == step["total_cost_value"]
+
+
 def test_one_remaining_year_bounds_every_effect(responses):
     """Age 99 leaves one modeled year (the engine integrates to age 100).
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 from types import MappingProxyType
 from typing import Literal, Mapping
@@ -24,7 +25,8 @@ OverlapMode = Literal["component", "legacy_rank_retention"]
 class ProtocolInteractionEvaluator:
     """Interactions of any set of these items, for one person.
 
-    It keeps answers, so the person, the discount rate and the years stay as given.
+    It keeps answers, so the person, the discount rate and the years stay as given,
+    and the dose-band harms are the ones the catalog had when it was made.
     """
 
     def __init__(
@@ -41,7 +43,17 @@ class ProtocolInteractionEvaluator:
         self.profile = profile
         self.discount_rate = discount_rate
         self.active_years = dict(item_active_years)
+        self.dose_band_ids = {
+            item_id
+            for item_id, entry in CATALOG.items()
+            if any(harm.dose_band_group is not None for harm in entry.harm_effects)
+        }
         self.catalog = dict(CATALOG)
+        for item_id in self.dose_band_ids:
+            entry = CATALOG[item_id]
+            self.catalog[item_id] = replace(
+                entry, harm_effects=deepcopy(entry.harm_effects)
+            )
         self.dose_band_harms = {
             item_id: {
                 group: float(np.mean(charge))
@@ -49,11 +61,6 @@ class ProtocolInteractionEvaluator:
             }
             for item_id, estimate in estimates_by_id.items()
             if "_qaly_draws" in estimate
-        }
-        self.dose_band_ids = {
-            item_id
-            for item_id, entry in self.catalog.items()
-            if any(harm.dose_band_group is not None for harm in entry.harm_effects)
         }
         self._covered: dict[tuple[str, ...], Mapping[str, Mapping[str, float]]] = {}
         self.item_qalys = {}

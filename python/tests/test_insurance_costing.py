@@ -105,6 +105,11 @@ def test_a_share_outside_0_to_1_is_refused(bad):
     assert repr(bad) not in str(refused.value)  # the plan is private
     with pytest.raises(ValueError, match=r"denial_rate\['likely'\] must be a share"):
         InsuranceContext(name="wild", cost_share=0.2, denial_rate={"likely": bad})
+    # Also when the rate is changed later.
+    plan = InsuranceContext(name="wild", cost_share=0.2, denial_rate={"likely": 0.1})
+    plan.denial_rate["likely"] = bad
+    with pytest.raises(ValueError, match=r"denial_rate\['likely'\] must be a share"):
+        plan.patient_cost(100.0, AccessProfile("generic_rx", "likely"))
 
 
 # --- effect on the ranking -------------------------------------------------

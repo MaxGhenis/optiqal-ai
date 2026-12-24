@@ -104,7 +104,7 @@ def test_drop_equals_minus_add_in_full_state(qalys, current):
         if row["id"] == target
     )
     assert drop["action"] == "drop" and add["action"] == "add"
-    assert drop["delta_qaly"] == pytest.approx(-add["delta_qaly"], abs=1.0001e-4)
+    assert drop["delta_qaly"] == -add["delta_qaly"]
     assert drop["delta_cost"] == pytest.approx(-add["delta_cost"], abs=1e-9)
 
     rest = [
@@ -115,7 +115,7 @@ def test_drop_equals_minus_add_in_full_state(qalys, current):
     without = evaluate_protocol_state(rest, estimates, specs, context)
     drop_raw = float(np.mean(without["_draws"] - full["_draws"]))
     add_raw = float(np.mean(added["_draws"] - without["_draws"]))
-    assert drop_raw == pytest.approx(-add_raw, abs=1e-12)
+    assert drop_raw == -add_raw
     assert full["stack_interaction_qaly"] == added["stack_interaction_qaly"]
 
 

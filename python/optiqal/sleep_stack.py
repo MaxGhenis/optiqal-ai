@@ -42,8 +42,9 @@ SLEEP_STACK_WTPS: tuple[int, ...] = (50_000, 100_000, 150_000, 200_000)
 SLEEP_STACK_TOP_N = 25
 SLEEP_STACK_P_BEST_TOP_K = 50
 SLEEP_STACK_CI_PERCENTILES = (10.0, 90.0)
-# A guard, not a model parameter: this many states would take several minutes.
-SLEEP_STACK_MAX_STATES = 2_000_000
+# A guard, not a model parameter: this many states take several minutes. The
+# catalog's sleep items alone stay under it.
+SLEEP_STACK_MAX_STATES = 1_000_000
 DAYS_PER_YEAR = 365.25
 
 
@@ -75,6 +76,12 @@ def sleep_domain_reasons(item: Mapping[str, Any]) -> list[str]:
     return reasons
 
 
+def _only_shares_bedtime(item: Mapping[str, Any]) -> bool:
+    """Whether an item is sleep-domain for its hour alone, like a statin at bedtime."""
+    reasons = sleep_domain_reasons(item)
+    return bool(reasons) and all(r.startswith("time_of_day:") for r in reasons)
+
+
 def _is_candidate(item: Mapping[str, Any]) -> bool:
     return str(
         item.get("status", "")
@@ -86,6 +93,7 @@ def select_sleep_stack_universe(
     estimates_by_id: Mapping[str, Mapping[str, Any]],
     *,
     universe_ids: Sequence[str] | None = None,
+    bedtime_only: bool = True,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Return (universe ids in protocol order, excluded sleep-domain items).
 
@@ -93,7 +101,8 @@ def select_sleep_stack_universe(
     can be taken or stopped on its own. An item is excluded when the physical
     product that supplies it also supplies another current or actionable item (a
     bundle capsule or powder), when it has no estimate, or when a held-fixed
-    current item already occupies its exclusive group.
+    current item already occupies its exclusive group. Without ``bedtime_only``, an
+    item that is sleep-domain for its hour alone is excluded too.
 
     ``universe_ids`` overrides the default; each id must be a current or
     actionable protocol item with an estimate.
@@ -144,6 +153,13 @@ def select_sleep_stack_universe(
                 continue
             if item_id not in estimates_by_id:
                 exclude(item_id, "no estimate for this item")
+                continue
+            if not bedtime_only and _only_shares_bedtime(by_id[item_id]):
+                exclude(
+                    item_id,
+                    "too many combinations to try, and this item only shares the "
+                    "hour: it stays as it is",
+                )
                 continue
             siblings = siblings_by_id.get(item_id) or []
             if siblings:
@@ -393,6 +409,10 @@ def optimize_sleep_stack(
 ) -> dict[str, Any]:
     """Evaluate every feasible sleep stack and report the optimum per objective.
 
+    With more than ``SLEEP_STACK_MAX_STATES`` stacks, the items that only share the
+    bedtime stay as the person has them, and ``excluded`` lists them. If that isn't
+    enough, or the caller chose the universe, it raises a ValueError.
+
     ``perspective`` only labels the payload. It defaults to ``"cash"`` without
     overrides under a sticker-price insurance context,
     ``"patient_out_of_pocket:<context name>"`` under one that covers anything, and
@@ -405,6 +425,16 @@ def optimize_sleep_stack(
         estimates_by_id,
         universe_ids=universe_ids,
     )
+    n_states = expected_state_count(universe)
+    if universe_ids is None and n_states > SLEEP_STACK_MAX_STATES:
+        universe, excluded = select_sleep_stack_universe(
+            protocol_items, estimates_by_id, bedtime_only=False
+        )
+        n_states = expected_state_count(universe)
+    if n_states > SLEEP_STACK_MAX_STATES:
+        raise ValueError(
+            f"{n_states} sleep-stack states exceed the {SLEEP_STACK_MAX_STATES} guard"
+        )
     by_id = {str(item["id"]): item for item in protocol_items}
     current_ids = pgu.active_state_item_ids(list(protocol_items))
     universe_set = set(universe)
@@ -414,11 +444,6 @@ def optimize_sleep_stack(
         index for index, item_id in enumerate(universe) if item_id in current_members
     )
 
-    n_states = expected_state_count(universe)
-    if n_states > SLEEP_STACK_MAX_STATES:
-        raise ValueError(
-            f"{n_states} sleep-stack states exceed the {SLEEP_STACK_MAX_STATES} guard"
-        )
     evaluator = SleepStackEvaluator(
         base_ids,
         universe,

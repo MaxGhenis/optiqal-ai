@@ -174,20 +174,26 @@ class InsuranceContext:
     )
 
     def __post_init__(self) -> None:
-        shares = {"cost_share": self.cost_share}
-        shares.update(
-            {f"denial_rate[{key!r}]": rate for key, rate in self.denial_rate.items()}
-        )
-        for name, value in shares.items():
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not 0.0 <= value <= 1.0
-            ):
-                # The plan is private, so the error doesn't repeat the value.
-                raise ValueError(f"{name} must be a share from 0 to 1")
-        # The caller's own dict can change later, unchecked.
+        # The caller's own dict can change later.
         object.__setattr__(self, "denial_rate", dict(self.denial_rate))
+        self._share("cost_share", self.cost_share)
+        for outlook in self.denial_rate:
+            self._denied(outlook)
+
+    @staticmethod
+    def _share(name: str, value: Any) -> float:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not 0.0 <= value <= 1.0
+        ):
+            # The plan is private, so the error doesn't repeat the value.
+            raise ValueError(f"{name} must be a share from 0 to 1")
+        return float(value)
+
+    def _denied(self, outlook: str) -> float:
+        rate = self.denial_rate.get(outlook, 1.0)
+        return self._share(f"denial_rate[{outlook!r}]", rate)
 
     def patient_cost(self, sticker: float, access: AccessProfile) -> float:
         """Expected annual out-of-pocket cost for an item at ``sticker``."""
@@ -195,7 +201,7 @@ class InsuranceContext:
             return 0.0
         if access.tier not in COVERABLE_TIERS:
             return float(sticker)
-        p_denied = float(self.denial_rate.get(access.coverage_outlook, 1.0))
+        p_denied = self._denied(access.coverage_outlook)
         share = (1.0 - p_denied) * float(self.cost_share) + p_denied
         return float(sticker) * share
 

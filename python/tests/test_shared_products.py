@@ -27,6 +27,7 @@ from optiqal.catalog import (
     InsuranceContext,
     load_public_policy_override,
     simulate_catalog,
+    simulate_catalog_entry,
 )
 from optiqal.profile import Profile
 from optiqal.report import (
@@ -163,6 +164,24 @@ def test_an_item_bought_on_its_own_pays_its_own_price_and_no_capsule(ground_up):
     )["creatine_5g"]
     assert mapped["sticker_annual_cost"] == 0.0
     assert mapped["shared_product"]["name"] == "Blueprint Longevity Mix"
+
+
+def test_a_blank_or_padded_product_name_changes_no_price(ground_up):
+    ids = ["creatine_5g", "magnesium_200", "nr_300", "vitamin_d_2000"]
+
+    def priced(mapping):
+        estimates = _estimates(ground_up, ids, supplying_products=mapping)
+        return {
+            item_id: (e["sticker_annual_cost"], e["shared_product"])
+            for item_id, e in estimates.items()
+        }
+
+    assert priced(dict.fromkeys(ids, "")) == priced({})
+    assert priced(dict.fromkeys(ids, " ")) == priced({})
+    assert priced({"nr_300": f" {CAPSULE} "}) == priced({"nr_300": CAPSULE})
+    assert priced({"creatine_5g": "Mix", "magnesium_200": "Mix "}) == priced(
+        {"creatine_5g": "Mix", "magnesium_200": "Mix"}
+    )
 
 
 def test_an_ingredient_bought_as_an_unpriced_product_is_not_free(ground_up):
@@ -594,6 +613,22 @@ def test_the_optimizer_trades_a_product_in_one_step(taking, considering, best):
         wtp=1.0,
     )
     assert set(result["recommended_state"]["item_ids"]) == best
+
+
+def test_the_optimizer_counts_a_gain_too_small_to_print():
+    """Two ingredients are worth the $100 capsule together, and neither is alone."""
+    gains = {"nr_300": 0.00048, "vitamin_d_2000": 0.00004}
+    result = pgu.optimize_protocol_state(
+        [{"id": i, "status": "considering"} for i in gains],
+        {
+            i: {**_made_up(gain, 100.0, "Capsule"), "total_qaly": round(gain, 4)}
+            for i, gain in gains.items()
+        },
+        {},
+        pgu.resolve_protocol_context(None),
+        wtp=200_000,
+    )
+    assert set(result["recommended_state"]["item_ids"]) == set(gains)
 
 
 def test_the_optimizer_takes_as_many_steps_as_it_needs():
@@ -1098,6 +1133,17 @@ def test_an_item_priced_by_a_product_nobody_lists_shows_that_price():
     assert "$   100 " in line
 
 
+def test_the_item_table_shows_the_price_the_gross_value_counts():
+    row, _ = simulate_catalog_entry(
+        CATALOG["creatine_5g"],
+        _config().profile,
+        n_simulations=16,
+        annual_cost_override=25.0,
+    )
+    (line,) = [i for i in format_item_table([row]).splitlines() if row["name"] in i]
+    assert "$    25 " in line
+
+
 @given(
     ids=st.lists(
         st.sampled_from([*CAPSULE_IDS, "creatine_5g", "caakg_2000"]), unique=True
@@ -1142,9 +1188,8 @@ def test_the_sleep_search_prices_products_like_the_full_state(ground_up):
             )
 
 
-def test_a_public_list_pays_for_a_product_once(tmp_path):
-    """No shipped public item comes only in a product. Another list could have some."""
-    pair = {"nr_300", "vitamin_d_2000"}
+def _public_list_with(pair, tmp_path, held=()):
+    """The site's answer if its public list also had these items."""
     path = tmp_path / "policy.json"
     path.write_text(
         json.dumps(
@@ -1155,7 +1200,7 @@ def test_a_public_list_pays_for_a_product_once(tmp_path):
             }
         )
     )
-    response = build_frontier_response_with_policy(
+    return build_frontier_response_with_policy(
         {
             "profile": {
                 "age": 40,
@@ -1167,10 +1212,31 @@ def test_a_public_list_pays_for_a_product_once(tmp_path):
                 "has_hypertension": False,
                 "activity_level": "light",
             },
+            "current_stack_ids": list(held),
             "n_simulations": 64,
         },
         public_policy=load_public_policy_override(path),
     )
+
+
+def test_a_public_list_counts_a_capsule_the_person_has_as_paid(tmp_path):
+    pair = {"nr_300", "vitamin_d_2000"}
+    response = _public_list_with(pair, tmp_path, held=["nr_300"])
+    (share,) = [i["total_cost"] for i in response["items"] if i["id"] == "nr_300"]
+    capsule = share * 596 / CATALOG["nr_300"].bundle_cost_share
+    first, *_ = response["frontier"]
+    # A free item comes first. It adds nothing to a stack that costs the capsule.
+    assert CATALOG[first["added_intervention"]].annual_cost == 0
+    assert first["marginal_cost_value"] == 0.0
+    assert first["total_cost_value"] == pytest.approx(capsule, abs=1.0)
+    steps = {step["added_intervention"]: step for step in response["frontier"]}
+    assert 0.0 <= steps["vitamin_d_2000"]["marginal_cost_value"] < 596 / 10
+
+
+def test_a_public_list_pays_for_a_product_once(tmp_path):
+    """No shipped public item comes only in a product. Another list could have some."""
+    pair = {"nr_300", "vitamin_d_2000"}
+    response = _public_list_with(pair, tmp_path)
     last = response["frontier"][-1]
     chosen = set(last["selected_interventions"])
     assert pair <= chosen
