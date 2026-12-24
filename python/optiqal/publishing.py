@@ -18,7 +18,8 @@ takes, and its items, statuses and times of day are published. The reader takes
 only those, from fixed lists, so other text in that file goes nowhere.
 
 Right before the files are written, :func:`check_published` compares what goes into
-them with public sources, and refuses if anything there differs.
+them with public sources that a new process has read afresh, and refuses if anything
+there differs.
 
 For a run that uses the private inputs, set ``publish_personal_inputs`` and write
 the output to a private path.
@@ -42,11 +43,6 @@ PRIVATE_INPUTS_NOTE = (
     "intake, blood pressure, workout log, insurance plan and genetic profile. It "
     "values every item as if those were unknown, whether or not they are on record, "
     "so an input listed as missing may be missing only here."
-)
-
-CASH_PRICE_NOTE = (
-    "Every price is cash retail: no insurance plan lowers one. A price the "
-    'tables mark as "about" is an estimate.'
 )
 
 # What an unanswered question looks like on the profile.
@@ -89,19 +85,13 @@ def _fields(value: Any, where: str = "") -> Iterator[tuple[str, str, Any]]:
             yield from _fields(inner, path)
 
 
-def check_published(
-    text: str,
-    markdown: str,
-    *,
-    prices: Mapping[str, Mapping[str, Any]],
-    answers: Mapping[str, Any],
-) -> None:
+def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> None:
     """Raise unless what the two files say about private inputs is public.
 
-    ``text`` is the JSON file. ``prices`` has the price fields of each item, worked
-    out without any plan, and ``answers`` the profile of a person who answered
-    nothing. What the files say about insurance is compared with the words below. The
-    error names the field and never its value.
+    ``text`` is the JSON file. ``sources`` (``public_sources.read_public_sources``) has
+    the words about insurance and the price fields of each item for a run without any
+    plan, and the profile of a person who answered nothing. The error names the field
+    and never its value.
     """
 
     def check(where: str, public: bool) -> None:
@@ -111,19 +101,15 @@ def check_published(
             )
 
     payload = json.loads(text)
-    perspective = {
-        "insurance_context": "cash_price",
-        "perspective": "sticker",
-        "note": CASH_PRICE_NOTE,
-    }
-    check("cost_perspective", payload["cost_perspective"] == perspective)
+    prices, insurance = sources["prices"], sources["cost_perspective"]
+    check("cost_perspective", payload["cost_perspective"] == insurance)
     check("sleep_stack.perspective", payload["sleep_stack"]["perspective"] == "cash")
     check(
         "the line about insurance",
         [line for line in markdown.splitlines() if "insurance context" in line]
         == [
             "- Cost perspective: sticker (cash retail); insurance context "
-            f"`cash_price`. {CASH_PRICE_NOTE}"
+            f"`cash_price`. {insurance['note']}"
         ],
     )
     for where, name, value in _fields(payload):
@@ -149,5 +135,5 @@ def check_published(
     for item in payload["items"]:
         for name, price in prices[item["id"]].items():
             check(f"items.{item['id']}.{name}", item[name] == price)
-    for name, answer in answers.items():
+    for name, answer in sources["answers"].items():
         check(f"profile.{name}", payload["profile"][name] == answer)

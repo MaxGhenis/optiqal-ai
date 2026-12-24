@@ -30,6 +30,7 @@ from optiqal.catalog import (
 )
 from optiqal.genetics import GeneticProfile
 from optiqal.profile import Profile
+from optiqal.public_sources import read_public_sources
 from optiqal.self_report import (
     NOT_READ,
     SELF_REPORT_ENV,
@@ -338,9 +339,9 @@ def _written(context, folder):
 def nothing_and_its_check(tmp_path_factory):
     checks = []
 
-    def check(*files, **sources):
-        checks.append((files, sources))
-        pub.check_published(*files, **sources)
+    def check(text, markdown, sources):
+        checks.append(((text, markdown), sources))
+        pub.check_published(text, markdown, sources)
 
     folder = tmp_path_factory.mktemp("out") / "nothing"
     with pytest.MonkeyPatch.context() as patch:
@@ -429,11 +430,11 @@ LEAKS = {
 @pytest.mark.parametrize("leak", LEAKS)
 def test_a_value_without_a_public_source_is_refused(leak, nothing_and_its_check):
     _, (text, markdown), sources = nothing_and_its_check
-    pub.check_published(text, markdown, **sources)
+    pub.check_published(text, markdown, sources)
     payload = json.loads(text)
     LEAKS[leak](payload)
     with pytest.raises(pub.UnsourcedOutputError) as refused:
-        pub.check_published(json.dumps(payload), markdown, **sources)
+        pub.check_published(json.dumps(payload), markdown, sources)
     # The error names the place, and not what is there.
     assert "invented" not in str(refused.value) and "0." not in str(refused.value)
 
@@ -447,7 +448,7 @@ def test_a_report_that_words_insurance_another_way_is_refused(nothing_and_its_ch
     ):
         assert changed != markdown
         with pytest.raises(pub.UnsourcedOutputError):
-            pub.check_published(text, changed, **sources)
+            pub.check_published(text, changed, sources)
 
 
 @pytest.mark.parametrize("name", ["invented plan", "cash_price"])
@@ -463,6 +464,25 @@ def test_a_run_that_kept_a_plan_writes_nothing(name, tmp_path, monkeypatch):
     with pytest.raises(pub.UnsourcedOutputError):
         pgu.main(context)
     assert [path.read_text() for path in files] == ["earlier", "earlier"]
+
+
+def test_the_check_reads_the_price_list_afresh(tmp_path, monkeypatch):
+    """A price that was changed in memory is not compared with itself."""
+    changed = replace(CATALOG["trazodone_50mg"], annual_cost=0.321)
+    monkeypatch.setitem(CATALOG, "trazodone_50mg", changed)
+    monkeypatch.setattr(pgu, "N_SIMULATIONS", 64)
+    files = [tmp_path / "out.json", tmp_path / "out.md"]
+    context = replace(_context(_answers()), output_json=files[0], output_md=files[1])
+    with pytest.raises(pub.UnsourcedOutputError, match="differs") as refused:
+        pgu.main(context)
+    assert "0.321" not in str(refused.value)
+    assert not any(path.exists() for path in files)
+
+
+def test_sources_that_cannot_be_read_stop_the_run(tmp_path):
+    missing = replace(_context(_answers()), health_db=tmp_path / "none.db")
+    with pytest.raises(pub.UnsourcedOutputError, match="can't be read"):
+        read_public_sources(missing)
 
 
 def test_the_check_covers_every_question(nothing_and_its_check):
