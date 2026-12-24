@@ -2,14 +2,15 @@
 
 The protocol run writes its output to a public site's data folder by default.
 Some of what it can use is not for that page: the declared routine (strength,
-intervals), alcohol intake, blood-pressure status, medication and readings, and
-the workout log.
+intervals), alcohol intake, blood-pressure status, medication and readings, the
+workout log and the health insurance plan.
 
 Hiding those answers in a finished payload does not work, because the modeled
 values, which items appear, their evidence labels and their texts all depend on
 them. So unless ``ProtocolContext.publish_personal_inputs`` is set, the run never
 has them: :func:`without_private_inputs` clears the answers and closes the logs
-before anything is loaded, and every question is then unknown. The output is the
+before anything is loaded. Every question is then unknown, and every price is the
+cash retail price. The output is the
 same whatever the answers are, and whether or not there are any.
 
 The protocol file is not private. It is the public list of what the person
@@ -25,14 +26,16 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from .catalog import UNINSURED
+
 if TYPE_CHECKING:
     from .protocol_ground_up import ProtocolContext
 
 PRIVATE_INPUTS_NOTE = (
     "This output does not use private inputs: the declared routine, alcohol "
-    "intake, blood pressure and workout log. It values every item as if those "
-    "were unknown, whether or not they are on record, so an input listed as "
-    "missing may be missing only here."
+    "intake, blood pressure, workout log and insurance plan. It values every item "
+    "as if those were unknown, whether or not they are on record, so an input "
+    "listed as missing may be missing only here."
 )
 
 # What an unanswered question looks like on the profile.
@@ -51,5 +54,6 @@ def without_private_inputs(context: ProtocolContext) -> ProtocolContext:
         profile=replace(context.profile, **UNANSWERED),
         profile_resolution=None,
         self_reported_routine=None,
+        insurance=UNINSURED,
         read_private_logs=False,
     )

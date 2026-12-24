@@ -16,6 +16,7 @@ from optiqal import (
     format_full_report,
     serialize_item_results,
 )
+from optiqal.analyzer import evaluate_decisions
 from optiqal.catalog import (
     OMEGA3_AF_DOSE_BAND_GROUP,
     CatalogEntry,
@@ -140,7 +141,8 @@ class TestAnalyze:
             assert step["marginal_net_value"] > 0
 
     def test_bundle_recommendations(self, config):
-        result = analyze(config)
+        # Vitamin D comes in a product, so the stack has that product to weigh.
+        result = analyze(config, current_stack=["vitamin_d_2000"])
         assert len(result.bundle_recommendations) > 0
         for b in result.bundle_recommendations:
             assert "bundle_name" in b
@@ -846,6 +848,7 @@ class TestAnalyze:
             config,
             current_stack=["bundled"],
             catalog_entries=custom_catalog,
+            marginal_cost_value_fn=lambda selected, _: 0.0 if selected else 500.0,
             total_annual_cost_fn=lambda selected: 25.0 if selected else 0.0,
         )
 
@@ -913,6 +916,19 @@ class TestDecisions:
         values = [d["net_value"] for d in result.decisions]
         assert values == sorted(values, reverse=True)
 
+    def test_a_decision_on_an_ingredient_pays_for_its_own_years(self, config):
+        """An overridden hazard ratio changes how long the capsule is bought."""
+        riskier = Decision("add", "nr_300", "ADD: NR", override_hr=1.5)
+        entries = {"nr_300": CATALOG["nr_300"]}
+        config = replace(config, n_simulations=400)
+        result = analyze(config, decisions=[riskier], catalog_entries=entries)
+        cost = result.decisions[0]["total_cost"]
+        assert cost == pytest.approx(
+            evaluate_decisions([riskier], config)[0]["total_cost"]
+        )
+        usual = result.item_results_by_id["nr_300"]["shared_product"]["total_cost"]
+        assert 0.0 < cost < usual - 1.0
+
     def test_unknown_item_raises(self, config):
         with pytest.raises(ValueError, match="Unknown"):
             analyze(
@@ -923,7 +939,7 @@ class TestDecisions:
 
 class TestReport:
     def test_format_full_report(self, config):
-        result = analyze(config)
+        result = analyze(config, current_stack=["vitamin_d_2000"])
         report = format_full_report(result)
         assert isinstance(report, str)
         assert "OPTIQAL" in report
@@ -931,6 +947,41 @@ class TestReport:
         assert "EXCLUDED" in report
         assert "BY CATEGORY" in report
         assert "BUNDLE" in report
+        # The item table and the excluded list price an ingredient at the share
+        # its gross value counts, and both say so.
+        assert report.count("* Sold only inside a product.") == 2
+        for row in result.item_results:
+            if row["shared_product"]:
+                price = f"{row['effective_annual_cost']:.0f}"
+                lines = [
+                    line
+                    for line in report.splitlines()
+                    if f" {row['name']} " in line and line.endswith(" *")
+                ]
+                assert lines and all(f"{price:>6}" in line for line in lines)
+
+    def test_the_json_rows_carry_the_price_the_value_counts(self, config):
+        """An ingredient used to be free in them, beside a value net of its share."""
+        config = replace(config, n_simulations=200)
+        ids = ["nr_300", "creatine_5g", "apap_nightly"]
+        entries = {item_id: CATALOG[item_id] for item_id in ids}
+        result = analyze(config, catalog_entries=entries)
+        rows = serialize_item_results(
+            result.item_results,
+            effective_results_by_id=result.item_results_by_id,
+            catalog_entries=entries,
+            selected_ids=[],
+            category_labels={},
+            status_labels={},
+            evidence_confidence_for_entry=lambda entry: "",
+        )
+        by_id = {row["id"]: row for row in rows}
+        for item_id in ids:
+            counted = result.item_results_by_id[item_id]["effective_annual_cost"]
+            assert by_id[item_id]["effective_annual_cost"] == round(counted, 2) > 0
+        assert by_id["nr_300"]["annual_cost"] == 0
+        assert by_id["nr_300"]["shared_product"] == "Blueprint Essential Capsules"
+        assert by_id["creatine_5g"]["shared_product"] is None
 
     def test_report_with_decisions(self, config):
         result = analyze(

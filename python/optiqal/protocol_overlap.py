@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Literal
+from types import MappingProxyType
+from typing import Literal, Mapping
 
 import numpy as np
 
@@ -21,6 +22,11 @@ OverlapMode = Literal["component", "legacy_rank_retention"]
 
 
 class ProtocolInteractionEvaluator:
+    """Interactions of any set of these items, for one person.
+
+    It keeps answers, so the person, the discount rate and the years stay as given.
+    """
+
     def __init__(
         self,
         estimates_by_id: dict,
@@ -34,7 +40,7 @@ class ProtocolInteractionEvaluator:
         self.mode = overlap_mode
         self.profile = profile
         self.discount_rate = discount_rate
-        self.active_years = item_active_years
+        self.active_years = dict(item_active_years)
         self.catalog = dict(CATALOG)
         self.dose_band_harms = {
             item_id: {
@@ -44,6 +50,12 @@ class ProtocolInteractionEvaluator:
             for item_id, estimate in estimates_by_id.items()
             if "_qaly_draws" in estimate
         }
+        self.dose_band_ids = {
+            item_id
+            for item_id, entry in self.catalog.items()
+            if any(harm.dose_band_group is not None for harm in entry.harm_effects)
+        }
+        self._covered: dict[tuple[str, ...], Mapping[str, Mapping[str, float]]] = {}
         self.item_qalys = {}
         for item_id, estimate in estimates_by_id.items():
             legacy_qaly = estimate.get(
@@ -101,14 +113,23 @@ class ProtocolInteractionEvaluator:
         """The entry whose tags order the item's draws in the legacy mode."""
         return self.catalog[item_id] if self.mode == "legacy_rank_retention" else None
 
-    def covered_dose_shares(self, item_ids: list[str]) -> dict[str, dict[str, float]]:
-        return covered_dose_shares(
-            item_ids,
-            self.catalog,
-            self.profile,
-            *stack_exposure(self.profile, self.discount_rate),
-            item_active_years=self.active_years,
-        )
+    def covered_dose_shares(
+        self, item_ids: list[str]
+    ) -> Mapping[str, Mapping[str, float]]:
+        """Read-only, and worked out once for each list of items with a dose band."""
+        banded = tuple(item for item in item_ids if item in self.dose_band_ids)
+        if banded not in self._covered:
+            shares = covered_dose_shares(
+                list(banded),
+                self.catalog,
+                self.profile,
+                *stack_exposure(self.profile, self.discount_rate),
+                item_active_years=self.active_years,
+            )
+            self._covered[banded] = MappingProxyType(
+                {item_id: MappingProxyType(share) for item_id, share in shares.items()}
+            )
+        return self._covered[banded]
 
     def shared_qaly(self, item_ids: list[str]) -> float:
         """``evaluate`` for items whose draws leave out what the stack covers."""

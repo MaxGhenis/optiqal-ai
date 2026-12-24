@@ -12,7 +12,7 @@ import math
 import os
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -21,8 +21,14 @@ from typing import Any, Literal
 import numpy as np
 
 from . import exercise as ex
-from .bundles import BUNDLES
-from .catalog import CATALOG, CatalogEntry, public_display_category
+from .bundles import BUNDLES, Bundle, purchase_cost, shared_product_costs
+from .catalog import (
+    CATALOG,
+    UNINSURED,
+    CatalogEntry,
+    InsuranceContext,
+    public_display_category,
+)
 from .confounding import CATEGORY_PRIORS, ConfoundingPrior
 from .harm_annotations import (
     UNSOURCED_HARM_GUARD,
@@ -195,7 +201,6 @@ LATENT_MECHANISM_SCORE_WEIGHT = 0.32
 LATENT_CATEGORY_SCORE_WEIGHT = 0.12
 LATENT_MAX_SHARED_SCORE_WEIGHT = 0.55
 PROTOCOL_OPTIMIZER_WTP = 200_000
-PROTOCOL_OPTIMIZER_MAX_STEPS = 40
 PROTOCOL_OPTIMIZER_MIN_IMPROVEMENT = 1e-6
 GLP1_STEP_WEIGHT_LOSS_FRACTION = 0.124
 GLP1_DURABLE_EFFECT_FRACTION = 0.65
@@ -227,11 +232,18 @@ class ProtocolContext:
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
     residual_mode: ResidualMode = "evidence_rule"
+    # Who pays for each item. ``UNINSURED`` prices everything at the catalog's
+    # cash retail price. Any other context prices coverable items (prescriptions,
+    # DME, specialist devices) at expected out-of-pocket cost through
+    # ``InsuranceContext.patient_cost`` and the item's ``AccessProfile``. The plan
+    # is a private input (``publish_personal_inputs``).
+    insurance: InsuranceContext = UNINSURED
     # A run that uses the private inputs writes the blood-pressure status and
     # day counts. This adds the mean readings and their dates.
     publish_bp_readings: bool = False
-    # The declared routine, alcohol intake, blood pressure and workout log are
-    # private. Unless this is set, ``main`` values its output without them, so
+    # The declared routine, alcohol intake, blood pressure, workout log and
+    # insurance plan are private. Unless this is set, ``main`` values its output
+    # without them, so
     # the output cannot depend on them. See optiqal/publishing.py.
     publish_personal_inputs: bool = False
     # Off: ``load_baseline`` leaves the workout, blood-pressure and alcohol logs
@@ -691,8 +703,14 @@ def apply_spec_to_catalog_entry(
     *,
     annual_cost: float | None = None,
 ) -> CatalogEntry:
-    """Apply a protocol overlay spec onto a canonical catalog entry."""
+    """Apply a protocol overlay spec onto a canonical catalog entry.
+
+    With ``annual_cost`` the item is bought on its own at that price. Without it
+    the entry keeps its price or its share of a product.
+    """
     resolved = resolve_stack_spec(spec, base_entry)
+    if annual_cost is not None:
+        base_entry = replace(base_entry, bundle_id=None, bundle_cost_share=0.0)
     return replace(
         base_entry,
         hr_observed=resolved.observed_hr,
@@ -1094,6 +1112,59 @@ def cost_per_qaly(total_cost: float, total_qaly: float) -> float | None:
     if total_cost <= 0 or total_qaly <= 0:
         return None
     return total_cost / total_qaly
+
+
+def is_sticker_perspective(insurance: InsuranceContext) -> bool:
+    """True when the context leaves every price at sticker (no payer share).
+
+    With ``cost_share >= 1`` a covered claim and a denied one both cost the
+    full sticker, so ``patient_cost`` returns the sticker for every item.
+    """
+    return float(insurance.cost_share) >= 1.0
+
+
+def item_annual_costs(
+    item_id: str,
+    sticker: float | None,
+    insurance: InsuranceContext,
+) -> tuple[float | None, float | None]:
+    """Return ``(sticker, patient)`` annual cost for one protocol item.
+
+    ``sticker`` is the catalog's cash retail price. ``patient`` is the expected
+    out-of-pocket price under ``insurance`` for the item's ``AccessProfile``.
+    When coverage changes nothing the authored sticker value is returned as
+    the patient cost unchanged, so a run at cash prices prints it as authored.
+    """
+    if sticker is None:
+        return None, None
+    patient = insurance.patient_cost(float(sticker), CATALOG[item_id].access_profile)
+    if patient == float(sticker):
+        return sticker, sticker
+    return sticker, patient
+
+
+def cost_perspective_payload(insurance: InsuranceContext) -> dict[str, Any]:
+    """Describe whose costs the $/QALY figures count."""
+    sticker = is_sticker_perspective(insurance)
+    return {
+        "insurance_context": insurance.name,
+        "perspective": "sticker" if sticker else "patient_out_of_pocket",
+        "cost_share": float(insurance.cost_share),
+        "denial_rate": dict(insurance.denial_rate),
+        "note": (
+            "Every price is cash retail: no insurance plan lowers one. A price the "
+            'tables mark as "about" is an estimate.'
+            if sticker
+            else (
+                "Prescriptions, medical equipment and devices with a coverage estimate in "
+                "the catalog are priced at what the person is expected to pay under this "
+                "plan. Everything else, some prescriptions included, stays at the cash "
+                'price. A price the tables mark as "about" is an estimate. '
+                "Insurance moves who pays, not what the item costs: under a health-sector "
+                "or societal perspective the cash price is still the cost."
+            )
+        ),
+    }
 
 
 def reference_case_payload() -> dict[str, Any]:
@@ -1792,6 +1863,9 @@ def cost_effectiveness_sort_key(item: dict[str, Any]) -> tuple[float, float]:
     """
     if item["total_qaly"] <= 0:
         return (math.inf, math.inf)
+    if item.get("shared_product"):
+        # Priced with its product, in the add/drop table, not on its own.
+        return (math.inf, -item["total_qaly"])
     if item["modeled_total_cost"] <= 0:
         return (-1.0, -item["total_qaly"])
     cost_per = item["cost_per_qaly"]
@@ -1808,7 +1882,11 @@ def ranking_projection(item: dict[str, Any]) -> dict[str, Any]:
         "category",
         "display_category",
         "annual_cost",
+        "sticker_annual_cost",
+        "patient_annual_cost",
         "modeled_total_cost",
+        "shared_product",
+        "price_is_estimate",
         "cost_per_qaly",
         "total_qaly",
         "days",
@@ -1830,7 +1908,9 @@ def build_decision_rankings(
         item for item in positive_actionable if item["display_category"] == "supplement"
     ]
     free_positive_actionable = [
-        item for item in positive_actionable if item["modeled_total_cost"] <= 0
+        item
+        for item in positive_actionable
+        if item["modeled_total_cost"] <= 0 and not item.get("shared_product")
     ]
     negative_actionable = [item for item in actionable if item["total_qaly"] < 0]
 
@@ -2710,6 +2790,8 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "WHERE type = 'table' AND name = 'catalog_product_mappings'"
         ).fetchone()
     )
+    # A row for an item outside the catalog changes nothing, so it isn't kept: the
+    # baseline goes into the output file.
     supplying_products = (
         {
             str(row["catalog_id"]): str(row["product_name"])
@@ -2717,6 +2799,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
                 "SELECT catalog_id, product_name FROM catalog_product_mappings "
                 "ORDER BY catalog_id, product_name"
             )
+            if str(row["catalog_id"]) in CATALOG
         }
         if has_product_mappings
         else {}
@@ -3819,8 +3902,9 @@ def exercise_inputs_from_baseline(
     """The workout log and the declared strength and interval doses.
 
     A routine the context declares wins over the one the baseline recorded. It raises
-    an error if it has more or less lifting that the log doesn't show, because the
-    baseline's aerobic range was worked out with the first routine's.
+    an error if it has more or less lifting that the log doesn't show, by over 0.001
+    minutes a week, because the baseline's aerobic range was worked out with the first
+    routine's.
     """
     log = ex.exercise_baseline_from_payload(baseline.get("exercise_90d"))
     routine = self_report_for(baseline, context)
@@ -4566,7 +4650,7 @@ def build_additional_specs(
                 high_qaly=0.055,
                 personalization=(
                     "Modeled as a strong maintenance-insomnia candidate with actual OSA respiratory-safety data, "
-                    "but probably a bit more next-day drag than daridorexant and likely not covered on your plan."
+                    "but probably a bit more next-day drag than daridorexant."
                 ),
                 rationale=(
                     "Lemborexant looks like a credible evidence-based trazodone alternative in mild OSA, with stronger sleep-maintenance efficacy than doxepin "
@@ -4714,25 +4798,30 @@ def build_additional_specs(
                 ),
             ),
             # Blueprint Longevity Mix actives added to the catalog in 4bf5a610.
-            # These are sparse specs: they declare only the QALY sanity range and
-            # inherit every evidence field (HR, log_sd, confounding prior, QoL,
+            # These are sparse specs: they declare only the QALY sanity range and, for
+            # five of them, the years, and inherit every evidence field (HR, log_sd, confounding prior, QoL,
             # sources, rationale) from the cited CatalogEntry via resolve_stack_spec,
-            # so nothing is fabricated here. Five are modeled-null (catalog HR=1.0);
-            # glucosamine alone carries a cohort mortality signal (catalog HR=0.92),
-            # and l-theanine carries a small cited QoL term but no mortality signal.
-            "caakg_2000": make_spec("caakg_2000", low_qaly=-0.01, high_qaly=0.01),
+            # so nothing is fabricated here. Five are modeled-null (catalog HR=1.0),
+            # so their years only set how long the mix is bought: ten, as for the
+            # other ingredients sold only in the mix, and not the catalog's default of 40.
+            # L-theanine carries a small cited QoL term but no mortality signal.
+            "caakg_2000": make_spec(
+                "caakg_2000", qol_years=10, low_qaly=-0.01, high_qaly=0.01
+            ),
             "glucosamine_sulfate_750": make_spec(
-                "glucosamine_sulfate_750", low_qaly=-0.01, high_qaly=0.15
+                "glucosamine_sulfate_750", qol_years=10, low_qaly=-0.01, high_qaly=0.15
             ),
             "glutathione_250": make_spec(
-                "glutathione_250", low_qaly=-0.01, high_qaly=0.01
+                "glutathione_250", qol_years=10, low_qaly=-0.01, high_qaly=0.01
             ),
-            "l_lysine_1000": make_spec("l_lysine_1000", low_qaly=-0.01, high_qaly=0.01),
+            "l_lysine_1000": make_spec(
+                "l_lysine_1000", qol_years=10, low_qaly=-0.01, high_qaly=0.01
+            ),
             "l_theanine_200": make_spec(
                 "l_theanine_200", low_qaly=-0.01, high_qaly=0.05
             ),
             "magnesium_citrate_150": make_spec(
-                "magnesium_citrate_150", low_qaly=-0.01, high_qaly=0.01
+                "magnesium_citrate_150", qol_years=10, low_qaly=-0.01, high_qaly=0.01
             ),
             # Standalone bedtime L-theanine (added 2026-09-23). A sparse spec:
             # every model field, including the provisional sleep relief, comes
@@ -4754,13 +4843,62 @@ def build_additional_specs(
     )
 
 
+def about(row: Mapping[str, Any]) -> str:
+    """What a printed price starts with when it rests on an estimated one."""
+    return "about " if row.get("price_is_estimate") else ""
+
+
+def estimated_price_lines(items: Iterable[Mapping[str, Any]]) -> list[str]:
+    """Names the items at an estimated price, which a stack's total can't show."""
+    names = [str(item["name"]) for item in items if about(item)]
+    if not names:
+        return []
+    return [
+        "",
+        "These items come in a product with no known price, so their prices are "
+        "estimates, and so is the cost of a stack that holds one: "
+        f"{', '.join(names)}.",
+    ]
+
+
+def shared_product_lines(
+    state: Mapping[str, Any], items: Iterable[Mapping[str, Any]]
+) -> list[str]:
+    """What each product that supplies items of the stack costs, counted once."""
+    costs = state.get("shared_product_costs") or {}
+    if not costs:
+        return []
+    marks = {
+        item["shared_product"]["name"]: about(item)
+        for item in items
+        if item.get("shared_product")
+    }
+    listed = [f"{name} {marks.get(name, '')}${costs[name]:,.0f}" for name in costs]
+    return [
+        "",
+        "Over the modeled years the stack pays once for each shared product: "
+        f"{', '.join(listed)}. Dropping one of its items saves money only when "
+        "nothing else in the stack needs the product for as long.",
+    ]
+
+
+def format_item_cost(item: dict[str, Any]) -> str:
+    """The item's own cost, or the shared product that carries it."""
+    shared = item.get("shared_product")
+    if shared:
+        return f"in {shared['name']}"
+    return f"{about(item)}${item['modeled_total_cost']:,.0f}"
+
+
 def format_cost_per_qaly(item: dict[str, Any]) -> str:
     if item["total_qaly"] <= 0:
         return "net negative"
+    if item.get("shared_product"):
+        return "—"
     if item["modeled_total_cost"] <= 0:
         return "dominant"
     cost_per = item["cost_per_qaly"]
-    return "—" if cost_per is None else f"${cost_per:,}"
+    return "—" if cost_per is None else f"{about(item)}${cost_per:,}"
 
 
 def render_ranking_table(items: list[dict[str, Any]]) -> list[str]:
@@ -4774,49 +4912,44 @@ def render_ranking_table(items: list[dict[str, Any]]) -> list[str]:
         lines.append(
             f"| {item['name']} | {item['status']} | {item['display_category']} | "
             f"{item['total_qaly']:.4f} | {item['days']:.1f} | "
-            f"${item['modeled_total_cost']:,.0f} | {format_cost_per_qaly(item)} | "
+            f"{format_item_cost(item)} | {format_cost_per_qaly(item)} | "
             f"{item['p_harm']:.1%} |"
         )
     return lines
 
 
-def build_current_stack_drop_table(
-    estimates: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Rank current-stack items by the modeled effect of dropping each one."""
-    rows: list[dict[str, Any]] = []
-    for item in estimates:
-        if item.get("status") not in CURRENT_STACK_STATUSES:
-            continue
-        drop_qaly = -float(item["total_qaly"])
-        rows.append(
-            {
-                "id": item["id"],
-                "name": item["name"],
-                "status": item.get("status"),
-                "display_category": item.get("display_category"),
-                "annual_cost": item.get("annual_cost"),
-                "modeled_total_cost": item.get("modeled_total_cost"),
-                "continue_total_qaly": item["total_qaly"],
-                "drop_qaly": round(drop_qaly, 4),
-                "drop_days": round(drop_qaly * 365.25, 1),
-                "p_drop_benefit": item["p_harm"],
-                "continue_cost_per_qaly": item.get("cost_per_qaly"),
-                "reference_case_status": item["reference_case_status"],
-                "qaly_lineage_issues": list(item["qaly_lineage"]["issues"]),
-            }
-        )
-    rows.sort(key=lambda row: row["drop_qaly"], reverse=True)
-    return rows
+def cost_label(qaly: float, cost: float) -> str:
+    """What a $/QALY ratio is, or why there is none ("priced": there is).
+
+    Give it unrounded values: a gain too small to print is still a gain. Below
+    1e-9 QALY (a thirtieth of a second) is simulation noise. A move that gains
+    nothing isn't automatically a bad one: if it frees up money, it dominates.
+    """
+    if qaly <= -1e-9:
+        return "net negative"
+    if cost < 0:
+        return "dominant"
+    if qaly < 1e-9:
+        return "cost, no gain" if cost > 0 else "flat"
+    return "priced" if cost > 0 else "free/bundled"
 
 
-def format_continue_cost_per_qaly_for_drop(row: dict[str, Any]) -> str:
-    if row["continue_total_qaly"] <= 0:
-        return "net negative" if row["modeled_total_cost"] > 0 else "flat"
-    if row["modeled_total_cost"] <= 0:
-        return "free/bundled"
-    cost_per = row["continue_cost_per_qaly"]
-    return "—" if cost_per is None else f"${cost_per:,}"
+def value_of_keeping(qaly: float, cost: float) -> tuple[int | None, str]:
+    """``($/QALY, label)`` for an item worth ``qaly`` that costs ``cost``."""
+    label = cost_label(qaly, cost)
+    return (round(cost / qaly) if label == "priced" else None), label
+
+
+def format_drop_cost_per_qaly(row: dict[str, Any], view: str) -> str:
+    """$/QALY of keeping a drop row's item, or the label saying why not.
+
+    ``view`` is ``"in_stack"`` (given everything else in the stack: what the
+    stack loses and saves without it) or ``"standalone"`` (as the only item).
+    """
+    label = row[f"{view}_cost_label"]
+    if label != "priced":
+        return label
+    return f"{about(row)}${row[f'{view}_cost_per_qaly']:,}"
 
 
 def format_drop_granularity(row: dict[str, Any]) -> str:
@@ -4832,14 +4965,16 @@ def render_current_stack_drop_table(rows: list[dict[str, Any]]) -> list[str]:
     if not rows:
         return ["_None._"]
     lines = [
-        "| Item | Status | Drop ΔQALY | Drop days | Drop helps | Continue $/QALY | Droppable | Lineage |",
-        "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
+        "| Item | Status | Drop ΔQALY | Drop days | Drop helps | In-stack $/QALY | "
+        "Standalone $/QALY | Droppable | Lineage |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
     ]
     for row in rows:
         lines.append(
             f"| {row['name']} | {row['status']} | {row['drop_qaly']:+.4f} | "
             f"{row['drop_days']:+.1f} | {row['p_drop_benefit']:.1%} | "
-            f"{format_continue_cost_per_qaly_for_drop(row)} | "
+            f"{format_drop_cost_per_qaly(row, 'in_stack')} | "
+            f"{format_drop_cost_per_qaly(row, 'standalone')} | "
             f"{format_drop_granularity(row)} | "
             f"{row['reference_case_status']} |"
         )
@@ -5261,7 +5396,26 @@ def estimate_item(
     p_harm = float(np.mean(total_draws < 0))
     if p_benefit == 0.0 and p_harm == 0.0:
         p_benefit = p_harm = 0.5
-    total_cost = modeled_total_cost(item.get("annual_cost"), resolved.qol_years)
+    sticker_input, shared_product, price_is_estimate = item_price(
+        item["id"], item.get("annual_cost"), baseline
+    )
+    sticker_annual_cost, patient_annual_cost = item_annual_costs(
+        item["id"], sticker_input, context.insurance
+    )
+    total_cost = modeled_total_cost(patient_annual_cost, resolved.qol_years)
+    if shared_product is not None:
+        product_annual_cost = max(
+            item_annual_costs(member, shared_product.annual_cost, context.insurance)[1]
+            for member in shared_product.item_ids
+        )
+        shared_product = {
+            "name": shared_product.name,
+            "sticker_annual_cost": shared_product.annual_cost,
+            "annual_cost": product_annual_cost,
+            "modeled_total_cost": modeled_total_cost(
+                product_annual_cost, resolved.qol_years
+            ),
+        }
     item_cost_per_qaly = cost_per_qaly(total_cost, total_qaly)
     qaly_lineage = qaly_lineage_payload(
         resolved=resolved,
@@ -5287,8 +5441,23 @@ def estimate_item(
         "status": item.get("status"),
         "category": item.get("category"),
         "display_category": item.get("display_category"),
-        "annual_cost": item.get("annual_cost"),
+        # ``annual_cost`` is what the model charges (patient cost under
+        # ``context.insurance``); the sticker stays alongside it so any
+        # insurance discount is auditable.
+        "annual_cost": patient_annual_cost,
+        "sticker_annual_cost": sticker_annual_cost,
+        "patient_annual_cost": patient_annual_cost,
+        # True when nobody has a price for what it is bought as (``item_price``).
+        "price_is_estimate": price_is_estimate,
+        "insurance_context": context.insurance.name,
         "modeled_total_cost": round(total_cost, 2),
+        # The capsule or powder this ingredient comes in, if others share it.
+        # Its price is not in the item's own cost: a state pays it once.
+        "shared_product": shared_product,
+        # What the item is bought as, for labels only: nothing is priced by it.
+        "_supplying_product": resolve_supplying_products(baseline, [item["id"]]).get(
+            item["id"]
+        ),
         "cost_per_qaly": (
             None if item_cost_per_qaly is None else round(item_cost_per_qaly)
         ),
@@ -5453,7 +5622,6 @@ def evaluate_protocol_state(
     )
     covered_shares = interactions.covered_dose_shares(state_ids)
     draws = np.zeros(N_SIMULATIONS)
-    total_cost = 0.0
     additive_qaly = 0.0
     for item_id in state_ids:
         estimate = estimates_by_id[item_id]
@@ -5464,7 +5632,10 @@ def evaluate_protocol_state(
             covered_shares=covered_shares.get(item_id),
         )
         additive_qaly += float(estimate["total_qaly"])
-        total_cost += float(estimate.get("modeled_total_cost") or 0.0)
+    total_cost = purchase_cost(state_ids, estimates_by_id, "modeled_total_cost")
+    product_costs = shared_product_costs(
+        state_ids, estimates_by_id, "modeled_total_cost"
+    )
 
     interaction_qaly, interaction_details = interactions.evaluate(state_ids)
     # Worked out again, because taking the refund off the total above leaves rounding.
@@ -5478,6 +5649,9 @@ def evaluate_protocol_state(
         "total_qaly": round(total_qaly, 4),
         "total_days": round(total_qaly * 365.25, 1),
         "modeled_total_cost": round(total_cost, 2),
+        "shared_product_costs": {
+            name: round(cost, 2) for name, cost in sorted(product_costs.items())
+        },
         "p_positive": round(float(np.mean(state_draws > 0)), 4),
         "interaction_details": interaction_details,
         "draw_model": "paired_latent_rank_copula",
@@ -5489,7 +5663,7 @@ def evaluate_protocol_state(
 
 
 def marginal_cost_per_qaly(delta_cost: float, delta_qaly: float) -> int | None:
-    if delta_qaly <= 0 or delta_cost <= 0:
+    if cost_label(delta_qaly, delta_cost) != "priced":
         return None
     return round(delta_cost / delta_qaly)
 
@@ -5501,24 +5675,9 @@ def draw_correlation(a: np.ndarray, b: np.ndarray) -> float | None:
 
 
 def format_marginal_cost_per_qaly(row: dict[str, Any]) -> str:
-    if row["delta_qaly"] < 0:
-        return "net negative"
-    if row["delta_qaly"] == 0:
-        # A zero-QALY move is not automatically a bad one: if it also frees up
-        # money it dominates, and if nothing changes either way it is flat.
-        # Collapsing all three into "net negative" argued against strictly
-        # cost-saving drops.
-        if row["delta_cost"] < 0:
-            return "dominant"
-        if row["delta_cost"] == 0:
-            return "flat"
-        return "cost, no gain"
-    if row["delta_cost"] < 0:
-        return "dominant"
-    if row["delta_cost"] == 0:
-        return "free/bundled"
-    cost_per = row.get("cost_per_qaly")
-    return "—" if cost_per is None else f"${cost_per:,}"
+    if row["cost_label"] != "priced":
+        return row["cost_label"]
+    return f"{about(row)}${row['cost_per_qaly']:,}"
 
 
 def resolve_supplying_products(
@@ -5530,45 +5689,109 @@ def resolve_supplying_products(
     health.db maps most items to their product by name; the catalog knows bundle
     membership by id. Resolve missing mappings through the explicit bundle
     catalog: a standalone product supplying one member cannot rename a bundle.
+    An unmapped item with a price of its own is bought on its own, so it gets
+    no bundle.
     """
     supplying = dict(baseline.get("supplying_products") or {})
     bundle_product_names = {
         bundle_id: bundle.name for bundle_id, bundle in BUNDLES.items()
     }
     for item_id in state_ids:
-        bundle_id = getattr(CATALOG.get(item_id), "bundle_id", None)
-        if item_id not in supplying and bundle_id:
-            supplying[item_id] = bundle_product_names.get(bundle_id, bundle_id)
+        entry = CATALOG.get(item_id)
+        if item_id in supplying or entry is None or not entry.bundle_id:
+            continue
+        if entry.annual_cost <= 0:
+            supplying[item_id] = bundle_product_names.get(
+                entry.bundle_id, entry.bundle_id
+            )
     return supplying
 
 
-def co_packaged_item_ids(
+def supplying_product(item_id: str, baseline: dict[str, Any]) -> Bundle | None:
+    """The product an item comes in; None when it is bought on its own.
+
+    A product the catalog prices is found by its name. Any other product that
+    supplies several tracked items is priced at what those items cost in the
+    catalog, so that it too is one purchase.
+    """
+    name = resolve_supplying_products(baseline, [item_id]).get(item_id)
+    if name is None:
+        return None
+    for bundle in BUNDLES.values():
+        if bundle.name == name:
+            return bundle
+    members = tuple(
+        member
+        for member, product in (baseline.get("supplying_products") or {}).items()
+        if product == name and member in CATALOG
+    )
+    if len(members) < 2:
+        return None
+    price = sum(CATALOG[member].effective_annual_cost() for member in members)
+    return Bundle(id=name, name=name, annual_cost=price, item_ids=members)
+
+
+def item_price(
+    item_id: str,
+    own_price: float | None,
     baseline: dict[str, Any],
-    state_ids: list[str],
+) -> tuple[float | None, Bundle | None, bool]:
+    """``(yearly price of the item itself, product that supplies it, estimate?)``.
+
+    An ingredient of a shared product has no price of its own: the state pays
+    for the product (``bundles.purchase_cost``). This is the one place that
+    decides it; packaging labels read the estimate's ``shared_product``.
+
+    The last value says that the price is an estimate and not a sticker price,
+    because the catalog has none for what the item is bought as. An ingredient
+    bought on its own is then charged its share of the shared product, and a
+    product with several items what those items cost in the catalog. Charging
+    nothing would be worse.
+
+    Each item of an unpriced product carries the price of all of them, so one of
+    two doses from the same bottle costs as much as both.
+
+    A plan that covers only some items of an unpriced product doesn't lower its
+    price: each of them carries what the least covered one would pay.
+    """
+    product = supplying_product(item_id, baseline)
+    if product is not None:
+        return 0.0, product, product.id not in BUNDLES
+    if own_price == 0:
+        share = CATALOG[item_id].effective_annual_cost()
+        return share, None, share > 0
+    return own_price, None, False
+
+
+def items_by_product(
+    item_ids: Iterable[str],
+    estimates_by_id: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, list[str]]:
-    """Map each item to the other in-stack items sharing its physical product.
+    """The listed items each shared product supplies, by the product's name."""
+    by_product: dict[str, list[str]] = {}
+    for item_id in _ordered_state_ids(list(item_ids)):
+        product = (estimates_by_id.get(item_id) or {}).get("shared_product")
+        if product:
+            by_product.setdefault(str(product["name"]), []).append(item_id)
+    return by_product
+
+
+def co_packaged_item_ids(
+    item_ids: Iterable[str],
+    estimates_by_id: Mapping[str, Mapping[str, Any]],
+) -> dict[str, list[str]]:
+    """The other listed items in each item's product, where there are any.
 
     Several tracked items arrive in one capsule or powder (Blueprint Essential
     Capsules supplies nine of them). "Stop the vitamin D inside the capsule you
     keep taking" is not an executable action, so drop rows carry this so the
     report can say which drops only work at product granularity.
     """
-    supplying = resolve_supplying_products(baseline, state_ids)
-    in_state = set(state_ids)
-    by_product: dict[str, list[str]] = {}
-    for item_id in _ordered_state_ids(state_ids):
-        product = supplying.get(item_id)
-        if product:
-            by_product.setdefault(product, []).append(item_id)
-
     return {
-        item_id: [
-            sibling
-            for sibling in by_product.get(supplying.get(item_id, ""), [])
-            if sibling != item_id and sibling in in_state
-        ]
-        for item_id in in_state
-        if supplying.get(item_id)
+        item_id: [sibling for sibling in members if sibling != item_id]
+        for members in items_by_product(item_ids, estimates_by_id).values()
+        if len(members) > 1
+        for item_id in members
     }
 
 
@@ -5577,7 +5800,6 @@ def build_state_marginal_decision_table(
     estimates_by_id: dict[str, dict[str, Any]],
     specs: dict[str, StackSpec],
     context: ProtocolContext,
-    baseline: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Value each add, drop and swap as V(new full state) - V(current full state).
 
@@ -5590,9 +5812,8 @@ def build_state_marginal_decision_table(
         current_ids, estimates_by_id, specs, context
     )
     current_draws = current_state["_draws"]
-    current_cost = float(current_state["modeled_total_cost"])
-    supplying_products = resolve_supplying_products(baseline or {}, current_ids)
-    co_packaged = co_packaged_item_ids(baseline or {}, current_ids)
+    current_cost = protocol_state_cost(current_state)
+    co_packaged = co_packaged_item_ids(current_ids, estimates_by_id)
 
     rows: list[dict[str, Any]] = []
     for item in protocol_items:
@@ -5618,7 +5839,7 @@ def build_state_marginal_decision_table(
         new_draws = new_state["_draws"]
         delta_draws = new_draws - current_draws
         delta_qaly = float(np.mean(delta_draws))
-        delta_cost = float(new_state["modeled_total_cost"]) - current_cost
+        delta_cost = protocol_state_cost(new_state) - current_cost
         paired_state_correlation = draw_correlation(current_draws, new_draws)
         independent_delta_sd = math.sqrt(
             float(np.var(current_draws)) + float(np.var(new_draws)),
@@ -5647,7 +5868,12 @@ def build_state_marginal_decision_table(
             ],
             "p_positive": round(float(np.mean(delta_draws > 0)), 4),
             "delta_cost": round(delta_cost, 2),
+            "price_is_estimate": any(
+                estimates_by_id[changed].get("price_is_estimate", False)
+                for changed in (item_id, *replaces)
+            ),
             "cost_per_qaly": marginal_cost_per_qaly(delta_cost, delta_qaly),
+            "cost_label": cost_label(delta_qaly, delta_cost),
             "state_total_qaly_after": new_state["total_qaly"],
             "state_interaction_delta_qaly": round(
                 float(new_state["stack_interaction_qaly"])
@@ -5659,15 +5885,36 @@ def build_state_marginal_decision_table(
         }
         if action == "drop":
             siblings = co_packaged.get(item_id, [])
+            # Keeping the item buys -delta_qaly in the full state for the
+            # -delta_cost that dropping would save. That is its in-stack
+            # $/QALY. The standalone figure sits next to it: the item as the
+            # only one taken, paying for the whole product it comes in.
+            in_stack_cost_per_qaly, in_stack_label = value_of_keeping(
+                -delta_qaly, -delta_cost
+            )
+            alone = evaluate_protocol_state([item_id], estimates_by_id, specs, context)
+            alone_cost = protocol_state_cost(alone)
+            alone_cost_per_qaly, alone_label = value_of_keeping(
+                protocol_state_qaly(alone), alone_cost
+            )
             row.update(
                 {
                     "continue_total_qaly": estimate["total_qaly"],
                     "drop_qaly": row["delta_qaly"],
                     "drop_days": row["delta_days"],
                     "p_drop_benefit": row["p_positive"],
-                    "continue_cost_per_qaly": estimate.get("cost_per_qaly"),
-                    "modeled_total_cost": estimate.get("modeled_total_cost"),
-                    "supplying_product": supplying_products.get(item_id),
+                    "continue_in_stack_qaly": round(-delta_qaly, 4),
+                    "continue_in_stack_cost": round(0.0 - delta_cost, 2),
+                    "in_stack_cost_per_qaly": in_stack_cost_per_qaly,
+                    "in_stack_cost_label": in_stack_label,
+                    "standalone_cost_per_qaly": alone_cost_per_qaly,
+                    "standalone_cost_label": alone_label,
+                    "standalone_total_cost": round(alone_cost, 2),
+                    "sticker_annual_cost": estimate.get("sticker_annual_cost"),
+                    "patient_annual_cost": estimate.get("patient_annual_cost"),
+                    # An ingredient costs 0 itself: this has its product's price.
+                    "shared_product": estimate.get("shared_product"),
+                    "supplying_product": estimate.get("_supplying_product"),
                     "co_packaged_with": siblings,
                     # A drop is only executable on its own if nothing else in
                     # the stack ships in the same product.
@@ -5772,12 +6019,34 @@ def protocol_state_qaly(state: dict[str, Any]) -> float:
     return float(state.get("_total_qaly_raw", state["total_qaly"]))
 
 
+def _in_place_of_their_group(
+    kept_ids: list[str], new_ids: list[str], exclusive_groups: dict[str, str]
+) -> list[str]:
+    """Both lists, without the kept items that are in a new one's exclusive group."""
+    groups = {exclusive_groups.get(i) for i in new_ids} - {None}
+    return [i for i in kept_ids if exclusive_groups.get(i) not in groups] + new_ids
+
+
 def protocol_optimizer_neighbors(
     state_ids: list[str],
     universe_ids: list[str],
     exclusive_groups: dict[str, str],
+    products: Mapping[str, Mapping[str, float]] | None = None,
+    worth_adding: Collection[str] = (),
 ) -> list[list[str]]:
-    """Generate add/drop/swap neighbors for local full-state search."""
+    """Generate add/drop/swap neighbors for local full-state search.
+
+    One item goes, or one comes and takes the place of any in its exclusive group.
+
+    A product is paid for as long as the longest-taken of its items, so one item
+    can be too dear alone, or save nothing by going, where several together
+    aren't. ``products`` has, by product, what it costs to buy it for each of its
+    items. So a product also goes whole. And for each of those costs, the items
+    that need the product for longer go, or the ``worth_adding`` ones that it covers
+    come, all at once. Where a new item shares an exclusive group with one of the
+    stack's, the stack's stays in one neighbor and makes room in another. Of two new
+    ones that share a group, the first listed comes.
+    """
     selected = set(state_ids)
     neighbors: list[list[str]] = []
     seen: set[tuple[str, ...]] = set()
@@ -5795,29 +6064,46 @@ def protocol_optimizer_neighbors(
             [selected_id for selected_id in state_ids if selected_id != item_id]
         )
 
-    for item_id in universe_ids:
-        if item_id in selected:
-            continue
-        group = exclusive_groups.get(item_id)
-        if group:
-            conflicting_ids = [
-                selected_id
-                for selected_id in state_ids
-                if exclusive_groups.get(selected_id) == group
-            ]
-            if conflicting_ids:
-                add_neighbor(
-                    [
-                        selected_id
-                        for selected_id in state_ids
-                        if selected_id not in conflicting_ids
-                    ]
-                    + [item_id]
-                )
-                continue
-        add_neighbor(state_ids + [item_id])
+    outside = [i for i in universe_ids if i not in selected]
+    for item_id in outside:
+        add_neighbor(_in_place_of_their_group(state_ids, [item_id], exclusive_groups))
+
+    gaining = [i for i in outside if i in worth_adding]
+    for costs in (products or {}).values():
+        add_neighbor([i for i in state_ids if i not in costs])
+        for paid in sorted(set(costs.values())):
+            add_neighbor([i for i in state_ids if costs.get(i, 0.0) <= paid])
+            added = [i for i in gaining if costs.get(i, math.inf) <= paid]
+            add_neighbor(state_ids + added)
+            add_neighbor(_in_place_of_their_group(state_ids, added, exclusive_groups))
 
     return neighbors
+
+
+def protocol_product_trades(
+    state_ids: list[str],
+    universe_ids: list[str],
+    exclusive_groups: dict[str, str],
+    products: Mapping[str, Mapping[str, float]],
+    worth_adding: Collection[str],
+) -> list[list[str]]:
+    """The stacks with one ``worth_adding`` item in place of one of their products.
+
+    The item isn't one of that product's, and also takes the place of any in its
+    exclusive group. Such as a capsule for the same ingredient in a bottle of its own: to add the
+    bottle first pays for both, and to drop the capsule first loses its gain. The
+    search tries these only when no neighbor is better, because a trade of two
+    things that have nothing to do with each other is clearer as two steps.
+    """
+    return [
+        _in_place_of_their_group(
+            [i for i in state_ids if i not in costs], [item_id], exclusive_groups
+        )
+        for costs in products.values()
+        if any(i in costs for i in state_ids)
+        for item_id in universe_ids
+        if item_id in worth_adding and item_id not in costs and item_id not in state_ids
+    ]
 
 
 def build_optimizer_step(
@@ -5885,7 +6171,6 @@ def optimize_protocol_state(
     *,
     objective: str = "net_benefit",
     wtp: float = PROTOCOL_OPTIMIZER_WTP,
-    max_steps: int = PROTOCOL_OPTIMIZER_MAX_STEPS,
     min_improvement: float = PROTOCOL_OPTIMIZER_MIN_IMPROVEMENT,
 ) -> dict[str, Any]:
     """Greedy local search over full protocol states with exclusivity constraints.
@@ -5894,11 +6179,29 @@ def optimize_protocol_state(
     person takes and one they test. The search then starts from the first of them,
     and ``search_starts_without`` lists the others. The steps in ``path`` are counted
     from that start, and the result's own changes and actions from the whole stack.
+
+    The search takes one step at a time. So it can miss a stack that is better only
+    after two, such as a trade for a product that is worth its price only with two
+    of its items.
     """
     universe_ids = optimizable_protocol_item_ids(protocol_items)
     exclusive_groups = exclusive_group_by_id(universe_ids)
     stack_ids = _ordered_state_ids(active_state_item_ids(protocol_items))
     current_ids = start_ids = feasible_protocol_state(stack_ids, exclusive_groups)
+    products = {
+        name: {
+            item_id: float(
+                estimates_by_id[item_id]["shared_product"]["modeled_total_cost"]
+            )
+            for item_id in members
+        }
+        for name, members in items_by_product(universe_ids, estimates_by_id).items()
+    }
+    worth_adding = {
+        item_id
+        for item_id in universe_ids
+        if estimates_by_id[item_id]["total_qaly"] > 0
+    }
     state_cache: dict[tuple[str, ...], dict[str, Any]] = {}
 
     def evaluate_ids(item_ids: list[str]) -> dict[str, Any]:
@@ -5917,32 +6220,34 @@ def optimize_protocol_state(
     current_objective_value = state_objective_value(current_state, objective, wtp)
     path: list[dict[str, Any]] = []
 
-    for step in range(1, max_steps + 1):
+    # Each step is better than the last, so the search ends.
+    while True:
         best_ids: list[str] | None = None
         best_state: dict[str, Any] | None = None
         best_objective_value = current_objective_value
-        for neighbor_ids in protocol_optimizer_neighbors(
-            current_ids,
-            universe_ids,
-            exclusive_groups,
-        ):
-            neighbor_state = evaluate_ids(neighbor_ids)
-            neighbor_objective_value = state_objective_value(
-                neighbor_state,
-                objective,
-                wtp,
-            )
-            if neighbor_objective_value > best_objective_value + min_improvement:
-                best_ids = neighbor_ids
-                best_state = neighbor_state
-                best_objective_value = neighbor_objective_value
+        for candidates in (protocol_optimizer_neighbors, protocol_product_trades):
+            for neighbor_ids in candidates(
+                current_ids, universe_ids, exclusive_groups, products, worth_adding
+            ):
+                neighbor_state = evaluate_ids(neighbor_ids)
+                neighbor_objective_value = state_objective_value(
+                    neighbor_state,
+                    objective,
+                    wtp,
+                )
+                if neighbor_objective_value > best_objective_value + min_improvement:
+                    best_ids = neighbor_ids
+                    best_state = neighbor_state
+                    best_objective_value = neighbor_objective_value
+            if best_ids is not None:
+                break
 
         if best_ids is None or best_state is None:
             break
 
         path.append(
             build_optimizer_step(
-                step=step,
+                step=len(path) + 1,
                 previous_ids=current_ids,
                 new_ids=best_ids,
                 previous_state=current_state,
@@ -5966,7 +6271,6 @@ def optimize_protocol_state(
         "objective": objective,
         "wtp": wtp,
         "search_strategy": "greedy_full_state_local_search",
-        "max_steps": max_steps,
         "search_starts_without": state_transition_actions(stack_ids, start_ids)["drop"],
         "steps_taken": len(path),
         "initial_state": public_state_payload(initial_state),
@@ -5985,6 +6289,10 @@ def optimize_protocol_state(
             round(float(np.percentile(delta_draws, 10)), 4),
             round(float(np.percentile(delta_draws, 90)), 4),
         ],
+        "price_is_estimate": any(
+            estimates_by_id[item_id].get("price_is_estimate", False)
+            for item_id in (*transition["add"], *transition["drop"])
+        ),
         "actions_from_current": transition,
         "add_names": [
             estimates_by_id[item_id]["name"] for item_id in transition["add"]
@@ -6054,7 +6362,8 @@ def render_state_marginal_decision_table(rows: list[dict[str, Any]]) -> list[str
         lines.append(
             f"| {row['action']} | {name} | {row['delta_qaly']:+.4f} | "
             f"{row['delta_days']:+.1f} | {row['p_positive']:.1%} | "
-            f"${row['delta_cost']:,.0f} | {format_marginal_cost_per_qaly(row)} | "
+            f"{about(row)}${row['delta_cost']:,.0f} | "
+            f"{format_marginal_cost_per_qaly(row)} | "
             f"{row['state_interaction_delta_qaly']:+.4f} |"
         )
     return lines
@@ -6076,7 +6385,8 @@ def render_protocol_optimizer_table(optimizers: dict[str, Any]) -> list[str]:
         lines.append(
             f"| {key.replace('_', ' ')} | {result['delta_qaly']:+.4f} | "
             f"{result['delta_days']:+.1f} | {result['p_positive_delta']:.1%} | "
-            f"${result['delta_cost']:,.0f} | ${result['delta_net_benefit']:,.0f} | "
+            f"{about(result)}${result['delta_cost']:,.0f} | "
+            f"{about(result)}${result['delta_net_benefit']:,.0f} | "
             f"{adds} | {drops} | {result['steps_taken']} |"
         )
     # Both searches start from the same stack.
@@ -6287,6 +6597,17 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"formal reference case: {'yes' if current_model['is_formal_reference_case'] else 'no'}"
     )
     lines.append(f"- Utility gap: {current_model['gap']}")
+    cost_perspective = payload.get("cost_perspective")
+    if cost_perspective:
+        perspective_label = (
+            "sticker (cash retail)"
+            if cost_perspective["perspective"] == "sticker"
+            else "patient out-of-pocket"
+        )
+        lines.append(
+            f"- Cost perspective: {perspective_label}; insurance context "
+            f"`{cost_perspective['insurance_context']}`. {cost_perspective['note']}"
+        )
     lines.append("")
     lines.append("## Baseline")
     lines.append("")
@@ -6378,12 +6699,14 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("")
     lines.append(
         "Positive Drop ΔQALY means stopping the item is expected to help; negative means stopping is expected to hurt. "
-        "These are full-state marginal drop values. The Droppable column reads from health.db product mappings: items "
-        "that share one capsule or powder with something else in the stack cannot be stopped individually, so their "
-        "drop row is a modeling counterfactual rather than an action."
+        "These are full-state marginal drop values. In-stack $/QALY is what dropping saves divided by the QALY "
+        "the stack loses without the item; Standalone $/QALY values the item on its own, outside the stack. "
+        "The Droppable column shows which items share one capsule or powder with something else in the stack. "
+        "Those cannot be stopped individually, so their drop row is a modeling counterfactual rather than an action."
     )
     lines.append("")
     lines.extend(render_current_stack_drop_table(payload["current_stack_drop_table"]))
+    lines.extend(shared_product_lines(payload["current_state"], payload["items"]))
     lines.append("")
     lines.append("## Decision Slices")
     lines.append("")
@@ -6426,12 +6749,14 @@ def render_markdown(payload: dict[str, Any]) -> str:
     )
     lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for item in payload["items"]:
-        cpq = "—" if item["cost_per_qaly"] is None else f"${item['cost_per_qaly']:,}"
+        cpq = "—"
+        if item["cost_per_qaly"] is not None:
+            cpq = f"{about(item)}${item['cost_per_qaly']:,}"
         harm_mark, qol_mark = _unsourced_harm_marks(item)
         lines.append(
             f"| {item['name']} | {item['status']} | {item['display_category']} | "
             f"{item['total_qaly']:.4f} | {item['days']:.1f} | "
-            f"${item['modeled_total_cost']:,.0f} | {cpq} | "
+            f"{format_item_cost(item)} | {cpq} | "
             f"{item['mortality_qaly']:.4f} | {item['direct_harm_qaly']:.4f}{harm_mark} | "
             f"{item['qol_qaly']:.4f}{qol_mark} |"
         )
@@ -6440,6 +6765,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         "† includes a harm with no primary source for its size, which counts at "
         f"{UNSOURCED_HARM_GUARD.multiplier_mean:.1%} of the authored loss. See Notes By Item."
     )
+    lines.extend(estimated_price_lines(payload["items"]))
     lines.append("")
     lines.append("## Notes By Item")
     lines.append("")
@@ -6520,7 +6846,6 @@ def main(context: ProtocolContext | None = None) -> None:
         estimates_by_id,
         specs,
         context,
-        baseline,
     )
     protocol_optimizers = build_protocol_optimizers(
         protocol_items,
@@ -6537,7 +6862,6 @@ def main(context: ProtocolContext | None = None) -> None:
         estimates_by_id,
         specs,
         context,
-        baseline=baseline,
     )
     sleep_stack["runtime_seconds"] = round(time.perf_counter() - sleep_stack_started, 1)
     estimates = [public_estimate_payload(item) for item in internal_estimates]
@@ -6550,6 +6874,7 @@ def main(context: ProtocolContext | None = None) -> None:
         "generated_at": date.today().isoformat(),
         "profile": profile_payload(context.profile),
         "reference_case": reference_case_payload(),
+        "cost_perspective": cost_perspective_payload(context.insurance),
         "assumptions": {
             "qaly_discount_rate": QALY_DISCOUNT_RATE,
             "cost_discount_rate": COST_DISCOUNT_RATE,
@@ -6575,7 +6900,6 @@ def main(context: ProtocolContext | None = None) -> None:
             },
             "protocol_optimizer": {
                 "wtp": PROTOCOL_OPTIMIZER_WTP,
-                "max_steps": PROTOCOL_OPTIMIZER_MAX_STEPS,
                 "min_improvement": PROTOCOL_OPTIMIZER_MIN_IMPROVEMENT,
                 "search_strategy": "greedy_full_state_local_search",
             },
@@ -6669,7 +6993,8 @@ def main(context: ProtocolContext | None = None) -> None:
             f"{sleep_stack['runtime_seconds']:.1f}s): "
             f"{', '.join(block['optimum']['names']) or '(none)'}; "
             f"{delta['delta_qaly']:+.4f} QALY ({delta['delta_days']:+.1f} days) vs current, "
-            f"P>0 {delta['p_delta_positive']:.1%}, cost {delta['delta_cost']:+,.0f}"
+            f"P>0 {delta['p_delta_positive']:.1%}, "
+            f"cost {about(delta)}{delta['delta_cost']:+,.0f}"
         )
     drift = payload["summary"]["predeclared_range_drift"]
     print(

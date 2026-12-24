@@ -562,9 +562,11 @@ def item_doses(
     Judgment: an item is its own sessions on top of the rest of the routine,
     whether the person does them now or not. So a drop is the exact opposite of
     the add that undoes it, and a swap goes from one item's dose to the other's. There
-    are two exceptions. When the log or the declared routine shows less than the whole
-    dose of a stack item, the rest is zero, and not less. And a log of more than one
-    kind of work can't say which of it was zone 2 (:func:`zone2_rest_range`).
+    are three exceptions. When the log or the declared routine shows less than the whole
+    dose of a stack item, the rest is zero, and not less. A log of more than one kind of
+    work can't say which of it was zone 2 (:func:`zone2_rest_range`). And a session
+    without a length takes the mean of others, which can change once the item's own
+    sessions are no longer in the log.
     """
     rest = max(0.0, current - from_stack)
     return rest, rest + item_dose

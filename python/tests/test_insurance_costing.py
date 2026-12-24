@@ -10,9 +10,12 @@ expected out-of-pocket cost.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from optiqal.catalog import (
+    CATALOG,
     COVERABLE_TIERS,
     DC_MEDICAID_MANAGED_CARE,
     UNINSURED,
@@ -20,6 +23,7 @@ from optiqal.catalog import (
     InsuranceContext,
     get_catalog,
     simulate_catalog,
+    simulate_catalog_entry,
 )
 from optiqal.profile import Profile
 
@@ -40,10 +44,10 @@ def _profile() -> Profile:
 
 
 def test_no_insurance_context_leaves_every_price_at_retail():
-    """Omitting insurance must reproduce the pre-insurance behaviour exactly."""
+    """Retail is the item's own price, or its share of the product it comes in."""
     for entry in get_catalog().values():
         assert entry.effective_annual_cost(None) == pytest.approx(
-            float(entry.annual_cost) + float(entry.bundle_cost_share)
+            float(entry.annual_cost or entry.bundle_cost_share)
         )
 
 
@@ -93,17 +97,14 @@ def test_zero_and_free_items_stay_free():
     assert DC_MEDICAID_MANAGED_CARE.patient_cost(0.0, access) == 0.0
 
 
-def test_denial_probabilities_are_clamped():
-    """A malformed prior must not produce a negative or inflated cost."""
-    wild = InsuranceContext(
-        name="wild",
-        cost_share=0.0,
-        denial_rate={"likely": -5.0, "mixed": 42.0},
-    )
-    lo = wild.patient_cost(100.0, AccessProfile("dme_rx", "likely"))
-    hi = wild.patient_cost(100.0, AccessProfile("dme_rx", "mixed"))
-    assert lo == pytest.approx(0.0)
-    assert hi == pytest.approx(100.0)
+@pytest.mark.parametrize("bad", [-0.1, 1.2, float("nan"), float("inf"), "0.2", None])
+def test_a_share_outside_0_to_1_is_refused(bad):
+    """A malformed share must not produce a negative or inflated cost."""
+    with pytest.raises(ValueError, match="cost_share must be a share") as refused:
+        InsuranceContext(name="wild", cost_share=bad)
+    assert repr(bad) not in str(refused.value)  # the plan is private
+    with pytest.raises(ValueError, match=r"denial_rate\['likely'\] must be a share"):
+        InsuranceContext(name="wild", cost_share=0.2, denial_rate={"likely": bad})
 
 
 # --- effect on the ranking -------------------------------------------------
@@ -149,6 +150,23 @@ def test_simulate_catalog_threads_insurance_through_to_cost():
     assert covered["apap_nightly"]["days"] == pytest.approx(
         retail["apap_nightly"]["days"]
     )
+
+
+def test_a_plan_that_covers_a_product_cuts_its_price():
+    """Made up: no plan covers a supplement capsule."""
+    plan = InsuranceContext(cost_share=0.25, denial_rate={"likely": 0.2})
+    entry = replace(
+        CATALOG["nr_300"],
+        access_profile=AccessProfile(tier="generic_rx", coverage_outlook="likely"),
+    )
+    cash, covered = (
+        simulate_catalog_entry(
+            entry, _profile(), n_simulations=64, insurance=insurance
+        )[0]["shared_product"]
+        for insurance in (None, plan)
+    )
+    for key in ("effective_annual_cost", "total_cost"):
+        assert covered[key] == pytest.approx((0.8 * 0.25 + 0.2) * cash[key])
 
 
 def test_supplement_prices_are_untouched_end_to_end():

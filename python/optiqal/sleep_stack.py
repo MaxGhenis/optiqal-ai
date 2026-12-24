@@ -14,21 +14,25 @@ share: ``expected_stack_interaction_qaly`` and the dose-band charges, on the ful
 id list. ``tests/test_sleep_stack.py`` checks the fast path against
 ``evaluate_protocol_state`` to 1e-9.
 
-Costs are the pipeline's ``modeled_total_cost`` (cash price over the item's
-active years) unless the caller passes ``cost_overrides``, which replaces an
-item's modeled total cost. That is how a caller runs an out-of-pocket
-perspective; this module does not decide which items any insurer covers.
+Costs are the pipeline's ``modeled_total_cost`` (the item's price under
+``context.insurance`` over its active years; cash retail without a plan) unless
+the caller passes ``cost_overrides``, which replaces an item's modeled total
+cost. An item that comes in a shared product has a cost of 0, and each state pays
+once for each product it needs. This module does not decide which items any
+insurer covers: coverage comes from the catalog's ``AccessProfile`` through
+``context.insurance``.
 """
 
 from __future__ import annotations
 
 import itertools
 import math
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 
 from . import protocol_ground_up as pgu
+from .bundles import shared_product_costs
 from .catalog import CATALOG
 from .protocol_overlap import ProtocolInteractionEvaluator
 
@@ -38,8 +42,8 @@ SLEEP_STACK_WTPS: tuple[int, ...] = (50_000, 100_000, 150_000, 200_000)
 SLEEP_STACK_TOP_N = 25
 SLEEP_STACK_P_BEST_TOP_K = 50
 SLEEP_STACK_CI_PERCENTILES = (10.0, 90.0)
-# A guard, not a model parameter: 2**21 states would take tens of minutes.
-SLEEP_STACK_MAX_STATES = 1_000_000
+# A guard, not a model parameter: this many states would take several minutes.
+SLEEP_STACK_MAX_STATES = 2_000_000
 DAYS_PER_YEAR = 365.25
 
 
@@ -81,16 +85,15 @@ def select_sleep_stack_universe(
     protocol_items: Sequence[Mapping[str, Any]],
     estimates_by_id: Mapping[str, Mapping[str, Any]],
     *,
-    baseline: Mapping[str, Any] | None = None,
     universe_ids: Sequence[str] | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Return (universe ids in protocol order, excluded sleep-domain items).
 
     The default universe is every current or actionable sleep-domain item that
     can be taken or stopped on its own. An item is excluded when the physical
-    product that supplies it also supplies another tracked item (a bundle
-    capsule or powder), when it has no estimate, or when a held-fixed current
-    item already occupies its exclusive group.
+    product that supplies it also supplies another current or actionable item (a
+    bundle capsule or powder), when it has no estimate, or when a held-fixed
+    current item already occupies its exclusive group.
 
     ``universe_ids`` overrides the default; each id must be a current or
     actionable protocol item with an estimate.
@@ -98,8 +101,7 @@ def select_sleep_stack_universe(
     by_id = {str(item["id"]): item for item in protocol_items}
     candidate_ids = [str(item["id"]) for item in protocol_items if _is_candidate(item)]
     current_ids = pgu.active_state_item_ids(list(protocol_items))
-    siblings_by_id = pgu.co_packaged_item_ids(dict(baseline or {}), candidate_ids)
-    supplying = pgu.resolve_supplying_products(dict(baseline or {}), candidate_ids)
+    siblings_by_id = pgu.co_packaged_item_ids(candidate_ids, estimates_by_id)
 
     excluded: list[dict[str, Any]] = []
 
@@ -147,7 +149,8 @@ def select_sleep_stack_universe(
             if siblings:
                 exclude(
                     item_id,
-                    f"supplied through {supplying.get(item_id)} together with "
+                    f"supplied through "
+                    f"{estimates_by_id[item_id]['shared_product']['name']} together with "
                     f"{', '.join(siblings)}; not separably droppable or addable",
                 )
                 continue
@@ -229,6 +232,17 @@ class SleepStackEvaluator:
         self.base_cost = sum(self.cost[item_id] for item_id in self.base_ids)
         self.universe_mean = [self._rest_mean(item_id) for item_id in self.universe_ids]
         self.universe_cost = [self.cost[item_id] for item_id in self.universe_ids]
+        # An overridden cost is the whole cost, so its product is not added.
+        priced = {i: estimates_by_id[i] for i in all_ids if i not in overrides}
+        self.base_products = shared_product_costs(
+            [i for i in self.base_ids if i in priced], priced, "modeled_total_cost"
+        )
+        self.universe_products = [
+            shared_product_costs([i], priced, "modeled_total_cost")
+            if i in priced
+            else {}
+            for i in self.universe_ids
+        ]
 
     def _item_draws(
         self, item_id: str, covered_shares: Mapping[str, float] | None = None
@@ -257,7 +271,15 @@ class SleepStackEvaluator:
         )
 
     def total_cost(self, subset: Sequence[int]) -> float:
-        return self.base_cost + sum(self.universe_cost[index] for index in subset)
+        products = dict(self.base_products)
+        for index in subset:
+            for name, cost in self.universe_products[index].items():
+                products[name] = max(products.get(name, 0.0), cost)
+        return (
+            self.base_cost
+            + sum(self.universe_cost[index] for index in subset)
+            + sum(products.values())
+        )
 
     def state_draws(self, subset: Sequence[int]) -> np.ndarray:
         ids = self.state_ids(subset)
@@ -345,6 +367,17 @@ def _ci80(delta_draws: np.ndarray) -> list[float]:
     ]
 
 
+def _default_perspective(
+    context: pgu.ProtocolContext,
+    cost_overrides: Mapping[str, float] | None,
+) -> str:
+    if cost_overrides:
+        return "custom_costs"
+    if pgu.is_sticker_perspective(context.insurance):
+        return "cash"
+    return f"patient_out_of_pocket:{context.insurance.name}"
+
+
 def optimize_sleep_stack(
     protocol_items: Sequence[Mapping[str, Any]],
     estimates_by_id: Mapping[str, dict[str, Any]],
@@ -356,23 +389,20 @@ def optimize_sleep_stack(
     cost_overrides: Mapping[str, float] | None = None,
     top_n: int = SLEEP_STACK_TOP_N,
     p_best_top_k: int = SLEEP_STACK_P_BEST_TOP_K,
-    baseline: Mapping[str, Any] | None = None,
     perspective: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate every feasible sleep stack and report the optimum per objective.
 
-    ``baseline`` supplies health.db's item-to-product mapping for the
-    separability check (``resolve_supplying_products``); without it the check
-    falls back to catalog bundle ids alone. ``perspective`` only labels the
-    payload; it defaults to ``"cash"`` without overrides and ``"custom_costs"``
-    with them.
+    ``perspective`` only labels the payload. It defaults to ``"cash"`` without
+    overrides under a sticker-price insurance context,
+    ``"patient_out_of_pocket:<context name>"`` under one that covers anything, and
+    ``"custom_costs"`` with overrides.
     """
     if top_n < 1 or p_best_top_k < 1:
         raise ValueError("top_n and p_best_top_k must be positive")
     universe, excluded = select_sleep_stack_universe(
         protocol_items,
         estimates_by_id,
-        baseline=baseline,
         universe_ids=universe_ids,
     )
     by_id = {str(item["id"]): item for item in protocol_items}
@@ -418,6 +448,11 @@ def optimize_sleep_stack(
     def ids_of(subset: Sequence[int]) -> list[str]:
         return [universe[index] for index in subset]
 
+    def estimated(changed: Iterable[int]) -> bool:
+        """Whether a change in cost rests on an estimated price."""
+        ids = {universe[index] for index in changed} - set(cost_overrides or {})
+        return any(estimates_by_id[i].get("price_is_estimate", False) for i in ids)
+
     def rank_order(objective: np.ndarray) -> list[int]:
         return sorted(
             range(len(subsets)),
@@ -439,6 +474,7 @@ def optimize_sleep_stack(
             "delta_qaly": _round(delta_qaly, 5),
             "delta_days": _round(delta_qaly * DAYS_PER_YEAR, 2),
             "delta_cost": _round(delta_cost, 2),
+            "price_is_estimate": estimated(set(subset) ^ set(current_subset)),
             "p_delta_positive": _round(np.mean(delta_draws > 0), 4),
         }
         if wtp is not None:
@@ -461,6 +497,7 @@ def optimize_sleep_stack(
             ],
             "p_delta_positive": _round(np.mean(delta_draws > 0), 4),
             "delta_cost": _round(delta_cost, 2),
+            "price_is_estimate": estimated(set(subset) ^ set(current_subset)),
             "actions": actions,
             "add_names": [names[item_id] for item_id in actions["add"]],
             "drop_names": [names[item_id] for item_id in actions["drop"]],
@@ -498,6 +535,7 @@ def optimize_sleep_stack(
                 "marginal_qaly": _round(marginal_qaly, 5),
                 "marginal_days": _round(marginal_qaly * DAYS_PER_YEAR, 2),
                 "marginal_cost": _round(marginal_cost, 2),
+                "price_is_estimate": estimated(set(neighbour) ^ set(subset)),
                 "p_marginal_positive": _round(np.mean(marginal_draws > 0), 4),
                 "marginal_ci80": _ci80(marginal_draws),
             }
@@ -580,8 +618,7 @@ def optimize_sleep_stack(
             "bears, + expected_stack_interaction_qaly on the full id list, "
             "identical to evaluate_protocol_state."
         ),
-        "perspective": perspective
-        or ("cash" if not cost_overrides else "custom_costs"),
+        "perspective": perspective or _default_perspective(context, cost_overrides),
         "cost_overrides": {
             item_id: _round(value, 2)
             for item_id, value in sorted((cost_overrides or {}).items())
@@ -597,6 +634,11 @@ def optimize_sleep_stack(
                 "time_of_day": by_id[item_id].get("time_of_day"),
                 "sleep_domain_reasons": sleep_domain_reasons(by_id[item_id]),
                 "modeled_total_cost": _round(evaluator.cost[item_id], 2),
+                "shared_product": (
+                    None
+                    if item_id in (cost_overrides or {})
+                    else estimates_by_id[item_id].get("shared_product")
+                ),
                 "standalone_total_qaly": estimates_by_id[item_id].get("total_qaly"),
             }
             for item_id in universe
@@ -623,9 +665,9 @@ def _format_ids(names: Sequence[str]) -> str:
     return ", ".join(names) if names else "(none)"
 
 
-def _format_usd(value: float) -> str:
+def _format_usd(value: float, row: Mapping[str, Any]) -> str:
     sign = "-" if value < 0 else ""
-    return f"{sign}${abs(value):,.0f}"
+    return f"{pgu.about(row)}{sign}${abs(value):,.0f}"
 
 
 def render_sleep_stack_markdown(result: Mapping[str, Any]) -> list[str]:
@@ -685,8 +727,8 @@ def render_sleep_stack_markdown(result: Mapping[str, Any]) -> list[str]:
             f"| {label} | {_format_ids(block['optimum']['names'])} | "
             f"{change_text(delta)} | {delta['delta_qaly']:+.4f} | "
             f"{delta['delta_days']:+.1f} | [{low:+.1f}, {high:+.1f}] | "
-            f"{delta['p_delta_positive']:.1%} | {_format_usd(delta['delta_cost'])} | "
-            f"{'—' if net is None else _format_usd(net)} | "
+            f"{delta['p_delta_positive']:.1%} | {_format_usd(delta['delta_cost'], delta)} | "
+            f"{'—' if net is None else _format_usd(net, delta)} | "
             f"{'—' if rank is None else rank} | "
             f"{block['p_best']['optimum_p_best']:.1%} |"
         )
@@ -733,8 +775,8 @@ def render_sleep_stack_markdown(result: Mapping[str, Any]) -> list[str]:
         lines.append(
             f"| {row['name']} | {in_label} | {row['marginal_qaly']:+.4f} | "
             f"{row['marginal_days']:+.1f} | {row['p_marginal_positive']:.1%} | "
-            f"{_format_usd(row['marginal_cost'])} | "
-            f"{_format_usd(row['marginal_net_benefit'])} |"
+            f"{_format_usd(row['marginal_cost'], row)} | "
+            f"{_format_usd(row['marginal_net_benefit'], row)} |"
         )
     lines.append("")
     lines.append(f"### Top sleep stacks at ${int(float(headline_key)):,}/QALY")
@@ -747,6 +789,7 @@ def render_sleep_stack_markdown(result: Mapping[str, Any]) -> list[str]:
         lines.append(
             f"| {row['rank']} | {_format_ids(row['names'])} | {row['delta_qaly']:+.4f} | "
             f"{row['delta_days']:+.1f} | {row['p_delta_positive']:.1%} | "
-            f"{_format_usd(row['delta_cost'])} | {_format_usd(row['delta_net_benefit'])} |"
+            f"{_format_usd(row['delta_cost'], row)} | "
+            f"{_format_usd(row['delta_net_benefit'], row)} |"
         )
     return lines

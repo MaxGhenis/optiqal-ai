@@ -2,9 +2,9 @@
 
 ``main`` writes to a public site's data folder by default. Unless
 ``publish_personal_inputs`` is set it runs without the declared routine, alcohol intake,
-blood pressure and workout log, so nothing it writes can depend on them: not a value, a
-text, a label, or which items are listed. All answers and protocol entries here are made
-up.
+blood pressure, workout log and insurance plan, so nothing it writes can depend on them:
+not a value, a text, a label, or which items are listed. All answers and protocol entries
+here are made up.
 """
 
 import contextlib
@@ -22,7 +22,12 @@ import pytest
 
 from optiqal import protocol_ground_up as pgu
 from optiqal import publishing as pub
-from optiqal.catalog import CATALOG
+from optiqal.catalog import (
+    CATALOG,
+    DC_MEDICAID_MANAGED_CARE,
+    UNINSURED,
+    InsuranceContext,
+)
 from optiqal.profile import Profile
 from optiqal.self_report import (
     NOT_READ,
@@ -139,6 +144,8 @@ def _watched(context):
     """
     looks = []
     answers = [context.self_reported_routine]
+    if context.insurance is not UNINSURED:  # which is what a cleared run uses
+        answers.append(context.insurance)
     profiles = [context.profile, *(context.profile_resolution or ())]
 
     def look(self, name):
@@ -158,7 +165,7 @@ def _watched(context):
         return opened
 
     with pytest.MonkeyPatch.context() as patch:
-        for kind in (Profile, SelfReportedRoutine):
+        for kind in (Profile, SelfReportedRoutine, InsuranceContext):
             patch.setattr(kind, "__getattribute__", look)
         for module, name in LOG_READERS:
             patch.setattr(module, name, watched_reader(name, getattr(module, name)))
@@ -209,7 +216,8 @@ def test_a_published_run_starts_from_the_same_inputs_whatever_the_answer(
     """Everything after this point is computed from these two objects."""
     nothing = _loaded(_context(_answers()))
     assert _loaded(_context(ANSWERS[name])) == nothing
-    logs = _context(ANSWERS[name], health_db=other_logs)
+    insured = {"insurance": DC_MEDICAID_MANAGED_CARE, "health_db": other_logs}
+    logs = _context(ANSWERS[name], **insured)
     assert _loaded(logs) == _loaded(_resolved(logs)) == nothing
 
 
@@ -231,7 +239,9 @@ def test_the_answers_and_logs_do_reach_a_private_run(other_logs):
 
 def test_a_look_at_a_private_answer_is_seen():
     """The published runs below rest on this."""
-    context = _resolved(_context(ANSWERS["everything"]))
+    context = _resolved(
+        _context(ANSWERS["everything"], insurance=DC_MEDICAID_MANAGED_CARE)
+    )
     profile, routine = context.profile, context.self_reported_routine
 
     def swallowed():
@@ -252,6 +262,8 @@ def test_a_look_at_a_private_answer_is_seen():
         lambda: routine == SelfReportedRoutine(),
         lambda: context.profile_resolution[0].has_hypertension,
         swallowed,
+        lambda: context.insurance.cost_share,
+        lambda: context.insurance == UNINSURED,
     ]
     with _watched(context) as looks:
         for look in looks_at:
@@ -266,7 +278,7 @@ def test_a_look_at_a_private_answer_is_seen():
 @pytest.mark.parametrize("name", ANSWERS)
 def test_a_published_run_clears_every_answer_without_a_look(name, monkeypatch, capfd):
     """And it prints nothing before that."""
-    context = _resolved(_context(ANSWERS[name]))
+    context = _resolved(_context(ANSWERS[name], insurance=DC_MEDICAID_MANAGED_CARE))
 
     class LoadedError(Exception):
         pass
@@ -281,7 +293,14 @@ def test_a_published_run_clears_every_answer_without_a_look(name, monkeypatch, c
     [cleared] = loaded.value.args
     assert vars(cleared.profile).items() >= pub.UNANSWERED.items()
     assert cleared.self_reported_routine is cleared.profile_resolution is None
+    assert cleared.insurance is UNINSURED
     assert capfd.readouterr() == ("", "")
+
+
+class _FixedDay(date):
+    @classmethod
+    def today(cls):
+        return cls(2026, 6, 30)
 
 
 def _written(context, folder):
@@ -294,6 +313,8 @@ def _written(context, folder):
     with pytest.MonkeyPatch.context() as patch, _watched(context) as looks:
         patch.setattr(pgu, "N_SIMULATIONS", 64)
         patch.setattr(pgu.time, "perf_counter", lambda: 0.0)
+        # Two runs may fall on either side of midnight.
+        patch.setattr(pgu, "date", _FixedDay)
         with (
             contextlib.redirect_stdout(io.StringIO()) as printed,
             contextlib.redirect_stderr(printed),
@@ -342,6 +363,7 @@ def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
         health_db=other_logs,
         publish_personal_inputs=True,
         publish_bp_readings=True,
+        insurance=DC_MEDICAID_MANAGED_CARE,
     )
     written = _written(context, tmp_path / "out")
     payload, markdown = json.loads(written[0]), written[1].decode()
@@ -351,7 +373,27 @@ def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
     assert payload["profile"]["has_hypertension"] is True
     assert payload["profile"]["taking_bp_medication"] is False
     assert payload["profile"]["alcohol_drinks_per_week"] == 14.0
+    plan = payload["cost_perspective"]["insurance_context"]
+    assert plan == DC_MEDICAID_MANAGED_CARE.name
+    (covered,) = [i for i in payload["items"] if i["id"] == "trazodone_50mg"]
+    assert covered["insurance_context"] == plan
+    assert 0 < covered["patient_annual_cost"] < covered["sticker_annual_cost"]
     assert pub.PRIVATE_INPUTS_NOTE not in markdown
+    assert f"patient out-of-pocket; insurance context `{plan}`" in markdown
+    # Every table marks an estimated price.
+    priced = next(
+        item
+        for item in payload["items"]
+        if item["cost_per_qaly"] and not item["shared_product"]
+    )
+    priced["price_is_estimate"] = True
+    ranking = pgu.render_markdown(payload).split("\n## Ranking\n")[1]
+    (row,) = [
+        line
+        for line in ranking.split("\n## ")[0].splitlines()
+        if line.startswith(f"| {priced['name']} |")
+    ]
+    assert f"| about ${priced['cost_per_qaly']:,} |" in row
     assert "mean 151.0/96.0 mmHg" in markdown
     assert "- Alcohol intake: 14.0 drinks/week, logged on 14 days" in markdown
 
@@ -376,7 +418,13 @@ def test_the_published_files_do_not_change_with_an_answer(
     tmp_path, nothing, other_logs, monkeypatch, name, logs
 ):
     """End to end, byte for byte."""
-    changes = {"health_db": other_logs, "publish_bp_readings": True} if logs else {}
+    changes = {}
+    if logs:
+        changes = {
+            "health_db": other_logs,
+            "publish_bp_readings": True,
+            "insurance": DC_MEDICAID_MANAGED_CARE,
+        }
     context = _context(ANSWERS.get(name) or _answers(), **changes)
     if logs:
         # The answers may also be in the profile already, and in the environment.
@@ -390,7 +438,7 @@ def test_the_published_files_do_not_change_with_an_answer(
 def test_a_new_context_field_is_sorted_into_private_or_not():
     """A field added later has to be looked at before it can be published."""
     private = {"profile", "profile_resolution", "self_reported_routine"}
-    private |= {"read_private_logs"}
+    private |= {"insurance", "read_private_logs"}
     not_private = {
         "root",
         "protocol_json",
