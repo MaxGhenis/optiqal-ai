@@ -5412,8 +5412,9 @@ def estimate_item(
             "name": shared_product.name,
             "sticker_annual_cost": shared_product.annual_cost,
             "annual_cost": product_annual_cost,
-            "modeled_total_cost": modeled_total_cost(
-                product_annual_cost, resolved.qol_years
+            # In whole cents, like an item's own cost, so that the prices shown add up.
+            "modeled_total_cost": round(
+                modeled_total_cost(product_annual_cost, resolved.qol_years), 2
             ),
         }
     item_cost_per_qaly = cost_per_qaly(total_cost, total_qaly)
@@ -5455,8 +5456,8 @@ def estimate_item(
         # Its price is not in the item's own cost: a state pays it once.
         "shared_product": shared_product,
         # What the item is bought as, for labels only: nothing is priced by it.
-        "_supplying_product": resolve_supplying_products(baseline, [item["id"]]).get(
-            item["id"]
+        "_supplying_product": product_name(
+            item["id"], item.get("annual_cost"), baseline
         ),
         "cost_per_qaly": (
             None if item_cost_per_qaly is None else round(item_cost_per_qaly)
@@ -5682,54 +5683,59 @@ def format_marginal_cost_per_qaly(row: dict[str, Any]) -> str:
     return f"{about(row)}${row['cost_per_qaly']:,}"
 
 
-def resolve_supplying_products(
-    baseline: dict[str, Any],
-    state_ids: list[str],
-) -> dict[str, str]:
-    """Map each item to the physical product that supplies it.
+def named_products(baseline: Mapping[str, Any]) -> dict[str, str]:
+    """The person's own list: the product each item comes in, by name.
 
-    health.db maps most items to their product by name; the catalog knows bundle
-    membership by id. Resolve missing mappings through the explicit bundle
-    catalog: a standalone product supplying one member cannot rename a bundle.
-    An unmapped item with a price of its own is bought on its own, so it gets
-    no bundle. A blank name maps nothing.
+    A blank name maps nothing, and the id of a product in the catalog is as good as
+    its name.
     """
-    supplying = {
+    names = {
         item_id: name.strip()
         for item_id, name in (baseline.get("supplying_products") or {}).items()
         if name and name.strip()
     }
-    bundle_product_names = {
-        bundle_id: bundle.name for bundle_id, bundle in BUNDLES.items()
+    return {
+        item_id: BUNDLES[name].name if name in BUNDLES else name
+        for item_id, name in names.items()
     }
-    for item_id in state_ids:
-        entry = CATALOG.get(item_id)
-        if item_id in supplying or entry is None or not entry.bundle_id:
-            continue
-        if entry.annual_cost <= 0:
-            supplying[item_id] = bundle_product_names.get(
-                entry.bundle_id, entry.bundle_id
-            )
-    return supplying
 
 
-def supplying_product(item_id: str, baseline: dict[str, Any]) -> Bundle | None:
+def product_name(
+    item_id: str, own_price: float | None, baseline: Mapping[str, Any]
+) -> str | None:
+    """What an item is bought as; None when nothing says so.
+
+    The person's own list comes first. Without a name there, an item comes in the
+    catalog's bundle only if neither the protocol nor the catalog has a price for
+    the item itself. So a standalone product on the list for one ingredient can't
+    rename the bundle of the others.
+    """
+    name = named_products(baseline).get(item_id)
+    entry = CATALOG.get(item_id)
+    if name or own_price or entry is None or not entry.bundle_id:
+        return name
+    if entry.annual_cost > 0:
+        return None
+    bundle = BUNDLES.get(entry.bundle_id)
+    return bundle.name if bundle else entry.bundle_id
+
+
+def supplying_product(
+    item_id: str, own_price: float | None, baseline: Mapping[str, Any]
+) -> Bundle | None:
     """The product an item comes in; None when it is bought on its own.
 
     A product the catalog prices is found by its name. Any other product that
     supplies several tracked items is priced at what those items cost in the
     catalog, so that it too is one purchase.
     """
-    supplying = resolve_supplying_products(baseline, [item_id])
-    name = supplying.get(item_id)
-    if name is None:
-        return None
+    name = product_name(item_id, own_price, baseline)
     for bundle in BUNDLES.values():
         if bundle.name == name:
             return bundle
     members = tuple(
         member
-        for member, product in supplying.items()
+        for member, product in named_products(baseline).items()
         if product == name and member in CATALOG
     )
     if len(members) < 2:
@@ -5741,7 +5747,7 @@ def supplying_product(item_id: str, baseline: dict[str, Any]) -> Bundle | None:
 def item_price(
     item_id: str,
     own_price: float | None,
-    baseline: dict[str, Any],
+    baseline: Mapping[str, Any],
 ) -> tuple[float | None, Bundle | None, bool]:
     """``(yearly price of the item itself, product that supplies it, estimate?)``.
 
@@ -5761,11 +5767,12 @@ def item_price(
     A plan that covers only some items of an unpriced product doesn't lower its
     price: each of them carries what the least covered one would pay.
     """
-    product = supplying_product(item_id, baseline)
+    product = supplying_product(item_id, own_price, baseline)
     if product is not None:
         return 0.0, product, product.id not in BUNDLES
-    if own_price == 0:
-        share = CATALOG[item_id].effective_annual_cost()
+    entry = CATALOG[item_id]
+    if not own_price and entry.annual_cost <= 0:
+        share = entry.effective_annual_cost()
         return share, None, share > 0
     return own_price, None, False
 

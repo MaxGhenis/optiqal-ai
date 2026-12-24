@@ -258,6 +258,9 @@ def test_kept_shares_outlive_a_change_to_the_catalog(monkeypatch):
     entry.harm_effects.clear()
     assert evaluator.covered_dose_shares([clo, epa]) == first
     assert evaluator.covered_dose_shares([epa, clo]) == first
+    for kept in (evaluator.active_years, evaluator.catalog):
+        with pytest.raises(TypeError):
+            kept[epa] = None
 
 
 def test_the_doses_of_one_exposure_describe_one_condition():

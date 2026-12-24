@@ -10,8 +10,8 @@ from optiqal.catalog import CATALOG
 from optiqal.protocol_ground_up import (
     item_price,
     load_baseline,
+    product_name,
     resolve_protocol_context,
-    resolve_supplying_products,
 )
 from optiqal.sleep_stack import select_sleep_stack_universe
 
@@ -52,7 +52,7 @@ def test_catalog_mapping_row_order_preserves_sleep_stack_universe():
                 )
             }
 
-        supplying = resolve_supplying_products(baseline, state_ids)
+        supplying = {i: product_name(i, 0.0, baseline) for i in state_ids}
         assert supplying["glycine_2g"] == "Glycine 2g (NOW)"
         assert supplying["creatine_5g"] == "Standalone creatine"
         assert supplying["l_theanine_200"] == "Blueprint Longevity Mix"

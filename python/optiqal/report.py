@@ -85,7 +85,7 @@ def format_portfolio_table(portfolio: List[dict]) -> str:
         lines.append(
             f"  {step['step']:>2}. {' + '.join(step_item_ids(step)):<30} "
             f"+{step['marginal_qaly'] * 365.25:>5.1f}d  "
-            f"${step.get('total_annual_cost', 0) - sum(0 for _ in []):>6}/yr  "
+            f"${step.get('total_annual_cost', 0):>6}/yr  "
             f"marginal=${step['marginal_net_value']:>+8,.0f}"
         )
 
@@ -95,8 +95,7 @@ def format_portfolio_table(portfolio: List[dict]) -> str:
         total_cost = last["total_annual_cost"]
         lines.extend(
             [
-                f"\n  --- STOPPED at {sum(len(step_item_ids(s)) for s in portfolio)} "
-                "items ---",
+                f"\n  --- STOPPED at {len(last['selected_interventions'])} items ---",
                 f"\n  Total E[days]: {total_days:.0f}",
                 f"  Total cost: ${total_cost:,.0f}/yr",
             ]

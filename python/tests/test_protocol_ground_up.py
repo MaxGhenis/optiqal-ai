@@ -113,7 +113,7 @@ def test_an_unmapped_mix_ingredient_comes_in_the_mix():
     baseline = load_baseline()
     for item_id in ("caakg_2000", "l_lysine_1000"):
         assert item_id not in baseline["supplying_products"]
-        product = protocol_ground_up.supplying_product(item_id, baseline)
+        product = protocol_ground_up.supplying_product(item_id, 0.0, baseline)
         assert product.name == "Blueprint Longevity Mix", item_id
 
 

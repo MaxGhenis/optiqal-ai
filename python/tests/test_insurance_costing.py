@@ -10,6 +10,8 @@ expected out-of-pocket cost.
 
 from __future__ import annotations
 
+import copy
+import pickle
 from dataclasses import replace
 
 import pytest
@@ -105,11 +107,18 @@ def test_a_share_outside_0_to_1_is_refused(bad):
     assert repr(bad) not in str(refused.value)  # the plan is private
     with pytest.raises(ValueError, match=r"denial_rate\['likely'\] must be a share"):
         InsuranceContext(name="wild", cost_share=0.2, denial_rate={"likely": bad})
-    # Also when the rate is changed later.
-    plan = InsuranceContext(name="wild", cost_share=0.2, denial_rate={"likely": 0.1})
-    plan.denial_rate["likely"] = bad
-    with pytest.raises(ValueError, match=r"denial_rate\['likely'\] must be a share"):
-        plan.patient_cost(100.0, AccessProfile("generic_rx", "likely"))
+
+
+@pytest.mark.parametrize("plan", [UNINSURED, DC_MEDICAID_MANAGED_CARE])
+def test_nobody_can_change_a_plan(plan):
+    """A published run uses ``UNINSURED``, the same one that every caller gets."""
+    with pytest.raises(TypeError):
+        plan.denial_rate["likely"] = 0.123
+    assert copy.deepcopy(plan) == pickle.loads(pickle.dumps(plan)) == plan
+    rates = dict(plan.denial_rate)
+    own = replace(plan, name="made-up plan", denial_rate=rates)
+    rates["likely"] = 0.123
+    assert own.denial_rate == plan.denial_rate
 
 
 # --- effect on the ranking -------------------------------------------------

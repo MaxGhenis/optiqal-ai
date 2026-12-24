@@ -166,6 +166,54 @@ def test_an_item_bought_on_its_own_pays_its_own_price_and_no_capsule(ground_up):
     assert mapped["shared_product"]["name"] == "Blueprint Longevity Mix"
 
 
+def test_a_price_on_the_protocol_row_comes_before_the_catalogs_capsule(ground_up):
+    """Say the person buys NR alone, for $25 a year. Their own list still wins."""
+    context, baseline, specs, items = ground_up
+    row = {**items["nr_300"], "annual_cost": 25.0}
+
+    def estimate(mapping):
+        changed = {**baseline, "supplying_products": mapping}
+        return pgu.estimate_item(
+            row, specs["nr_300"], changed, context, include_draws=True
+        )
+
+    alone = estimate({})
+    assert (alone["annual_cost"], alone["shared_product"]) == (25.0, None)
+    assert alone["_supplying_product"] is None and not alone["price_is_estimate"]
+    assert estimate({"nr_300": "My NR bottle"})["annual_cost"] == 25.0
+    listed = estimate({"nr_300": CAPSULE})
+    assert (listed["annual_cost"], listed["shared_product"]["name"]) == (0.0, CAPSULE)
+    # Nothing is known about a price that isn't there, so it isn't free.
+    row["annual_cost"] = None
+    assert estimate({"nr_300": "My NR bottle"})["price_is_estimate"]
+
+
+def test_the_id_of_a_known_product_is_as_good_as_its_name(ground_up):
+    ids = ["nr_300", "vitamin_d_2000"]
+    by_id, by_name = (
+        _estimates(ground_up, ids, supplying_products=dict.fromkeys(ids, name))
+        for name in ("blueprint_essential_capsules", CAPSULE)
+    )
+    for item_id in ids:
+        assert not by_id[item_id]["price_is_estimate"]
+        for key in ("shared_product", "_supplying_product"):
+            assert by_id[item_id][key] == by_name[item_id][key]
+
+
+def test_the_prices_of_a_personal_stack_add_up_as_shown(ground_up):
+    """The K2 product and the NR capsule both rounded down, and their sum up."""
+    context, _, specs, _ = ground_up
+    ids = ["vitamin_k2", "nr_300", "caakg_2000", "trazodone_50mg"]
+    estimates = _estimates(ground_up, ids, supplying_products={})
+
+    def shown(item_ids):
+        state = pgu.evaluate_protocol_state(item_ids, estimates, specs, context)
+        return state["modeled_total_cost"]
+
+    assert shown(ids) == round(sum(shown([item_id]) for item_id in ids), 2)
+    assert shown(ids[:2]) == round(shown(ids[:1]) + shown(ids[1:2]), 2)
+
+
 def test_a_blank_or_padded_product_name_changes_no_price(ground_up):
     ids = ["creatine_5g", "magnesium_200", "nr_300", "vitamin_d_2000"]
 
@@ -1013,6 +1061,13 @@ def test_the_portfolio_buys_a_product_no_single_item_pays_for():
     assert advice["net_value"] == pytest.approx(step["marginal_net_value"])
     report = format_full_report(result)
     assert "STOPPED at 2 items" in report
+    # The cost and the days beside it are those of the whole stack.
+    more = analyze(
+        _config(current_stack_ids=["creatine_5g"]),
+        catalog_entries={**entries, "creatine_5g": CATALOG["creatine_5g"]},
+    )
+    assert sorted(more.selected_ids) == sorted(["creatine_5g", *pair])
+    assert "STOPPED at 3 items" in format_full_report(more)
     (line,) = [line for line in report.splitlines() if line.startswith("   1. ")]
     assert " + ".join(step["added_interventions"]) in line
     names = {item_id: CATALOG[item_id].name for item_id in pair}
@@ -1189,7 +1244,11 @@ def test_the_sleep_search_prices_products_like_the_full_state(ground_up):
 
 
 def _public_list_with(pair, tmp_path, held=()):
-    """The site's answer if its public list also had these items."""
+    """The site's answer if its public list also had these items.
+
+    The ranking works a step's price out apart from the prices shown, so check that
+    the two agree.
+    """
     path = tmp_path / "policy.json"
     path.write_text(
         json.dumps(
@@ -1200,7 +1259,7 @@ def _public_list_with(pair, tmp_path, held=()):
             }
         )
     )
-    return build_frontier_response_with_policy(
+    response = build_frontier_response_with_policy(
         {
             "profile": {
                 "age": 40,
@@ -1217,6 +1276,12 @@ def _public_list_with(pair, tmp_path, held=()):
         },
         public_policy=load_public_policy_override(path),
     )
+    for step in response["frontier"]:
+        gain, ratio = step["marginal_qaly"], step["marginal_cost_per_qaly"]
+        # The gain has four decimals, the ratio none, and the price two.
+        rounding = 0.00005 * ratio + 0.5 * (gain + 0.00005) + 0.02
+        assert abs(ratio * gain - step["marginal_cost_value"]) <= rounding
+    return response
 
 
 def test_a_public_list_counts_a_capsule_the_person_has_as_paid(tmp_path):

@@ -25,8 +25,9 @@ OverlapMode = Literal["component", "legacy_rank_retention"]
 class ProtocolInteractionEvaluator:
     """Interactions of any set of these items, for one person.
 
-    It keeps answers, so the person, the discount rate and the years stay as given,
-    and the dose-band harms are the ones the catalog had when it was made.
+    It keeps answers. So the person, the discount rate and the years stay as given,
+    ``catalog`` is a read-only copy, and its dose-band harms are the ones there were
+    when the evaluator was made.
     """
 
     def __init__(
@@ -42,17 +43,17 @@ class ProtocolInteractionEvaluator:
         self.mode = overlap_mode
         self.profile = profile
         self.discount_rate = discount_rate
-        self.active_years = dict(item_active_years)
+        self.active_years = MappingProxyType(dict(item_active_years))
         self.dose_band_ids = {
             item_id
             for item_id, entry in CATALOG.items()
             if any(harm.dose_band_group is not None for harm in entry.harm_effects)
         }
-        self.catalog = dict(CATALOG)
+        catalog = dict(CATALOG)
         for item_id in self.dose_band_ids:
-            entry = CATALOG[item_id]
-            self.catalog[item_id] = replace(
-                entry, harm_effects=deepcopy(entry.harm_effects)
+            entry = catalog[item_id]
+            catalog[item_id] = replace(
+                entry, harm_effects=tuple(deepcopy(entry.harm_effects))
             )
         self.dose_band_harms = {
             item_id: {
@@ -85,14 +86,14 @@ class ProtocolInteractionEvaluator:
             # Retention remains unchanged for every non-sleep tag, but its
             # benefit scalar now contains general QoL and direct-HR mortality
             # only. The existing largest-penalty-per-item rule still applies.
-            self.catalog = {
+            catalog = {
                 item_id: replace(
                     entry,
                     benefit_tags=[
                         tag for tag in entry.benefit_tags if tag not in sleep_tags
                     ],
                 )
-                for item_id, entry in self.catalog.items()
+                for item_id, entry in catalog.items()
             }
             self.sleep = SleepOverlapEvaluator(estimates_by_id, discount_rate)
         else:
@@ -102,19 +103,20 @@ class ProtocolInteractionEvaluator:
                 "ashwagandha_600": ["anti_inflammatory"],
                 "apigenin_50": ["anti_inflammatory", "senolytic_support"],
             }.items():
-                entry = self.catalog[item_id]
-                self.catalog[item_id] = replace(
+                entry = catalog[item_id]
+                catalog[item_id] = replace(
                     entry,
                     benefit_tags=list(dict.fromkeys([*entry.benefit_tags, *tags])),
                 )
-            entry = self.catalog["nac_1200"]
-            self.catalog["nac_1200"] = replace(
+            entry = catalog["nac_1200"]
+            catalog["nac_1200"] = replace(
                 entry,
                 benefit_tags=[
                     tag for tag in entry.benefit_tags if tag != "sleep_quality_support"
                 ],
             )
             self.sleep = None
+        self.catalog = MappingProxyType(catalog)
 
     def legacy_entry(self, item_id: str) -> CatalogEntry | None:
         """The entry whose tags order the item's draws in the legacy mode."""

@@ -68,9 +68,10 @@ def _baseline_survival(profile: Profile) -> np.ndarray:
     Empty when the profile is at or beyond the modeled horizon (age 100), so a
     stack has no exposure, and no interaction penalty, without a modeled year.
     """
+    # A view, because a caller could reshape the kept curve itself.
     return _survival_curve(
         profile.age, profile.sex, get_baseline_mortality_multiplier(profile)
-    )
+    ).view()
 
 
 @lru_cache(maxsize=256)

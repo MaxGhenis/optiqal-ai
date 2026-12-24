@@ -202,6 +202,10 @@ def test_a_kept_answer_is_the_one_a_fresh_run_gives(monkeypatch):
     assert value(states[0]) != apart[0]
     with pytest.raises(ValueError, match="read-only"):
         _survival_curve(60, "male", 1.0)[0] = 0.5
+    # A caller's own shape is its own.
+    curve, _ = stack_exposure(MADE_UP, 0.03)
+    before, curve.shape = curve.shape, (-1, 1)
+    assert stack_exposure(MADE_UP, 0.03)[0].shape == before
 
 
 @pytest.mark.parametrize("sex", ["male", "female"])
