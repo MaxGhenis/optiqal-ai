@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal, Mapping
 
 import numpy as np
 
 from .catalog import CATALOG, CatalogEntry
 from .profile import Profile
+from .read_only import ReadOnlyDict
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 from .sleep_overlap import SleepOverlapEvaluator
 from .stack_interactions import (
@@ -43,7 +43,7 @@ class ProtocolInteractionEvaluator:
         self.mode = overlap_mode
         self.profile = profile
         self.discount_rate = discount_rate
-        self.active_years = MappingProxyType(dict(item_active_years))
+        self.active_years = ReadOnlyDict(item_active_years)
         self.dose_band_ids = {
             item_id
             for item_id, entry in CATALOG.items()
@@ -116,7 +116,7 @@ class ProtocolInteractionEvaluator:
                 ],
             )
             self.sleep = None
-        self.catalog = MappingProxyType(catalog)
+        self.catalog = ReadOnlyDict(catalog)
 
     def legacy_entry(self, item_id: str) -> CatalogEntry | None:
         """The entry whose tags order the item's draws in the legacy mode."""
@@ -125,8 +125,8 @@ class ProtocolInteractionEvaluator:
     def covered_dose_shares(
         self, item_ids: list[str]
     ) -> Mapping[str, Mapping[str, float]]:
-        """Read-only, and worked out once for each list of items with a dose band."""
-        banded = tuple(item for item in item_ids if item in self.dose_band_ids)
+        """Read-only, and worked out once for each set of items with a dose band."""
+        banded = tuple(sorted(self.dose_band_ids.intersection(item_ids)))
         if banded not in self._covered:
             shares = covered_dose_shares(
                 list(banded),
@@ -135,8 +135,8 @@ class ProtocolInteractionEvaluator:
                 *stack_exposure(self.profile, self.discount_rate),
                 item_active_years=self.active_years,
             )
-            self._covered[banded] = MappingProxyType(
-                {item_id: MappingProxyType(share) for item_id, share in shares.items()}
+            self._covered[banded] = ReadOnlyDict(
+                {item_id: ReadOnlyDict(share) for item_id, share in shares.items()}
             )
         return self._covered[banded]
 

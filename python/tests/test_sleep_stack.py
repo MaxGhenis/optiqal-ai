@@ -304,6 +304,35 @@ def test_held_fixed_item_blocks_its_exclusive_group():
     assert "occupied by held-fixed item trazodone_50mg" in reasons["doxepin_3mg"]
 
 
+def test_an_item_with_a_cost_of_its_own_is_not_tied_to_its_product(real_inputs):
+    """Theanine comes in the mix with magnesium citrate, unless the caller prices it."""
+    _, specs, context = real_inputs
+    statuses = {
+        "l_theanine_200": "taking",
+        "magnesium_citrate_150": "considering",
+        "trazodone_50mg": "taking",
+    }
+    loaded = {item["id"]: item for item in load_protocol_items()}
+    baseline = {**load_baseline(), "supplying_products": {}}
+    estimates = {
+        i: estimate_item(loaded[i], specs[i], baseline, context, include_draws=True)
+        for i in statuses
+    }
+    items = [
+        {"id": i, "status": status, "time_of_day": "bedtime"}
+        for i, status in statuses.items()
+    ]
+
+    def searched(**changes):
+        result = optimize_sleep_stack(
+            items, estimates, specs, context, wtps=(200_000,), **changes
+        )
+        return {row["id"] for row in result["excluded"]}
+
+    assert {"l_theanine_200", "magnesium_citrate_150"} <= searched()
+    assert searched(cost_overrides={"l_theanine_200": 1.0}) == set()
+
+
 def test_the_sleep_items_of_the_whole_catalog_fit_one_search():
     """So a run finds a sleep stack whatever else the person takes at bedtime."""
     sleep_ids = [
@@ -312,16 +341,43 @@ def test_the_sleep_items_of_the_whole_catalog_fit_one_search():
     assert expected_state_count(sleep_ids) <= sleep_stack.SLEEP_STACK_MAX_STATES
 
 
+@pytest.mark.parametrize("estimated", ["trazodone_50mg", "doxepin_3mg"])
+def test_a_swap_with_an_estimated_price_on_either_side_says_so(
+    synthetic_inputs, estimated
+):
+    items, estimates, *rest = synthetic_inputs
+    # Trazodone is the best of its group here, so the others swap with it.
+    estimates = {
+        i: {
+            **estimate,
+            "price_is_estimate": i == estimated,
+            "modeled_total_cost": 0.0 if i == "trazodone_50mg" else 1e5,
+        }
+        for i, estimate in estimates.items()
+    }
+    result = _small_result((items, estimates, *rest))
+    swaps = 0
+    for block in result["net_benefit"].values():
+        for row in block["single_flip_neighbours"]:
+            swaps += row["swap_out"] is not None
+            moved = {row["id"], row["swap_out"]}
+            assert row["price_is_estimate"] is (estimated in moved)
+    assert swaps
+
+
 def test_what_only_shares_the_hour_stays_as_it_is_when_there_is_too_much_to_try(
     synthetic_inputs, monkeypatch
 ):
     protocol_items, *rest = synthetic_inputs
     # One the person takes and one they don't. Neither is modeled to change sleep.
+    # The other items are, and a bedtime of their own changes nothing for them.
     shares_hour = {"omega3_clo": "taking", "vitamin_d_2000": "considering"}
     items = [
-        {**item, "status": shares_hour[item["id"]], "time_of_day": "bedtime"}
-        if item["id"] in shares_hour
-        else item
+        {
+            **item,
+            "status": shares_hour.get(item["id"], item["status"]),
+            "time_of_day": "bedtime",
+        }
         for item in protocol_items
     ]
     inputs = (items, *rest)

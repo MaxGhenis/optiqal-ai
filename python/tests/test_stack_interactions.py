@@ -407,6 +407,17 @@ def test_benefit_overlap_respects_shared_active_window(part_year):
     assert details[0]["item_ids"] == ["long"]
     assert details[0]["retained_fractions"] == pytest.approx([0.55])
 
+    # An item that only overlaps, part of a year included, loses its share of it all.
+    penalty, details = expected_stack_interaction_qaly(
+        item_ids=["short", "long"],
+        catalog_entries=catalog,
+        profile=_profile(),
+        item_qalys={"short": 0.001, "long": 0.4},
+        item_active_years={"short": 1.0 + part_year, "long": 10.0},
+    )
+    assert details[0]["item_ids"] == ["short"]
+    assert penalty == pytest.approx(-0.45 * 0.001)
+
     # Each year ranks by what the items give in it. The short one gives more a year,
     # so it keeps its gain when the long one adds up to more.
     _, details = expected_stack_interaction_qaly(

@@ -420,15 +420,20 @@ def optimize_sleep_stack(
     """
     if top_n < 1 or p_best_top_k < 1:
         raise ValueError("top_n and p_best_top_k must be positive")
+    # An overridden cost is the item's own, so no product ties the item to others.
+    separable = {
+        item_id: {**estimate, "shared_product": None}
+        if item_id in (cost_overrides or {})
+        else estimate
+        for item_id, estimate in estimates_by_id.items()
+    }
     universe, excluded = select_sleep_stack_universe(
-        protocol_items,
-        estimates_by_id,
-        universe_ids=universe_ids,
+        protocol_items, separable, universe_ids=universe_ids
     )
     n_states = expected_state_count(universe)
     if universe_ids is None and n_states > SLEEP_STACK_MAX_STATES:
         universe, excluded = select_sleep_stack_universe(
-            protocol_items, estimates_by_id, bedtime_only=False
+            protocol_items, separable, bedtime_only=False
         )
         n_states = expected_state_count(universe)
     if n_states > SLEEP_STACK_MAX_STATES:

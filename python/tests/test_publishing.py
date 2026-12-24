@@ -28,6 +28,7 @@ from optiqal.catalog import (
     UNINSURED,
     InsuranceContext,
 )
+from optiqal.genetics import GeneticProfile
 from optiqal.profile import Profile
 from optiqal.self_report import (
     NOT_READ,
@@ -48,6 +49,8 @@ VALID_REPORT = (
     '"taking_bp_medication": true, "intervals": {"share_of_workouts": 0.4}, '
     '"strength": {"sessions_per_week": 5, "minutes_per_session": 50}}'
 )
+
+MADE_UP_GENES = GeneticProfile(phenotypes={"CYP2D6": "ultrarapid_metabolizer"})
 
 # Every kind of answer to every question, one at a time, then all together.
 ANSWERS = {
@@ -71,8 +74,13 @@ ANSWERS = {
     "probability_0": _answers({"hypertension_probability": 0.0}),
     "probability_guess": _answers({"hypertension_probability": 0.3}),
     "hypertension_in_the_file": _answers(hypertension_probability=1),
+    "genes": _answers({"genetic_profile": MADE_UP_GENES}),
     "everything": _answers(
-        {"has_hypertension": True, "alcohol_drinks_per_week": 11.0},
+        {
+            "has_hypertension": True,
+            "alcohol_drinks_per_week": 11.0,
+            "genetic_profile": MADE_UP_GENES,
+        },
         strength=DeclaredDose(sessions_per_week=4),
         intervals=DeclaredDose(sessions_per_week=2),
         alcohol_drinks_per_week=4.0,

@@ -88,6 +88,16 @@ def test_coverage_outlook_orders_expected_cost():
     assert costs == sorted(costs), costs
 
 
+def test_an_outlook_the_plan_does_not_name_is_not_covered():
+    plan = InsuranceContext("A plan", cost_share=0.2, denial_rate={"likely": 0.1})
+    named, other = (
+        AccessProfile(tier="generic_rx", coverage_outlook=outlook)
+        for outlook in ("likely", "mixed")
+    )
+    assert plan.patient_cost(100.0, named) == pytest.approx(28.0)
+    assert plan.patient_cost(100.0, other) == 100.0
+
+
 def test_na_outlook_falls_back_to_full_retail():
     """An unclassified item must not get a silent discount."""
     access = AccessProfile(tier="dme_rx", coverage_outlook="na")

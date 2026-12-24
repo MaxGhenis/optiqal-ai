@@ -257,6 +257,10 @@ def test_kept_shares_outlive_a_change_to_the_catalog(monkeypatch):
     assert first[clo][OMEGA3_AF_DOSE_BAND_GROUP] == 1.0
     entry.harm_effects.clear()
     assert evaluator.covered_dose_shares([clo, epa]) == first
+    # One answer for the set, whatever its order.
+    assert evaluator.covered_dose_shares([epa, clo]) is evaluator.covered_dose_shares(
+        [clo, epa]
+    )
     assert evaluator.covered_dose_shares([epa, clo]) == first
     for kept in (evaluator.active_years, evaluator.catalog):
         with pytest.raises(TypeError):

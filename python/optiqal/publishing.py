@@ -3,7 +3,7 @@
 The protocol run writes its output to a public site's data folder by default.
 Some of what it can use is not for that page: the declared routine (strength,
 intervals), alcohol intake, blood-pressure status, medication and readings, the
-workout log and the health insurance plan.
+workout log, the health insurance plan and any genetic profile.
 
 Hiding those answers in a finished payload does not work, because the modeled
 values, which items appear, their evidence labels and their texts all depend on
@@ -33,13 +33,14 @@ if TYPE_CHECKING:
 
 PRIVATE_INPUTS_NOTE = (
     "This output does not use private inputs: the declared routine, alcohol "
-    "intake, blood pressure, workout log and insurance plan. It values every item "
-    "as if those were unknown, whether or not they are on record, so an input "
-    "listed as missing may be missing only here."
+    "intake, blood pressure, workout log, insurance plan and genetic profile. It "
+    "values every item as if those were unknown, whether or not they are on record, "
+    "so an input listed as missing may be missing only here."
 )
 
 # What an unanswered question looks like on the profile.
 UNANSWERED: dict[str, bool | float | None] = {
+    "genetic_profile": None,
     "has_hypertension": False,
     "hypertension_probability": None,
     "taking_bp_medication": None,

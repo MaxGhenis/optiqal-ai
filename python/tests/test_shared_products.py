@@ -183,9 +183,55 @@ def test_a_price_on_the_protocol_row_comes_before_the_catalogs_capsule(ground_up
     assert estimate({"nr_300": "My NR bottle"})["annual_cost"] == 25.0
     listed = estimate({"nr_300": CAPSULE})
     assert (listed["annual_cost"], listed["shared_product"]["name"]) == (0.0, CAPSULE)
-    # Nothing is known about a price that isn't there, so it isn't free.
+    # A row without a price takes the catalog's, and there NR comes in the capsule.
     row["annual_cost"] = None
+    assert estimate({})["shared_product"]["name"] == CAPSULE
     assert estimate({"nr_300": "My NR bottle"})["price_is_estimate"]
+
+
+@pytest.mark.parametrize("price, charged", [(None, 120.0), (0, 0), (25.0, 25.0)])
+def test_the_price_on_a_row_is_the_price_charged(ground_up, price, charged):
+    context, baseline, specs, items = ground_up
+    assert CATALOG["creatine_5g"].annual_cost == 120
+    row = {**items["creatine_5g"], "annual_cost": price}
+    estimate = pgu.estimate_item(row, specs["creatine_5g"], baseline, context)
+    assert (estimate["annual_cost"], estimate["shared_product"]) == (charged, None)
+
+
+def test_prices_on_the_rows_come_before_a_guess_about_their_product(ground_up):
+    """Two ingredients listed in one product that the catalog has no price for."""
+    context, baseline, specs, items = ground_up
+    ids = ["nr_300", "ubiquinol_50"]
+    listed = {**baseline, "supplying_products": dict.fromkeys(ids, "My combo")}
+
+    def total(prices):
+        estimates = {
+            i: pgu.estimate_item(
+                {**items[i], "annual_cost": prices.get(i)},
+                specs[i],
+                listed,
+                context,
+                include_draws=True,
+            )
+            for i in ids
+        }
+        return _cost(ground_up, ids, estimates)
+
+    years = pgu.discount_factor(10, pgu.COST_DISCOUNT_RATE)
+    assert total(dict.fromkeys(ids, 25.0)) == pytest.approx(50 * years, abs=0.02)
+    # Without them the product costs what its items cost in the catalog, once.
+    shares = sum(CATALOG[i].bundle_cost_share for i in ids)
+    assert total({}) == pytest.approx(shares * years, abs=0.01)
+
+
+def test_a_row_of_a_table_cannot_change_a_products_price(ground_up):
+    context, _, specs, items = ground_up
+    estimates = _estimates(ground_up, ["nr_300"])
+    (row,) = pgu.build_state_marginal_decision_table(
+        [{**items["nr_300"], "status": "taking"}], estimates, specs, context
+    )
+    with pytest.raises(TypeError):
+        row["shared_product"]["modeled_total_cost"] = 1.0
 
 
 def test_the_id_of_a_known_product_is_as_good_as_its_name(ground_up):
@@ -497,7 +543,8 @@ def test_the_optimizer_moves_a_whole_product_at_once(ground_up):
     cost = _cost(ground_up, pair, everything)
     for estimate in everything.values():
         # One price however long each is taken, so only the capsule matters.
-        estimate["shared_product"]["modeled_total_cost"] = cost
+        product = {**estimate["shared_product"], "modeled_total_cost": cost}
+        estimate["shared_product"] = product
 
     def states(ids, status, wtp):
         chosen = [{**items[i], "status": status} for i in ids]
@@ -779,6 +826,27 @@ def test_the_report_gives_each_shared_products_price_once(ground_up):
         ["creatine_5g"], _estimates(ground_up, ["creatine_5g"]), specs, context
     )
     assert pgu.shared_product_lines(alone, []) == []
+
+
+def test_gains_too_small_to_print_still_count(ground_up):
+    """Each prints as 0.0000. Together they can be worth the capsule."""
+    context, baseline, specs, items = ground_up
+    pair = ["boron_3", "nr_300"]
+    tiny = {
+        i: replace(specs[i], observed_hr=0.9999, log_sd=1e-6, qol_annual=0.0)
+        for i in pair
+    }
+    specs = {**specs, **tiny}
+    estimates = _estimates((context, baseline, specs, items), pair)
+    assert [estimates[i]["total_qaly"] for i in pair] == [0.0, 0.0]
+    chosen = [{**items[i], "status": "considering"} for i in pair]
+    for row in pgu.build_state_marginal_decision_table(
+        chosen, estimates, specs, context
+    ):
+        assert (row["delta_qaly"], row["cost_label"]) == (0.0, "priced")
+    # At this price per QALY the smallest gain is worth the capsule.
+    best = pgu.optimize_protocol_state(chosen, estimates, specs, context, wtp=1e12)
+    assert sorted(best["recommended_state"]["item_ids"]) == pair
 
 
 def test_the_optimizer_table_marks_an_estimated_price(ground_up):
@@ -1165,6 +1233,9 @@ def test_bundle_advice_names_what_the_product_supplies():
     assert row["total_cost"] == pytest.approx(mix["total_cost"])
     text = format_bundle_recommendations([{**row, "n_selected": row["n_total"] - 1}])
     assert "its other 1 ingredient in the catalog" in text
+    # A custom list can have more items in a product than the catalog knows.
+    text = format_bundle_recommendations([{**row, "n_selected": row["n_total"] + 2}])
+    assert "Not weighed" not in text
 
 
 def test_only_a_row_priced_at_its_share_carries_the_star():

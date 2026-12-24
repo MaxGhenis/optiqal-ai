@@ -12,7 +12,6 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, Dict, List, Literal, Mapping, Optional
 
 import numpy as np
@@ -58,6 +57,7 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_QOL_YEARS,
     L_THEANINE_BEDTIME_SLEEP_COMPONENT_RELIEF,
 )
+from .read_only import ReadOnlyDict
 from .simulate import QalyDraws, SimulationResult
 from .sleep import (
     SLEEP_COMPONENT_BENEFIT_TAGS,
@@ -176,7 +176,7 @@ class InsuranceContext:
 
     def __post_init__(self) -> None:
         # Read-only: every published run shares ``UNINSURED`` with its callers.
-        rates = MappingProxyType(dict(self.denial_rate))
+        rates = ReadOnlyDict(self.denial_rate)
         object.__setattr__(self, "denial_rate", rates)
         shares = {"cost_share": self.cost_share}
         shares.update({f"denial_rate[{key!r}]": rate for key, rate in rates.items()})
@@ -188,10 +188,6 @@ class InsuranceContext:
             ):
                 # The plan is private, so the error doesn't repeat the value.
                 raise ValueError(f"{name} must be a share from 0 to 1")
-
-    def __reduce__(self) -> tuple:
-        """For ``copy`` and ``pickle``, which can't take a read-only mapping."""
-        return type(self), (self.name, self.cost_share, dict(self.denial_rate))
 
     def patient_cost(self, sticker: float, access: AccessProfile) -> float:
         """Expected annual out-of-pocket cost for an item at ``sticker``."""

@@ -1576,6 +1576,33 @@ def test_main_runs_to_temp_dir_and_writes_valid_outputs(tmp_path, monkeypatch):
     (text,) = [row for row in report.splitlines() if row.startswith(line)]
     assert text.endswith(f": {item['name']}.")
 
+    # The ranking has no price for an ingredient, and one line has its product's.
+    ranking = report.split("\n## Ranking\n")[1].split("\n## ")[0]
+    (row,) = [row for row in ranking.splitlines() if row.startswith("| NR 300mg |")]
+    assert "| in Blueprint Essential Capsules | — |" in row
+    assert report.count("the stack pays once for each shared product: ") == 1
+
+    # Every price in every table says so when it is an estimate, and only then.
+    def prices(estimated):
+        def mark(value):
+            if isinstance(value, list):
+                return [mark(v) for v in value]
+            if not isinstance(value, dict):
+                return value
+            marked = {k: mark(v) for k, v in value.items()}
+            if "price_is_estimate" in marked:
+                marked["price_is_estimate"] = estimated
+            return marked
+
+        lines = protocol_ground_up.render_markdown(mark(payload)).splitlines()
+        cells = [c.strip() for r in lines if r.startswith("| ") for c in r.split("|")]
+        # "$50,000/QALY" names a search and is no price.
+        return [c for c in cells if "$" in c and not c.endswith("QALY")]
+
+    assert len(prices(True)) == len(prices(False)) > 100
+    assert all(cell.startswith("about ") for cell in prices(True))
+    assert not any("about" in cell for cell in prices(False))
+
 
 @pytest.mark.slow
 def test_main_runs_at_production_draw_count(tmp_path):

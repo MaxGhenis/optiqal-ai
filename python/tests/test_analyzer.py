@@ -947,6 +947,8 @@ class TestReport:
         assert "EXCLUDED" in report
         assert "BY CATEGORY" in report
         assert "BUNDLE" in report
+        for step in result.portfolio:
+            assert f"${step['total_annual_cost']:>6,.0f}/yr  marginal=" in report
         # The item table and the excluded list price an ingredient at the share
         # its gross value counts, and both say so.
         assert report.count("* Sold only inside a product.") == 2

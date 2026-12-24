@@ -51,6 +51,19 @@ def _fake_estimate(item_id: str, qaly: float, index: int) -> dict:
     }
 
 
+def test_an_item_that_costs_nothing_to_keep_costs_zero():
+    """And not minus zero, which prints as -0.0 in the JSON file."""
+    estimates, specs, context = _cardio_inputs([0.002] * len(CARDIO_IDS))
+    estimates["statin_5mg"]["modeled_total_cost"] = 0.0
+    rows = build_state_marginal_decision_table(
+        [{"id": i, "status": "taking"} for i in CARDIO_IDS], estimates, specs, context
+    )
+    kept = {row["id"]: row["continue_in_stack_cost"] for row in rows}
+    assert str(kept.pop("statin_5mg")) == "0.0"
+    for item_id, cost in kept.items():
+        assert cost == estimates[item_id]["modeled_total_cost"]
+
+
 def _cardio_inputs(qalys):
     estimates = {
         item_id: _fake_estimate(item_id, q, i)

@@ -28,7 +28,7 @@ def format_header(config) -> str:
 
 SHARE_NOTE = (
     "* Sold only inside a product. This row counts its share of that product's "
-    "price; the portfolio charges the whole product."
+    "price; the portfolio charges the whole product, once."
 )
 
 
@@ -85,7 +85,7 @@ def format_portfolio_table(portfolio: List[dict]) -> str:
         lines.append(
             f"  {step['step']:>2}. {' + '.join(step_item_ids(step)):<30} "
             f"+{step['marginal_qaly'] * 365.25:>5.1f}d  "
-            f"${step.get('total_annual_cost', 0):>6}/yr  "
+            f"${step.get('total_annual_cost', 0):>6,.0f}/yr  "
             f"marginal=${step['marginal_net_value']:>+8,.0f}"
         )
 
@@ -177,7 +177,7 @@ def format_bundle_recommendations(bundles: List[dict]) -> str:
             ]
         )
         others = b["n_total"] - b["n_selected"]
-        if others:
+        if others > 0:
             noun = "ingredient" if others == 1 else "ingredients"
             lines.append(
                 f"    Not weighed: its other {others} {noun} in the catalog, harms "

@@ -63,6 +63,7 @@ from .qol_annotations import (
     sleep_relief_evidence_for,
 )
 from .qol_evidence import QolEvidence, guarded_component_relief
+from .read_only import ReadOnlyDict
 from .reference_case import (
     DEFAULT_REFERENCE_CASE,
     get_public_health_utility_weight,
@@ -241,10 +242,10 @@ class ProtocolContext:
     # A run that uses the private inputs writes the blood-pressure status and
     # day counts. This adds the mean readings and their dates.
     publish_bp_readings: bool = False
-    # The declared routine, alcohol intake, blood pressure, workout log and
-    # insurance plan are private. Unless this is set, ``main`` values its output
-    # without them, so
-    # the output cannot depend on them. See optiqal/publishing.py.
+    # The declared routine, alcohol intake, blood pressure, workout log, insurance
+    # plan and genetic profile are private. Unless this is set, ``main`` values its
+    # output without them, so the output cannot depend on them. See
+    # optiqal/publishing.py.
     publish_personal_inputs: bool = False
     # Off: ``load_baseline`` leaves the workout, blood-pressure and alcohol logs
     # closed. ``publishing.without_private_inputs`` turns it off.
@@ -1158,7 +1159,8 @@ def cost_perspective_payload(insurance: InsuranceContext) -> dict[str, Any]:
             else (
                 "Prescriptions, medical equipment and devices with a coverage estimate in "
                 "the catalog are priced at what the person is expected to pay under this "
-                "plan. Everything else, some prescriptions included, stays at the cash "
+                "plan, unless they come in one product with something it doesn't cover. "
+                "Everything else, some prescriptions included, stays at the cash "
                 'price. A price the tables mark as "about" is an estimate. '
                 "Insurance moves who pays, not what the item costs: under a health-sector "
                 "or societal perspective the cash price is still the cost."
@@ -4878,7 +4880,9 @@ def shared_product_lines(
         "",
         "Over the modeled years the stack pays once for each shared product: "
         f"{', '.join(listed)}. Dropping one of its items saves money only when "
-        "nothing else in the stack needs the product for as long.",
+        "nothing else in the stack needs the product for as long. So an item can look "
+        "free while the whole product isn't worth its price: the Constrained Optimizer "
+        "section weighs whole products.",
     ]
 
 
@@ -5408,15 +5412,16 @@ def estimate_item(
             item_annual_costs(member, shared_product.annual_cost, context.insurance)[1]
             for member in shared_product.item_ids
         )
-        shared_product = {
-            "name": shared_product.name,
-            "sticker_annual_cost": shared_product.annual_cost,
-            "annual_cost": product_annual_cost,
+        # Read-only, because every table that shows the item takes this one.
+        shared_product = ReadOnlyDict(
+            name=shared_product.name,
+            sticker_annual_cost=shared_product.annual_cost,
+            annual_cost=product_annual_cost,
             # In whole cents, like an item's own cost, so that the prices shown add up.
-            "modeled_total_cost": round(
+            modeled_total_cost=round(
                 modeled_total_cost(product_annual_cost, resolved.qol_years), 2
             ),
-        }
+        )
     item_cost_per_qaly = cost_per_qaly(total_cost, total_qaly)
     qaly_lineage = qaly_lineage_payload(
         resolved=resolved,
@@ -5727,12 +5732,15 @@ def supplying_product(
 
     A product the catalog prices is found by its name. Any other product that
     supplies several tracked items is priced at what those items cost in the
-    catalog, so that it too is one purchase.
+    catalog, so that it too is one purchase. That is a guess, so a price of the
+    row's own, one that the catalog doesn't have, comes before it.
     """
     name = product_name(item_id, own_price, baseline)
     for bundle in BUNDLES.values():
         if bundle.name == name:
             return bundle
+    if own_price and own_price != CATALOG[item_id].annual_cost:
+        return None
     members = tuple(
         member
         for member, product in named_products(baseline).items()
@@ -5751,6 +5759,9 @@ def item_price(
 ) -> tuple[float | None, Bundle | None, bool]:
     """``(yearly price of the item itself, product that supplies it, estimate?)``.
 
+    ``own_price`` is the price on the protocol's row. Without one, the item takes
+    the catalog's.
+
     An ingredient of a shared product has no price of its own: the state pays
     for the product (``bundles.purchase_cost``). This is the one place that
     decides it; packaging labels read the estimate's ``shared_product``.
@@ -5767,10 +5778,12 @@ def item_price(
     A plan that covers only some items of an unpriced product doesn't lower its
     price: each of them carries what the least covered one would pay.
     """
+    entry = CATALOG[item_id]
+    if own_price is None:
+        own_price = entry.annual_cost
     product = supplying_product(item_id, own_price, baseline)
     if product is not None:
         return 0.0, product, product.id not in BUNDLES
-    entry = CATALOG[item_id]
     if not own_price and entry.annual_cost <= 0:
         share = entry.effective_annual_cost()
         return share, None, share > 0
@@ -6717,7 +6730,8 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append(
         "Positive Drop ΔQALY means stopping the item is expected to help; negative means stopping is expected to hurt. "
         "These are full-state marginal drop values. In-stack $/QALY is what dropping saves divided by the QALY "
-        "the stack loses without the item; Standalone $/QALY values the item on its own, outside the stack. "
+        "the stack loses without the item; Standalone $/QALY values the item on its own, outside the stack, at the "
+        "price of the whole product it comes in. "
         "The Droppable column shows which items share one capsule or powder with something else in the stack. "
         "Those cannot be stopped individually, so their drop row is a modeling counterfactual rather than an action."
     )
