@@ -164,11 +164,14 @@ def test_a_choice_pays_for_a_kit_once_and_not_if_the_stack_has_it(held, monkeypa
         # With the kit in the stack, only the few days longer that the person lives.
         assert 0 <= lifetime < 30 if held else lifetime > 300 * 10
     both = choices["combined_airway_support"]
-    elevation = choices["head_elevation_nightly"]
-    assert both["marginal_annual_cost"] == yearly + elevation["marginal_annual_cost"]
+    assert set(kit[1:]) < set(both["added_item_ids"])
+    others = [choices[i] for i in both["added_item_ids"] if i not in kit]
+    assert both["marginal_annual_cost"] == yearly + sum(
+        option["marginal_annual_cost"] for option in others
+    )
     dearest = max(choices[i]["marginal_cost_value"] for i in kit[1:])
     assert both["marginal_cost_value"] == pytest.approx(
-        dearest + elevation["marginal_cost_value"], abs=2
+        dearest + sum(option["marginal_cost_value"] for option in others), abs=2
     )
 
 
