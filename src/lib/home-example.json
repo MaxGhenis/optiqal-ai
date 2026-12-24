@@ -1,0 +1,26 @@
+{
+  "person": "A 60-year-old man with high blood pressure who is mostly sedentary",
+  "rows": [
+    {
+      "name": "Strength maintenance",
+      "category": "exercise",
+      "days": 34.8,
+      "p_benefit": 0.99,
+      "annual_cost": 0.0
+    },
+    {
+      "name": "HIIT 2x/week",
+      "category": "exercise",
+      "days": 14.0,
+      "p_benefit": 0.77,
+      "annual_cost": 0.0
+    },
+    {
+      "name": "Statin",
+      "category": "rx",
+      "days": 125.9,
+      "p_benefit": 0.91,
+      "annual_cost": 120.0
+    }
+  ]
+}
