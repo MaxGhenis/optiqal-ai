@@ -12,7 +12,6 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, Dict, List, Literal, Mapping, Optional
 
 import numpy as np
@@ -165,18 +164,17 @@ class InsuranceContext:
 
     name: str = "unnamed_plan"
     cost_share: float = 1.0
-    denial_rate: Mapping[str, float] = field(
-        default_factory=lambda: {
-            "likely": 0.15,
-            "mixed": 0.50,
-            "unlikely": 0.85,
-            "na": 1.00,
-        }
+    # A mapping may be given. It is kept as sorted pairs, which nothing can change.
+    denial_rate: Mapping[str, float] | tuple[tuple[str, float], ...] = (
+        ("likely", 0.15),
+        ("mixed", 0.50),
+        ("na", 1.00),
+        ("unlikely", 0.85),
     )
 
     def __post_init__(self) -> None:
-        rates = MappingProxyType(dict(self.denial_rate))
-        object.__setattr__(self, "denial_rate", rates)
+        rates = dict(self.denial_rate)
+        object.__setattr__(self, "denial_rate", tuple(sorted(rates.items())))
         shares = {"cost_share": self.cost_share}
         shares.update({f"denial_rate[{key!r}]": rate for key, rate in rates.items()})
         for name, value in shares.items():
@@ -188,17 +186,13 @@ class InsuranceContext:
                 # The plan is private, so the error doesn't repeat the value.
                 raise ValueError(f"{name} must be a share from 0 to 1")
 
-    def __reduce__(self) -> tuple:
-        """For ``copy`` and ``pickle``, which can't take a read-only mapping."""
-        return type(self), (self.name, self.cost_share, dict(self.denial_rate))
-
     def patient_cost(self, sticker: float, access: AccessProfile) -> float:
         """Expected annual out-of-pocket cost for an item at ``sticker``."""
         if sticker <= 0:
             return 0.0
         if access.tier not in COVERABLE_TIERS or access.coverage_outlook == "na":
             return float(sticker)
-        p_denied = float(self.denial_rate.get(access.coverage_outlook, 1.0))
+        p_denied = float(dict(self.denial_rate).get(access.coverage_outlook, 1.0))
         share = (1.0 - p_denied) * float(self.cost_share) + p_denied
         return float(sticker) * share
 

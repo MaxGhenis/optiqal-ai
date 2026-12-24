@@ -57,7 +57,9 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_SANITY_RANGE,
 )
 from .publishing import (
+    CASH_PRICE_NOTE,
     PRIVATE_INPUTS_NOTE,
+    check_published,
     without_private_inputs,
 )
 from .qol_annotations import (
@@ -1163,8 +1165,7 @@ def cost_perspective_payload(insurance: InsuranceContext) -> dict[str, Any]:
         "perspective": "sticker" if sticker else "patient_out_of_pocket",
         **({} if sticker else rates),
         "note": (
-            "Every price is cash retail: no insurance plan lowers one. A price the "
-            'tables mark as "about" is an estimate.'
+            CASH_PRICE_NOTE
             if sticker
             else (
                 "Prescriptions, medical equipment and devices with a coverage estimate in "
@@ -6818,6 +6819,50 @@ def render_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def public_prices(
+    protocol_items: Iterable[Mapping[str, Any]],
+    specs: Mapping[str, StackSpec],
+    baseline: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Each item's price fields from the public price list, for ``check_published``."""
+    prices = {}
+    for item in protocol_items:
+        item_id = item["id"]
+        price, product, is_estimate = item_price(
+            item_id, item.get("annual_cost"), baseline
+        )
+        years = resolve_stack_spec(specs[item_id], CATALOG[item_id]).qol_years
+        prices[item_id] = {
+            "annual_cost": price,
+            "sticker_annual_cost": price,
+            "patient_annual_cost": price,
+            "price_is_estimate": is_estimate,
+            "modeled_total_cost": round(modeled_total_cost(price, years), 2),
+            "shared_product": product
+            and {
+                "name": product.name,
+                "sticker_annual_cost": product.annual_cost,
+                "annual_cost": product.annual_cost,
+                "modeled_total_cost": round(
+                    modeled_total_cost(product.annual_cost, years), 2
+                ),
+            },
+        }
+    return prices
+
+
+def unanswered_profile(profile: Profile) -> dict[str, Any]:
+    """The private fields of a published profile, for ``check_published``."""
+    prior = hypertension_prevalence_prior(profile.age, profile.sex)
+    return {
+        "genetic_profile": None,
+        "has_hypertension": None,
+        "hypertension_probability": prior["probability"],
+        "taking_bp_medication": None,
+        "alcohol_drinks_per_week": None,
+    }
+
+
 def main(context: ProtocolContext | None = None) -> None:
     # The default context is for publishing, so its private answers stay unread.
     context = resolve_protocol_context(context, private_answers=False)
@@ -6960,8 +7005,17 @@ def main(context: ProtocolContext | None = None) -> None:
         "items": estimates,
     }
 
-    context.output_json.write_text(json.dumps(payload, indent=2) + "\n")
-    context.output_md.write_text(render_markdown(payload) + "\n")
+    text = json.dumps(payload, indent=2) + "\n"
+    markdown = render_markdown(payload) + "\n"
+    if not context.publish_personal_inputs:
+        check_published(
+            text,
+            markdown,
+            prices=public_prices(protocol_items, specs, baseline),
+            answers=unanswered_profile(context.profile),
+        )
+    context.output_json.write_text(text)
+    context.output_md.write_text(markdown)
 
     top = estimates[:8]
     print("Wrote:")

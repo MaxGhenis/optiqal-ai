@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import json
 import pickle
 from dataclasses import replace
 
@@ -128,17 +129,57 @@ def test_a_share_outside_0_to_1_is_refused(bad):
         InsuranceContext(name="wild", cost_share=0.2, denial_rate={"likely": bad})
 
 
+_INVENTED = {"likely": 0.123, "mixed": 0.432}
+
+# Every way to change a dict, a list or an object, inherited methods included.
+_CHANGES = [
+    *(
+        lambda rates, kind=kind, name=name, values=values: getattr(kind, name)(
+            rates, *values
+        )
+        for kind in (dict, list, set)
+        for name in dir(kind)
+        for values in ((), (_INVENTED,), ("likely",), ("likely", 0.123), (0, 0.123))
+    ),
+    *(
+        lambda rates, name=name, values=values: getattr(rates, name)(*values)
+        for name in ("__init__", "__setitem__", "__ior__", "__iadd__", "__setstate__")
+        for values in ((_INVENTED,), ("likely", 0.123), (0, 0.123))
+    ),
+    lambda rates: object.__setattr__(rates, "likely", 0.123),
+    lambda rates: vars(rates).update(_INVENTED),
+]
+
+
+class _Grabber:
+    """Tries to change whatever a comparison or a merge hands it."""
+
+    def grab(self, other):
+        for change in _CHANGES:
+            with contextlib.suppress(Exception):
+                change(other)
+        return self
+
+    __eq__ = __ne__ = __lt__ = __gt__ = __ror__ = __radd__ = grab
+    __hash__ = None
+
+
 @pytest.mark.parametrize("plan", [UNINSURED, DC_MEDICAID_MANAGED_CARE])
-def test_nobody_can_change_a_plan(plan):
-    """Every caller gets the same ``UNINSURED``."""
-    rates = dict(plan.denial_rate)
-    with pytest.raises(TypeError):
-        plan.denial_rate["likely"] = 0.123
-    for change in (dict.update, type(plan.denial_rate).__init__):
-        with contextlib.suppress(TypeError):
-            change(plan.denial_rate, {"likely": 0.123})
-    assert plan.denial_rate == rates
+def test_nobody_can_change_a_plans_rates(plan):
+    before = json.dumps(plan.denial_rate)
+    by_comparison = [
+        lambda rates: rates == _Grabber(),
+        lambda rates: rates < _Grabber(),
+        lambda rates: rates | _Grabber(),
+        lambda rates: rates + _Grabber(),
+    ]
+    for change in (*_CHANGES, *by_comparison):
+        with contextlib.suppress(Exception):
+            change(plan.denial_rate)
+        assert json.dumps(plan.denial_rate) == before
+    assert all(type(pair) is tuple for pair in (plan.denial_rate, *plan.denial_rate))
     assert copy.deepcopy(plan) == pickle.loads(pickle.dumps(plan)) == plan
+    rates = dict(plan.denial_rate)
     own = replace(plan, name="made-up plan", denial_rate=rates)
     rates["likely"] = 0.123
     assert own.denial_rate == plan.denial_rate

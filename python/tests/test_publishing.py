@@ -335,9 +335,26 @@ def _written(context, folder):
 
 
 @pytest.fixture(scope="module")
-def nothing(tmp_path_factory):
+def nothing_and_its_check(tmp_path_factory):
+    checks = []
+
+    def check(*files, **sources):
+        checks.append((files, sources))
+        pub.check_published(*files, **sources)
+
+    folder = tmp_path_factory.mktemp("out") / "nothing"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pgu, "check_published", check)
+        written = _written(_context(_answers()), folder)
+    ((files, sources),) = checks
+    assert tuple(text.encode() for text in files) == written[:2]
+    return written, files, sources
+
+
+@pytest.fixture(scope="module")
+def nothing(nothing_and_its_check):
     """What is published when nothing is answered and the logs are the plain ones."""
-    return _written(_context(_answers()), tmp_path_factory.mktemp("out") / "nothing")
+    return nothing_and_its_check[0]
 
 
 def test_a_published_run_makes_its_own_cash_price_plan(nothing, tmp_path):
@@ -346,12 +363,111 @@ def test_a_published_run_makes_its_own_cash_price_plan(nothing, tmp_path):
     assert context.insurance is UNINSURED
     before = dict(vars(UNINSURED))
     try:
-        for name, value in (("cost_share", 0.1), ("denial_rate", {"likely": 0.0})):
+        for name, value in (("cost_share", 0.1), ("denial_rate", (("likely", 0.0),))):
             object.__setattr__(UNINSURED, name, value)
         assert _written(context, tmp_path / "out") == nothing
     finally:
         for name, value in before.items():
             object.__setattr__(UNINSURED, name, value)
+
+
+INVENTED = InsuranceContext(
+    name="invented plan",
+    cost_share=0.321,
+    denial_rate={"likely": 0.123, "mixed": 0.432, "unlikely": 0.765, "na": 1.0},
+)
+
+
+def _item(payload, item_id="trazodone_50mg"):
+    (item,) = [item for item in payload["items"] if item["id"] == item_id]
+    return item
+
+
+def _shared(payload):
+    return next(i["shared_product"] for i in payload["items"] if i["shared_product"])
+
+
+LEAKS = {
+    "the plan": lambda p: p.update(
+        cost_perspective=pgu.cost_perspective_payload(INVENTED)
+    ),
+    "the rates alone": lambda p: p["cost_perspective"].update(
+        denial_rate=dict(INVENTED.denial_rate)
+    ),
+    "the rates elsewhere": lambda p: p["assumptions"].update(
+        plans=[{"denial_rate": dict(INVENTED.denial_rate)}]
+    ),
+    "the share elsewhere": lambda p: _item(p).update(cost_share=0.321),
+    "a plan's name": lambda p: _item(p).update(insurance_context="invented plan"),
+    "the sleep search's plan": lambda p: p["sleep_stack"].update(
+        perspective="patient_out_of_pocket:invented plan"
+    ),
+    "a paid price": lambda p: _item(p).update(patient_annual_cost=0.321),
+    "a paid price twice": lambda p: _item(p).update(
+        annual_cost=0.321, patient_annual_cost=0.321
+    ),
+    "every price": lambda p: _item(p).update(
+        annual_cost=0.321, patient_annual_cost=0.321, sticker_annual_cost=0.321
+    ),
+    "a lifetime price": lambda p: _item(p).update(modeled_total_cost=0.321),
+    "a stack's price": lambda p: p["current_state"].update(modeled_total_cost=0.321),
+    "a product's price": lambda p: _shared(p).update(annual_cost=0.321),
+    "a product's lifetime price": lambda p: _shared(p).update(modeled_total_cost=0.321),
+    "a paid price without its public one": lambda p: p["state_marginal_decisions"][
+        0
+    ].update(patient_annual_cost=0.321, sticker_annual_cost=None),
+    "a price in a table": lambda p: p["current_stack_drop_table"][0].update(
+        patient_annual_cost=0.321
+    ),
+    **{
+        f"the answer to {name}": lambda p, name=name: p["profile"].update({name: 0.321})
+        for name in pub.UNANSWERED
+    },
+}
+
+
+@pytest.mark.parametrize("leak", LEAKS)
+def test_a_value_without_a_public_source_is_refused(leak, nothing_and_its_check):
+    _, (text, markdown), sources = nothing_and_its_check
+    pub.check_published(text, markdown, **sources)
+    payload = json.loads(text)
+    LEAKS[leak](payload)
+    with pytest.raises(pub.UnsourcedOutputError) as refused:
+        pub.check_published(json.dumps(payload), markdown, **sources)
+    # The error names the place, and not what is there.
+    assert "invented" not in str(refused.value) and "0." not in str(refused.value)
+
+
+def test_a_report_that_words_insurance_another_way_is_refused(nothing_and_its_check):
+    _, (text, markdown), sources = nothing_and_its_check
+    for changed in (
+        markdown.replace("`cash_price`", "`invented plan`"),
+        markdown.replace("- Cost perspective: ", "- Costs: "),
+        markdown + "- Another insurance context.\n",
+    ):
+        assert changed != markdown
+        with pytest.raises(pub.UnsourcedOutputError):
+            pub.check_published(text, changed, **sources)
+
+
+@pytest.mark.parametrize("name", ["invented plan", "cash_price"])
+def test_a_run_that_kept_a_plan_writes_nothing(name, tmp_path, monkeypatch):
+    """Say that a fault lets the plan through where the answers are cleared."""
+    plan = replace(INVENTED, name=name)
+    monkeypatch.setattr(pub, "cash_price_plan", lambda: plan)
+    monkeypatch.setattr(pgu, "N_SIMULATIONS", 64)
+    files = [tmp_path / "out.json", tmp_path / "out.md"]
+    for path in files:
+        path.write_text("earlier")
+    context = replace(_context(_answers()), output_json=files[0], output_md=files[1])
+    with pytest.raises(pub.UnsourcedOutputError):
+        pgu.main(context)
+    assert [path.read_text() for path in files] == ["earlier", "earlier"]
+
+
+def test_the_check_covers_every_question(nothing_and_its_check):
+    _, _, sources = nothing_and_its_check
+    assert sources["answers"].keys() == pub.UNANSWERED.keys()
 
 
 def test_a_published_run_says_what_it_leaves_out(nothing):

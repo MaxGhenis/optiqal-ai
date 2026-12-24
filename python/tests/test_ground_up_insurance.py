@@ -255,7 +255,7 @@ def test_cost_perspective_payload_names_the_context():
     covered = cost_perspective_payload(DC_MEDICAID_MANAGED_CARE)
     assert covered["insurance_context"] == "dc_medicaid_managed_care"
     assert covered["perspective"] == "patient_out_of_pocket"
-    assert covered["denial_rate"] == DC_MEDICAID_MANAGED_CARE.denial_rate
+    assert covered["denial_rate"] == dict(DC_MEDICAID_MANAGED_CARE.denial_rate)
     assert "health-sector" in covered["note"]
 
 
