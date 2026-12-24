@@ -127,16 +127,16 @@
     a matching endpoint
   since: '2026-09-04'
 - id: hiit_1x_week
-  reason: catalog entry claims a quality-of-life effect with no linked direct or transport study row on
-    a matching endpoint
+  reason: catalog entry claims a mortality and quality-of-life effect with no linked direct or transport
+    study row on a matching endpoint
   since: '2026-09-04'
 - id: hiit_2x_week
-  reason: catalog entry claims a quality-of-life effect with no linked direct or transport study row on
-    a matching endpoint
+  reason: catalog entry claims a mortality and quality-of-life effect with no linked direct or transport
+    study row on a matching endpoint
   since: '2026-09-04'
 - id: hiit_3x_week
-  reason: catalog entry claims a quality-of-life effect with no linked direct or transport study row on
-    a matching endpoint
+  reason: catalog entry claims a mortality and quality-of-life effect with no linked direct or transport
+    study row on a matching endpoint
   since: '2026-09-04'
 - id: humidifier_nightly
   reason: catalog entry claims a quality-of-life effect with no linked direct or transport study row on
@@ -299,8 +299,8 @@
     a matching endpoint
   since: '2026-09-04'
 - id: tempo_run_1x_week
-  reason: catalog entry claims a quality-of-life effect with no linked direct or transport study row on
-    a matching endpoint
+  reason: catalog entry claims a mortality and quality-of-life effect with no linked direct or transport
+    study row on a matching endpoint
   since: '2026-09-04'
 - id: tmg_1g
   reason: catalog entry claims a mortality effect with no linked direct or transport study row on a matching

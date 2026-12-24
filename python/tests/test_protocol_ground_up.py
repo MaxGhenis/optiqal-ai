@@ -162,15 +162,30 @@ def test_bundle_supplied_items_carry_no_standalone_cost():
         assert entry.effective_annual_cost() > 0
 
 
-def test_hiit_three_times_weekly_does_not_exceed_two_for_current_baseline():
+def test_a_third_interval_session_lowers_quality_of_life():
     baseline = load_baseline()
     specs = build_additional_specs(baseline)
 
     hiit_2 = specs["hiit_2x_week"]
     hiit_3 = specs["hiit_3x_week"]
 
-    assert hiit_3.qol_annual <= hiit_2.qol_annual
+    net_2, net_3 = (s.qol_annual - s.qol_penalty_annual for s in (hiit_2, hiit_3))
+    assert net_3 < net_2
     assert hiit_3.high_qaly <= hiit_2.high_qaly
+
+
+def test_hiit_three_times_weekly_recovery_penalty_grows_with_sleep_need():
+    """sleep_need is a burden, so worse sleep makes the third session cost more."""
+    baseline = load_baseline()
+
+    def hiit_3_qol(sleep_need: float) -> float:
+        derived = {**baseline["derived"], "sleep_need": sleep_need}
+        specs = build_additional_specs({**baseline, "derived": derived})
+        spec = specs["hiit_3x_week"]
+        return spec.qol_annual - spec.qol_penalty_annual
+
+    assert hiit_3_qol(0.0) > hiit_3_qol(0.5) > hiit_3_qol(1.0)
+    assert hiit_3_qol(0.0) - hiit_3_qol(1.0) == pytest.approx(0.0008)
 
 
 def test_joint_fall_pathway_is_age_gated():
@@ -1591,8 +1606,15 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
     sleep_stack = payload["sleep_stack"]
     assert sleep_stack["state_count"] == sleep_stack["expected_state_count"] > 1
     assert sleep_stack["perspective"] == "cash"
-    # A published run reads neither private input: both surface as needing input.
-    assert payload["summary"]["needs_input"] == ["blood_pressure", "alcohol_intake"]
+    # A published run reads none of the private inputs, the synthetic DB's workout
+    # log included: each surfaces as needing input.
+    assert payload["summary"]["needs_input"] == [
+        "blood_pressure",
+        "alcohol_intake",
+        "strength_routine",
+        "interval_routine",
+        "workout_log",
+    ]
     assert payload["baseline"]["profile_inputs"]["hypertension"]["status"] == "unknown"
     assert "- Blood pressure: **needs input**" in out_md.read_text()
     assert "- Alcohol intake: **needs input**" in out_md.read_text()
@@ -1608,7 +1630,19 @@ def test_main_runs_to_temp_dir_and_writes_valid_outputs(tmp_path, monkeypatch):
     case only checks that the pipeline runs end to end and writes the right shape.
     """
     monkeypatch.setattr(protocol_ground_up, "N_SIMULATIONS", 1_000)
-    _assert_main_writes_valid_outputs(tmp_path)
+    payload = _assert_main_writes_valid_outputs(tmp_path)
+
+    # The decision lists send the reader to the swap rows for the difference, so the
+    # report has each of them, however low it ranks.
+    rows = payload["state_marginal_decisions"]
+    swaps = [row for row in rows if row["action"] == "swap"]
+    others = [row for row in rows if row["action"] != "swap"]
+    assert swaps and len(others) > 30
+    payload["state_marginal_decisions"] = others + swaps
+    report = protocol_ground_up.render_markdown(payload)
+    assert report.count("| swap |") == len(swaps)
+    assert "Marginal Decisions has the difference" in report
+    assert "takes out every item that the new one can't be combined with" in report
 
 
 @pytest.mark.slow

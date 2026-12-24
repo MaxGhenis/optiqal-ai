@@ -365,7 +365,7 @@ def test_declared_probability_beats_readings_and_stays_flagged():
 
 
 def test_the_profile_in_the_json_does_not_call_an_open_question_a_no():
-    for probability, stated in ((None, False), (0.3, None)):
+    for probability, stated in ((None, False), (0.3, None), (0, False), (1, True)):
         payload = pgu.profile_payload(_profile(hypertension_probability=probability))
         assert payload["has_hypertension"] is stated
         assert payload["hypertension_probability"] == probability

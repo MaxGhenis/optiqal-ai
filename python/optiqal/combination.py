@@ -10,7 +10,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .intervention import Distribution, HarmEffect, Intervention, MortalityEffect
+from .confounding import ConfoundingPrior
+from .intervention import HarmEffect, Intervention, MortalityEffect
 from .profile import (
     Profile,
     get_intervention_modifier,
@@ -77,7 +78,7 @@ class CombinedEffect:
     combined_hr: float  # Combined hazard ratio
     individual_hrs: Dict[str, float]  # HR for each intervention
     overlap_adjustments: Dict[Tuple[str, str], float]  # Overlap penalties applied
-    effective_log_hr: float  # log(combined_hr) after all adjustments
+    effective_log_hrs: Dict[str, float]  # Each one's part of log(combined_hr)
 
     @property
     def relative_risk_reduction(self) -> float:
@@ -112,8 +113,11 @@ def combine_intervention_effects(
             combined_hr=1.0,
             individual_hrs={},
             overlap_adjustments={},
-            effective_log_hr=0.0,
+            effective_log_hrs={},
         )
+
+    if len({i.id for i in interventions}) < len(interventions):
+        raise ValueError("An intervention can be in a combination only once")
 
     # Get base HRs with profile modifiers
     individual_hrs = {}
@@ -171,13 +175,16 @@ def combine_intervention_effects(
     combined_hr = np.exp(total_log_hr)
 
     # Cap at reasonable minimum (can't reduce mortality by more than 90%)
-    combined_hr = max(combined_hr, 0.10)
+    if combined_hr < 0.10:
+        combined_hr = 0.10
+        kept = np.log(combined_hr) / total_log_hr
+        effective_log_hrs = {id_: v * kept for id_, v in effective_log_hrs.items()}
 
     return CombinedEffect(
         combined_hr=combined_hr,
         individual_hrs=individual_hrs,
         overlap_adjustments=overlap_adjustments,
-        effective_log_hr=total_log_hr,
+        effective_log_hrs=effective_log_hrs,
     )
 
 
@@ -203,6 +210,27 @@ def combined_harm_model(interventions: List[Intervention]) -> List[HarmEffect]:
     ]
 
 
+@dataclass
+class _StackHazard:
+    """A stack's causal hazard ratio: each member's log ratio times its own causal share.
+
+    Judgment: one random number per simulation sets every share, each at that
+    quantile of the member's own prior. So members with the same prior have the same
+    share, and a member's share doesn't depend on its place in the stack.
+    """
+
+    log_hrs: List[float]
+    priors: List[Optional[ConfoundingPrior]]
+    type: str = "stack"
+
+    def sample(self, n: int, random_state: np.random.Generator) -> np.ndarray:
+        quantiles = random_state.uniform(size=n)
+        log_hr = np.zeros(n)
+        for observed, prior in zip(self.log_hrs, self.priors):
+            log_hr += observed * (1.0 if prior is None else prior.quantile(quantiles))
+        return np.exp(log_hr)
+
+
 def simulate_combined_qaly(
     interventions: List[Intervention],
     profile: Profile,
@@ -215,7 +243,15 @@ def simulate_combined_qaly(
     Simulate QALY gains from a combination of interventions.
 
     This creates a synthetic "combined intervention" with the combined
-    hazard ratio and runs the standard simulation.
+    hazard ratio and runs the standard simulation. Every member's part of the
+    observed hazard ratio is shrunk by that member's own confounding prior. The
+    limit on the combined ratio applies before that, to what was observed. So at
+    the limit, one more gain with a small causal share can lower a stack's value.
+    The result for more than one member gives no causal fraction, because they may
+    have different ones. It also takes the mean of each member's observed ratio, where
+    a single item keeps the spread around it. So a stack's gain and chance of harm
+    can't be compared exactly with those of one item: beside a member that has no
+    effect on mortality, an item's gain comes out a little lower than alone.
 
     The synthetic intervention carries every member's direct harms and the
     stack's interaction harms: its interaction tags are all members' tags
@@ -260,24 +296,27 @@ def simulate_combined_qaly(
         apply_overlap=apply_overlap,
     )
 
-    # Create synthetic combined intervention
-    # Use the first intervention as template, override HR
-    base_intervention = interventions[0]
-
-    # For combined interventions, we need to create a modified copy
-    # that uses the combined HR
+    # The first intervention is only the template: everything that the
+    # simulation reads is set below.
     from copy import deepcopy
     from dataclasses import replace
 
-    combined_intervention = deepcopy(base_intervention)
+    combined_intervention = deepcopy(interventions[0])
     combined_intervention.id = "+".join(i.id for i in interventions)
     combined_intervention.name = " + ".join(i.name for i in interventions)
-    # Set the combined all-cause HR as a point mortality effect. The simulator
-    # derives the per-pathway split from cause fractions internally, so there is
-    # no separate cause_pathways field to merge.
-    combined_intervention.mortality = MortalityEffect(
-        hazard_ratio=Distribution(type="point", params={"value": combined.combined_hr})
+    # The simulator derives the per-pathway split from cause fractions
+    # internally, so there is no separate cause_pathways field to merge.
+    log_hrs = [combined.effective_log_hrs[i.id] for i in interventions]
+    combined_intervention.mortality = (
+        MortalityEffect(
+            hazard_ratio=_StackHazard(
+                log_hrs, [i.confounding_prior for i in interventions]
+            )
+        )
+        if any(log_hrs)
+        else None
     )
+    combined_intervention.confounding_prior = None  # in the hazard ratio already
     combined_intervention.harm_model = deepcopy(combined_harm_model(interventions))
     # All members' tags together are the tag context each member sees inside
     # the stack. Rules are deduplicated by id so a rule several members carry

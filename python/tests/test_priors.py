@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from optiqal.catalog import EVIDENCE_EFFECT_MULTIPLIERS
+from optiqal.catalog import EVIDENCE_EFFECT_MULTIPLIERS, EXERCISE_ITEM_IDS
 from optiqal.confounding import (
     CATEGORY_PRIORS,
     EVIDENCE_ADJUSTMENTS,
@@ -86,6 +86,19 @@ POST_FREEZE_INTERVENTION_PRIORS = frozenset(
     {"l_theanine_200_bedtime", "eight_sleep_pod6_upgrade"}
 )
 
+# Rows deleted after the freeze, from both item tables: exercise items take the
+# exercise category's prior.
+DELETED_SINCE_FREEZE = EXERCISE_ITEM_IDS
+
+
+def _frozen_priors() -> dict:
+    """The frozen rows, less the declared deletions."""
+    priors = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    for section in ("interventions", "protocol_interventions"):
+        for key in DELETED_SINCE_FREEZE:
+            del priors["confounding"][section][key]
+    return priors
+
 
 def _without_post_freeze_rows(priors: dict) -> dict:
     trimmed = deepcopy(priors)
@@ -95,7 +108,7 @@ def _without_post_freeze_rows(priors: dict) -> dict:
 
 
 def test_loaded_priors_equal_frozen_fixture() -> None:
-    expected = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    expected = _frozen_priors()
     loaded = load_priors()
     added = set(loaded["confounding"]["interventions"]) - set(
         expected["confounding"]["interventions"]
@@ -105,7 +118,7 @@ def test_loaded_priors_equal_frozen_fixture() -> None:
 
 
 def test_runtime_tables_equal_frozen_fixture() -> None:
-    expected = _literal_projection(json.loads(FIXTURE_PATH.read_text(encoding="utf-8")))
+    expected = _literal_projection(_frozen_priors())
     confounding = expected["confounding"]
     assert _runtime_beta_values(CATEGORY_PRIORS) == confounding["categories"]
     assert {

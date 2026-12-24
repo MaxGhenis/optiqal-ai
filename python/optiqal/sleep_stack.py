@@ -44,8 +44,7 @@ DAYS_PER_YEAR = 365.25
 
 
 def _exclusive_group(item_id: str) -> str | None:
-    entry = CATALOG.get(item_id)
-    return entry.exclusive_group if entry is not None else None
+    return pgu.exclusive_group(CATALOG.get(item_id))
 
 
 def _times_of_day(item: Mapping[str, Any]) -> list[str]:

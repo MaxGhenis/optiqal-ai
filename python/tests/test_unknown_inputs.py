@@ -314,8 +314,10 @@ PUBLIC_READERS = {
             AnalysisConfig(profile=p, n_simulations=16),
         )
     ),
+    # Also from elsewhere, and "medical", which no profile modifier applies to. So the
+    # worker's own reading of the status is what stops it.
     "stored result": lambda p: _simulate_single_profile(
-        (_built(p, _STATIN)[0], p, 16, 0.03, 1)
+        (replace(_built(_profile(), _STATIN)[0], category="medical"), p, 16, 0.03, 1)
     ),
     **{
         f"public condition {name}": (
