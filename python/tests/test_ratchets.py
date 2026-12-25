@@ -262,6 +262,7 @@ def test_judgment_generator_uses_category_fallback_and_emits_all_knobs():
             conf_alpha=2.0,
             conf_beta=3.0,
             hr_observed=1.0,
+            has_direct_mortality_effect=True,
             study_ids=[],
         ),
         "fallback_match": SimpleNamespace(
@@ -269,6 +270,7 @@ def test_judgment_generator_uses_category_fallback_and_emits_all_knobs():
             conf_alpha=1.0,
             conf_beta=4.0,
             hr_observed=1.0,
+            has_direct_mortality_effect=True,
             study_ids=[],
         ),
         "different": SimpleNamespace(
@@ -276,6 +278,8 @@ def test_judgment_generator_uses_category_fallback_and_emits_all_knobs():
             conf_alpha=2.0,
             conf_beta=4.0,
             hr_observed=0.9,
+            # It has a study of heart events alone, so it can't claim this for deaths.
+            has_direct_mortality_effect=False,
             study_ids=["smith2020_trial"],
         ),
     }
