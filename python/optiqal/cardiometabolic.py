@@ -16,11 +16,12 @@ valued by its risk factors.
 - **Non-fatal heart attacks** change by slopes of their own. Each one costs quality of
   life in every later year (``HeartAttackEffect``).
 - **A stack** is valued from its combined change, simulation by simulation: shares of
-  LDL multiply and falls in pressure add. The overlap pools (``stack_interactions``)
-  have no part in that.
+  LDL multiply and falls in pressure add. That value counts once, in place of what each
+  item gives alone. The overlap pools (``stack_interactions``) have no part in that.
 
-Non-fatal strokes and stent or bypass operations are left out, which makes a fall worth
-less here than it is. A fall counts in full from the first day, which makes it worth more.
+Non-fatal strokes and stent or bypass operations are left out. If the rest is right, that
+makes a fall worth less here than it is. A fall counts in full from the first day, which
+by itself makes it worth more.
 
 Ratios are drawn on the log scale, and changes in LDL and pressure on their own scale.
 The draws are named, so items that use one slope, or two doses of one estimate, use
@@ -31,7 +32,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from functools import lru_cache
 from typing import Any, NamedTuple, Optional
 
@@ -44,6 +45,7 @@ from .intervention import (
     HeartAttackEffect,
     MortalityEffect,
     PairedDraws,
+    immutable_draws,
 )
 from .lifecycle import CONDITION_DECREMENTS
 from .simulate import (
@@ -76,26 +78,21 @@ def _log_sd(low: float, high: float, z: float = _Z_95) -> float:
 
 @lru_cache(maxsize=128)
 def _normal_draws(name: str, n: int) -> np.ndarray:
-    """Standard normal draws that belong to ``name``. Read-only, because they are kept."""
-    draws = np.random.default_rng(stable_random_seed("cardiometabolic", name)).normal(
-        size=n
-    )
-    draws.setflags(write=False)
-    return draws
+    """Standard normal draws that belong to ``name``. They are kept, so none can change."""
+    generator = np.random.default_rng(stable_random_seed("cardiometabolic", name))
+    return immutable_draws(generator.normal(size=n))
 
 
 @lru_cache(maxsize=16)
 def _hypertension_draws(chance: float, n: int) -> np.ndarray:
-    """In which simulations the person has hypertension. Read-only, because it is kept.
+    """In which simulations the person has hypertension. Kept, so none can change.
 
     Their number is ``chance * n``, rounded, so the chance itself adds no error.
     """
     places = np.random.default_rng(
         stable_random_seed("cardiometabolic", "hypertension")
     ).permutation(n)
-    draws = (places + 0.5) / n < chance
-    draws.setflags(write=False)
-    return draws
+    return immutable_draws((places + 0.5) / n < chance)
 
 
 @dataclass(frozen=True)
@@ -168,11 +165,12 @@ class RiskFactorEffect:
     evidence: str
     # The share of LDL that it takes away.
     ldl_share: Fall = NO_FALL
-    # A fall of so many mg/dL.
+    # A fall of so many mg/dL. Below zero is a rise.
     ldl_mg_dl: Fall = NO_FALL
-    # When LDL without any of these items is below this (mg/dL), the centre of the fall
-    # in LDL is 0, and its spread stays. What else is in the stack makes no difference.
-    ldl_from: float = 0.0
+    # The fall in its place when LDL without any of these items is above ``ldl_split``
+    # (mg/dL). What else is in the stack makes no difference to that.
+    ldl_mg_dl_above: Optional[Fall] = None
+    ldl_split: Optional[float] = None
     # mm Hg.
     sbp_with_hypertension: Fall = NO_FALL
     sbp_without_hypertension: Fall = NO_FALL
@@ -184,15 +182,30 @@ class RiskFactorEffect:
     def __post_init__(self) -> None:
         if self.ldl_share != NO_FALL and self.ldl_mg_dl != NO_FALL:
             raise ValueError(f"{self.evidence}: LDL falls by a share or by an amount")
+        if (self.ldl_split is None) != (self.ldl_mg_dl_above is None):
+            raise ValueError(
+                f"{self.evidence}: a second fall needs the LDL it starts at"
+            )
+        # ``ldl_without_items`` counts on it.
+        if (
+            self.ldl_mg_dl_above is not None
+            and self.ldl_mg_dl_above.centre < self.ldl_mg_dl.centre
+        ):
+            raise ValueError(
+                f"{self.evidence}: the fall must be larger above the split"
+            )
         if (self.dose_mg is None) != (self.full_dose_mg is None):
             raise ValueError(f"{self.evidence}: a dose needs the full dose beside it")
 
     @property
-    def lowers_ldl(self) -> bool:
-        return self.ldl_share != NO_FALL or self.ldl_mg_dl != NO_FALL
+    def changes_ldl(self) -> bool:
+        return any(
+            fall not in (None, NO_FALL)
+            for fall in (self.ldl_share, self.ldl_mg_dl, self.ldl_mg_dl_above)
+        )
 
     @property
-    def lowers_pressure(self) -> bool:
+    def changes_pressure(self) -> bool:
         return NO_FALL != self.sbp_with_hypertension or (
             NO_FALL != self.sbp_without_hypertension
         )
@@ -225,6 +238,16 @@ def _magnesium(dose_mg: float) -> RiskFactorEffect:
     )
 
 
+# Ried 2013 (PMID 23590705), table 4A, prints LDL by the average level that a trial
+# started from: +3.51 mg/dL (-2.57 to 9.59) at or below 130 mg/dL and -9.05 (-15.19 to
+# -2.91) above it. The lower group holds Gardner 2007 (PMID 17325296), with 46% of its
+# weight, and that trial took only people with an LDL of 130 to 190. So it is in the upper
+# group here. The rest is the paper's: the trials' figures (figure 4) and the pooling
+# (DerSimonian-Laird), which give the paper's own numbers for its own groups.
+GARLIC_LDL_SPLIT = 130.0
+GARLIC_LDL_UP_TO_SPLIT = Fall(-0.48, _sd(-8.79, 7.83))
+GARLIC_LDL_ABOVE_SPLIT = Fall(8.09, _sd(1.88, 14.29))
+
 RISK_FACTOR_EFFECTS: dict[str, RiskFactorEffect] = {
     # Law 2003 (PMC162260), table 2: 1.84 mmol/L (1.74 to 1.94) off 4.8. The interval is
     # 1.1 points of the spread. Registered judgment: the rest, for differences between
@@ -232,15 +255,15 @@ RISK_FACTOR_EFFECTS: dict[str, RiskFactorEffect] = {
     "statin_5mg": RiskFactorEffect(
         evidence="rosuvastatin_5mg", ldl_share=Fall(0.38, 0.03)
     ),
-    # LDL: 9 ± 6 mg/dL in people with a total cholesterol above 200 mg/dL (Ried 2013, PMID
-    # 23590705). The abstract doesn't say what the 6 is. It counts as a standard deviation,
-    # the wider reading. Registered judgment: 130 mg/dL as the LDL from which it
-    # counts. Pressure: Ried 2016 (PMID 26764326) with hypertension, and Ried 2008
-    # (PMC2442048, figure 3B) without.
+    # LDL: see above. Registered judgments: the group of Gardner 2007, and that a limit
+    # between trials holds for a person. Pressure: Ried 2016 (PMID 26764326) with
+    # hypertension, and Ried 2008 (PMC2442048, figure 3B) without. Ried 2016 calls its 2.2
+    # a standard error. It may be half an interval, so the spread is the wider reading.
     "garlic_1200": RiskFactorEffect(
         evidence="garlic",
-        ldl_mg_dl=Fall(9.0, 6.0),
-        ldl_from=130.0,
+        ldl_mg_dl=GARLIC_LDL_UP_TO_SPLIT,
+        ldl_mg_dl_above=GARLIC_LDL_ABOVE_SPLIT,
+        ldl_split=GARLIC_LDL_SPLIT,
         sbp_with_hypertension=Fall(8.7, 2.2),
         sbp_without_hypertension=Fall(2.28, _sd(-0.05, 4.61)),
     ),
@@ -273,20 +296,18 @@ def _check_ldl(ldl: float) -> None:
         raise ValueError("an LDL level must be a number from zero up")
 
 
-def _central_factor(ldl: float, effect: RiskFactorEffect) -> float:
-    """What the centre of one effect leaves of LDL, whatever its own level is."""
-    if ldl == 0.0:
-        return 1.0
-    return max(1.0 - effect.ldl_share.centre - effect.ldl_mg_dl.centre / ldl, 0.0)
+def _is_above_split(ldl: float, effect: RiskFactorEffect) -> bool:
+    """The small allowance keeps rounding from deciding it."""
+    return effect.ldl_split is not None and ldl > effect.ldl_split + 1e-9
 
 
-def ldl_fall_counts(ldl: float, effects: Sequence[RiskFactorEffect]) -> list[bool]:
-    """Whether each effect's fall in LDL has its centre at this level without any of them.
+def _amount(effect: RiskFactorEffect, above: bool) -> Fall:
+    return effect.ldl_mg_dl_above if above else effect.ldl_mg_dl
 
-    The small allowance keeps rounding from deciding it.
-    """
-    _check_ldl(ldl)
-    return [ldl >= effect.ldl_from - 1e-9 for effect in effects]
+
+def _left_of_ldl(ldl: float, share: float, amount: float) -> float:
+    """The part of LDL that is left after a fall by a share or by so many mg/dL."""
+    return 1.0 if ldl == 0.0 else max(1.0 - share - amount / ldl, 0.0)
 
 
 def ldl_with_items(ldl: float, effects: Sequence[RiskFactorEffect]) -> float:
@@ -295,44 +316,57 @@ def ldl_with_items(ldl: float, effects: Sequence[RiskFactorEffect]) -> float:
     Judgment: a fall of so many mg/dL is a share of the LDL without the items. So all
     falls multiply, their order makes no difference, and LDL can't fall below zero.
     """
+    _check_ldl(ldl)
     return ldl * math.prod(
-        _central_factor(ldl, effect)
-        for effect, counts in zip(effects, ldl_fall_counts(ldl, effects))
-        if counts
+        _left_of_ldl(
+            ldl,
+            effect.ldl_share.centre,
+            _amount(effect, _is_above_split(ldl, effect)).centre,
+        )
+        for effect in effects
     )
 
 
 def ldl_without_items(measured: float, in_use: Sequence[RiskFactorEffect]) -> float:
     """The LDL (mg/dL) at which these items would leave the measured level.
 
-    It takes the centre of every effect. Two levels can fit when an effect counts only
-    from some LDL up: with 125 mg/dL measured, garlic may have done nothing or have
-    taken 9 mg/dL off 134. The lower one counts then (judgment).
+    It takes the centre of every effect. Two levels can fit an effect that is larger
+    above some LDL: with 125 mg/dL measured, garlic may have changed 124.5 a little or
+    have taken 8 mg/dL off 133. The lower one counts then (judgment).
     """
     _check_ldl(measured)
     if measured == 0.0:
         return measured
-    counts = [effect.ldl_from == 0.0 for effect in in_use]
+    above = [False] * len(in_use)
     while True:
-        ldl = _solve_ldl(measured, [e for e, on in zip(in_use, counts) if on])
-        # More LDL can only make more effects count, so this ends.
-        now = ldl_fall_counts(ldl, in_use)
-        if now == counts:
+        ldl = _solve_ldl(
+            measured,
+            [effect.ldl_share.centre for effect in in_use],
+            [
+                _amount(effect, is_above).centre
+                for effect, is_above in zip(in_use, above)
+            ],
+        )
+        # A larger fall means more LDL without it, so this ends.
+        now = [_is_above_split(ldl, effect) for effect in in_use]
+        if now == above:
             return ldl
-        counts = now
+        above = now
 
 
-def _solve_ldl(measured: float, effects: Sequence[RiskFactorEffect]) -> float:
-    """The LDL that these effects, all at their centres, bring to ``measured``."""
-    amounts = [effect.ldl_mg_dl.centre for effect in effects if effect.ldl_mg_dl.centre]
-    low = measured / math.prod(1.0 - effect.ldl_share.centre for effect in effects)
-    high = low + sum(amounts)
+def _solve_ldl(
+    measured: float, shares: Sequence[float], amounts: Sequence[float]
+) -> float:
+    """The LDL that falls by these shares and amounts bring to ``measured``."""
+    after_shares = measured / math.prod(1.0 - share for share in shares)
+    amounts = [amount for amount in amounts if amount]
     if len(amounts) < 2:
-        return high
+        return max(after_shares + sum(amounts), 0.0)
+    low, high = 0.0, after_shares + sum(max(amount, 0.0) for amount in amounts)
     for _ in range(100):
         middle = 0.5 * (low + high)
-        left = middle * math.prod(_central_factor(middle, e) for e in effects)
-        if left < measured:
+        left = middle * math.prod(_left_of_ldl(middle, 0.0, a) for a in amounts)
+        if left < after_shares:
             low = middle
         else:
             high = middle
@@ -347,17 +381,16 @@ def ldl_fall_draws(
     ldl: float, effects: Sequence[RiskFactorEffect], n: int
 ) -> np.ndarray:
     """How far LDL (mg/dL) falls with all these items together, from ``ldl``."""
+    _check_ldl(ldl)
     if ldl == 0.0:
         return np.zeros(n)
     left = np.ones(n)
-    for effect, counts in zip(effects, ldl_fall_counts(ldl, effects)):
-        if not effect.lowers_ldl:
+    for effect in effects:
+        if not effect.changes_ldl:
             continue
-        share, amount = effect.ldl_share, effect.ldl_mg_dl
-        if not counts:
-            share, amount = replace(share, centre=0.0), replace(amount, centre=0.0)
         name = f"{effect.evidence}:ldl"
-        fall = _draw(share, name, n) + _draw(amount, name, n) / ldl
+        amount = _amount(effect, _is_above_split(ldl, effect))
+        fall = _draw(effect.ldl_share, name, n) + _draw(amount, name, n) / ldl
         left = left * np.clip(1.0 - fall, 0.0, None)
     return ldl * (1.0 - left)
 
@@ -365,13 +398,13 @@ def ldl_fall_draws(
 def _pressure_effects(
     effects: Sequence[RiskFactorEffect],
 ) -> list[tuple[RiskFactorEffect, float]]:
-    """Each estimate that lowers pressure once, and the part of its fall that counts.
+    """Each estimate that changes pressure once, and the part of its fall that counts.
 
     The doses of one estimate add up, and together they get its whole fall at most.
     """
     once: dict[str, tuple[RiskFactorEffect, float]] = {}
     for effect in effects:
-        if not effect.lowers_pressure:
+        if not effect.changes_pressure:
             continue
         if effect.dose_mg is None or effect.full_dose_mg is None:
             once[effect.evidence] = effect, 1.0
@@ -629,7 +662,7 @@ def _active_sets(
 def _risk_draws(
     members: tuple[Member, ...], setting: RiskSetting, life: VascularYears, seed: int
 ) -> np.ndarray:
-    """The answers are kept, and nobody can write to them.
+    """The answers are kept, so nobody can write to them.
 
     Each rests on its arguments and the constants of this file. ``life`` has what the
     model's tables say about each year, so an answer from other tables is never used.
@@ -662,15 +695,15 @@ def _risk_draws(
             discount_rate=setting.discount_rate,
             random_state=seed,
         )
-    draws.setflags(write=False)
-    return draws
+    return immutable_draws(draws)
 
 
 def risk_draws(members: Iterable[Member], setting: RiskSetting) -> np.ndarray:
     """What these items are worth together through LDL and pressure, by simulation.
 
     One item gives the draws that the engine gives it, before harms. In each simulation
-    all items take the same slopes and quality of life, and an item the same fall.
+    all items take the same slopes and quality of life, and an item the same fall. An item
+    that adds nothing, because another one covers it, leaves every draw as it is.
     """
     ages, base_qx = baseline_death_rates(
         setting.age,
@@ -683,21 +716,6 @@ def risk_draws(members: Iterable[Member], setting: RiskSetting) -> np.ndarray:
         setting,
         vascular_years(ages, base_qx),
         RISK_FACTOR_SEED,
-    )
-
-
-def shared_risk_draws(members: Iterable[Member], setting: RiskSetting) -> np.ndarray:
-    """What to add to the items' own draws for the risk factors that they share.
-
-    Their value together less what each counts alone, simulation by simulation. It is
-    zero for one item. For more it is mostly below zero: each further fall starts from
-    a lower level and a lower risk.
-    """
-    members = _each_item_once(members)
-    if len(members) < 2:
-        return np.zeros(setting.n_draws)
-    return risk_draws(members, setting) - sum(
-        risk_draws([member], setting) for member in members
     )
 
 

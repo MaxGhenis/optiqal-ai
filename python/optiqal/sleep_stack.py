@@ -236,6 +236,7 @@ class SleepStackEvaluator:
             context.overlap_mode,
         )
         self.estimates_by_id = dict(estimates_by_id)
+        # Without the part through LDL and blood pressure, which counts once per state.
         self.draws = {item_id: self._item_draws(item_id) for item_id in all_ids}
         self.cost = {
             item_id: float(
@@ -264,7 +265,7 @@ class SleepStackEvaluator:
     def _item_draws(
         self, item_id: str, covered_shares: Mapping[str, float] | None = None
     ) -> np.ndarray:
-        return pgu.latent_protocol_item_draws(
+        return pgu.item_draws_in_state(
             item_id,
             self.estimates_by_id[item_id],
             legacy_entry=self.interactions.legacy_entry(item_id),
@@ -277,7 +278,7 @@ class SleepStackEvaluator:
             np.mean(
                 self.draws[item_id]
                 if qaly_draws is None
-                else qaly_draws.without_dose_bands()
+                else qaly_draws.without_risk_factors().without_dose_bands()
             )
         )
 
@@ -655,7 +656,8 @@ def optimize_sleep_stack(
             "(at most one item per exclusive group) is valued as a full protocol "
             "state with every other current item held fixed. State value = paired "
             "latent draws of all items, less any harm that another item already "
-            "bears, + expected_stack_interaction_qaly on the full id list, "
+            "bears and with one value for their combined change in cholesterol and "
+            "blood pressure, + expected_stack_interaction_qaly on the full id list, "
             "identical to evaluate_protocol_state."
         ),
         "perspective": perspective or _default_perspective(context, cost_overrides),

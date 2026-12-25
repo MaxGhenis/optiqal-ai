@@ -12,7 +12,7 @@ import os
 import sqlite3
 import time
 from collections.abc import Collection, Iterable, Mapping
-from copy import copy, deepcopy
+from copy import copy
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -28,14 +28,13 @@ from .cardiometabolic import (
     PREDIABETES_HBA1C,
     RISK_FACTOR_EFFECTS,
     RISK_FACTOR_SEED,
+    Member,
     RiskFactorPerson,
     RiskFactorPlan,
     RiskSetting,
     central_falls,
     estimate_payload,
-    from_estimate_payload,
     has_diabetes,
-    ldl_fall_counts,
     ldl_without_items,
     risk_draws,
     statin_harms,
@@ -65,6 +64,7 @@ from .intervention import (
     InteractionRule,
     Intervention,
     MortalityEffect,
+    immutable_draws,
     item_interaction_rules,
 )
 from .priors import load_priors
@@ -107,7 +107,11 @@ from .self_report import (
     self_reported_routine_from_env,
     self_reported_routine_from_payload,
 )
-from .simulate import simulate_qaly_profile_vectorized, stable_random_seed
+from .simulate import (
+    QalyDraws,
+    simulate_qaly_profile_vectorized,
+    stable_random_seed,
+)
 from .sleep import (
     DURATION_THRESHOLD_SD_H,
     AirwayContributorEstimate,
@@ -1902,32 +1906,23 @@ def rank_preserving_latent_draws(
     return reordered
 
 
-def _latent_order(
-    item_id: str,
-    estimate: Mapping[str, Any],
-    draws: np.ndarray,
-    legacy_entry: CatalogEntry | None,
-) -> np.ndarray:
-    """The item's draws in the order that pairs them with the other items'.
+def in_latent_order_beside_risk_factors(item_id: str, draws: QalyDraws) -> QalyDraws:
+    """The draws of a cholesterol or blood-pressure item, paired with the other items'.
 
-    What it gains through LDL or blood pressure stays in the order of its simulations.
-    There the items share the slopes, and a stack takes the item's own draws off its
-    combined value simulation by simulation. The item's score orders the rest of it, as
-    it orders all of any other item. The draws themselves stay the same ones.
+    What it gains through LDL or pressure stays in the order of its simulations, because
+    the items share the slopes there. The item's score orders the rest, as it orders all
+    of any other item. One order moves every other part, so a harm stays the size it was
+    drawn with. The estimate itself is made of these draws, and nothing orders them again.
     """
-    score = latent_protocol_item_score(item_id, entry=legacy_entry)
-    if estimate.get("risk_factors"):
-        member, setting = from_estimate_payload(item_id, estimate["risk_factors"])
-        own = risk_draws([member], setting)
-        score = own + rank_preserving_latent_draws(draws - own, score)
-    return rank_preserving_latent_draws(draws, score)
-
-
-def _read_only(draws: np.ndarray) -> np.ndarray:
-    """A view that nobody can write through, for draws that are used again."""
-    view = draws.view()
-    view.setflags(write=False)
-    return view
+    others = draws.without_risk_factors()
+    simulation = np.empty(len(others.rest), dtype=int)
+    simulation[np.argsort(latent_protocol_item_score(item_id), kind="mergesort")] = (
+        np.argsort(others.net(), kind="mergesort")
+    )
+    return replace(
+        others.each(lambda part: part[simulation]),
+        risk_factor_gain=draws.risk_factor_gain,
+    )
 
 
 def latent_protocol_item_draws(
@@ -1940,12 +1935,20 @@ def latent_protocol_item_draws(
     """Pair draws, keeping the restored legacy tag ordering in its own cache.
 
     ``covered_shares`` is what the rest of the stack covers of the item's dose-band
-    charges. The item is then paired by the draws that are left. Kept draws are
-    read-only, and are used again only for the draws and the order they were made from.
+    charges. The item is then paired by the draws that are left. Kept draws can't be
+    changed, and are used again only for the draws and the order they were made from.
+
+    An item with ``risk_factors`` was put in its order when it was estimated
+    (``in_latent_order_beside_risk_factors``). That one order holds in either mode.
     """
+    if estimate.get("risk_factors"):
+        if covered_shares:
+            return estimate["_qaly_draws"].net(covered_shares)
+        return estimate["_total_draws"]
     if covered_shares:
-        return _latent_order(
-            item_id, estimate, estimate["_qaly_draws"].net(covered_shares), legacy_entry
+        return rank_preserving_latent_draws(
+            estimate["_qaly_draws"].net(covered_shares),
+            latent_protocol_item_score(item_id, entry=legacy_entry),
         )
     # Synthetic callers may supply already-paired arrays without standalone
     # draws. Preserve their existing contract in either overlap mode.
@@ -1958,23 +1961,39 @@ def latent_protocol_item_draws(
     )
     # A later sensitivity may restore legacy sedation tags after an earlier
     # legacy-overlap evaluation; it needs a new latent ordering.
-    order = (
-        estimate.get("risk_factors"),
-        legacy_entry
-        and (
-            public_display_category(legacy_entry),
-            tuple(sorted(set(legacy_entry.benefit_tags))),
-            tuple(sorted(set(legacy_entry.interaction_tags))),
-        ),
+    order = legacy_entry and (
+        public_display_category(legacy_entry),
+        tuple(sorted(set(legacy_entry.benefit_tags))),
+        tuple(sorted(set(legacy_entry.interaction_tags))),
     )
     source = estimate["_total_draws"]
     kept_source, kept_order = estimate.get(f"{cache_key}_made_from", (None, None))
     if kept_source is not source or kept_order != order:
-        estimate[cache_key] = _read_only(
-            _latent_order(item_id, estimate, source, legacy_entry)
+        score = latent_protocol_item_score(item_id, entry=legacy_entry)
+        estimate[cache_key] = immutable_draws(
+            rank_preserving_latent_draws(source, score)
         )
-        estimate[f"{cache_key}_made_from"] = (source, deepcopy(order))
+        estimate[f"{cache_key}_made_from"] = (source, order)
     return estimate[cache_key]
+
+
+def item_draws_in_state(
+    item_id: str,
+    estimate: dict[str, Any],
+    *,
+    legacy_entry: CatalogEntry | None = None,
+    covered_shares: Mapping[str, float] | None = None,
+) -> np.ndarray:
+    """What an item brings to a state by itself.
+
+    Its part through LDL or blood pressure isn't in that. A state counts that part once
+    for all its items (``ProtocolInteractionEvaluator.shared_draws``).
+    """
+    if estimate.get("risk_factors"):
+        return estimate["_qaly_draws"].without_risk_factors().net(covered_shares)
+    return latent_protocol_item_draws(
+        item_id, estimate, legacy_entry=legacy_entry, covered_shares=covered_shares
+    )
 
 
 def _listed_protocol_entries(path: Path) -> dict[str, dict[str, Any]]:
@@ -3390,19 +3409,16 @@ def ldl_text(person: RiskFactorPerson) -> str:
             "mg/dL, the average of US adults."
         )
     text = f"Your LDL cholesterol was measured as {person.ldl_measured:g} mg/dL"
-    effects = [RISK_FACTOR_EFFECTS[item_id] for item_id in person.items_in_use]
-    lowered_by = [
+    changed_by = [
         CATALOG[item_id].name
-        for item_id, effect, counts in zip(
-            person.items_in_use, effects, ldl_fall_counts(person.ldl, effects)
-        )
-        if effect.lowers_ldl and counts
+        for item_id in person.items_in_use
+        if RISK_FACTOR_EFFECTS[item_id].changes_ldl
     ]
-    if not lowered_by:
+    if not changed_by:
         return f"{text}."
     return (
-        f"{text} with {' and '.join(lowered_by)} in use. Without that it would be about "
-        f"{person.ldl:.0f} mg/dL, where the model starts."
+        f"{text}. The model assumes that you took {' and '.join(changed_by)} then. "
+        f"Without that it would be about {person.ldl:.0f} mg/dL, where the model starts."
     )
 
 
@@ -3480,8 +3496,8 @@ RISK_SLOPE_SOURCES = (
 SURROGATE_NOTE = (
     "The estimate turns such a fall into fewer vascular deaths and heart attacks at the "
     "rate that statin and blood-pressure trials found. It leaves out non-fatal strokes "
-    "and stent or bypass operations, which makes it too low. It counts a fall in full "
-    "from the first day, which makes it too high."
+    "and stent or bypass operations, which by itself makes it too low. It counts a fall "
+    "in full from the first day, which by itself makes it too high."
 )
 
 
@@ -3787,11 +3803,11 @@ def build_specs(
                     "with normal pressure. It lowered LDL cholesterol by 5.9 mg/dL within 2 "
                     "to 12 weeks. "
                     f"{SURROGATE_NOTE} COSMOS, the outcome trial of a cocoa extract in men "
-                    "from 60 and women from 65, counted 0.90 times as many cardiovascular "
-                    "events (0.78 to 1.02). That was its primary outcome and not "
-                    "significant. Cardiovascular deaths, a secondary outcome, were 0.73 "
-                    "times as many (0.54 to 0.98). The model uses neither, because it "
-                    "values every cholesterol and blood-pressure item in the same way."
+                    "from 60 and women from 65, found a hazard ratio of 0.90 (0.78 to "
+                    "1.02) for cardiovascular events. That was its primary outcome and "
+                    "not significant. For cardiovascular deaths, a secondary outcome, it "
+                    "was 0.73 (0.54 to 0.98). The model uses neither, because it values "
+                    "every cholesterol and blood-pressure item in the same way."
                 ),
                 sources=(
                     "https://pmc.ncbi.nlm.nih.gov/articles/PMC6478304/",
@@ -3863,17 +3879,21 @@ def build_specs(
                     "In trials garlic lowered systolic pressure by 8.7 mm Hg in people with "
                     "hypertension. With normal pressure the evidence is thin: 2.3 mm Hg in "
                     "six small trials with 282 people, which was not significant, and "
-                    "another review found no fall. LDL cholesterol fell by 9 mg/dL in people "
-                    "with high total cholesterol. The estimate counts that when LDL without "
-                    "any of these items is 130 mg/dL or more. Those trials measured "
-                    "pressure and cholesterol, and not heart attacks or deaths. "
-                    f"{SURROGATE_NOTE}"
+                    "another review found no fall. LDL cholesterol fell by 8 mg/dL in "
+                    "trials that started above 130 mg/dL on average, and it didn't fall in "
+                    "those that started lower. So the estimate counts that fall when LDL "
+                    "without any of these items is above 130 mg/dL. A six-month trial in "
+                    "192 people who started at 130 to 190 mg/dL is against it: raw garlic, "
+                    "garlic powder and aged garlic extract had no effect on their LDL. "
+                    "These trials measured pressure and cholesterol, and not heart attacks "
+                    f"or deaths. {SURROGATE_NOTE}"
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/26764326/",
                     "https://pmc.ncbi.nlm.nih.gov/articles/PMC2442048/",
                     "https://pubmed.ncbi.nlm.nih.gov/19017826/",
                     "https://pubmed.ncbi.nlm.nih.gov/23590705/",
+                    "https://pubmed.ncbi.nlm.nih.gov/17325296/",
                     *RISK_SLOPE_SOURCES,
                 ),
             ),
@@ -4595,8 +4615,8 @@ def build_additional_specs(
                     "takes that rate, and not the result of any one trial. It charges the "
                     "new diabetes that statins cause and, once for a person who starts, "
                     "their muscle symptoms. It leaves out non-fatal strokes and stent or "
-                    "bypass operations, which makes it too low. It counts the fall in full "
-                    "from the first day, which makes it too high."
+                    "bypass operations, which by itself makes it too low. It counts the "
+                    "fall in full from the first day, which by itself makes it too high."
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/22607822/",
@@ -5551,10 +5571,10 @@ def simulate_structured_qaly(
             else plan.mortality(N_SIMULATIONS)
         ),
         heart_attacks=None if plan is None else plan.heart_attacks(N_SIMULATIONS),
-        harm_model=[
-            *guarded_harm_effects(item_id, catalog_entry.harm_effects),
-            *resolved.harm_effects,
-        ],
+        # A harm of the spec needs a source or a registration as much as the catalog's.
+        harm_model=guarded_harm_effects(
+            item_id, [*catalog_entry.harm_effects, *resolved.harm_effects]
+        ),
         interaction_tags=list(catalog_entry.interaction_tags),
         interaction_rules=guarded_interaction_rules(catalog_entry.interaction_rules),
         # Randomized trials measured the slopes and the changes, so there is no
@@ -5878,16 +5898,17 @@ def estimate_item(
     # Paired same-seed counterfactual isolates the direct-HR mortality leg.
     # Harms and baseline sleep hazard are unchanged. Avoid a second simulation
     # when the guarded sleep relief has no mortality pathway.
-    direct_mortality_qaly = mortality_qaly
+    without_relief = simulated
     if sleep_mortality_hr_multiplier != 1.0:
-        direct_mortality_qaly = simulate_structured_qaly(
+        without_relief = simulate_structured_qaly(
             spec,
             item["id"],
             sleep_estimate=sleep_estimate,
             profile=context.profile,
             active_interaction_tags=active_interaction_tags,
             include_sleep_relief=False,
-        )["mortality_qaly"]
+        )
+    direct_mortality_qaly = without_relief["mortality_qaly"]
     sleep_mortality_qaly = mortality_qaly - direct_mortality_qaly
     sleep_qol_qaly = sleep_qol_annual * discount_factor(resolved.qol_years)
     sleep_overlap = {
@@ -5943,12 +5964,37 @@ def estimate_item(
     )
     qol_qaly = float(np.mean(general_qol_draws + sleep_qol_draws))
     # What an item gains through LDL or blood pressure composes by itself
-    # (``cardiometabolic.shared_risk_qaly``), so the overlap pools don't see it.
+    # (``cardiometabolic.risk_draws``), so the overlap pools don't see it.
     pooled_mortality_qaly = max(direct_mortality_qaly, 0.0) if plan is None else 0.0
     # Deaths that better sleep prevents must not hide the ones the item causes.
     mortality_gain_qaly = pooled_mortality_qaly + max(sleep_mortality_qaly, 0.0)
     benefit_qaly = mortality_gain_qaly + max(qol_qaly - general_loss_qaly, 0.0)
     qaly_draws = simulated["qaly_draws"].plus(general_qol_draws).plus(sleep_qol_draws)
+    risk_factors = None
+    if plan is not None:
+        setting = RiskSetting(
+            ldl=plan.person.ldl,
+            hypertension=plan.person.hypertension,
+            age=context.profile.age,
+            sex=context.profile.sex,
+            mortality_multiplier=get_baseline_mortality_multiplier(context.profile),
+            hazard_multiplier=sleep_baseline_hazard_multiplier,
+            discount_rate=QALY_DISCOUNT_RATE,
+            n_draws=N_SIMULATIONS,
+        )
+        risk_factors = estimate_payload(plan, setting, years=resolved.qol_years)
+        if without_relief is not simulated:
+            # The deaths that better sleep prevents aren't in a stack's combined value.
+            qaly_draws = qaly_draws.plus(
+                qaly_draws.risk_factor_gain
+                - without_relief["qaly_draws"].risk_factor_gain
+            )
+        # As a stack works it out, so that it is the same number in both.
+        member = Member(item["id"], plan.effect, resolved.qol_years)
+        qaly_draws = in_latent_order_beside_risk_factors(
+            item["id"],
+            replace(qaly_draws, risk_factor_gain=risk_draws([member], setting)),
+        )
     total_draws = qaly_draws.net()
     total_qaly = float(np.mean(total_draws))
     p_benefit = float(np.mean(total_draws > 0))
@@ -6116,25 +6162,12 @@ def estimate_item(
     }
     if resolved.model_details is not None:
         estimate["assumptions"]["model_details"] = resolved.model_details
-    if plan is not None:
-        estimate["risk_factors"] = estimate_payload(
-            plan,
-            RiskSetting(
-                ldl=plan.person.ldl,
-                hypertension=plan.person.hypertension,
-                age=context.profile.age,
-                sex=context.profile.sex,
-                mortality_multiplier=get_baseline_mortality_multiplier(context.profile),
-                hazard_multiplier=sleep_baseline_hazard_multiplier,
-                discount_rate=QALY_DISCOUNT_RATE,
-                n_draws=N_SIMULATIONS,
-            ),
-            years=resolved.qol_years,
-        )
+    if risk_factors is not None:
+        estimate["risk_factors"] = risk_factors
     if include_draws:
         # Paired draws are made from them and kept, so nobody can write to them.
-        estimate["_total_draws"] = _read_only(total_draws)
-        estimate["_qaly_draws"] = qaly_draws
+        estimate["_total_draws"] = immutable_draws(total_draws)
+        estimate["_qaly_draws"] = qaly_draws.immutable()
         estimate["_sleep_overlap"] = sleep_overlap
         estimate["_non_sleep_benefit_overlap_qaly"] = estimate["non_sleep_benefit_qaly"]
         estimate["_benefit_overlap_qaly"] = benefit_qaly
@@ -6165,8 +6198,8 @@ def estimates_in_stack(
         if draws is None or draws.starting_charge is None:
             continue
         uncharged = -float(np.mean(draws.starting_charge))
-        draws = draws.once_started()
-        total_draws = draws.net()
+        draws = draws.once_started().immutable()
+        total_draws = immutable_draws(draws.net())
         in_stack[item_id] = {
             # Not the latent draws that a state may have kept.
             **{k: v for k, v in in_stack[item_id].items() if "_latent_" not in k},
@@ -6275,7 +6308,7 @@ def evaluate_protocol_state(
     uncharged_start_qaly = 0.0
     for item_id in sorted_ids:
         estimate = estimates_by_id[item_id]
-        draws += latent_protocol_item_draws(
+        draws += item_draws_in_state(
             item_id,
             estimate,
             legacy_entry=interactions.legacy_entry(item_id),

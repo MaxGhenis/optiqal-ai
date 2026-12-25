@@ -182,6 +182,12 @@ class Distribution:
             return (self.params["min"] + self.params["max"]) / 2
 
 
+def immutable_draws(draws: np.ndarray) -> np.ndarray:
+    """A copy that nobody can write to, or make writable again."""
+    draws = np.asarray(draws)
+    return np.frombuffer(draws.tobytes(), dtype=draws.dtype)
+
+
 @dataclass(frozen=True, eq=False)
 class PairedDraws:
     """A quantity given by its draws, which stay paired with others of the same inputs.
@@ -194,9 +200,9 @@ class PairedDraws:
     type: Literal["paired"] = "paired"
 
     def __post_init__(self) -> None:
-        draws = np.array(self.draws, dtype=float)
-        draws.setflags(write=False)
-        object.__setattr__(self, "draws", draws)
+        object.__setattr__(
+            self, "draws", immutable_draws(np.asarray(self.draws, dtype=float))
+        )
 
     def sample(
         self,

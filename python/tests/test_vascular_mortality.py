@@ -265,8 +265,12 @@ def test_a_vascular_ratio_changes_only_the_vascular_part_of_each_year():
     np.testing.assert_allclose(draws.net(), gain, atol=1e-14)
 
 
-def split(ratio, applies_to="vascular", sleep=1.0):
-    result, _ = run(item(ratio, applies_to), global_intervention_hr_multiplier=sleep)
+def split(ratio, applies_to="vascular", sleep=1.0, timing=None, age=50, **fields):
+    effect = item(ratio, applies_to)
+    if timing:
+        effect = replace(effect, mortality=replace(effect.mortality, **timing))
+    person = population_average_profile(age, "male")
+    result, _ = run(effect, person, global_intervention_hr_multiplier=sleep, **fields)
     return (
         result.cvd_contribution,
         result.cancer_contribution,
@@ -274,20 +278,59 @@ def split(ratio, applies_to="vascular", sleep=1.0):
     )
 
 
-def test_the_reported_parts_are_those_of_the_survival_curve():
-    """A vascular ratio of 0.8 beside a ratio of 0.95 for all deaths, by hand."""
-    ages, _ = simulate.baseline_death_rates(PERSON.age, PERSON.sex)
-    share = np.mean([lifecycle.get_vascular_share(age) for age in ages])
-    vascular, other = share * (1 - 0.8 * 0.95), (1 - share) * (1 - 0.95)
-    expected = (vascular / (vascular + other), 0.0, other / (vascular + other))
-    assert split(0.8, sleep=0.95) == pytest.approx(expected)
+def split_by_hand(ratio, sleep, effect_by_year):
+    """The deaths that each of the two ratios changes, year by year."""
+    vascular = other = 0.0
+    alive = 1.0
+    for year, effect in enumerate(effect_by_year):
+        rate = lifecycle.get_mortality_rate(50 + year, "male")
+        share = lifecycle.get_vascular_share(50 + year)
+        vascular += alive * rate * effect * share * abs(1 - ratio * sleep)
+        other += alive * rate * effect * (1 - share) * abs(1 - sleep)
+        alive *= 1 - rate
+    return vascular / (vascular + other), 0.0, other / (vascular + other)
+
+
+@pytest.mark.parametrize("sleep", [0.95, 1.1])
+@pytest.mark.parametrize(
+    "fields, effect_by_year",
+    [
+        ({}, [1.0] * 50),
+        # Only the years with the item count, and a last year counts by its part.
+        ({"active_years": 1.0}, [1.0]),
+        ({"active_years": 2.5}, [1.0, 1.0, 0.5]),
+        # And only from when the effect starts.
+        (
+            {"active_years": 20.0, "timing": {"onset_delay": 5.0}},
+            [0.0] * 5 + [1.0] * 15,
+        ),
+    ],
+)
+def test_the_reported_parts_are_those_of_the_survival_curve(
+    fields, effect_by_year, sleep
+):
+    """A vascular ratio of 0.8 beside a ratio for all deaths, by hand."""
+    # At the ratio of 1.1 one part falls and the other rises. Each counts by its size.
+    expected = split_by_hand(0.8, sleep, effect_by_year)
+    assert split(0.8, sleep=sleep, **fields) == pytest.approx(expected)
+
+
+def test_the_reported_parts_are_nothing_when_nothing_changes():
+    # One year at 40, where 15% of deaths are vascular: 0.148 x 0.24 against 0.852 x 0.05.
+    first_year = split(0.8, sleep=0.95, age=40, active_years=1.0)
+    assert first_year[0] == pytest.approx(0.454, abs=1e-3)
+    # Nobody is followed past 100.
+    assert split(0.8, sleep=0.95, age=100) == (0.0, 0.0, 0.0)
     # More vascular deaths and no others: all of the change is vascular.
     assert split(1.3) == (1.0, 0.0, 0.0)
-    # One part falls and the other rises. Each counts by its size.
-    vascular, other = share * (1 - 0.8 * 1.1), (1 - share) * 0.1
-    expected = (vascular / (vascular + other), 0.0, other / (vascular + other))
-    assert split(0.8, sleep=1.1) == pytest.approx(expected)
     assert split(1.0) == (0.0, 0.0, 0.0)
+    assert split(0.8, sleep=0.95, active_years=0.0) == (0.0, 0.0, 0.0)
+    # A declared ratio of 1 is the same as draws that are all 1.
+    ones = PairedDraws(np.ones(N))
+    assert split(1.0, sleep=0.95) == pytest.approx(split(ones, sleep=0.95))
+    assert split(1.0, sleep=0.95)[0] == pytest.approx(
+        split_by_hand(1.0, 0.95, [1.0] * 50)[0]
+    )
     # An all-cause ratio keeps the split it had.
     assert sum(split(0.8, "all_cause")) == pytest.approx(1.0)
     assert min(split(0.8, "all_cause")) > 0

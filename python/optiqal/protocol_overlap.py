@@ -13,7 +13,7 @@ from .cardiometabolic import (
     Member,
     RiskSetting,
     from_estimate_payload,
-    shared_risk_draws,
+    risk_draws,
 )
 from .catalog import CATALOG, CatalogEntry
 from .profile import Profile, get_baseline_mortality_multiplier
@@ -39,7 +39,8 @@ class ProtocolInteractionEvaluator:
     effects, as they were when the evaluator was made.
 
     An item whose estimate has ``risk_factors`` gains through LDL cholesterol or blood
-    pressure. Such items are valued by their combined change, and the overlap pools get
+    pressure. The value of all such items' combined change counts once, in place of that
+    part of each item's own draws (``QalyDraws.risk_factor_gain``). The overlap pools get
     only what the item gains in other ways.
     """
 
@@ -175,7 +176,8 @@ class ProtocolInteractionEvaluator:
         if not read:
             return {}, None
         members = {item_id: member for item_id, (member, _) in read.items()}
-        # The items' own draws are taken off the stack's, so both must rest on the same.
+        # The combined value takes the place of the items' own, so both must rest on the
+        # same.
         setting = replace(
             next(iter(read.values()))[1],
             age=self._profile.age,
@@ -202,33 +204,46 @@ class ProtocolInteractionEvaluator:
     active_years = property(lambda self: self._active_years)
 
     def legacy_entry(self, item_id: str) -> CatalogEntry | None:
-        """The entry whose tags order the item's draws in the legacy mode."""
+        """The entry whose tags order the item's draws in the legacy mode.
+
+        An item with ``risk_factors`` keeps the order that its estimate gave it.
+        """
         if self.mode != "legacy_rank_retention":
             return None
         return self._tagged_catalog[item_id]
 
-    def risk_factor_draws(self, item_ids: Iterable[str]) -> np.ndarray | None:
-        """What to add to these items' own draws for the risk factors they share.
+    def _risk_ids(self, item_ids: Iterable[str]) -> tuple[str, ...]:
+        return tuple(sorted(self._risk_members.keys() & set(item_ids)))
 
-        Their value from the combined change in LDL and pressure, less what each counts
-        alone, simulation by simulation. None for fewer than two such items. The order
-        of the items makes no difference to it.
+    def risk_factor_draws(self, item_ids: Iterable[str]) -> np.ndarray | None:
+        """What these items are worth together through LDL and blood pressure.
+
+        A state counts it once, and leaves that part out of each item's own draws. None
+        if no item has such a part. The order of the items makes no difference to it.
         """
-        members = [
-            self._risk_members[item_id]
-            for item_id in self._risk_members.keys() & set(item_ids)
-        ]
-        if len(members) < 2 or self._risk_setting is None:
+        ids = self._risk_ids(item_ids)
+        if not ids or self._risk_setting is None:
             return None
-        return shared_risk_draws(members, self._risk_setting)
+        return risk_draws([self._risk_members[i] for i in ids], self._risk_setting)
 
     def risk_factor_qaly(self, item_ids: Iterable[str]) -> float:
         """The average of ``risk_factor_draws``. A search needs no more, so it's kept."""
-        ids = tuple(sorted(self._risk_members.keys() & set(item_ids)))
+        ids = self._risk_ids(item_ids)
         if ids not in self._risk_qaly:
             draws = self.risk_factor_draws(ids)
             self._risk_qaly[ids] = 0.0 if draws is None else float(np.mean(draws))
         return self._risk_qaly[ids]
+
+    def risk_factor_overlap_qaly(self, item_ids: Iterable[str]) -> float:
+        """That average less what each item counts alone.
+
+        It is mostly below zero: each further fall starts from a lower level and a lower
+        risk. A report shows it, and no draw is made from it.
+        """
+        ids = self._risk_ids(item_ids)
+        if len(ids) < 2:
+            return 0.0
+        return self.risk_factor_qaly(ids) - sum(self.risk_factor_qaly([i]) for i in ids)
 
     def covered_dose_shares(
         self, item_ids: list[str]
@@ -249,15 +264,20 @@ class ProtocolInteractionEvaluator:
         return self._covered[banded]
 
     def shared_qaly(self, item_ids: list[str]) -> float:
-        """``evaluate`` for items whose draws leave out what the stack covers."""
-        return self.evaluate(item_ids, details=False, refund_dose_bands=False)[0]
+        """The stack's rules and overlap pools, on average.
+
+        It is for items whose draws leave out what the stack covers of their dose bands,
+        and what it counts once through LDL and blood pressure. The latter isn't in it.
+        """
+        return self._rules_and_pools(item_ids, details=False, refund_dose_bands=False)[
+            0
+        ]
 
     def shared_draws(self, item_ids: list[str], n_draws: int) -> np.ndarray:
-        """``shared_qaly`` in each draw, and on average.
+        """What a state adds to the draws that its items bring by themselves.
 
-        A rule that is a guess has its spread. The combined change in LDL and pressure
-        has a draw of its own for each simulation, which belongs to that simulation of
-        the items' own draws. The rest is the same for all.
+        That is ``shared_qaly``, the spread of its rules that are guesses, and
+        ``risk_factor_draws``, simulation by simulation.
         """
         spread = guessed_rule_spread(
             item_ids,
@@ -269,25 +289,23 @@ class ProtocolInteractionEvaluator:
         )
         shared = np.full(n_draws, self.shared_qaly(item_ids)) + spread
         risk_factors = self.risk_factor_draws(item_ids)
-        if risk_factors is None:
-            return shared
-        return shared + (risk_factors - self.risk_factor_qaly(item_ids))
+        return shared if risk_factors is None else shared + risk_factors
 
     def charged_qaly(self, item_ids: list[str]) -> float:
-        """``shared_qaly`` and the average dose-band charges, each exposure once."""
+        """The average of ``shared_draws`` and the dose-band charges, each exposure once."""
         covered = self.covered_dose_shares(item_ids)
-        return self.shared_qaly(item_ids) + sum(
-            (1.0 - covered.get(item_id, {}).get(group, 0.0)) * charge
-            for item_id in item_ids
-            for group, charge in self.dose_band_harms.get(item_id, {}).items()
+        return (
+            self.shared_qaly(item_ids)
+            + self.risk_factor_qaly(item_ids)
+            + sum(
+                (1.0 - covered.get(item_id, {}).get(group, 0.0)) * charge
+                for item_id in item_ids
+                for group, charge in self.dose_band_harms.get(item_id, {}).items()
+            )
         )
 
-    def evaluate(
-        self,
-        item_ids: list[str],
-        *,
-        details: bool = True,
-        refund_dose_bands: bool = True,
+    def _rules_and_pools(
+        self, item_ids: list[str], *, details: bool, refund_dose_bands: bool
     ) -> tuple[float, list[dict]]:
         value, rows = expected_stack_interaction_qaly(
             item_ids=item_ids,
@@ -306,10 +324,17 @@ class ProtocolInteractionEvaluator:
             else:
                 sleep_value = self.sleep.interaction_qaly(item_ids)
             value += sleep_value
-        shared_risk = self.risk_factor_qaly(item_ids)
-        if shared_risk:
-            value += shared_risk
-            ids = sorted(self._risk_members.keys() & set(item_ids))
+        return value, rows
+
+    def evaluate(self, item_ids: list[str]) -> tuple[float, list[dict]]:
+        """What the items are worth together less the sum of their own values."""
+        value, rows = self._rules_and_pools(
+            item_ids, details=True, refund_dose_bands=True
+        )
+        overlap = self.risk_factor_overlap_qaly(item_ids)
+        if overlap:
+            value += overlap
+            ids = list(self._risk_ids(item_ids))
             rows.append(
                 {
                     "id": "risk_factors:ldl_and_blood_pressure",
@@ -320,8 +345,8 @@ class ProtocolInteractionEvaluator:
                     "requires_tags": [],
                     "matched_tag_count": len(ids),
                     "item_ids": ids,
-                    "penalty_qaly": shared_risk,
+                    "penalty_qaly": overlap,
                 }
             )
         rows.sort(key=lambda row: row["penalty_qaly"])
-        return value, rows if details else []
+        return value, rows

@@ -11,7 +11,7 @@ and :func:`simulate_qaly_profile_vectorized`) runs the one integrator in
 import hashlib
 import math
 from dataclasses import dataclass, field, replace
-from typing import Iterable, Literal, Mapping, Optional, Union
+from typing import Callable, Iterable, Literal, Mapping, Optional, Union
 
 import numpy as np
 
@@ -26,6 +26,7 @@ from .intervention import (
     HarmEffect,
     InteractionRule,
     Intervention,
+    immutable_draws,
     item_interaction_rules,
     validate_effect_timing,
 )
@@ -71,6 +72,10 @@ class QalyDraws:
     dose_band_charges: Mapping[str, np.ndarray] = field(default_factory=dict)
     # Zero or less. None if a start brings no harm of its own.
     starting_charge: Optional[np.ndarray] = None
+    # What comes from a ratio of vascular deaths and from heart attacks. None for an item
+    # without such effects. A stack counts this part once for all its items together, so
+    # each item brings only the rest of its draws.
+    risk_factor_gain: Optional[np.ndarray] = None
 
     def plus(self, qaly: Union[float, np.ndarray]) -> "QalyDraws":
         return replace(self, rest=self.rest + qaly)
@@ -79,18 +84,44 @@ class QalyDraws:
         """The draws of a person who already takes the item."""
         return replace(self, starting_charge=None)
 
+    def without_risk_factors(self) -> "QalyDraws":
+        """What the item brings to a stack that counts its risk factors' part itself."""
+        return replace(self, risk_factor_gain=None)
+
     def without_dose_bands(self) -> np.ndarray:
         """The draws without any dose band's charge."""
-        if self.starting_charge is None:
-            return self.rest
-        return self.rest + self.starting_charge
+        return replace(self, dose_band_charges={}).net()
 
     def net(self, covered_shares: Optional[Mapping[str, float]] = None) -> np.ndarray:
-        """The draws, charged the uncovered share (default: all) of each dose band."""
-        draws = self.without_dose_bands()
+        """The draws, charged the uncovered share (default: all) of each dose band.
+
+        The risk factors' part comes last, as a stack adds it.
+        """
+        draws = self.rest
+        if self.starting_charge is not None:
+            draws = draws + self.starting_charge
         for group, charge in self.dose_band_charges.items():
             draws = draws + (1.0 - (covered_shares or {}).get(group, 0.0)) * charge
+        if self.risk_factor_gain is not None:
+            draws = draws + self.risk_factor_gain
         return draws
+
+    def each(self, change: Callable[[np.ndarray], np.ndarray]) -> "QalyDraws":
+        """The same parts, each one changed."""
+
+        def changed(part: Optional[np.ndarray]) -> Optional[np.ndarray]:
+            return None if part is None else change(part)
+
+        return QalyDraws(
+            change(self.rest),
+            {group: change(part) for group, part in self.dose_band_charges.items()},
+            changed(self.starting_charge),
+            changed(self.risk_factor_gain),
+        )
+
+    def immutable(self) -> "QalyDraws":
+        """Copies that nobody can write to, for draws that others are made from."""
+        return self.each(immutable_draws)
 
 
 @dataclass
@@ -744,16 +775,18 @@ def vascular_qaly_by_year(
 
 
 def _vascular_split(
-    share: float, ratio: float, all_deaths_ratio: float
+    deaths: np.ndarray, shares: np.ndarray, ratio: float, all_deaths_ratio: float
 ) -> tuple[float, float]:
     """How much of a change in deaths is vascular, and how much is any other cause.
 
-    ``ratio`` changes the vascular ``share`` of deaths and ``all_deaths_ratio`` changes
-    all of them, as in survival. A rise and a fall count by their size, so the two parts
-    lie between 0 and 1 and add up to 1. Without any change both are 0.
+    ``deaths`` are the deaths of each year without the item, times the part of the
+    item's effect that the year has. ``ratio`` changes the vascular ``shares`` of them
+    and ``all_deaths_ratio`` changes all of them, as in survival. A rise and a fall
+    count by their size, so the two parts lie between 0 and 1 and add up to 1. Without
+    any change both are 0.
     """
-    vascular = share * abs(1.0 - all_deaths_ratio * ratio)
-    other = (1.0 - share) * abs(1.0 - all_deaths_ratio)
+    vascular = float(np.sum(deaths * shares)) * abs(1.0 - all_deaths_ratio * ratio)
+    other = float(np.sum(deaths * (1.0 - shares))) * abs(1.0 - all_deaths_ratio)
     total = vascular + other
     return (vascular / total, other / total) if total else (0.0, 0.0)
 
@@ -785,6 +818,14 @@ def _has_direct_mortality_effect(intervention: Intervention) -> bool:
     hazard_ratio = intervention.mortality.hazard_ratio
     return not (
         hazard_ratio.type == "point" and float(hazard_ratio.params["value"]) == 1.0
+    )
+
+
+def _has_risk_factor_gain(intervention: Intervention) -> bool:
+    """Whether a ratio of vascular deaths or of heart attacks is part of it, even of 1."""
+    mortality = intervention.mortality
+    return intervention.heart_attacks is not None or (
+        mortality is not None and mortality.applies_to == "vascular"
     )
 
 
@@ -1248,7 +1289,13 @@ def simulate_qaly_profile_vectorized(
             cost_discount_rate=cost_discount_rate,
             annual_persistence=persistence,
         )
-        return (zero, QalyDraws(np.zeros(n_simulations))) if return_qaly_gains else zero
+        if not return_qaly_gains:
+            return zero
+        nothing = np.zeros(n_simulations)
+        return zero, QalyDraws(
+            nothing,
+            risk_factor_gain=nothing if _has_risk_factor_gain(intervention) else None,
+        )
     years = np.arange(n_years)
 
     # Base mortality rates, discounts, cause fractions
@@ -1306,6 +1353,7 @@ def simulate_qaly_profile_vectorized(
                 adjusted_hrs * global_intervention_hr_multiplier, 1e-6, None
             )
     else:
+        own_hrs = np.ones(n_simulations)
         adjusted_hrs = np.full(
             n_simulations, max(global_intervention_hr_multiplier, 1e-6)
         )
@@ -1314,12 +1362,14 @@ def simulate_qaly_profile_vectorized(
     # What multiplies the death rate. A vascular ratio changes only the vascular part of
     # it, and the global multiplier still changes all of it.
     policy_hrs = adjusted_hrs
+    vascular_shares = _vascular_shares(ages)
     is_vascular = (
-        has_direct_mortality_effect and intervention.mortality.applies_to == "vascular"
+        intervention.mortality is not None
+        and intervention.mortality.applies_to == "vascular"
     )
     if is_vascular:
         policy_hrs = max(global_intervention_hr_multiplier, 1e-6) * (
-            1.0 + _vascular_shares(ages)[None, :] * (own_hrs[:, None] - 1.0)
+            1.0 + vascular_shares[None, :] * (own_hrs[:, None] - 1.0)
         )
 
     # Baseline survival (deterministic, same for all simulations)
@@ -1447,7 +1497,7 @@ def simulate_qaly_profile_vectorized(
         )
 
     heart_attack_draws = _view_heart_attacks(full_survival, full_curve)
-    qaly_gains = qaly_gains + heart_attack_draws
+    gains = qaly_gains + heart_attack_draws
     direct_harm_draws, interaction_harm_draws = _view_harms(full_survival, full_curve)
 
     def _charge(harms: list[_SampledHarm]) -> np.ndarray:
@@ -1465,11 +1515,21 @@ def simulate_qaly_profile_vectorized(
             starting_harms.append(harm)
         else:
             other_harms.append(harm)
-    qaly_draws = QalyDraws(
-        qaly_gains + _charge(other_harms) + interaction_harm_draws,
-        dose_band_charges,
-        _charge(starting_harms) if starting_harms else None,
-    )
+    other_harm_draws = _charge(other_harms)
+    starting_charge = _charge(starting_harms) if starting_harms else None
+    if _has_risk_factor_gain(intervention):
+        qaly_draws = QalyDraws(
+            other_harm_draws + interaction_harm_draws,
+            dose_band_charges,
+            starting_charge,
+            risk_factor_gain=gains,
+        )
+    else:
+        qaly_draws = QalyDraws(
+            gains + other_harm_draws + interaction_harm_draws,
+            dose_band_charges,
+            starting_charge,
+        )
     qaly_gains = qaly_draws.net()
 
     continuation_direct, continuation_interaction = _view_harms(
@@ -1497,7 +1557,8 @@ def simulate_qaly_profile_vectorized(
     if is_vascular:
         cancer_contrib = 0.0
         cvd_contrib, other_contrib = _vascular_split(
-            float(np.mean(_vascular_shares(ages))),
+            baseline_survival * base_qx * full_curve * effect_fraction,
+            vascular_shares,
             float(np.median(own_hrs)),
             max(global_intervention_hr_multiplier, 1e-6),
         )

@@ -861,16 +861,17 @@
         "dose_mg",
         "evidence",
         "full_dose_mg",
-        "ldl_from"
+        "ldl_split"
       ],
       "group": [
         "ldl_mg_dl",
+        "ldl_mg_dl_above",
         "ldl_share",
         "sbp_with_hypertension",
         "sbp_without_hypertension"
       ]
     },
-    "items[].risk_factors.effect.ldl_mg_dl | items[].risk_factors.effect.ldl_share | items[].risk_factors.effect.sbp_with_hypertension | items[].risk_factors.effect.sbp_without_hypertension": {
+    "items[].risk_factors.effect.ldl_mg_dl | items[].risk_factors.effect.ldl_mg_dl_above | items[].risk_factors.effect.ldl_share | items[].risk_factors.effect.sbp_with_hypertension | items[].risk_factors.effect.sbp_without_hypertension": {
       "catalog": [
         "centre",
         "sd"

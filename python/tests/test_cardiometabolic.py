@@ -217,12 +217,87 @@ def test_the_spreads_give_back_the_published_intervals():
         (cocoa.sbp_without_hypertension, (-0.84, 2.13)),
         (tea.ldl_mg_dl, (2.80, 6.31)),
         (garlic.sbp_without_hypertension, (-0.05, 4.61)),
+        (garlic.ldl_mg_dl, (-8.79, 7.83)),
+        (garlic.ldl_mg_dl_above, (1.88, 14.29)),
         (pill.sbp_with_hypertension, (0.38, 5.53)),
         (pill.sbp_without_hypertension, (-0.37, 1.54)),
     ):
         assert interval(fall.centre, fall.sd, 1.96) == pytest.approx(
             published, abs=0.02
         )
+
+
+# Ried 2013, figure 4: the change in LDL (mg/dL) and its 95% interval in each trial. The
+# two lists are the groups of table 4A, by the average LDL that a trial started from.
+GARLIC_TRIALS_ABOVE_130 = {
+    "Bordia 1981": (-13.40, -25.69, -1.11),
+    "Jain 1993": (-14.00, -35.54, 7.54),
+    "De Santos 1993": (-5.40, -22.24, 11.44),
+    "Simons 1995": (1.60, -8.16, 11.36),
+    "Neil 1996": (-0.40, -10.30, 9.50),
+    "Adler 1997": (-21.68, -51.39, 8.03),
+    "Yeh 1997": (-19.00, -37.07, -0.93),
+    "Berthold 1998": (0.04, -9.23, 9.31),
+    "Isaacsohn 1998": (4.00, -8.88, 16.88),
+    "Rahmani 1999": (-14.90, -32.03, 2.23),
+    "Superko 2000": (1.50, -10.57, 13.57),
+    "Kannar 2001": (-24.00, -47.46, -0.54),
+    "Peleg 2003": (2.90, -15.62, 21.42),
+    "Satitvipawee 2003": (-0.80, -10.84, 9.24),
+    "Tanamai 2004": (0.80, -10.90, 12.50),
+    "Ashraf 2005": (-27.50, -38.51, -16.49),
+    "Sobenin 2008": (-29.80, -49.22, -10.38),
+    "Sobenin 2010": (-21.90, -26.02, -17.78),
+}
+GARLIC_TRIALS_UP_TO_130 = {
+    "Phelps 1993": (-1.00, -27.22, 25.22),
+    "Zhang 2000": (2.70, -16.29, 21.69),
+    "Zhang 2001": (-5.90, -24.42, 12.62),
+    "Budoff 2004": (-25.10, -120.98, 70.78),
+    "Williams 2005": (4.60, -15.29, 24.49),
+    "Macan 2006": (4.20, -15.60, 24.00),
+    "Gardner 2007": (7.00, -1.92, 15.92),
+    "Han 2011": (-0.70, -22.22, 20.82),
+}
+
+
+def pooled(trials):
+    """The random-effects average of DerSimonian and Laird, and its standard error."""
+    change, low, high = np.array(list(trials.values())).T
+    variance = ((high - low) / (2 * 1.96)) ** 2
+    weight = 1 / variance
+    average = np.sum(weight * change) / weight.sum()
+    excess = np.sum(weight * (change - average) ** 2) - (len(change) - 1)
+    between = max(0.0, excess / (weight.sum() - np.sum(weight**2) / weight.sum()))
+    weight = 1 / (variance + between)
+    return np.sum(weight * change) / weight.sum(), weight.sum() ** -0.5
+
+
+def test_garlics_fall_in_ldl_is_the_papers_with_one_trial_in_its_right_group():
+    """Gardner 2007 took people with an LDL of 130 to 190, and is in the lower group."""
+    above, up_to = GARLIC_TRIALS_ABOVE_130, GARLIC_TRIALS_UP_TO_130
+    # The method gives what the paper prints for its own groups.
+    for trials, printed, low, high in (
+        ({**above, **up_to}, -6.41, -11.77, -1.05),
+        (above, -9.05, -15.19, -2.91),
+        (up_to, 3.51, -2.57, 9.59),
+    ):
+        change, error = pooled(trials)
+        assert change == pytest.approx(printed, abs=0.006)
+        assert (change - 1.96 * error, change + 1.96 * error) == pytest.approx(
+            (low, high), abs=0.012
+        )
+    gardner = {"Gardner 2007": up_to["Gardner 2007"]}
+    rest = {name: trial for name, trial in up_to.items() if name not in gardner}
+    garlic = EFFECTS["garlic_1200"]
+    assert garlic.ldl_split == 130.0
+    for trials, fall in (
+        (rest, garlic.ldl_mg_dl),
+        ({**above, **gardner}, garlic.ldl_mg_dl_above),
+    ):
+        change, error = pooled(trials)
+        assert fall.centre == pytest.approx(-change, abs=0.006)
+        assert fall.sd == pytest.approx(error, abs=0.006)
 
 
 def test_magnesium_counts_by_its_dose_up_to_that_of_the_trials():
@@ -267,6 +342,17 @@ def test_an_effect_is_a_share_of_ldl_or_an_amount():
     with pytest.raises(ValueError, match="by a share or by an amount"):
         cm.RiskFactorEffect(
             "made_up", ldl_share=cm.Fall(0.1, 0), ldl_mg_dl=cm.Fall(5, 1)
+        )
+
+
+def test_a_second_fall_needs_its_level_and_is_the_larger_one():
+    more, less = cm.Fall(5.0, 1.0), cm.Fall(4.0, 1.0)
+    for fields_ in ({"ldl_mg_dl_above": more}, {"ldl_split": 130.0}):
+        with pytest.raises(ValueError, match="a second fall needs the LDL"):
+            cm.RiskFactorEffect("made_up", ldl_mg_dl=less, **fields_)
+    with pytest.raises(ValueError, match="larger above the split"):
+        cm.RiskFactorEffect(
+            "made_up", ldl_mg_dl=more, ldl_mg_dl_above=less, ldl_split=130.0
         )
 
 
@@ -352,46 +438,59 @@ def test_a_level_below_zero_is_refused_everywhere():
         reader(0.0)
 
 
-def test_garlic_counts_from_its_level_up():
+def test_garlic_lowers_ldl_above_130_only():
     garlic, statin = EFFECTS["garlic_1200"], EFFECTS["statin_5mg"]
-    assert cm.ldl_with_items(129.9, [garlic]) == 129.9
-    assert cm.ldl_with_items(130.0, [garlic]) == pytest.approx(121.0)
+    assert cm.ldl_with_items(100.0, [garlic]) == pytest.approx(100.48)
+    assert cm.ldl_with_items(130.0, [garlic]) == pytest.approx(130.48)
+    assert cm.ldl_with_items(130.1, [garlic]) == pytest.approx(130.1 - 8.09)
     # The level is the one without any item, so a statin doesn't switch garlic off. The
-    # 9 mg/dL are a share of the 150, and that share comes off what the statin leaves.
+    # 8.09 mg/dL are a share of the 150, and that share comes off what the statin leaves.
     assert cm.ldl_with_items(150.0, [garlic, statin]) == pytest.approx(
-        150 * 0.62 * (1 - 9 / 150)
+        150 * 0.62 * (1 - 8.09 / 150)
     )
-    assert cm.ldl_with_items(129.0, [garlic, statin]) == pytest.approx(129 * 0.62)
-    # 125 measured can be 125 with no effect or 134 less 9. The lower one counts.
-    assert cm.ldl_without_items(125.0, [garlic]) == 125.0
-    assert cm.ldl_without_items(135.0, [garlic]) == pytest.approx(144.0)
+    assert cm.ldl_with_items(129.0, [garlic, statin]) == pytest.approx(129.48 * 0.62)
+    # 125 measured can be 124.52 and a small rise, or 133.09 and a fall. The lower counts.
+    assert cm.ldl_without_items(125.0, [garlic]) == pytest.approx(124.52)
+    assert cm.ldl_without_items(135.0, [garlic]) == pytest.approx(143.09)
     # 90 with both in use has to be more than 130 without them.
-    assert cm.ldl_without_items(90.0, [garlic, statin]) == pytest.approx(90 / 0.62 + 9)
+    assert cm.ldl_without_items(90.0, [garlic, statin]) == pytest.approx(
+        90 / 0.62 + 8.09
+    )
 
 
 @settings(max_examples=300, deadline=None)
 @given(
-    st.floats(0, 400),
+    st.just(0.0) | st.floats(1, 400),
     st.floats(0, 1),
     st.permutations(sorted(EFFECTS)).flatmap(
         lambda order: st.integers(1, len(order)).map(lambda n: order[:n])
     ),
 )
 @example(130.0, 0.0, ["garlic_1200", "cocoa_flavanols_500"])
-def test_one_more_item_never_raises_ldl_or_pressure(ldl, hypertension, items):
-    """At the centre of every effect, whatever else is in the stack."""
+def test_an_item_changes_ldl_by_the_same_share_beside_any_others(
+    ldl, hypertension, items
+):
+    """So no item turns another one's fall into a rise. At the centre of every effect."""
     *others, added = (EFFECTS[item_id] for item_id in items)
-    before = cm.central_falls(ldl, hypertension, others)
-    after = cm.central_falls(ldl, hypertension, [*others, added])
-    assert after[0] >= before[0] - 1e-12 and after[1] >= before[1] - 1e-12
+    alone = cm.ldl_with_items(ldl, [added])
+    beside = cm.ldl_with_items(ldl, [*others, added])
+    assert beside * ldl == pytest.approx(
+        cm.ldl_with_items(ldl, others) * alone, rel=1e-9, abs=1e-9
+    )
+    if added is EFFECTS["garlic_1200"] and ldl <= 130.0:
+        assert alone - ldl == pytest.approx(0.48 if ldl else 0.0, abs=1e-9)
+    else:
+        assert alone <= ldl
+    # Pressure only falls, whatever else is in the stack.
+    before = cm.central_falls(ldl, hypertension, others)[1]
+    assert cm.central_falls(ldl, hypertension, [*others, added])[1] >= before - 1e-12
 
 
-def test_no_pair_of_items_raises_ldl_or_pressure():
-    for first, added in itertools.permutations(EFFECTS.values(), 2):
-        for ldl, hypertension in itertools.product(range(0, 401, 5), (0.0, 0.5, 1.0)):
-            before = cm.central_falls(float(ldl), hypertension, [first])
-            after = cm.central_falls(float(ldl), hypertension, [first, added])
-            assert after[0] >= before[0] - 1e-12 and after[1] >= before[1] - 1e-12
+def test_a_single_simulation_can_go_either_way():
+    """The intervals of these falls reach across zero, and their draws do too."""
+    garlic, pill = EFFECTS["garlic_1200"], EFFECTS["magnesium_200"]
+    assert 0.4 < (cm.ldl_fall_draws(100.0, [garlic], 4000) < 0).mean() < 0.6
+    assert 0.05 < (cm.sbp_fall_draws(0.0, [pill], 4000) < 0).mean() < 0.2
 
 
 in_use = st.sets(st.sampled_from(sorted(EFFECTS))).map(sorted)
@@ -402,7 +501,8 @@ in_use = st.sets(st.sampled_from(sorted(EFFECTS))).map(sorted)
 def test_the_items_in_use_bring_the_level_back_to_the_measured_one(measured, items):
     effects = [EFFECTS[item_id] for item_id in items]
     ldl = cm.ldl_without_items(measured, effects)
-    assert ldl >= measured
+    # Only garlic can have raised it, and by no more than this.
+    assert ldl >= measured - (0.48 / 0.62 if "garlic_1200" in items else 0.0) - 1e-9
     assert cm.ldl_with_items(ldl, effects) == pytest.approx(measured, rel=1e-9)
 
 
@@ -412,7 +512,7 @@ def test_ldl_never_falls_below_zero(ldl, items, hypertension):
     effects = [EFFECTS[item_id] for item_id in items]
     assert (cm.ldl_fall_draws(ldl, effects, 200) <= ldl).all()
     fall, _ = cm.central_falls(ldl, hypertension, effects)
-    assert 0 <= fall <= ldl
+    assert -0.48 - 1e-9 <= fall <= ldl
 
 
 # ---------------------------------------------------------------------------
@@ -428,11 +528,11 @@ def test_the_statin_averts_more_deaths_the_higher_ldl_is():
     assert all(a < b for a, b in itertools.pairwise(values))
 
 
-def test_garlic_is_worth_more_from_its_ldl_level_up():
-    values = [value("garlic_1200", setting=replace(MAN, ldl=x)) for x in (70, 100, 129)]
-    # Below it, what counts is the fall in pressure alone.
+def test_garlic_is_worth_more_above_its_ldl_level():
+    values = [value("garlic_1200", setting=replace(MAN, ldl=x)) for x in (70, 100, 130)]
+    # Up to it, what counts is the fall in pressure less a small rise in LDL.
     assert max(values) - min(values) < 0.05 * values[0] and values[0] > 0
-    assert value("garlic_1200", setting=replace(MAN, ldl=130.0)) > 1.5 * values[-1]
+    assert value("garlic_1200", setting=replace(MAN, ldl=130.1)) > 1.5 * values[-1]
 
 
 @pytest.mark.parametrize("item_id", ["garlic_1200", "cocoa_flavanols_500"])
@@ -479,8 +579,9 @@ def test_one_item_gives_the_same_draws_in_a_stack_as_alone():
             mortality_multiplier=simulate.get_baseline_mortality_multiplier(person),
         )
         in_a_stack = draws_of(item_id, setting=setting, years=years)
-        np.testing.assert_allclose(in_a_stack, draws.net(), atol=1e-14)
-        assert not cm.shared_risk_draws([member(item_id, years)], setting).any()
+        np.testing.assert_allclose(in_a_stack, draws.risk_factor_gain, atol=1e-14)
+        # It is all there is to an item without harms.
+        assert not draws.without_risk_factors().net().any()
 
 
 stacks = st.lists(
@@ -502,9 +603,6 @@ def test_the_order_of_a_stack_makes_no_difference(chosen, ldl):
     ordered = [member(item_id, years) for item_id, years in sorted(chosen, key=str)]
     np.testing.assert_array_equal(
         cm.risk_draws(members, setting), cm.risk_draws(ordered, setting)
-    )
-    np.testing.assert_array_equal(
-        cm.shared_risk_draws(members, setting), cm.shared_risk_draws(ordered, setting)
     )
     # Each part of the time belongs to the items that are taken then.
     lasts = cm._active_sets(members, 60)
@@ -529,10 +627,6 @@ def test_falls_through_one_risk_factor_compose_by_themselves():
     both = value("garlic_1200", "cocoa_flavanols_500", setting=pressure)
     apart = [value(i, setting=pressure) for i in ("garlic_1200", "cocoa_flavanols_500")]
     assert max(apart) < both < sum(apart)
-    shared = cm.shared_risk_draws(
-        [member("garlic_1200"), member("cocoa_flavanols_500")], pressure
-    )
-    assert shared.mean() == pytest.approx(both - sum(apart))
 
 
 def test_the_spread_of_a_stack_shows_the_slope_that_its_items_share():
@@ -548,7 +642,7 @@ def test_the_spread_of_a_stack_shows_the_slope_that_its_items_share():
     )
     members = [cm.Member(name, known[name], 20.0) for name in ("one", "other")]
     # From 100, each takes 15% of what the other leaves: 100 - 0.85 x 0.85 x 100.
-    together = one + other + cm.shared_risk_draws(members, setting)
+    together = cm.risk_draws(members, setting)
     np.testing.assert_allclose(together, both, atol=1e-14)
     # A steep slope helps both, so the stack is more uncertain than two items with a
     # slope each would be.
@@ -557,10 +651,10 @@ def test_the_spread_of_a_stack_shows_the_slope_that_its_items_share():
 
 def test_an_item_that_is_named_twice_counts_once():
     statin, garlic = member("statin_5mg"), member("garlic_1200")
-    for count in (cm.risk_draws, cm.shared_risk_draws):
-        np.testing.assert_array_equal(
-            count([statin, garlic, statin], FEW), count([garlic, statin], FEW)
-        )
+    np.testing.assert_array_equal(
+        cm.risk_draws([statin, garlic, statin], FEW),
+        cm.risk_draws([garlic, statin], FEW),
+    )
     with pytest.raises(ValueError, match="statin_5mg is in the stack in two versions"):
         cm.risk_draws([statin, member("statin_5mg", 5.0)], FEW)
 
@@ -613,6 +707,8 @@ def test_no_kept_answer_serves_another_setting(monkeypatch):
     # A kept answer can't be changed from outside.
     with pytest.raises(ValueError, match="read-only"):
         first[0] = 0.0
+    with pytest.raises(ValueError, match="WRITEABLE"):
+        first.setflags(write=True)
 
 
 def test_an_empty_stack_and_an_old_person_give_nothing():
