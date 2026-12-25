@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { assertDeployableCheckout } from "./deploy-guard.mjs";
+import { assertDeployableCheckout, assertExampleFromThisModel } from "./deploy-guard.mjs";
 
 // Real git repositories in a temp directory: a bare "origin", a checkout that
 // deploys, and a second clone standing in for someone else pushing to main.
@@ -126,5 +126,14 @@ describe("assertDeployableCheckout", { timeout: 30_000 }, () => {
   it("refuses when origin cannot be fetched", () => {
     git(checkout, "remote", "set-url", "origin", path.join(root, "missing.git"));
     expect(() => assertDeployableCheckout(checkout)).toThrow(/could not fetch origin\/main/);
+  });
+});
+
+describe("assertExampleFromThisModel", () => {
+  it("refuses an example that the live calculator gave, and no other", () => {
+    expect(() => assertExampleFromThisModel({ rows: [] })).not.toThrow();
+    expect(() =>
+      assertExampleFromThisModel({ taken_from: "https://example.invalid on 2026-01-01", rows: [] })
+    ).toThrow(/build_home_example\.py/);
   });
 });

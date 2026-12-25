@@ -10,12 +10,15 @@ const categoryNames: Record<string, string> = {
   rx: "Medication",
 };
 
+const notEstimated = "Not estimated";
+
 const rankedResults = homeExample.rows.map((row, index) => ({
   rank: String(index + 1).padStart(2, "0"),
   name: row.name,
   category: categoryNames[row.category] ?? row.category,
   days: `+${row.days.toFixed(1)}`,
-  probability: `${Math.round(row.p_benefit * 100)}%`,
+  // null: the model gave this option no range, so there is no chance to show.
+  probability: row.p_benefit === null ? notEstimated : `${Math.round(row.p_benefit * 100)}%`,
   annualCost: `$${Math.round(row.annual_cost)}`,
   prescription: row.category === "rx",
 }));
@@ -120,7 +123,7 @@ function RankedResultPreview() {
 
       <div className="border-t border-border/80 bg-surface-panel-soft/70 px-5 py-4 sm:px-7">
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Ordered by the cost of each quality-adjusted life year, not by days alone. Days are what a row adds to the rows above it. The chance of net benefit is for that option alone. These are model estimates for a made-up person, and they can change with model releases.
+          Ordered by the cost of each quality-adjusted life year, not by days alone. Days are what a row adds to the rows above it. The chance of net benefit is for that option alone{rankedResults.some((result) => result.probability === notEstimated) ? ", and it isn't estimated where the model gives no range of results" : ""}. These are model estimates for a made-up person, and they can change with model releases.
         </p>
       </div>
     </div>

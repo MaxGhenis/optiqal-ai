@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { assertDeployableCheckout } from "./deploy-guard.mjs";
+import { assertDeployableCheckout, assertExampleFromThisModel } from "./deploy-guard.mjs";
 
 const projectRoot = process.cwd();
 const frontendProjectName = "optiqal-ai";
@@ -117,6 +118,11 @@ function main() {
   // Refuse before building or uploading anything: a deployment must come from a
   // clean checkout of a commit already on origin/main.
   const commit = assertDeployableCheckout(projectRoot);
+  if (isProduction) {
+    assertExampleFromThisModel(
+      JSON.parse(readFileSync(path.join(projectRoot, "src/lib/home-example.json"), "utf8"))
+    );
+  }
 
   if (!isProduction) {
     requireModelProtectionBypassSecret();
