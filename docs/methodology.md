@@ -237,7 +237,8 @@ These are hazard, risk, rate and odds ratios, each as its paper has it. The mode
 the yearly chance of dying by all of them alike. That's an approximation, most of all for an
 odds ratio and over many years. HOPE-3's ratio is worked out from its [numbers of
 deaths](https://pmc.ncbi.nlm.nih.gov/articles/PMC7590109/) on rosuvastatin and on placebo, 334
-of 6,361 people and 357 of 6,344 (table A3). The paper doesn't print it.
+of 6,361 people and 357 of 6,344 (table A3). The paper doesn't print it. The LDL difference is
+from the [trial's own slides](https://www.phri.ca/wp-content/uploads/2020/04/HOPE3-results-2016MAR29.pdf).
 
 **Two products, one effect.** Both omega-3 items have the ratio of omega-3 against none, and a
 higher dose hasn't been shown to prevent more deaths. So they have one ratio and one prior,

@@ -558,14 +558,17 @@ class TestEveryMemberKeepsItsOwnPrior:
 
     def test_members_with_other_priors_have_high_shares_together(self):
         """In the simulations where one share is high, so is the other."""
-        low, high = ConfoundingPrior(2.0, 8.0), ConfoundingPrior(8.0, 2.0)
-        first, second, both = (
-            np.log(_StackHazard(hrs, priors).sample(500, np.random.default_rng(3)))
-            for hrs, priors in (
-                ([np.log(0.8)], [low]),
-                ([np.log(0.6)], [high]),
-                (np.log([0.8, 0.6]), [low, high]),
+        low, high = (
+            replace(_with_share(item_id, hr, 0.5), confounding_prior=prior)
+            for item_id, hr, prior in (
+                ("a", 0.8, ConfoundingPrior(2.0, 8.0)),
+                ("b", 0.6, ConfoundingPrior(8.0, 2.0)),
             )
+        )
+        log_hrs = {"a": np.log(0.8), "b": np.log(0.6)}
+        first, second, both = (
+            np.log(_StackHazard(members, log_hrs).sample(500, np.random.default_rng(3)))
+            for members in ([low], [high], [high, low])
         )
         assert (np.argsort(first) == np.argsort(second)).all()
         assert both == pytest.approx(first + second)
