@@ -5,13 +5,13 @@ Combines multiple interventions with interaction adjustments.
 Uses multiplicative hazard ratio model with overlap corrections.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 import numpy as np
 
 from .confounding import ConfoundingPrior
-from .intervention import HarmEffect, Intervention, MortalityEffect
+from .intervention import Distribution, HarmEffect, Intervention, MortalityEffect
 from .profile import (
     Profile,
     get_intervention_modifier,
@@ -216,18 +216,24 @@ class _StackHazard:
 
     Judgment: one random number per simulation sets every share, each at that
     quantile of the member's own prior. So members with the same prior have the same
-    share, and a member's share doesn't depend on its place in the stack.
+    share, and a member's share doesn't depend on its place in the stack. A member's
+    ``MortalityEffect.carry_over`` multiplies its log ratio by a draw of its own.
     """
 
     log_hrs: List[float]
     priors: List[Optional[ConfoundingPrior]]
+    carry_overs: List[Optional[Distribution]] = field(default_factory=list)
     type: str = "stack"
 
     def sample(self, n: int, random_state: np.random.Generator) -> np.ndarray:
         quantiles = random_state.uniform(size=n)
         log_hr = np.zeros(n)
-        for observed, prior in zip(self.log_hrs, self.priors):
-            log_hr += observed * (1.0 if prior is None else prior.quantile(quantiles))
+        carry_overs = self.carry_overs or [None] * len(self.log_hrs)
+        for observed, prior, carry_over in zip(self.log_hrs, self.priors, carry_overs):
+            share = 1.0 if prior is None else prior.quantile(quantiles)
+            if carry_over is not None:
+                share = share * carry_over.sample(n, random_state=random_state)
+            log_hr += observed * share
         return np.exp(log_hr)
 
 
@@ -310,7 +316,9 @@ def simulate_combined_qaly(
     combined_intervention.mortality = (
         MortalityEffect(
             hazard_ratio=_StackHazard(
-                log_hrs, [i.confounding_prior for i in interventions]
+                log_hrs,
+                [i.confounding_prior for i in interventions],
+                [i.mortality and i.mortality.carry_over for i in interventions],
             )
         )
         if any(log_hrs)

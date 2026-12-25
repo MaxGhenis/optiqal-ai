@@ -213,7 +213,8 @@ def test_a_drop_gives_back_only_what_the_stack_is_charged(known_stack):
 
 
 def test_a_current_stack_is_charged_the_second_part_alone():
-    entries = {FINASTERIDE: CATALOG[FINASTERIDE]}
+    # Free, so that the search takes it.
+    entries = {FINASTERIDE: replace(CATALOG[FINASTERIDE], annual_cost=0)}
     config = replace(CONFIG, portfolio_qaly_ceiling=None)
     held = analyze(config, [FINASTERIDE], catalog_entries=entries)
     started = analyze(config, [], catalog_entries=entries)
@@ -262,7 +263,7 @@ def _listed(items, taking):
 def test_a_personal_estimate_is_a_new_users(personal):
     context, _, specs, estimates = personal
     estimate = estimates[FINASTERIDE]
-    years = specs[FINASTERIDE].qol_years
+    years = pg.resolve_stack_spec(specs[FINASTERIDE]).qol_years
     assert years == 15
     assert estimate["starting_harm_qaly"] == pytest.approx(-STARTING, abs=1e-6)
     # Rounded to four places.

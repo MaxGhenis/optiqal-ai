@@ -109,15 +109,16 @@ class TestCatalog:
 
     def test_study_quality_tier_overrides_fallback(self):
         """When an entry sets study_quality, tier shrinkage wins over caller fallback."""
-        entry = CATALOG["finasteride_1.25mg"]  # preregistered RCT tier (10% shrinkage)
+        from dataclasses import replace as _replace
+
+        # The preregistered RCT tier (10% shrinkage), with a made-up gain.
+        entry = _replace(CATALOG["finasteride_1.25mg"], hr_observed=0.93)
         # Caller demands huge (90%) fallback shrinkage. Tier should still win.
         corrected = entry.corrected_hr_observed(pub_bias_shrinkage=0.90)
         # With only 10% shrinkage and a 0.95 evidence multiplier:
         # exp(log(0.93) * 0.9 * 0.95) ≈ 0.940
         assert 0.935 < corrected < 0.945
         # Without the tier override the result would be dramatically weaker.
-        from dataclasses import replace as _replace
-
         untiered = _replace(entry, study_quality=None)
         corrected_untiered = untiered.corrected_hr_observed(pub_bias_shrinkage=0.90)
         assert corrected_untiered > 0.99  # 90% shrinkage → near null
@@ -185,17 +186,17 @@ class TestPosteriorHrExposure:
             pub_bias_shrinkage=0.30,
             categories=["rx_current"],
         )
-        finasteride = next(r for r in results if r["id"] == "finasteride_1.25mg")
+        tadalafil = next(r for r in results if r["id"] == "tadalafil_2.5mg")
         # Posterior HR should exist, be between observed and 1.0, and lie
         # weaker than the publication-bias-only HR (which doesn't apply the
         # Bayesian causal-fraction shrinkage).
-        assert finasteride["hr_posterior_mean"] is not None
-        assert finasteride["hr_posterior_median"] is not None
-        ci_low, ci_high = finasteride["hr_posterior_ci95"]
-        assert ci_low < finasteride["hr_posterior_median"] < ci_high
-        assert finasteride["hr_observed"] < finasteride["hr_posterior_median"] <= 1.01
+        assert tadalafil["hr_posterior_mean"] is not None
+        assert tadalafil["hr_posterior_median"] is not None
+        ci_low, ci_high = tadalafil["hr_posterior_ci95"]
+        assert ci_low < tadalafil["hr_posterior_median"] < ci_high
+        assert tadalafil["hr_observed"] < tadalafil["hr_posterior_median"] <= 1.01
         # Posterior HR is weaker (closer to 1) than pub-bias-only HR.
-        assert finasteride["hr_posterior_median"] >= finasteride["hr_corrected"] - 1e-3
+        assert tadalafil["hr_posterior_median"] >= tadalafil["hr_corrected"] - 1e-3
 
     def test_to_intervention_applies_evidence_shrinkage(self):
         high = CatalogEntry(

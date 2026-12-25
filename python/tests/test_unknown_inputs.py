@@ -284,7 +284,7 @@ PUBLIC_READERS = {
     },
     **{
         f"multiplier of {entry.id}": entry.profile_effect_multiplier
-        for entry in (_STATIN, _ASPIRIN)
+        for entry in (_STATIN,)
     },
     "hazard corrected for bias": lambda p: _STATIN.corrected_hr_observed(0.3, p),
     # An item built for a known status, and then used for an unknown one.
@@ -598,7 +598,9 @@ def test_the_hazard_that_a_personal_run_simulates_is_the_average(
     assert yes.keys() == no.keys() == mixed.keys()
     moved = {key for key in yes if yes[key] != no[key]}
     if person == "lean":
-        assert {("statin_5mg", "own"), ("aspirin_81mg", "own")} <= moved
+        assert ("statin_5mg", "own") in moved
+        # Its trials are of people without vascular disease, whatever their status.
+        assert ("aspirin_81mg", "own") not in moved
     else:
         assert ("semaglutide", "own") in moved
     if person == "overweight":

@@ -192,7 +192,8 @@ def _decision_intervention(
     simulation carries, including the harm model and the interaction tags and
     rules. ``override_hr`` replaces the HR mean with
     ``publication_bias_correct(override_hr, config.pub_bias_shrinkage)`` and
-    keeps the entry's ``log_sd`` and confounding prior.
+    keeps the entry's ``log_sd`` and confounding prior. It counts whole: the entry's
+    ``study_of_others`` is about the entry's own study.
     """
     intervention = entry.to_intervention(
         config.pub_bias_shrinkage, profile=config.profile
@@ -211,7 +212,7 @@ def _decision_intervention(
     mortality = (
         MortalityEffect(hazard_ratio=hazard_ratio)
         if intervention.mortality is None
-        else replace(intervention.mortality, hazard_ratio=hazard_ratio)
+        else replace(intervention.mortality, hazard_ratio=hazard_ratio, carry_over=None)
     )
     return replace(
         intervention,

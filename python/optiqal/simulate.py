@@ -974,7 +974,9 @@ def simulate_qaly_profile_vectorized(
     that draw's parameters (see :func:`expected_event_loss`).
     """
     discount_rate = validate_qaly_discount_rate(discount_rate)
-    quality_rng, hr_rng, causal_rng, harm_rng = _spawn_generators(random_state, 4)
+    quality_rng, hr_rng, causal_rng, harm_rng, carry_rng = _spawn_generators(
+        random_state, 5
+    )
     persistence = float(np.clip(annual_persistence, 0.0, 1.0))
 
     # Profile adjustments
@@ -1048,6 +1050,13 @@ def simulate_qaly_profile_vectorized(
             causal_samples = np.ones(n_simulations)
             causal_fraction_mean = None
             causal_fraction_ci = None
+
+        # A study of other people or another dose holds here in part. The reported
+        # causal fraction is the prior's, without this share.
+        if intervention.mortality.carry_over is not None:
+            causal_samples = causal_samples * _sample_distribution(
+                intervention.mortality.carry_over, n_simulations, carry_rng
+            )
 
         # Adjust HRs for confounding: log(adjusted_hr) = causal_fraction * log(observed_hr).
         # This all-cause HR is applied flat to mortality (see _simulate_reversible_policy);

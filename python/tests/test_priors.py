@@ -90,6 +90,10 @@ POST_FREEZE_INTERVENTION_PRIORS = frozenset(
 # exercise category's prior.
 DELETED_SINCE_FREEZE = EXERCISE_ITEM_IDS
 
+# Personal rows deleted after the freeze: the item takes the catalog's own prior.
+# Finasteride's, a mean share of 0.11 without a source, dates from when its ratio was 1.0.
+DELETED_PERSONAL_SINCE_FREEZE = frozenset({"finasteride_1.25mg"})
+
 
 def _frozen_priors() -> dict:
     """The frozen rows, less the declared deletions."""
@@ -97,6 +101,8 @@ def _frozen_priors() -> dict:
     for section in ("interventions", "protocol_interventions"):
         for key in DELETED_SINCE_FREEZE:
             del priors["confounding"][section][key]
+    for key in DELETED_PERSONAL_SINCE_FREEZE:
+        del priors["confounding"]["protocol_interventions"][key]
     return priors
 
 

@@ -359,7 +359,6 @@ confounding:
     semaglutide:not_weight_indicated: {alpha: 1.3, beta: 7.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     semaglutide:weight_indicated: {alpha: 2.2, beta: 4.8, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     tadalafil_2.5mg: {alpha: 1.2, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    finasteride_1.25mg: {alpha: 1.0, beta: 8.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     magnesium_200: {alpha: 2.8, beta: 4.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     trazodone_50mg: {alpha: 1.5, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     melatonin_300mcg: {alpha: 1.7, beta: 5.5, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}

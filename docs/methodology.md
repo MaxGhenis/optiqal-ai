@@ -196,6 +196,54 @@ Note: the Beta parameters in this section are the live values in
 `python/optiqal/data/priors.yaml`. That file is canonical; if the two ever
 disagree, the registry wins and this document is stale.
 
+### From randomized trials to an item's ratio of deaths
+
+Where randomized trials have counted deaths, one rule holds for every catalog item, with no
+threshold for significance:
+
+1. **The study's own ratio, with its interval.** The item takes the newest pool of trials
+   that covers the large ones, or the only trial if there is one. It does so on either side
+   of 1, and whether or not the result is significant. A large trial (10,000 people or
+   more) that came after the pool is added by its precision: the inverse variance of its log
+   ratio.
+2. **The usual discount.** The corrections above apply to the log ratio, the same for more
+   deaths as for fewer.
+3. **Other people or another dose.** If the trials' people were clearly different from those
+   the item means, or their dose was more than twice or less than half, the log ratio is also
+   multiplied by a share drawn evenly from 0 to 1, one draw for each simulation. On average
+   that's half.
+4. **Only while it's taken.** The effect runs for the years in which the item is taken, like
+   its other harms and its cost. In the catalog finasteride is taken for 15 years, and the
+   other items below for life.
+5. **A single trial inside a pool changes no value.** The item's text gives its figures
+   where they matter.
+
+| Item | Study that carries the value | A share for other people or dose |
+| --- | --- | --- |
+| Finasteride 1.25 mg | The only large trial, PCPT: [1.02 (0.97 to 1.08)](https://pubmed.ncbi.nlm.nih.gov/23944298/) | Yes: the men were [55 or older and took 5 mg](https://pubmed.ncbi.nlm.nih.gov/12824459/) |
+| Aspirin 81 mg | 11 pooled trials: [0.98 (0.93 to 1.02)](https://pubmed.ncbi.nlm.nih.gov/30561620/) | No: people without vascular disease, as the item means |
+| Omega-3, two items | 45 pooled trials, [0.97 (0.93 to 1.01)](https://pubmed.ncbi.nlm.nih.gov/32114706/), and the later [STRENGTH](https://pmc.ncbi.nlm.nih.gov/articles/PMC7667577/), 1.13 (0.97 to 1.31) at 4 g a day: together 0.98 (0.94 to 1.02) | No: people with and without heart disease, from 0.5 to over 5 g a day, and the effect didn't differ by dose |
+| Vitamin D 2,000 IU | 80 pooled trials: [0.95 (0.91 to 0.99)](https://pubmed.ncbi.nlm.nih.gov/37111028/) | Yes: 66 years old on average, and 69% women |
+| Rosuvastatin 5 mg | Pooled trials in people without vascular disease: [0.91 (0.85 to 0.97)](https://pubmed.ncbi.nlm.nih.gov/22607822/) for each mmol/L less LDL. 5 mg takes off about 1.36, so 0.88 | No |
+
+Two items have a large trial inside their pool that points the other way. For aspirin it's
+[ASPREE](https://pubmed.ncbi.nlm.nih.gov/30221595/), in people of about 70 and older: 1.14
+(1.01 to 1.29). Its authors didn't expect that and ask for caution, and over a
+[longer follow-up](https://pubmed.ncbi.nlm.nih.gov/41043446/) it was 1.06 (0.99 to 1.14). For
+omega-3 it's [VITAL](https://pubmed.ncbi.nlm.nih.gov/30415637/): 1.02 (0.90 to 1.15).
+
+An item that cites cohorts alone may claim less than they found, for example because the
+people who took it were healthier. It may never claim more, or the other way.
+
+Tests hold this. They fail if an item's ratio or spread isn't the one that its marked study
+gives, and no written reason changes that. Every other ratio that an item cites needs a
+reason for the difference, in `optiqal/study_differences.py`. The list
+`optiqal/data/ratchets/known_judgment_atoms.yaml` shows both numbers with it. A reason that is
+missing, empty or left over fails too.
+
+The rule is for the catalog. A personal run scales the ratios of vitamin D and omega-3 to
+the person's own blood values, and has a ratio of its own for the statin and a few others.
+
 ## Quality-of-Life Evidence Guarding
 
 Mortality effects have always passed through the guard stack above, but most

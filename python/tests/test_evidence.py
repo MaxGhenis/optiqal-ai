@@ -462,7 +462,8 @@ def test_canonical_text_keeps_bare_comparison_operators():
 
 # Each committed batch: (extractor, independent verifier). The 2026-11-29
 # batch (one row) was re-fetched and checked by the unit's review lane, not
-# by the lane that extracted it.
+# by the lane that extracted it. For the 2026-12-25 batch (six rows) the script
+# found each quote in its abstract. A second reader hasn't read them yet.
 VERIFIED_BATCHES = {
     "gpt-5.6-sol lane 2026-09-04": (
         "claude-opus-5 review lane 2026-09-04; europepmc refresh 2026-09-04"
@@ -470,6 +471,10 @@ VERIFIED_BATCHES = {
     "claude-opus-5.5 exercise lane 2026-11-29": (
         "claude-opus-5.5 review lane 2026-11-29; "
         "pubmed efetch and europepmc refetch 2026-11-29"
+    ),
+    "claude-opus-5.6 death ratios 2026-12-25": (
+        "scripts/verify_evidence.py against Europe PMC 2026-12-25; "
+        "second reader pending"
     ),
 }
 

@@ -206,12 +206,17 @@ class MortalityEffect:
     over each model year (see ``simulate.mortality_effect_fraction``). All three
     default to 0, i.e. the full effect from the first day, so only declared
     timing changes results.
+
+    ``carry_over`` is for a study of clearly different people or of another dose: the
+    share of its log ratio that holds here. One draw of it per simulation multiplies the
+    log ratio, beside the causal share of ``Intervention.confounding_prior``.
     """
 
     hazard_ratio: Distribution
     onset_delay: float = 0
     ramp_up: float = 0
     decay_rate: float = 0
+    carry_over: Optional[Distribution] = None
 
     def __post_init__(self) -> None:
         for name in ("onset_delay", "ramp_up", "decay_rate"):

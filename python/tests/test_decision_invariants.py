@@ -28,6 +28,7 @@ import math
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -219,13 +220,17 @@ def test_drop_is_negated_add_for_vitamin_d_regression():
     DROP kept the item's hazard ratio.
     """
     # Priced as a bottle of its own; the capsule it ships in costs more than it
-    # is worth alone.
+    # is worth alone. With the ratio of deaths that it had then.
+    entry = replace(
+        CATALOG["vitamin_d_2000"], hr_observed=0.94, log_sd=0.08, study_of_others=None
+    )
     rows = evaluate_decisions(
         [
             Decision(action, "vitamin_d_2000", "same label", override_cost=50)
             for action in ("add", "drop")
         ],
         _config(),
+        {entry.id: entry},
     )
     by_type = {row["decision_type"]: row for row in rows}
     add, drop = by_type["add"], by_type["drop"]

@@ -347,18 +347,32 @@ def test_catalog_study_ids_propagate_to_intervention_lineage():
     expected = {
         "finasteride_1.25mg": ["thompson2013_pcpt_survival"],
         "tadalafil_2.5mg": ["anderson2016_pde5_mortality"],
-        "aspirin_81mg": ["mcneil2018_aspree_mortality"],
+        "aspirin_81mg": [
+            "mcneil2018_aspree_mortality",
+            "mahmoud2019_aspirin_primary_mortality",
+        ],
         "semaglutide": ["lincoff2023_select_mace"],
         "empagliflozin": ["zinman2015_empareg_mace"],
-        "statin_5mg": ["ctt2010_ldl_vascular"],
+        "statin_5mg": ["ctt2010_ldl_vascular", "ctt2012_ldl_low_risk_mortality"],
         "cocoa_flavanols_500": ["sesso2022_cosmos_cvd"],
-        "omega3_clo": ["manson2019_vital_cvd", "aung2018_omega3_vascular"],
+        "omega3_clo": [
+            "manson2019_vital_cvd",
+            "aung2018_omega3_vascular",
+            "abdelhamid2020_omega3_mortality",
+            "manson2019_vital_omega3_mortality",
+        ],
         "omega3_epa_2g": [
             "manson2019_vital_cvd",
             "bhatt2019_reduceit_primary",
             "abdelhamid2020_omega3_mortality",
+            "manson2019_vital_omega3_mortality",
         ],
-        "vitamin_d_2000": ["bjelakovic2014_vitamin_d3_mortality"],
+        "vitamin_d_2000": [
+            "ruizgarcia2023_vitamin_d_mortality",
+            "bjelakovic2014_vitamin_d3_mortality",
+            "manson2019_vital_vitamin_d_mortality",
+            "neale2022_dhealth_mortality",
+        ],
         "vitamin_k2": ["geleijnse2004_k2_mortality"],
         "melatonin_300mcg": ["ferraciolioda2013_melatonin_sleep_quality"],
         "glucosamine_sulfate_750": [

@@ -21,8 +21,18 @@
   reason: per-item (conf_alpha, conf_beta) (2.5, 5) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:aspirin_81mg:typed_value_differs
-  reason: typed value differs from study row
+  reason: the item's ratio of deaths (1.14) isn't that of 1 cited study
   since: '2026-09-04'
+  differences:
+  - study: mahmoud2019_aspirin_primary_mortality
+    endpoint: all_cause_mortality
+    model: 1.14
+    estimate: 0.98
+    ci_low: 0.93
+    ci_high: 1.02
+    how: in the other direction
+    reason: These trials are mostly of younger people and found no clear effect, so the model has none
+      before 70. From 70 on it takes the ratio of ASPREE, the trial in people of that age.
 - id: catalog:astaxanthin_12:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1, 5) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
@@ -84,8 +94,17 @@
   reason: per-item (conf_alpha, conf_beta) (4, 2.5) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:finasteride_1.25mg:typed_value_differs
-  reason: typed value differs from study row
+  reason: the item's ratio of deaths (1) isn't that of 1 cited study
   since: '2026-09-04'
+  differences:
+  - study: thompson2013_pcpt_survival
+    endpoint: all_cause_mortality
+    model: 1.0
+    estimate: 1.02
+    ci_low: 0.97
+    ci_high: 1.08
+    how: inside the interval
+    reason: The trial found no clear difference in deaths, so the model has none.
 - id: catalog:fisetin_100:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1, 5.5) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
@@ -105,8 +124,27 @@
   reason: per-item (conf_alpha, conf_beta) (1, 5.5) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:glucosamine_sulfate_750:typed_value_differs
-  reason: typed value differs from study row
+  reason: the item's ratio of deaths (1) isn't that of 2 cited studies
   since: '2026-09-04'
+  differences:
+  - study: li2020_glucosamine_mortality
+    endpoint: all_cause_mortality
+    model: 1.0
+    estimate: 0.85
+    ci_low: 0.82
+    ci_high: 0.89
+    how: outside the interval
+    reason: The model has no effect. People who choose to take glucosamine differ from others in ways
+      that a cohort can't take out, and no trial has tested it for deaths.
+  - study: suissa2022_glucosamine_selection_bias
+    endpoint: all_cause_mortality
+    model: 1.0
+    estimate: 0.84
+    ci_low: 0.81
+    ci_high: 0.87
+    how: outside the interval
+    reason: The model has no effect. This review shows how the way the cohorts were picked can make a
+      true ratio of 1.0 look like 0.82.
 - id: catalog:glutathione_250:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1.1, 6) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
@@ -169,8 +207,18 @@
   reason: per-item (conf_alpha, conf_beta) (1.1, 6) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:magnesium_citrate_150:typed_value_differs
-  reason: typed value differs from study row
+  reason: the item's ratio of deaths (1) isn't that of 1 cited study
   since: '2026-09-04'
+  differences:
+  - study: fang2016_magnesium_mortality
+    endpoint: all_cause_mortality
+    model: 1.0
+    estimate: 0.9
+    ci_low: 0.81
+    ci_high: 0.99
+    how: outside the interval
+    reason: The model has no effect. The studies are of magnesium in food, which comes with a healthier
+      diet, and the model means a capsule on top of a normal intake.
 - id: catalog:melatonin_300mcg:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1.2, 4.5) differs from the CATEGORY_PRIORS fallback (1.2,
     4.8)
@@ -206,14 +254,44 @@
     4.8)
   since: '2026-09-04'
 - id: catalog:omega3_clo:typed_value_differs
-  reason: typed value differs from study row
+  reason: the item's ratio of deaths (0.97) isn't that of 1 cited study
   since: '2026-09-04'
+  differences:
+  - study: manson2019_vital_cvd
+    endpoint: major_cardiovascular_event
+    model: 0.97
+    estimate: 0.92
+    ci_low: 0.8
+    ci_high: 1.06
+    how: inside the interval
+    reason: This is VITAL's ratio for heart attacks, strokes and deaths from them. For deaths from any
+      cause VITAL found 1.02 (0.90 to 1.15). The model takes the ratio of the pooled trials, 0.97.
 - id: catalog:omega3_epa_2g:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (2.5, 3) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:omega3_epa_2g:typed_value_differs
-  reason: typed value differs from study row
+  reason: the item's ratio of deaths (0.97) isn't that of 2 cited studies
   since: '2026-09-04'
+  differences:
+  - study: manson2019_vital_cvd
+    endpoint: major_cardiovascular_event
+    model: 0.97
+    estimate: 0.92
+    ci_low: 0.8
+    ci_high: 1.06
+    how: inside the interval
+    reason: This is VITAL's ratio for heart attacks, strokes and deaths from them. For deaths from any
+      cause VITAL found 1.02 (0.90 to 1.15). The model takes the ratio of the pooled trials, 0.97.
+  - study: bhatt2019_reduceit_primary
+    endpoint: primary_cardiovascular_composite
+    model: 0.97
+    estimate: 0.75
+    ci_low: 0.68
+    ci_high: 0.83
+    how: outside the interval
+    reason: This is a ratio for heart events and not for deaths, at twice the dose, in people with high
+      triglycerides and heart disease or diabetes. The model takes the ratio of deaths of the pooled trials,
+      0.97.
 - id: catalog:oral_appliance_custom:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (2.6, 4.2) differs from the CATEGORY_PRIORS fallback (1.2,
     4.8)
@@ -249,8 +327,27 @@
     4.8)
   since: '2026-09-04'
 - id: catalog:statin_5mg:typed_value_differs
-  reason: typed value differs from study row
+  reason: the item's ratio of deaths (0.88) isn't that of 2 cited studies
   since: '2026-09-04'
+  differences:
+  - study: ctt2010_ldl_vascular
+    endpoint: major_vascular_event
+    model: 0.88
+    estimate: 0.78
+    ci_low: 0.76
+    ci_high: 0.8
+    how: outside the interval
+    reason: 'This is the ratio for heart attacks, strokes and heart procedures. Statins prevent fewer
+      deaths than those: see the row on deaths.'
+  - study: ctt2012_ldl_low_risk_mortality
+    endpoint: all_cause_mortality
+    model: 0.88
+    estimate: 0.91
+    ci_low: 0.85
+    ci_high: 0.97
+    how: inside the interval
+    reason: The study's ratio is for each 1 mmol/L less LDL. Rosuvastatin 5 mg lowers LDL by about 41%
+      (Cochrane 2014), which is 1.4 mmol/L from a level of 3.3, and 0.91 to the power of 1.4 is 0.88.
 - id: catalog:sulforaphane_20_extra:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1.5, 4.5) differs from the CATEGORY_PRIORS fallback (1.2,
     4.8)
@@ -263,8 +360,18 @@
   reason: per-item (conf_alpha, conf_beta) (2, 4) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:tadalafil_2.5mg:typed_value_differs
-  reason: typed value differs from study row
+  reason: the item's ratio of deaths (0.88) isn't that of 1 cited study
   since: '2026-09-04'
+  differences:
+  - study: anderson2016_pde5_mortality
+    endpoint: all_cause_mortality
+    model: 0.88
+    estimate: 0.54
+    ci_low: 0.36
+    ci_high: 0.8
+    how: outside the interval
+    reason: Weaker than the cohort. Its men had type 2 diabetes, those who were prescribed a drug for
+      erections may well have been the healthier ones, and no trial backs the figure.
 - id: catalog:taurine_500_topup:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1.2, 6) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
@@ -279,8 +386,18 @@
     4.8)
   since: '2026-09-04'
 - id: catalog:traditional_sauna_4x_week:typed_value_differs
-  reason: typed value differs from study row
+  reason: the item's ratio of deaths (1) isn't that of 1 cited study
   since: '2026-09-04'
+  differences:
+  - study: laukkanen2015_sauna_scd
+    endpoint: sudden_cardiac_death
+    model: 1.0
+    estimate: 0.37
+    ci_low: 0.18
+    ci_high: 0.75
+    how: outside the interval
+    reason: The model has no effect. The study is one cohort of Finnish men, compared by how often they
+      went, and men in better health may go more often. The ratio is for sudden cardiac death alone.
 - id: catalog:trazodone_50mg:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (3, 3) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
@@ -302,12 +419,43 @@
 - id: catalog:vitamin_d_2000:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (3, 4) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
+- id: catalog:vitamin_d_2000:typed_value_differs
+  reason: the item's ratio of deaths (1) isn't that of 2 cited studies
+  since: '2026-12-25'
+  differences:
+  - study: bjelakovic2014_vitamin_d3_mortality
+    endpoint: all_cause_mortality
+    model: 1.0
+    estimate: 0.94
+    ci_low: 0.91
+    ci_high: 0.98
+    how: outside the interval
+    reason: The model has no effect. It means an adult whose level nobody has measured, and these trials
+      are mostly of women over 70. The two large trials in such adults found 0.99 and 1.04.
+  - study: neale2022_dhealth_mortality
+    endpoint: all_cause_mortality
+    model: 1.0
+    estimate: 1.04
+    ci_low: 0.93
+    ci_high: 1.18
+    how: inside the interval
+    reason: The trial found no clear difference in deaths, so the model has none.
 - id: catalog:vitamin_k2:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1.5, 4) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:vitamin_k2:typed_value_differs
-  reason: typed value differs from study row
+  reason: the item's ratio of deaths (0.92) isn't that of 1 cited study
   since: '2026-09-04'
+  differences:
+  - study: geleijnse2004_k2_mortality
+    endpoint: all_cause_mortality
+    model: 0.92
+    estimate: 0.91
+    ci_low: 0.75
+    ci_high: 1.09
+    how: inside the interval
+    reason: A hundredth weaker than the middle third of this cohort, and well short of its top third (0.74).
+      The study is of K2 in food and the model means a capsule.
 - id: catalog:zinc_carnosine_75:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1.5, 4.5) differs from the CATEGORY_PRIORS fallback (1.2,
     4.8)

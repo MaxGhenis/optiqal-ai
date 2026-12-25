@@ -735,6 +735,9 @@ def apply_spec_to_catalog_entry(
         qol_years=resolved.qol_years,
         qol_penalty_annual=resolved.qol_penalty_annual,
         at_own_dose=True,
+        study_of_others=(
+            base_entry.study_of_others if spec.observed_hr is None else None
+        ),
         exclusive_group=exclusive_group(base_entry),
         has_direct_mortality_effect=(
             (
@@ -748,6 +751,19 @@ def apply_spec_to_catalog_entry(
         notes=resolved.rationale or base_entry.notes,
         sources=list(resolved.sources or base_entry.sources),
     )
+
+
+def scaled_deaths(item_id: str, scale: float) -> dict[str, float]:
+    """The catalog's ratio of deaths and its spread, for a person's own need.
+
+    The scale is the personal run's answer to how far the trials hold for this person,
+    so ``CatalogEntry.study_of_others`` doesn't count again.
+    """
+    entry = CATALOG[item_id]
+    return {
+        "observed_hr": math.exp(math.log(entry.hr_observed) * scale),
+        "log_sd": entry.log_sd * scale,
+    }
 
 
 def clamp(value: float, lo: float, hi: float) -> float:
@@ -3295,12 +3311,9 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/34775577/",
                 ),
             ),
+            # What the hair is worth, the years and the ratio of deaths are the catalog's.
             "finasteride_1.25mg": StackSpec(
                 item_id="finasteride_1.25mg",
-                observed_hr=1.0,
-                log_sd=0.03,
-                qol_annual=0.0024,
-                qol_years=15,
                 general_qol_utility_weight_ids=HAIR_QOL,
                 general_qol_lineage_note=(
                     "Hair-preservation utility is mapped from mild alopecia health-state utilities; "
@@ -3566,8 +3579,7 @@ def build_specs(
             ),
             "omega3_clo": StackSpec(
                 item_id="omega3_clo",
-                observed_hr=math.exp(math.log(0.97) * cardio_multiplier),
-                log_sd=0.08,
+                **scaled_deaths("omega3_clo", cardio_multiplier),
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=0.0,
@@ -3631,8 +3643,7 @@ def build_specs(
             ),
             "vitamin_d_2000": StackSpec(
                 item_id="vitamin_d_2000",
-                observed_hr=math.exp(math.log(0.94) * vitamin_d_multiplier),
-                log_sd=0.08,
+                **scaled_deaths("vitamin_d_2000", vitamin_d_multiplier),
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=-0.02,
@@ -4350,15 +4361,17 @@ def build_additional_specs(
             ),
             "aspirin_81mg": make_spec(
                 "aspirin_81mg",
-                observed_hr=math.exp(math.log(0.985) * (0.20 + 0.40 * cardio_need)),
-                log_sd=0.08,
+                # The ratio of deaths is the catalog's.
                 qol_annual=0.0,
                 qol_years=12,
                 low_qaly=-0.03,
                 high_qaly=0.01,
-                personalization="The bleeding downside transports to low-risk adults better than the net-prevention upside does.",
                 rationale="Low-dose aspirin is now mostly a narrow-risk tool, not a generic prevention default.",
-                sources=("https://pubmed.ncbi.nlm.nih.gov/30221597/",),
+                sources=(
+                    "https://pubmed.ncbi.nlm.nih.gov/30221595/",
+                    "https://pubmed.ncbi.nlm.nih.gov/30221597/",
+                    "https://pubmed.ncbi.nlm.nih.gov/30561620/",
+                ),
             ),
             "semaglutide": semaglutide_spec,
             "rapamycin_5mg_wk": make_spec(
@@ -4457,8 +4470,7 @@ def build_additional_specs(
             ),
             "omega3_epa_2g": make_spec(
                 "omega3_epa_2g",
-                observed_hr=math.exp(math.log(0.97) * (0.25 + 0.60 * cardio_need)),
-                log_sd=0.09,
+                **scaled_deaths("omega3_epa_2g", 0.25 + 0.60 * cardio_need),
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=-0.002,
@@ -5224,7 +5236,13 @@ def simulate_structured_qaly(
         id=resolved.item_id,
         name=resolved.item_id,
         category="medical",
-        mortality=MortalityEffect(hazard_ratio=hazard_ratio),
+        mortality=MortalityEffect(
+            hazard_ratio=hazard_ratio,
+            # It goes with the catalog's own ratio.
+            carry_over=(
+                catalog_entry.carry_over() if spec.observed_hr is None else None
+            ),
+        ),
         harm_model=guarded_harm_effects(item_id, catalog_entry.harm_effects),
         interaction_tags=list(catalog_entry.interaction_tags),
         interaction_rules=guarded_interaction_rules(catalog_entry.interaction_rules),
