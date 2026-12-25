@@ -1340,6 +1340,7 @@ def test_the_shares_of_a_rule_add_up_to_the_whole(tags, loss, max_events):
     counted = [len(own) / len("".join(tags)) for own in tags]
     for share, part in zip(shares, counted):
         assert share.event_probability is rule.event_probability
+        assert share.max_events == max_events
         for name in ("annual_qaly_loss", "event_qaly_loss"):
             whole = getattr(rule, name)
             assert getattr(share, name).mean == pytest.approx(part * whole.mean)
@@ -1351,7 +1352,8 @@ def test_the_shares_of_a_rule_add_up_to_the_whole(tags, loss, max_events):
     assert sum(counted) == 1.0
 
 
-def test_two_items_bear_the_whole_charge_of_a_shared_rule():
+@pytest.mark.parametrize("max_events", [1, 2])
+def test_two_items_bear_the_whole_charge_of_a_shared_rule(max_events):
     rule = InteractionRule(
         "shared_rule",
         requires_tags=["sedating"],
@@ -1360,6 +1362,7 @@ def test_two_items_bear_the_whole_charge_of_a_shared_rule():
         annual_qaly_loss=point(0.01),
         event_probability=point(0.2),
         event_qaly_loss=point(0.1),
+        max_events=max_events,
     )
     profile = make_profile(55)
     items = [
@@ -1381,6 +1384,12 @@ def test_two_items_bear_the_whole_charge_of_a_shared_rule():
     assert sum(shares) == pytest.approx(
         whole.expected_interaction_harm_qalys, rel=1e-12
     )
+
+
+def test_a_beta_in_a_file_has_no_scale():
+    """It would be read without it, and the loss would come out too large."""
+    with pytest.raises(ValueError, match="has no scale"):
+        Distribution.from_dict({"type": "beta", "alpha": 1, "beta": 9, "scale": 0.5})
 
 
 def _catalog_entry_with_rule(item_id, rule):

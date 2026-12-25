@@ -61,8 +61,8 @@ class Distribution:
     existing YAML files and direct ``log_mean`` callers aren't silently
     re-interpreted.
 
-    A ``beta`` with a ``scale`` is that many times a beta, for a part of a loss
-    (``scale_distribution``).
+    A ``beta`` with a ``scale`` is that many times a beta, for a part of a loss. Only
+    ``scale_distribution`` makes one.
     """
 
     type: Literal["point", "normal", "lognormal", "beta", "uniform"]
@@ -90,6 +90,8 @@ class Distribution:
                 params["log_mean"] = data.get("log_mean", data.get("logMean"))
             params["log_sd"] = data.get("log_sd", data.get("logSd"))
         elif dist_type == "beta":
+            if "scale" in data:
+                raise ValueError("A beta in a file has no scale: it runs from 0 to 1")
             params["alpha"] = data["alpha"]
             params["beta"] = data["beta"]
         elif dist_type == "uniform":
@@ -400,6 +402,7 @@ def scale_distribution(
 
 def allocate_interaction_rule(
     rule: InteractionRule,
+    *,
     share: float,
 ) -> InteractionRule:
     """What an item with this share of a rule's tags bears of a shared rule.
@@ -425,14 +428,14 @@ def item_interaction_rules(
 
     An item helps when it has a tag that the rule counts. It then takes a share,
     as large as its part of the tags that count, even where the other tags are enough
-    without it. A rule that counts none of its
-    tags is not its harm, even if the item carries the rule.
+    without it. A rule that counts none of its tags is not its harm, even if the item
+    carries the rule.
     """
     item_counts = Counter(item_tags)
     counts = item_counts + Counter(other_tags or [])
     return [
         allocate_interaction_rule(
-            rule, rule.matches(item_counts) / rule.matches(counts)
+            rule, share=rule.matches(item_counts) / rule.matches(counts)
         )
         for rule in rules
         if rule.matches(item_counts) > 0 and rule.is_set_off_by(counts)
