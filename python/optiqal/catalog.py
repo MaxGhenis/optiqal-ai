@@ -2246,7 +2246,7 @@ _add(
         "supplement_current",
         # Deaths in 80 pooled trials, VITAL and D-Health among them: 0.95 (0.91 to 0.99).
         hr_observed=0.95,
-        log_sd=0.022,
+        log_sd=0.021,
         deaths_study="ruizgarcia2023_vitamin_d_mortality",
         study_of_others=(
             "The trials' people were 66 years old on average and 69% were women. The model "

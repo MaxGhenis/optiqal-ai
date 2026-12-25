@@ -154,7 +154,6 @@ _PROTOCOL_INTERVENTION_KEYS = {
     "egcg_400",
     "empagliflozin",
     "ergothioneine_5",
-    "finasteride_1.25mg",
     "fisetin_100",
     "fisetin_100_unbundled",
     "garlic_1200",

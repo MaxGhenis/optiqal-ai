@@ -475,9 +475,10 @@
     "journal": "The New England journal of medicine",
     "pmid": "30415637",
     "quotes": {
-      "manson2019_vital_cvd": "589a4a9c85308a37c2b76c47f777429a5fd52b23fd6a4ed39c18f40b5532ef70"
+      "manson2019_vital_cvd": "589a4a9c85308a37c2b76c47f777429a5fd52b23fd6a4ed39c18f40b5532ef70",
+      "manson2019_vital_omega3_mortality": "338ad92b07786f5e5ab2d37adcbf93d881c366ea8b04606c897d6cfed1b06d33"
     },
-    "resolved_at": "2026-09-04",
+    "resolved_at": "2026-12-25",
     "title": "Marine n-3 Fatty Acids and Prevention of Cardiovascular Disease and Cancer.",
     "year": 2019
   },
@@ -600,6 +601,18 @@
     "resolved_at": "2026-09-04",
     "title": "Glucosamine and lower mortality and cancer incidence: Selection bias in the observational studies.",
     "year": 2022
+  },
+  "37111028": {
+    "abstract_sha256": "8851896527a828cf4f65bb5c53633b7e90debd5a7604c8f1c0a873f8b17fd033",
+    "doi": "10.3390/nu15081810",
+    "journal": "Nutrients",
+    "pmid": "37111028",
+    "quotes": {
+      "ruizgarcia2023_vitamin_d_mortality": "784e6a5baf396823d2d829012f13b62c70ff89a6aacd2e6156038d74b89a7e00"
+    },
+    "resolved_at": "2026-12-25",
+    "title": "Vitamin D Supplementation and Its Impact on Mortality and Cardiovascular Outcomes: Systematic Review and Meta-Analysis of 80 Randomized Clinical Trials.",
+    "year": 2023
   },
   "37952131": {
     "abstract_sha256": "1633842f3e382cd005abe8024b211e5c381ca7081e34b92911ee095503bf3443",

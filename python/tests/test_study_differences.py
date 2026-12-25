@@ -44,7 +44,7 @@ FROM_TRIALS = {
     ASPIRIN: (0.98, 0.024, False),
     "omega3_clo": (0.98, 0.020, False),
     "omega3_epa_2g": (0.98, 0.020, False),
-    VITAMIN_D: (0.95, 0.022, True),
+    VITAMIN_D: (0.95, 0.021, True),
     # 0.91 for each mmol/L, to the power 1.36. Its spread is 1.36 x 0.0337.
     "statin_5mg": (0.88, 0.046, False),
 }
