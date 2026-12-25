@@ -1306,6 +1306,39 @@ def test_shared_interaction_rule_is_charged_once_for_the_stack(allocation):
     assert penalty == pytest.approx(-once, rel=1e-12)
 
 
+def test_the_shares_of_a_rule_add_up_to_the_whole():
+    """Also when an event can happen only once: the chance isn't what is shared."""
+    rule = InteractionRule(
+        "shared_rule",
+        requires_tags=["sedating"],
+        minimum_matches=2,
+        allocation="split_across_matches",
+        annual_qaly_loss=point(0.01),
+        event_probability=point(0.2),
+        event_qaly_loss=point(0.1),
+    )
+    profile = make_profile(55)
+    items = [
+        make_item(1.0, tags=("sedating",), rules=(rule,), item_id=item_id)
+        for item_id in ("a", "b")
+    ]
+    whole = simulate_combined_qaly(items, profile, n_simulations=8, random_state=0)
+    shares = [
+        simulate_qaly_profile_vectorized(
+            item,
+            profile,
+            n_simulations=8,
+            random_state=0,
+            active_interaction_tags=["sedating"],
+        ).expected_interaction_harm_qalys
+        for item in items
+    ]
+    assert shares[0] == shares[1] < 0.0
+    assert sum(shares) == pytest.approx(
+        whole.expected_interaction_harm_qalys, rel=1e-12
+    )
+
+
 def _catalog_entry_with_rule(item_id, rule):
     from optiqal.catalog import CatalogEntry
 

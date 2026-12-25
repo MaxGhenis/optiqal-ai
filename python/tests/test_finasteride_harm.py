@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 
 import numpy as np
 import pytest
@@ -317,12 +318,22 @@ def test_what_isnt_charged_again_does_not_depend_on_the_rest_of_the_value(person
         assert state["uncharged_start_qaly"] == expected
 
 
-def test_a_table_of_own_values_refuses_the_estimates_of_a_stack(personal):
+@pytest.mark.parametrize(
+    "caller",
+    [
+        pg.build_state_marginal_decision_table,
+        pg.optimize_protocol_state,
+        partial(optimize_sleep_stack, universe_ids=[FINASTERIDE]),
+    ],
+    ids=["table", "greedy search", "sleep search"],
+)
+@pytest.mark.parametrize("taking", [[FINASTERIDE], []], ids=["takes it", "doesn't"])
+def test_the_estimates_of_a_stack_are_refused(personal, caller, taking):
+    """Whether the person takes the item or not: each caller makes them itself."""
     context, items, specs, estimates = personal
     in_stack = pg.estimates_in_stack(estimates, [FINASTERIDE])
-    listed = _listed(items, [FINASTERIDE])
     with pytest.raises(ValueError, match="Pass the estimates of a person who starts"):
-        pg.build_state_marginal_decision_table(listed, in_stack, specs, context)
+        caller(_listed(items, taking), in_stack, specs, context)
 
 
 def test_a_personal_drop_and_a_later_add_differ_by_the_start(personal):

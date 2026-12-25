@@ -368,7 +368,7 @@ def scale_distribution(
     distribution: Optional[Distribution],
     factor: float,
 ) -> Optional[Distribution]:
-    """Scale a harm-magnitude or event-probability distribution."""
+    """Scale a loss."""
     if distribution is None or factor == 1.0:
         return distribution
     params = dict(distribution.params)
@@ -390,14 +390,18 @@ def allocate_interaction_rule(
     rule: InteractionRule,
     matches: int,
 ) -> InteractionRule:
-    """Allocate shared stack-level harm across matched contributors."""
+    """Allocate shared stack-level harm across matched contributors.
+
+    Each bears a share of the losses. An event's chance stays whole: when it can happen
+    only so often, halves of the chance don't add up to it.
+    """
     if rule.allocation != "split_across_matches" or matches <= 1:
         return rule
     share = 1.0 / matches
     return replace(
         rule,
         annual_qaly_loss=scale_distribution(rule.annual_qaly_loss, share),
-        event_probability=scale_distribution(rule.event_probability, share),
+        event_qaly_loss=scale_distribution(rule.event_qaly_loss, share),
     )
 
 
