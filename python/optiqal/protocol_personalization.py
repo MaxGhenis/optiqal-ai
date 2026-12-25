@@ -1,4 +1,4 @@
-"""Shared access to Max's personalized protocol assumptions."""
+"""Shared access to the personalized protocol assumptions."""
 
 from __future__ import annotations
 

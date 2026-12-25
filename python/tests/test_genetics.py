@@ -1,7 +1,7 @@
 """Unit tests for the optiqal.genetics module.
 
 Uses synthetic 23andMe-format raw data so tests run without requiring
-Max's real file. Covers parser, PGx caller, phenotype assignment,
+anyone's real file. Covers parser, PGx caller, phenotype assignment,
 actionable findings, GeneticProfile construction, and the
 GeneticEffectRule → catalog multiplier wiring.
 """

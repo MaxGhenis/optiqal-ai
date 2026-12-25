@@ -2,7 +2,7 @@
 
 This document defines how sleep should enter Optiqal as a first-class health state.
 
-It is intentionally narrower than [canonical-model-v1.md](/Users/maxghenis/optiqal-ai/docs/canonical-model-v1.md): the point is to make sleep the first fully specified vertical slice of the canonical model.
+It is intentionally narrower than [canonical-model-v1.md](canonical-model-v1.md): the point is to make sleep the first fully specified vertical slice of the canonical model.
 
 ## Goal
 
@@ -70,7 +70,7 @@ Sleep Model V1 decomposes sleep into six components:
 - `daytime`
 - `breathing`
 
-This is now represented in [sleep.py](/Users/maxghenis/optiqal-ai/python/optiqal/sleep.py).
+This is now represented in [sleep.py](../python/optiqal/sleep.py).
 
 The phenotype posterior should eventually carry uncertainty. Duration already does: its burden averages over the uncertainty in a person's usual sleep and in the 7-hour and 9-hour thresholds (`duration_burden`). The other five components still use deterministic burden scores from averages over full months as an intermediate step.
 
@@ -112,7 +112,7 @@ Examples:
 
 The intervention should get no sleep credit outside those declared components.
 
-This is now represented in the Python catalog for sleep-relevant interventions in [catalog.py](/Users/maxghenis/optiqal-ai/python/optiqal/catalog.py).
+This is now represented in the Python catalog for sleep-relevant interventions in [catalog.py](../python/optiqal/catalog.py).
 
 ## Overlap Layer
 
@@ -126,7 +126,7 @@ Two interventions should only meaningfully overlap where they both target the sa
 - `sleep_regularity_support`
 - `sleep_daytime_support`
 
-This is already the direction of [stack_interactions.py](/Users/maxghenis/optiqal-ai/python/optiqal/stack_interactions.py).
+This is already the direction of [stack_interactions.py](../python/optiqal/stack_interactions.py).
 
 The overlap multiplier should be informed by unmet burden:
 
