@@ -5,6 +5,7 @@ Reads the packaged YAML intervention definitions under
 ``optiqal/data/interventions/``.
 """
 
+import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -59,6 +60,9 @@ class Distribution:
     (the mean-centered form is always unambiguous). The raw form is kept so
     existing YAML files and direct ``log_mean`` callers aren't silently
     re-interpreted.
+
+    A ``beta`` with a ``scale`` is that many times a beta, for a part of a loss. Only
+    ``scale_distribution`` makes one.
     """
 
     type: Literal["point", "normal", "lognormal", "beta", "uniform"]
@@ -86,6 +90,8 @@ class Distribution:
                 params["log_mean"] = data.get("log_mean", data.get("logMean"))
             params["log_sd"] = data.get("log_sd", data.get("logSd"))
         elif dist_type == "beta":
+            if "scale" in data:
+                raise ValueError("A beta in a file has no scale: it runs from 0 to 1")
             params["alpha"] = data["alpha"]
             params["beta"] = data["beta"]
         elif dist_type == "uniform":
@@ -152,7 +158,8 @@ class Distribution:
             log_mean, log_sd = self._lognormal_params()
             return np.exp(rng.normal(log_mean, log_sd, size=n))
         elif self.type == "beta":
-            return rng.beta(self.params["alpha"], self.params["beta"], size=n)
+            draws = rng.beta(self.params["alpha"], self.params["beta"], size=n)
+            return draws * self.params.get("scale", 1.0)
         elif self.type == "uniform":
             return rng.uniform(self.params["min"], self.params["max"], size=n)
 
@@ -177,7 +184,7 @@ class Distribution:
             return float(np.exp(mu + sigma**2 / 2))
         elif self.type == "beta":
             a, b = self.params["alpha"], self.params["beta"]
-            return a / (a + b)
+            return a / (a + b) * self.params.get("scale", 1.0)
         elif self.type == "uniform":
             return (self.params["min"] + self.params["max"]) / 2
 
@@ -443,7 +450,7 @@ def scale_distribution(
     distribution: Optional[Distribution],
     factor: float,
 ) -> Optional[Distribution]:
-    """Scale a harm-magnitude or event-probability distribution."""
+    """The distribution of ``factor`` times the value, for a loss."""
     if distribution is None or factor == 1.0:
         return distribution
     params = dict(distribution.params)
@@ -456,23 +463,34 @@ def scale_distribution(
         low = params["min"] * factor
         high = params["max"] * factor
         params["min"], params["max"] = min(low, high), max(low, high)
+    elif distribution.type == "beta":
+        params["scale"] = params.get("scale", 1.0) * factor
+    elif distribution.type == "lognormal" and factor > 0:
+        if "hr" in params:
+            params["hr"] *= factor
+        else:
+            params["log_mean"] += math.log(factor)
     else:
-        raise ValueError(f"Cannot scale {distribution.type} distribution")
+        raise ValueError(f"Cannot scale {distribution.type} distribution by {factor}")
     return Distribution(type=distribution.type, params=params)
 
 
 def allocate_interaction_rule(
     rule: InteractionRule,
-    matches: int,
+    *,
+    share: float,
 ) -> InteractionRule:
-    """Allocate shared stack-level harm across matched contributors."""
-    if rule.allocation != "split_across_matches" or matches <= 1:
+    """What an item with this share of a rule's tags bears of a shared rule.
+
+    It bears that share of the losses. An event's chance stays whole: when it can happen
+    only so often, parts of the chance don't add up to it.
+    """
+    if rule.allocation != "split_across_matches":
         return rule
-    share = 1.0 / matches
     return replace(
         rule,
         annual_qaly_loss=scale_distribution(rule.annual_qaly_loss, share),
-        event_probability=scale_distribution(rule.event_probability, share),
+        event_qaly_loss=scale_distribution(rule.event_qaly_loss, share),
     )
 
 
@@ -484,13 +502,16 @@ def item_interaction_rules(
     """One item's share of each rule it helps to set off beside ``other_tags``.
 
     An item helps when it has a tag that the rule counts. It then takes a share,
-    even where the other tags are enough without it. A rule that counts none of its
-    tags is not its harm, even if the item carries the rule.
+    as large as its part of the tags that count, even where the other tags are enough
+    without it. A rule that counts none of its tags is not its harm, even if the item
+    carries the rule.
     """
     item_counts = Counter(item_tags)
     counts = item_counts + Counter(other_tags or [])
     return [
-        allocate_interaction_rule(rule, rule.matches(counts))
+        allocate_interaction_rule(
+            rule, share=rule.matches(item_counts) / rule.matches(counts)
+        )
         for rule in rules
         if rule.matches(item_counts) > 0 and rule.is_set_off_by(counts)
     ]

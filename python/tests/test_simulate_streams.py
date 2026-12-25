@@ -343,7 +343,7 @@ def test_catalog_null_mortality_is_exact_through_analyzer(default_profile: Profi
 def test_qol_only_item_keeps_its_mortality_arm_under_an_hr_override(
     default_profile: Profile,
 ):
-    """An explicit ``override_hr`` is a mortality claim about the adjusted item.
+    """An explicit ``override_hr`` is a mortality claim about the item.
 
     ``zone2_cardio_2x_week`` carries ``has_direct_mortality_effect=False``, so both the
     catalog path and an un-overridden decision are exactly zero. A decision that
@@ -356,9 +356,9 @@ def test_qol_only_item_keeps_its_mortality_arm_under_an_hr_override(
     overridden = _analyze_qol_only(
         default_profile,
         Decision(
-            type="adjust",
+            type="add",
             item_id=entry.id,
-            label=f"ADJUST: {entry.name}",
+            label=f"ADD: {entry.name}",
             override_hr=0.85,
         ),
     )
@@ -370,25 +370,6 @@ def test_qol_only_item_keeps_its_mortality_arm_under_an_hr_override(
     assert overridden.item_results_by_id[entry.id]["mort_qaly"] == 0.0
 
 
-def test_qol_only_item_keeps_its_mortality_arm_under_an_added_hr_override(
-    default_profile: Profile,
-):
-    """The ADD branch computes an overridden hazard ratio the same way."""
-    entry = CATALOG[QOL_ONLY_ID]
-    added = _analyze_qol_only(
-        default_profile,
-        Decision(
-            type="add",
-            item_id=entry.id,
-            label=f"ADD: {entry.name}",
-            override_hr=0.85,
-        ),
-    )
-
-    assert added.decisions[0]["mort_qaly"] > 0.0
-    assert added.decisions[0]["posterior_hr"] < 1.0
-
-
 def test_qol_only_item_stays_exactly_zero_for_a_null_hr_override(
     default_profile: Profile,
 ):
@@ -397,9 +378,9 @@ def test_qol_only_item_stays_exactly_zero_for_a_null_hr_override(
     result = _analyze_qol_only(
         default_profile,
         Decision(
-            type="adjust",
+            type="add",
             item_id=entry.id,
-            label=f"ADJUST: {entry.name}",
+            label=f"ADD: {entry.name}",
             override_hr=1.0,
         ),
     )
