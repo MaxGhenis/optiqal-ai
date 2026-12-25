@@ -526,6 +526,65 @@ def test_the_check_covers_every_question(nothing_and_its_check):
     assert asked == sources["profile"].keys() == json.loads(text)["profile"].keys()
 
 
+def _changed_run(kind, tmp_path):
+    """Published runs that differ in what the health database and the caller give."""
+    context = _context(_answers())
+    if kind == "a pooled study and a legacy overlap":
+        return replace(context, overlap_mode="legacy_rank_retention")
+    if kind == "one study and other statuses":
+        path = tmp_path / "protocol.json"
+        statuses = {"trazodone_50mg": "considering", "doxepin_3mg": "taking"}
+        statuses |= {"creatine_5g": "stopped", "nr_300": "testing"}
+        entries = [{"id": i, "status": s} for i, s in statuses.items()]
+        path.write_text(json.dumps({"supplements": entries}))
+        study = pgu.HOME_SLEEP_STUDY_2026_03_25
+        return replace(context, home_sleep_study=study, protocol_json=path)
+    profile = replace(context.profile, age=70, has_diabetes=True, bmi_category="obese")
+    return replace(context, profile=profile)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "a pooled study and a legacy overlap",
+        "one study and other statuses",
+        "an older person with diabetes",
+    ],
+)
+def test_every_field_that_a_run_writes_is_on_the_list(kind, tmp_path, monkeypatch):
+    """A new field has to be looked at, and listed, before it can be published."""
+
+    def listed(value, fields, left_out):
+        value = pub.only_listed_fields(value, fields, left_out)
+        if left_out:
+            pytest.fail("not in published_fields.json:\n" + "\n".join(sorted(left_out)))
+        return value
+
+    monkeypatch.setattr(pgu, "only_listed_fields", listed)
+    _written(_changed_run(kind, tmp_path), tmp_path / "out")
+
+
+def test_a_field_that_is_not_listed_is_left_out():
+    left_out = set()
+    value = {
+        "items": [{"id": "nr_300", "invented_rate": 0.321}, {"costs": {"7": 1}}],
+        "by_item": {"nr_300": {"cost": 1, "invented_rate": 0.321}},
+        "invented_rates": {"likely": 0.321},
+    }
+    fields = {"items", "items[].id", "items[].costs", "items[].costs.<number>"}
+    fields |= {"by_item", "by_item.<item>", "by_item.<item>.cost"}
+    assert pub.only_listed_fields(value, fields, left_out) == {
+        "items": [{"id": "nr_300"}, {"costs": {"7": 1}}],
+        "by_item": {"nr_300": {"cost": 1}},
+    }
+    assert left_out == {
+        "items[].invented_rate",
+        "by_item.<item>.invented_rate",
+        "invented_rates",
+        "invented_rates.likely",
+    }
+
+
 MADE_UP_ROUTINE = SelfReportedRoutine(strength=DeclaredDose(sessions_per_week=0.321))
 
 
@@ -562,6 +621,27 @@ def test_a_callers_own_classes_bring_nothing_into_a_published_run(nothing, tmp_p
     assert _written(context, tmp_path / "out") == nothing
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE bloodwork SET value = 'invented 0.321' WHERE marker = 'TSH'",
+        "UPDATE bloodwork SET value = 'invented 0.321' WHERE marker = 'LDL'",
+        "UPDATE bloodwork SET value = 9e999 WHERE marker = 'HDL'",
+        "UPDATE bloodwork SET date = 'invented 0.321'",
+    ],
+)
+def test_text_in_place_of_a_lab_is_refused_without_repeating_it(change, tmp_path):
+    database = tmp_path / "health.db"
+    shutil.copy(pgu.resolve_protocol_context(None).health_db, database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(change)
+    conn.close()
+    with pytest.raises(ValueError, match="in the health database is no") as refused:
+        pgu.load_baseline(_context(_answers(), health_db=database))
+    assert "invented" not in str(refused.value) + repr(refused.value.__cause__)
+    assert refused.value.__suppress_context__ or not refused.value.__context__
+
+
 def test_a_published_run_names_only_products_from_the_public_list(tmp_path):
     database = tmp_path / "health.db"
     context = _context(_answers(), health_db=database)
@@ -573,11 +653,14 @@ def test_a_published_run_names_only_products_from_the_public_list(tmp_path):
         "creatine_5g": "Another made-up name",
     }
     with sqlite3.connect(database) as conn:
-        conn.execute("DELETE FROM catalog_product_mappings")
+        # Unlike the made-up database, one that allows a row without a name.
+        conn.execute("DROP TABLE catalog_product_mappings")
+        conn.execute(
+            "CREATE TABLE catalog_product_mappings (catalog_id TEXT, product_name TEXT)"
+        )
         conn.executemany(
-            "INSERT INTO catalog_product_mappings (catalog_id, product_name) "
-            "VALUES (?, ?)",
-            names.items(),
+            "INSERT INTO catalog_product_mappings VALUES (?, ?)",
+            [*names.items(), ("glycine_2g", None), ("taurine_500_topup", None)],
         )
     conn.close()
     assert pgu.load_baseline(context)["supplying_products"] == names

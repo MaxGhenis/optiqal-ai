@@ -57,8 +57,11 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_SANITY_RANGE,
 )
 from .publishing import (
+    OTHER_PRODUCT,
     PRIVATE_INPUTS_NOTE,
     check_published,
+    only_listed_fields,
+    published_fields,
     without_private_inputs,
 )
 from .qol_annotations import (
@@ -2751,6 +2754,34 @@ def sleep_duration_uncertainty_payload(
     }
 
 
+def lab_number(marker: str, value: Any) -> float | None:
+    """A lab as a number. It is published, so text in its place is an error.
+
+    The error doesn't repeat the text, because errors get logged.
+    """
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = math.nan
+    if not math.isfinite(number):
+        raise ValueError(f"the latest {marker} in the health database is no number")
+    return number
+
+
+def lab_date(value: Any) -> str | None:
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10]).isoformat()
+    except ValueError:
+        # Without the first error, which repeats the text.
+        raise ValueError(
+            "the latest lab date in the health database is no date"
+        ) from None
+
+
 def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     context = resolve_protocol_context(context)
     conn = sqlite3.connect(f"file:{context.health_db}?mode=ro", uri=True)
@@ -2787,11 +2818,13 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             """,
             (marker,),
         ).fetchone()
-        labs[marker] = row["value"] if row else None
-    latest_lab_date = query_one(
-        conn,
-        "SELECT MAX(date) AS latest_lab_date FROM bloodwork",
-    )["latest_lab_date"]
+        labs[marker] = lab_number(marker, row["value"]) if row else None
+    latest_lab_date = lab_date(
+        query_one(
+            conn,
+            "SELECT MAX(date) AS latest_lab_date FROM bloodwork",
+        )["latest_lab_date"]
+    )
     # Which physical product supplies each tracked item. Several catalog items
     # share one capsule or powder, so they cannot be dropped independently —
     # see co_packaged_item_ids(). Optional: CI fixtures carry only the tables
@@ -5721,7 +5754,7 @@ def public_product_names(supplying_products: Mapping[str, str]) -> dict[str, str
     known = {bundle.name for bundle in BUNDLES.values()}
     others = list(dict.fromkeys(name for name in names.values() if name not in known))
     return {
-        item_id: name if name in known else f"Other product {others.index(name) + 1}"
+        item_id: name if name in known else f"{OTHER_PRODUCT}{others.index(name) + 1}"
         for item_id, name in names.items()
     }
 
@@ -6981,6 +7014,15 @@ def main(context: ProtocolContext | None = None) -> None:
     }
 
     text = json.dumps(payload, indent=2) + "\n"
+    if not personal:
+        left_out: set[str] = set()
+        payload = only_listed_fields(json.loads(text), published_fields(), left_out)
+        text = json.dumps(payload, indent=2) + "\n"
+        if left_out:
+            # Without their names, which the list doesn't know.
+            print(
+                f"Left out {len(left_out)} fields that aren't in published_fields.json"
+            )
     # From here on, everything comes from the text that is checked.
     payload = json.loads(text)
     estimates, sleep_stack = payload["items"], payload["sleep_stack"]

@@ -1575,7 +1575,7 @@ def test_main_runs_to_temp_dir_and_writes_valid_outputs(tmp_path, monkeypatch):
     item["price_is_estimate"] = True
     report = protocol_ground_up.render_markdown(payload)
     (text,) = [row for row in report.splitlines() if row.startswith(line)]
-    assert text.endswith(f": {item['name']}.")
+    assert f"holds one: {item['name']}. The optimizer" in text
 
     # The ranking has no price for an ingredient, and one line has its product's.
     ranking = report.split("\n## Ranking\n")[1].split("\n## ")[0]

@@ -19,6 +19,9 @@ only those, from fixed lists, so other text in that file goes nowhere. The names
 the products that the health database lists are free text, so a name that isn't in
 ``bundles.BUNDLES`` becomes "Other product 1" and so on.
 
+The files are put together only from the fields in ``data/published_fields.json``
+(:func:`only_listed_fields`). A field that isn't on that list is left out.
+
 Right before the files are written, :func:`check_published` compares what goes into
 them with public sources that a new process has read afresh, and refuses if anything
 there differs.
@@ -30,11 +33,12 @@ the output to a private path.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .bundles import purchase_cost
-from .catalog import cash_price_plan
+from .bundles import BUNDLES, purchase_cost
+from .catalog import CATALOG, cash_price_plan
 from .profile import Profile
 
 if TYPE_CHECKING:
@@ -111,6 +115,50 @@ def without_private_inputs(context: ProtocolContext) -> ProtocolContext:
         insurance=cash_price_plan(),
         read_private_logs=False,
     )
+
+
+# The path of every field that a published file may have. ``[]`` stands for the
+# entries of a list, and ``<item>``, ``<product>`` and ``<number>`` for names that
+# depend on the run.
+PUBLISHED_FIELDS_PATH = Path(__file__).with_name("data") / "published_fields.json"
+
+OTHER_PRODUCT = "Other product "
+_PRODUCT_NAMES = {bundle.name for bundle in BUNDLES.values()}
+
+
+def published_fields() -> frozenset[str]:
+    return frozenset(json.loads(PUBLISHED_FIELDS_PATH.read_text()))
+
+
+def _listed_name(name: str) -> str:
+    if name in CATALOG:
+        return "<item>"
+    if name.isdigit():
+        return "<number>"
+    if name in _PRODUCT_NAMES or name.removeprefix(OTHER_PRODUCT).isdigit():
+        return "<product>"
+    return name
+
+
+def only_listed_fields(
+    value: Any, fields: Collection[str], left_out: set[str], where: str = ""
+) -> Any:
+    """A JSON value put together from the listed fields; ``left_out`` gets the others."""
+    if isinstance(value, list):
+        return [
+            only_listed_fields(inner, fields, left_out, f"{where}[]") for inner in value
+        ]
+    if not isinstance(value, dict):
+        return value
+    listed = {}
+    for name, inner in value.items():
+        path = f"{where}.{_listed_name(name)}" if where else _listed_name(name)
+        part = only_listed_fields(inner, fields, left_out, path)
+        if path in fields:
+            listed[name] = part
+        else:
+            left_out.add(path)
+    return listed
 
 
 class UnsourcedOutputError(RuntimeError):
