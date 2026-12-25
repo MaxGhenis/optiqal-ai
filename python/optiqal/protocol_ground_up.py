@@ -5611,8 +5611,6 @@ def estimate_item(
     total_qaly = float(np.mean(total_draws))
     p_benefit = float(np.mean(total_draws > 0))
     p_harm = float(np.mean(total_draws < 0))
-    if p_benefit == 0.0 and p_harm == 0.0:
-        p_benefit = p_harm = 0.5
     sticker_input, shared_product, price_is_estimate = item_price(
         item["id"], item.get("annual_cost"), baseline
     )
@@ -5815,7 +5813,11 @@ def estimates_in_stack(
 
 
 def require_own_values(estimates_by_id: Mapping[str, dict[str, Any]]) -> None:
-    """Refuse estimates that ``estimates_in_stack`` changed, for a table of own values."""
+    """Refuse estimates that ``estimates_in_stack`` changed.
+
+    A table of own values needs those of a person who starts the item. And a search from
+    another stack would take the start of an item for paid that its person never paid.
+    """
     changed = sorted(
         item_id
         for item_id, estimate in estimates_by_id.items()
@@ -5889,7 +5891,7 @@ def evaluate_protocol_state(
     ``estimates_in_stack``. ``additive_qaly`` is the sum of the items' own values, each
     for a person who starts it. ``uncharged_start_qaly`` is what that sum charges for
     starts that the person has behind them. Those two and the shared adjustment add up
-    to the total.
+    to the total, apart from rounding.
 
     A state charges a stack rule itself, once. So an estimate made next to other
     items' tags, which holds a share of a rule, is refused.
@@ -6493,6 +6495,7 @@ def optimize_protocol_state(
     universe_ids = optimizable_protocol_item_ids(protocol_items)
     exclusive_groups = exclusive_group_by_id(universe_ids)
     stack_ids = _ordered_state_ids(active_state_item_ids(protocol_items))
+    require_own_values(estimates_by_id)
     estimates_by_id = estimates_in_stack(estimates_by_id, stack_ids)
     current_ids = start_ids = feasible_protocol_state(stack_ids, exclusive_groups)
     products = {

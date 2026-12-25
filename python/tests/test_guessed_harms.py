@@ -144,6 +144,20 @@ def _estimate(personal, item_id, **changes):
     return pg.estimate_item(items[item_id], spec, baseline, context, include_draws=True)
 
 
+def test_an_item_without_effect_has_no_chance_of_benefit_or_harm(personal):
+    """As on the public path. It isn't as likely to help as to harm."""
+    nothing = _estimate(
+        personal,
+        "glycine_2g",
+        observed_hr=1.0,
+        qol_annual=0.0,
+        qol_penalty_annual=0.0,
+        sleep_component_relief={},
+    )
+    assert np.all(nothing["_total_draws"] == 0.0)
+    assert (nothing["p_benefit"], nothing["p_harm"]) == (0.0, 0.0)
+
+
 @pytest.mark.parametrize(
     "changes, mean_per_year",
     [

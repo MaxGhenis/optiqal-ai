@@ -38,6 +38,7 @@ from optiqal.intervention import (
     InteractionRule,
     Intervention,
     MortalityEffect,
+    item_interaction_rules,
 )
 from optiqal.lifecycle import get_mortality_rate, get_quality_weight
 from optiqal.profile import (
@@ -1304,6 +1305,91 @@ def test_shared_interaction_rule_is_charged_once_for_the_stack(allocation):
     catalog = {item.id: _catalog_entry_with_rule(item.id, rule) for item in (a, b)}
     penalty, _ = expected_stack_interaction_qaly(["a", "b"], catalog, profile)
     assert penalty == pytest.approx(-once, rel=1e-12)
+
+
+@pytest.mark.parametrize("max_events", [1, 2])
+@pytest.mark.parametrize(
+    "loss",
+    [
+        point(0.1),
+        Distribution("beta", {"alpha": 1.0, "beta": 9.0}),
+        Distribution("lognormal", {"hr": 0.1, "log_sd": 0.5}),
+        Distribution("lognormal", {"log_mean": -2.3, "log_sd": 0.5}),
+    ],
+    ids=["point", "beta", "lognormal by its mean", "lognormal"],
+)
+@pytest.mark.parametrize(
+    "tags", [("a", "a"), ("ab", "a")], ids=["a tag each", "one has both tags"]
+)
+def test_the_shares_of_a_rule_add_up_to_the_whole(tags, loss, max_events):
+    """Also when an event can happen only so often: the chance isn't what is shared."""
+    rule = InteractionRule(
+        "shared_rule",
+        requires_tags=sorted(set("".join(tags))),
+        minimum_matches=2,
+        allocation="split_across_matches",
+        annual_qaly_loss=point(0.01),
+        event_probability=point(0.2),
+        event_qaly_loss=loss,
+        max_events=max_events,
+    )
+    shares = [
+        item_interaction_rules([rule], own, "".join(tags).replace(own, "", 1))[0]
+        for own in tags
+    ]
+    counted = [len(own) / len("".join(tags)) for own in tags]
+    for share, part in zip(shares, counted):
+        assert share.event_probability is rule.event_probability
+        assert share.max_events == max_events
+        for name in ("annual_qaly_loss", "event_qaly_loss"):
+            whole = getattr(rule, name)
+            assert getattr(share, name).mean == pytest.approx(part * whole.mean)
+            np.testing.assert_allclose(
+                getattr(share, name).sample(50, random_state=3),
+                part * whole.sample(50, random_state=3),
+                rtol=1e-12,
+            )
+    assert sum(counted) == 1.0
+
+
+@pytest.mark.parametrize("max_events", [1, 2])
+def test_two_items_bear_the_whole_charge_of_a_shared_rule(max_events):
+    rule = InteractionRule(
+        "shared_rule",
+        requires_tags=["sedating"],
+        minimum_matches=2,
+        allocation="split_across_matches",
+        annual_qaly_loss=point(0.01),
+        event_probability=point(0.2),
+        event_qaly_loss=point(0.1),
+        max_events=max_events,
+    )
+    profile = make_profile(55)
+    items = [
+        make_item(1.0, tags=("sedating",), rules=(rule,), item_id=item_id)
+        for item_id in ("a", "b")
+    ]
+    whole = simulate_combined_qaly(items, profile, n_simulations=8, random_state=0)
+    shares = [
+        simulate_qaly_profile_vectorized(
+            item,
+            profile,
+            n_simulations=8,
+            random_state=0,
+            active_interaction_tags=["sedating"],
+        ).expected_interaction_harm_qalys
+        for item in items
+    ]
+    assert shares[0] == shares[1] < 0.0
+    assert sum(shares) == pytest.approx(
+        whole.expected_interaction_harm_qalys, rel=1e-12
+    )
+
+
+def test_a_beta_in_a_file_has_no_scale():
+    """It would be read without it, and the loss would come out too large."""
+    with pytest.raises(ValueError, match="has no scale"):
+        Distribution.from_dict({"type": "beta", "alpha": 1, "beta": 9, "scale": 0.5})
 
 
 def _catalog_entry_with_rule(item_id, rule):
