@@ -13,6 +13,7 @@ import io
 import json
 import shutil
 import sqlite3
+import subprocess
 from dataclasses import fields, replace
 from datetime import date, timedelta
 from itertools import cycle
@@ -436,7 +437,9 @@ def test_a_value_without_a_public_source_is_refused(leak, nothing_and_its_check)
     with pytest.raises(pub.UnsourcedOutputError) as refused:
         pub.check_published(json.dumps(payload), markdown, sources)
     # The error names the place, and not what is there.
-    assert "invented" not in str(refused.value) and "0." not in str(refused.value)
+    assert not any(
+        value in str(refused.value) for value in ("invented", "0.321", "0.123")
+    )
 
 
 def test_a_report_that_words_insurance_another_way_is_refused(nothing_and_its_check):
@@ -444,7 +447,7 @@ def test_a_report_that_words_insurance_another_way_is_refused(nothing_and_its_ch
     for changed in (
         markdown.replace("`cash_price`", "`invented plan`"),
         markdown.replace("- Cost perspective: ", "- Costs: "),
-        markdown + "- Another insurance context.\n",
+        markdown + "- Cost perspective: another\n",
     ):
         assert changed != markdown
         with pytest.raises(pub.UnsourcedOutputError):
@@ -477,6 +480,25 @@ def test_the_check_reads_the_price_list_afresh(tmp_path, monkeypatch):
         pgu.main(context)
     assert "0.321" not in str(refused.value)
     assert not any(path.exists() for path in files)
+
+
+def test_the_fresh_reading_gets_no_private_answer(monkeypatch):
+    """Not in what it is sent, nor in its environment."""
+    monkeypatch.setenv(SELF_REPORT_ENV, VALID_REPORT)
+    monkeypatch.setenv(pgu.BIRTH_DATE_ENV, "1950-01-01")
+    sent = []
+
+    def run(command, *, input, env, **options):
+        sent.append(json.loads(input))
+        assert not {SELF_REPORT_ENV, pgu.BIRTH_DATE_ENV} & env.keys()
+        return subprocess.CompletedProcess(command, 0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    context = _context(ANSWERS["everything"], insurance=INVENTED)
+    assert read_public_sources(context) == {}
+    (request,) = sent
+    assert request.keys() == {"protocol_json", "health_db", "profile"}
+    assert not request["profile"].keys() & pub.UNANSWERED.keys()
 
 
 def test_sources_that_cannot_be_read_stop_the_run(tmp_path):

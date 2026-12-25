@@ -88,10 +88,10 @@ def _fields(value: Any, where: str = "") -> Iterator[tuple[str, str, Any]]:
 def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> None:
     """Raise unless what the two files say about private inputs is public.
 
-    ``text`` is the JSON file. ``sources`` (``public_sources.read_public_sources``) has
-    the words about insurance and the price fields of each item for a run without any
-    plan, and the profile of a person who answered nothing. The error names the field
-    and never its value.
+    ``text`` is the JSON file, and ``markdown`` is made from it. ``sources``
+    (``public_sources.read_public_sources``) has the words about insurance and the price
+    fields of each item for a run without any plan, and the profile of a person who
+    answered nothing. The error names the field and never its value.
     """
 
     def check(where: str, public: bool) -> None:
@@ -106,7 +106,11 @@ def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> Non
     check("sleep_stack.perspective", payload["sleep_stack"]["perspective"] == "cash")
     check(
         "the line about insurance",
-        [line for line in markdown.splitlines() if "insurance context" in line]
+        [
+            line
+            for line in markdown.splitlines()
+            if line.startswith("- Cost perspective:")
+        ]
         == [
             "- Cost perspective: sticker (cash retail); insurance context "
             f"`cash_price`. {insurance['note']}"

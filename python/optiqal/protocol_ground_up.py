@@ -6822,7 +6822,8 @@ def render_markdown(payload: dict[str, Any]) -> str:
 def main(context: ProtocolContext | None = None) -> None:
     # The default context is for publishing, so its private answers stay unread.
     context = resolve_protocol_context(context, private_answers=False)
-    if not context.publish_personal_inputs:
+    personal = context.publish_personal_inputs
+    if not personal:
         context = without_private_inputs(context)
     baseline = load_baseline(context)
     # Blood-pressure and alcohol inputs come from health.db; an unknown status
@@ -6925,9 +6926,7 @@ def main(context: ProtocolContext | None = None) -> None:
         "baseline": baseline,
         "summary": {
             "needs_input": needs_input_flags(baseline),
-            "private_inputs_note": (
-                None if context.publish_personal_inputs else PRIVATE_INPUTS_NOTE
-            ),
+            "private_inputs_note": (None if personal else PRIVATE_INPUTS_NOTE),
             "n_items": len(estimates),
             "total_stack_qaly": current_state["total_qaly"],
             "total_stack_days": current_state["total_days"],
@@ -6963,8 +6962,11 @@ def main(context: ProtocolContext | None = None) -> None:
     }
 
     text = json.dumps(payload, indent=2) + "\n"
+    # From here on, everything comes from the text that is checked.
+    payload = json.loads(text)
+    estimates, sleep_stack = payload["items"], payload["sleep_stack"]
     markdown = render_markdown(payload) + "\n"
-    if not context.publish_personal_inputs:
+    if not personal:
         check_published(text, markdown, read_public_sources(context))
     context.output_json.write_text(text)
     context.output_md.write_text(markdown)

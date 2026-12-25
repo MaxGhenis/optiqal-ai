@@ -4,7 +4,8 @@
 (``publishing.check_published``). A new process works it out from the source files: the
 price list and the protocol file, and the list of products in the health database. So it
 shares no value with the run that made the files, and a value changed there can't be
-compared with itself. The new process gets no private input.
+compared with itself. The new process is given no private answer, and it clears them and
+closes the private logs as a published run does.
 """
 
 from __future__ import annotations
@@ -15,14 +16,12 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+from . import protocol_ground_up as pgu
 from .profile import Profile
 from .publishing import UnsourcedOutputError, without_private_inputs
 from .self_report import SELF_REPORT_ENV
-
-if TYPE_CHECKING:
-    from .protocol_ground_up import ProtocolContext
 
 # The fields of a profile that a published file shows as they are.
 PUBLIC_PROFILE_FIELDS = (
@@ -35,7 +34,7 @@ PUBLIC_PROFILE_FIELDS = (
 )
 
 
-def read_public_sources(context: ProtocolContext) -> dict[str, Any]:
+def read_public_sources(context: pgu.ProtocolContext) -> dict[str, Any]:
     """``public_sources`` for this context's files and public profile, from a new process."""
     request = {
         "protocol_json": str(context.protocol_json),
@@ -46,8 +45,10 @@ def read_public_sources(context: ProtocolContext) -> dict[str, Any]:
     }
     package = str(Path(__file__).resolve().parents[1])
     path = os.pathsep.join(filter(None, [package, os.environ.get("PYTHONPATH")]))
-    environment = {**os.environ, "PYTHONPATH": path}
-    environment.pop(SELF_REPORT_ENV, None)
+    # Without the current folder, where any file could pass for a module.
+    environment = {**os.environ, "PYTHONPATH": path, "PYTHONSAFEPATH": "1"}
+    for private in (SELF_REPORT_ENV, pgu.BIRTH_DATE_ENV):
+        environment.pop(private, None)
     done = subprocess.run(
         [sys.executable, "-c", "from optiqal.public_sources import main; main()"],
         input=json.dumps(request),
@@ -65,8 +66,6 @@ def read_public_sources(context: ProtocolContext) -> dict[str, Any]:
 
 def public_sources(request: dict[str, Any]) -> dict[str, Any]:
     """The words about insurance, each item's price fields, and an unanswered profile."""
-    from . import protocol_ground_up as pgu
-
     context = without_private_inputs(
         replace(
             pgu.DEFAULT_PROTOCOL_CONTEXT,
