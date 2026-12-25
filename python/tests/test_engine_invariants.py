@@ -38,6 +38,7 @@ from optiqal.intervention import (
     InteractionRule,
     Intervention,
     MortalityEffect,
+    item_interaction_rules,
 )
 from optiqal.lifecycle import get_mortality_rate, get_quality_weight
 from optiqal.profile import (
@@ -1306,8 +1307,51 @@ def test_shared_interaction_rule_is_charged_once_for_the_stack(allocation):
     assert penalty == pytest.approx(-once, rel=1e-12)
 
 
-def test_the_shares_of_a_rule_add_up_to_the_whole():
-    """Also when an event can happen only once: the chance isn't what is shared."""
+@pytest.mark.parametrize("max_events", [1, 2])
+@pytest.mark.parametrize(
+    "loss",
+    [
+        point(0.1),
+        Distribution("beta", {"alpha": 1.0, "beta": 9.0}),
+        Distribution("lognormal", {"hr": 0.1, "log_sd": 0.5}),
+        Distribution("lognormal", {"log_mean": -2.3, "log_sd": 0.5}),
+    ],
+    ids=["point", "beta", "lognormal by its mean", "lognormal"],
+)
+@pytest.mark.parametrize(
+    "tags", [("a", "a"), ("ab", "a")], ids=["a tag each", "one has both tags"]
+)
+def test_the_shares_of_a_rule_add_up_to_the_whole(tags, loss, max_events):
+    """Also when an event can happen only so often: the chance isn't what is shared."""
+    rule = InteractionRule(
+        "shared_rule",
+        requires_tags=sorted(set("".join(tags))),
+        minimum_matches=2,
+        allocation="split_across_matches",
+        annual_qaly_loss=point(0.01),
+        event_probability=point(0.2),
+        event_qaly_loss=loss,
+        max_events=max_events,
+    )
+    shares = [
+        item_interaction_rules([rule], own, "".join(tags).replace(own, "", 1))[0]
+        for own in tags
+    ]
+    counted = [len(own) / len("".join(tags)) for own in tags]
+    for share, part in zip(shares, counted):
+        assert share.event_probability is rule.event_probability
+        for name in ("annual_qaly_loss", "event_qaly_loss"):
+            whole = getattr(rule, name)
+            assert getattr(share, name).mean == pytest.approx(part * whole.mean)
+            np.testing.assert_allclose(
+                getattr(share, name).sample(50, random_state=3),
+                part * whole.sample(50, random_state=3),
+                rtol=1e-12,
+            )
+    assert sum(counted) == 1.0
+
+
+def test_two_items_bear_the_whole_charge_of_a_shared_rule():
     rule = InteractionRule(
         "shared_rule",
         requires_tags=["sedating"],

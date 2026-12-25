@@ -547,7 +547,7 @@ def analyze(
         current_stack: Optional list of catalog IDs currently being taken.
             Used as the baseline for portfolio selection, for the harms a
             decision shares with the rest of the stack and for what it costs.
-        decisions: Optional specific add/drop/adjust decisions to evaluate.
+        decisions: Optional specific add and drop decisions to evaluate.
         catalog_entries: Optional custom catalog (default: full CATALOG). A
             decision on an item outside it reads the shipped entry.
         marginal_cost_value_fn: What an item adds to the lifetime cost of the
