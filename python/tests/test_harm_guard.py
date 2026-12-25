@@ -87,6 +87,34 @@ def unguarded():
     return mock.patch.object(harm_annotations, "UNSOURCED_HARM_GUARD", None)
 
 
+def whole_and_certain(item_ids):
+    """Makes these items' harms whole, and each loss certain at its authored mean.
+
+    A guess is drawn around the share of that mean whatever spread its author gave
+    it, so this is what the share is a share of.
+    """
+
+    def certain(harm):
+        losses = ("annual_qaly_loss", "event_qaly_loss", "chronic_annual_qaly_loss")
+        return replace(
+            harm,
+            **{
+                name: Distribution("point", {"value": getattr(harm, name).mean})
+                for name in losses
+                if getattr(harm, name, None) is not None
+            },
+        )
+
+    entries = {
+        item_id: replace(
+            CATALOG[item_id],
+            harm_effects=[certain(harm) for harm in CATALOG[item_id].harm_effects],
+        )
+        for item_id in item_ids
+    }
+    return mock.patch.dict(CATALOG, entries), unguarded()
+
+
 def _sourced() -> HarmEvidence:
     return HarmEvidence(
         basis="primary_source_figure",
@@ -323,26 +351,34 @@ def test_catalog_harms_are_charged_at_the_share(item_id):
 
     def row():
         return simulate_catalog_entry(
-            entry,
+            CATALOG[item_id],
             PROFILE,
-            n_simulations=64,
+            n_simulations=4000,
             random_state=7,
             active_interaction_tags=ALL_RULE_TAGS,
         )[0]
 
     guarded = row()
-    with unguarded():
-        whole = row()
+    certain, whole_harms = whole_and_certain([item_id])
     sourced = {
         DIRECT_HARM_EVIDENCE[item_id, harm.id].sourced for harm in entry.harm_effects
     }
     assert len(sourced) <= 1, "split the direct harms by source in this test"
+    if sourced == {True}:
+        # The sourced harm keeps its draws, and so its value to the last digit.
+        with whole_harms:
+            whole = row()
+        assert guarded["direct_harm_qaly"] == whole["direct_harm_qaly"]
+    else:
+        with certain, whole_harms:
+            whole = row()
+        # Survival differs a little by draw, so the two means aren't quite equal.
+        assert guarded["direct_harm_qaly"] == pytest.approx(
+            whole["direct_harm_qaly"] * SHARE, rel=1e-3
+        )
     assert whole["harm_qaly"] < 0
-    assert guarded["direct_harm_qaly"] == pytest.approx(
-        whole["direct_harm_qaly"] * (1.0 if sourced == {True} else SHARE)
-    )
     assert guarded["interaction_harm_qaly"] == pytest.approx(
-        whole["interaction_harm_qaly"] * SHARE
+        whole["interaction_harm_qaly"] * SHARE, rel=1e-3
     )
     assert guarded["mort_qaly"] == pytest.approx(whole["mort_qaly"], abs=1e-12)
     assert guarded["harm_evidence"]
@@ -359,8 +395,8 @@ def test_a_negative_qol_claim_keeps_its_share_whatever_the_grade(item_id, grade)
             entry.raw_qol_annual() * share
         )
         row = simulate_catalog_entry(entry, PROFILE, n_simulations=4000)[0]
-        # The harm share is drawn around its mean; a sourced loss is not shrunk.
-        assert row["qol_qaly"] == pytest.approx(row["raw_qol_qaly"] * share, rel=0.02)
+        # A guess is drawn so that it averages its share; a sourced loss isn't shrunk.
+        assert row["qol_qaly"] == pytest.approx(row["raw_qol_qaly"] * share)
         claim = row["harm_evidence"][-1]
         assert claim["kind"] == "negative_qol"
         assert claim["multiplier"] == pytest.approx(share)
@@ -402,7 +438,7 @@ def test_a_catalog_penalty_is_guarded_apart_from_the_gain():
         return simulate_catalog_entry(entry, PROFILE, n_simulations=4000)[0]
 
     both, gain, loss = value(0.01, 0.004), value(0.01, 0.0), value(0.0, 0.004)
-    assert loss["qol_qaly"] == pytest.approx(loss["raw_qol_qaly"] * SHARE, rel=0.02)
+    assert loss["qol_qaly"] == pytest.approx(loss["raw_qol_qaly"] * SHARE)
     assert loss["raw_qol_qaly"] < 0.0
     assert both["qol_qaly"] == pytest.approx(gain["qol_qaly"] + loss["qol_qaly"])
     assert both["benefit_qaly"] == gain["benefit_qaly"]
@@ -490,10 +526,12 @@ def test_ground_up_harms_are_charged_at_the_share(item_id, tags, ground_up_input
         )
 
     simulated, estimate = run()
-    with unguarded():
+    certain, whole_harms = whole_and_certain([item_id])
+    with certain, whole_harms:
         whole_simulated, whole = run()
+    # Survival differs a little by draw, so the two means aren't quite equal.
     assert simulated["direct_harm_qaly"] == pytest.approx(
-        whole_simulated["direct_harm_qaly"] * SHARE
+        whole_simulated["direct_harm_qaly"] * SHARE, rel=1e-3
     )
     # Estimates are rounded to four places.
     assert estimate["direct_harm_qaly"] == pytest.approx(

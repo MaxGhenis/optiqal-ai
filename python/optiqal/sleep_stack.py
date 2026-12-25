@@ -274,7 +274,11 @@ class SleepStackEvaluator:
     def _rest_mean(self, item_id: str) -> float:
         qaly_draws = self.estimates_by_id[item_id].get("_qaly_draws")
         return float(
-            np.mean(self.draws[item_id] if qaly_draws is None else qaly_draws.rest)
+            np.mean(
+                self.draws[item_id]
+                if qaly_draws is None
+                else qaly_draws.without_dose_bands()
+            )
         )
 
     def state_ids(self, subset: Sequence[int]) -> list[str]:
@@ -308,7 +312,7 @@ class SleepStackEvaluator:
                 if item_id in covered_shares
                 else self.draws[item_id]
             )
-        return draws + self.interactions.shared_qaly(ids)
+        return draws + self.interactions.shared_draws(ids, pgu.N_SIMULATIONS)
 
 
 def _group_slots(universe_ids: Sequence[str]) -> list[list[tuple[int, ...]]]:
@@ -441,6 +445,7 @@ def optimize_sleep_stack(
         raise ValueError(
             f"{n_states} sleep-stack states exceed the {SLEEP_STACK_MAX_STATES} guard"
         )
+    pgu.require_own_values(estimates_by_id)
     by_id = {str(item["id"]): item for item in protocol_items}
     current_ids = pgu.active_state_item_ids(list(protocol_items))
     universe_set = set(universe)
@@ -453,7 +458,7 @@ def optimize_sleep_stack(
     evaluator = SleepStackEvaluator(
         base_ids,
         universe,
-        estimates_by_id,
+        pgu.estimates_in_stack(estimates_by_id, current_ids),
         specs,
         context,
         cost_overrides=cost_overrides,

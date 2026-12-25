@@ -3,7 +3,8 @@
 Each test names the invariant it enforces:
 
 - DROP = -ADD: dropping an item is the exact negation of adding it on the same
-  draws, for items with harms, QoL-only items and mortality items alike.
+  draws, for items with harms, QoL-only items and mortality items alike. The one
+  exception is a harm that only a start brings: a drop doesn't give it back.
 - Harms preserved: a decision carries the catalog's harm model and interaction
   rules, so an ADD without overrides reproduces the item's catalog row.
 - Same quantity: the point estimate, P(benefit), P(harm), the 95% and 80%
@@ -202,8 +203,8 @@ def _assert_drop_negates_add(add: dict, drop: dict) -> None:
     assert drop["verdict"] == _expected_verdict(drop["net_value"])
 
 
-def _evaluate_with_draws(decision: Decision, config: AnalysisConfig):
-    return analyzer_module._evaluate_decision(decision, config)
+def _evaluate_with_draws(decision: Decision, config: AnalysisConfig, current_ids=()):
+    return analyzer_module._evaluate_decision(decision, config, current_ids=current_ids)
 
 
 # ---------------------------------------------------------------------------
@@ -286,6 +287,9 @@ def test_drop_is_negated_add_property(
 
     Both rows also summarize their own draws, and the DROP draws are the ADD
     draws negated, so each identity is checked against the draws as well.
+
+    The ADD is of an item that the person takes already, because only that can be
+    dropped. For an item with no harm that only a start brings, it is any ADD.
     """
     config = _config(age, sex, n_simulations, random_state, sleep)
     overrides = {
@@ -294,12 +298,19 @@ def test_drop_is_negated_add_property(
         "override_qol": override_qol,
     }
     add, add_draws = _evaluate_with_draws(
-        Decision("add", item_id, "x", **overrides), config
+        Decision("add", item_id, "x", **overrides), config, [item_id]
     )
     drop, drop_draws = _evaluate_with_draws(
         Decision("drop", item_id, "x", **overrides), config
     )
+    start, start_draws = _evaluate_with_draws(
+        Decision("add", item_id, "x", **overrides), config
+    )
 
+    if any(harm.only_when_starting for harm in CATALOG[item_id].harm_effects):
+        assert np.all(start_draws < add_draws)
+    else:
+        assert start == add
     _assert_drop_negates_add(add, drop)
     np.testing.assert_array_equal(drop_draws, -add_draws)
     _assert_row_summarizes_draws(add, add_draws)

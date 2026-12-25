@@ -419,7 +419,8 @@
         "p_positive",
         "stack_interaction_qaly",
         "total_days",
-        "total_qaly"
+        "total_qaly",
+        "uncharged_start_qaly"
       ],
       "catalog": [
         "draw_model"
@@ -481,6 +482,7 @@
         "qol_qaly",
         "range_high_qaly",
         "sleep_qol_qaly",
+        "starting_harm_qaly",
         "total_qaly",
         "within_range"
       ],
@@ -679,7 +681,9 @@
         "log_mean",
         "log_sd",
         "low",
+        "max",
         "mean",
+        "min",
         "sd",
         "value"
       ]
@@ -1348,6 +1352,7 @@
         "needs_input",
         "standalone_additive_qaly",
         "state_stack_interaction_qaly",
+        "state_uncharged_start_qaly",
         "total_stack_days",
         "total_stack_qaly"
       ],

@@ -8,6 +8,7 @@ from optiqal.evidence import load_studies
 from optiqal.intervention import (
     INTERVENTIONS_DIR,
     Distribution,
+    HarmEffect,
     Intervention,
     MortalityEffect,
 )
@@ -258,6 +259,31 @@ interaction_rules:
       type: point
       value: 0.001
 """
+
+    def test_a_harm_that_only_a_start_brings_keeps_its_mark(self):
+        """Without it, the event would have a new chance in every year."""
+        text = """
+id: x
+name: X
+category: medical
+harm_model:
+  - id: a
+    event_probability: {type: point, value: 0.017}
+    event_qaly_loss: {type: point, value: 0.055}
+    only_when_starting: %s
+  - id: b
+    event_probability: {type: point, value: 0.017}
+    event_qaly_loss: {type: point, value: 0.055}
+"""
+        for mark in (True, False):
+            loaded = Intervention.from_yaml_string(text % str(mark).lower())
+            assert [h.only_when_starting for h in loaded.harm_model] == [mark, False]
+            assert loaded.harm_model[0] == HarmEffect(
+                id="a",
+                event_probability=Distribution("point", {"value": 0.017}),
+                event_qaly_loss=Distribution("point", {"value": 0.055}),
+                only_when_starting=mark,
+            )
 
     def test_load_from_yaml_string(self, walking_yaml):
         intervention = Intervention.from_yaml_string(walking_yaml)

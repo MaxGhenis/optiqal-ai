@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from typing import (
     Any,
     Callable,
+    Collection,
     Dict,
     Iterable,
     List,
@@ -25,6 +26,7 @@ from .catalog import (
     CATALOG,
     CatalogEntry,
     get_catalog,
+    qaly_in_stack,
     simulate_catalog,
     simulate_catalog_entry,
     total_qaly_fields,
@@ -109,7 +111,8 @@ class Decision:
     label: str  # Human-readable description, e.g. "ADD: Glycine 2g ($40/yr)"
     # For ADD: the catalog item as simulate_catalog models it, overrides on top
     # For DROP: the exact negation of the ADD with the same overrides; the
-    #   item's effect is negated and cost becomes savings
+    #   item's effect is negated and cost becomes savings. What only a start brings
+    #   isn't given back
     # For ADJUST: override any of these to model the changed version; unset
     #   cost and QoL overrides count as 0, not the entry's values
     override_hr: Optional[float] = None
@@ -277,8 +280,9 @@ _DROP_NEGATED_FIELDS = (
 def _negate_for_drop(add_row: dict) -> dict:
     """The DROP row: the exact negation of the ADD row on the same draws.
 
-    Dropping an item forgoes its whole effect, so the total-QALY change is
-    ``-X`` draw by draw, where ``X`` are the ADD draws. Every QALY, day and
+    That ADD row is for a person who takes the item already, because only that can
+    be dropped. Dropping an item forgoes its whole effect, so the total-QALY change
+    is ``-X`` draw by draw, where ``X`` are the ADD draws. Every QALY, day and
     cost quantity is negated (cost becomes savings), intervals are negated
     with their endpoints swapped, P(benefit) and P(harm) swap, and expected
     upside and downside are negated and swap. The fields are transformed from
@@ -323,7 +327,7 @@ def _add_stack_harm(
 
     ``stack_harm`` takes the place of the item's own dose-band charges.
     """
-    draws = qaly_draws.rest + stack_harm
+    draws = qaly_draws.without_dose_bands() + stack_harm
     fields = total_qaly_fields(draws)
     total_qaly, total_cost = fields["total_qaly"], row["total_cost"]
     priced = total_qaly > 0 and row["effective_annual_cost"] > 0
@@ -397,13 +401,14 @@ def _evaluate_decision(
     entries: Mapping[str, CatalogEntry] = CATALOG,
     stack_harm_fn: Optional[StackHarmFn] = None,
     stack_cost_fn: Callable[[dict], Tuple[float, float]] = _added_costs,
+    current_ids: Collection[str] = (),
 ) -> Tuple[dict, np.ndarray]:
     """Evaluate one decision; return its row and its total-QALY draws.
 
     The draws are the per-simulation change in total QALYs the decision
     causes (negated for DROP); the row's point estimate is their mean and its
     probabilities and intervals describe them. ``evaluate_decisions`` describes
-    the two callbacks.
+    the two callbacks and ``current_ids``.
     """
     entry = entries.get(decision.item_id)
     if entry is None:
@@ -425,6 +430,8 @@ def _evaluate_decision(
     overrides = {
         "annual_qol_override": qol_override,
         "annual_cost_override": cost_override,
+        # Nobody drops or adjusts what they don't take.
+        "already_taken": decision.type != "add" or entry.id in current_ids,
     }
     if stack_harm_fn is None:
         catalog_row, qaly_draws = _simulate_entry(
@@ -473,6 +480,7 @@ def evaluate_decisions(
     catalog_entries: Mapping[str, CatalogEntry] = CATALOG,
     stack_harm_fn: Optional[StackHarmFn] = None,
     stack_cost_fn: Callable[[dict], Tuple[float, float]] = _added_costs,
+    current_ids: Collection[str] = (),
 ) -> List[dict]:
     """
     Evaluate specific add/drop/adjust decisions.
@@ -484,8 +492,11 @@ def evaluate_decisions(
     ``catalog_entries`` (default: the shipped catalog), but for the price of an
     item sold only inside a product.
     DROP: The exact negation of the ADD with the same overrides: the item's
-    effect is negated and cost becomes savings.
-    ADJUST: Simulate with overridden parameters.
+    effect is negated and cost becomes savings. An item with a harm that only a start
+    brings (``HarmEffect.only_when_starting``) is the exception. The person has been
+    through it, so a DROP doesn't give it back, and adding the item again later costs
+    it again.
+    ADJUST: Simulate with overridden parameters, for a person who takes the item.
 
     ``stack_harm_fn`` gives the change an item makes to a known stack's harms
     (``StackHarmFn``): the rules it sets off, and its dose-band charges as far as
@@ -502,12 +513,15 @@ def evaluate_decisions(
     for another item. By default nothing is bought yet. ``override_cost`` is the
     item's own yearly price and replaces both.
 
+    ``current_ids`` are the items that the person takes now. An ADD of one of those
+    isn't a start either.
+
     Point estimates, P(benefit), P(harm), the 95% interval (``ci_low``,
     ``ci_high``, in days), the 80% ``net_qaly_ci`` and the expected upside and
     downside all describe the same total-QALY draws (mortality and harms, QoL,
     sleep QoL). A dose band that the stack already bears is taken out of each
-    draw. A rule that the item sets off in a known stack counts at its expected
-    loss in every draw, so the intervals leave out how uncertain that loss is.
+    draw. A rule that the item sets off in a known stack has the same spread as on the
+    item alone (``harm_annotations.guess_multipliers``).
 
     Returns list of dicts sorted by net_value descending. Product changes raise
     UnsupportedProductChangeError with quantity accounting before any simulation;
@@ -515,7 +529,9 @@ def evaluate_decisions(
     """
     _require_catalog_decisions(decisions)
     results = [
-        _evaluate_decision(d, config, catalog_entries, stack_harm_fn, stack_cost_fn)[0]
+        _evaluate_decision(
+            d, config, catalog_entries, stack_harm_fn, stack_cost_fn, current_ids
+        )[0]
         for d in decisions
     ]
     results.sort(key=lambda x: x["net_value"], reverse=True)
@@ -658,7 +674,8 @@ def analyze(
             return purchase_cost(item_ids, item_results_by_id, "effective_annual_cost")
 
     # 2. Build greedy portfolio
-    single_qalys = {r["id"]: r["total_qaly"] for r in item_results}
+    # What the current stack holds, the person has started already.
+    single_qalys = {r["id"]: qaly_in_stack(r, baseline_stack) for r in item_results}
     annual_costs = {r["id"]: r["effective_annual_cost"] for r in item_results}
     # Hazard-aware stacking: mortality combines multiplicatively (one joint
     # integration), non-mortality (QoL/harm) QALYs add across items. Each item's
@@ -678,7 +695,9 @@ def analyze(
     # each interaction rule once, for the whole stack, so an item's own share of
     # a rule is left out.
     item_qol_qalys = {
-        r["id"]: r["total_qaly"] - max(r["mort_qaly"], 0.0) - r["interaction_harm_qaly"]
+        r["id"]: single_qalys[r["id"]]
+        - max(r["mort_qaly"], 0.0)
+        - r["interaction_harm_qaly"]
         for r in item_results
     }
     # An item's losses, without the harms that ``_shared_harm_qaly`` charges.
@@ -713,9 +732,11 @@ def analyze(
     )
 
     def _shared_harm_qaly(
-        item_ids: List[str], dose_band_harms: Mapping[str, Mapping[str, HarmQaly]]
+        item_ids: List[str],
+        dose_band_harms: Mapping[str, Mapping[str, HarmQaly]],
+        n_rule_draws: Optional[int] = None,
     ) -> HarmQaly:
-        """The harms the stack bears once, by draw if the charges are draws."""
+        """The harms the stack bears once, by draw if the charges or rules are."""
         return stack_harm_qaly(
             item_ids,
             all_entries,
@@ -723,6 +744,7 @@ def analyze(
             qaly_discount_rate=config.qaly_discount_rate,
             extra_tags=config.active_interaction_tags,
             item_dose_band_harms=dose_band_harms,
+            n_rule_draws=n_rule_draws,
         )
 
     def _stack_loss_qaly(item_ids: List[str]) -> float:
@@ -807,9 +829,11 @@ def analyze(
             others = _others(item_id)
             # The decision's own charge, which an override can change.
             charges = {**stack_dose_bands, item_id: own_dose_bands}
-            return _shared_harm_qaly(others + [item_id], charges) - _shared_harm_qaly(
-                others, charges
+            with_item, without = (
+                _shared_harm_qaly(ids, charges, config.n_simulations)
+                for ids in (others + [item_id], others)
             )
+            return with_item - without
 
         def _stack_costs(row: dict) -> Tuple[float, float]:
             others = _others(row["id"])
@@ -828,6 +852,7 @@ def analyze(
             catalog_entries=all_entries,
             stack_harm_fn=None if current_stack is None else _decision_harm,
             stack_cost_fn=_stack_costs,
+            current_ids=baseline_stack,
         )
 
     return AnalysisResult(
