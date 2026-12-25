@@ -121,7 +121,7 @@ adherence, absorption, and bodily stores are outside the calculation.
 ## Analysis integration boundary
 
 `analyze()` runs catalog simulation and portfolio optimization;
-`evaluate_decisions()` evaluates catalog add/drop/adjust decisions. Both now
+`evaluate_decisions()` evaluates catalog add and drop decisions. Both now
 preflight the optional `Decision.product_change` field before simulation or
 ranking. A supplied `ProductChange` raises `UnsupportedProductChangeError`.
 The exception carries `.accounting` and `.unsupported_reasons` for an adapter
