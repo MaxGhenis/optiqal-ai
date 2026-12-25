@@ -232,6 +232,15 @@ Two items have a large trial inside their pool that points the other way. For as
 [longer follow-up](https://pubmed.ncbi.nlm.nih.gov/41043446/) it was 1.06 (0.99 to 1.14). For
 omega-3 it's [VITAL](https://pubmed.ncbi.nlm.nih.gov/30415637/): 1.02 (0.90 to 1.15).
 
+Newer pools than these exist, and none covers all the large trials with a figure in its
+abstract, which is what the evidence table takes. For aspirin the
+[review for the US task force](https://pubmed.ncbi.nlm.nih.gov/35471507/) of 2022 has the same
+ratio, 0.98 (0.93 to 1.03). For omega-3 a [pool of 2022](https://pubmed.ncbi.nlm.nih.gov/35905212/)
+without STRENGTH found 0.97 (0.92 to 1.03), and a
+[pool of 2023](https://pubmed.ncbi.nlm.nih.gov/39076869/) with STRENGTH and without VITAL
+0.96 (0.89 to 1.04). For vitamin D a [narrower pool](https://pubmed.ncbi.nlm.nih.gov/39525782/)
+of 2024, of trials that reported heart disease, found 0.96 (0.92 to 1.00).
+
 An item that cites cohorts alone may claim less than they found, for example because the
 people who took it were healthier. It may never claim more, or the other way.
 

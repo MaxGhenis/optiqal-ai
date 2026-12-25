@@ -268,8 +268,9 @@ def simulate_combined_qaly(
     each carrier of a shared rule would count the one stack harm repeatedly.
     Harms that are dose bands of one exposure (``HarmEffect.dose_band_group``)
     are likewise charged once, at the band with the highest relative risk.
-    The joint HR applies from the first year: members' onset, ramp-up and
-    decay timing is not carried into the combined effect.
+    The joint HR applies from the first year and for life: members' onset, ramp-up and
+    decay timing, and the years for which one is taken, are not carried into the
+    combined effect.
 
     Args:
         interventions: List of interventions to combine
