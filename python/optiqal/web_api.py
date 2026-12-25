@@ -22,6 +22,7 @@ from optiqal.catalog import (
     public_display_name,
     public_rankability_reason,
     public_recommendation_lane,
+    qaly_in_stack,
 )
 from optiqal.combination import rank_interventions_by_marginal_cost_per_qaly
 from optiqal.decision_states import (
@@ -717,8 +718,9 @@ def build_frontier_response_with_policy(
     # as additions but still participate in interactions, overlap, and cost.
     frontier_context_ids = set(rankable_ids) | set(current_stack_ids)
 
+    # What the current stack holds, the person has started already.
     single_qalys = {
-        item_id: result["total_qaly"]
+        item_id: qaly_in_stack(result, current_stack_ids)
         for item_id, result in analysis.item_results_by_id.items()
         if item_id in frontier_context_ids
     }
@@ -758,7 +760,7 @@ def build_frontier_response_with_policy(
         if item_id in frontier_context_ids
     }
     item_qol_qalys = {
-        item_id: result["total_qaly"] - max(result["mort_qaly"], 0.0)
+        item_id: single_qalys[item_id] - max(result["mort_qaly"], 0.0)
         for item_id, result in analysis.item_results_by_id.items()
         if item_id in frontier_context_ids
     }

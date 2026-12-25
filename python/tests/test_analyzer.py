@@ -633,8 +633,12 @@ class TestAnalyze:
         assert rule < 0.0
         charged, without = add(entries, []), add(quiet, [])
         assert charged["interaction_harm_qaly"] == pytest.approx(rule)
-        for field in ("ci_low", "ci_high"):
-            assert charged[field] == pytest.approx(without[field] + rule * 365.25)
+        # The whole rule is a guess like the item's share of it: it is drawn between
+        # nothing and twice its mean, and so widens the interval.
+        assert without["ci_low"] + 2 * rule * 365.25 < charged["ci_low"]
+        assert charged["ci_low"] < without["ci_low"] + rule * 365.25
+        assert without["ci_high"] + rule * 365.25 < charged["ci_high"]
+        assert charged["ci_high"] < without["ci_high"]
 
     def test_a_rule_an_item_sets_off_alone_is_charged_once(self, config):
         """Made up: one product that holds two sedatives."""

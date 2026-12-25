@@ -278,6 +278,11 @@ class HarmEffect:
     ``chronic_annual_qaly_loss`` in every remaining year of life, whether or
     not the intervention continues. Onset does not change survival. See
     ``simulate.expected_incident_condition_loss``.
+
+    ``only_when_starting`` is for a harm that a person meets once, in the first year
+    of taking the item. Its event has one chance, in that year, however long the item
+    is taken. A person who already takes the item isn't charged for it: whoever had
+    the harm has seen it end, or stopped.
     """
 
     id: str
@@ -294,6 +299,11 @@ class HarmEffect:
     # exposure: a stack takes the highest band, not the sum
     # (``stack_interactions.shared_dose_bands``).
     dose_band_group: Optional[str] = None
+    only_when_starting: bool = False
+    # Set by the harm guard where the losses are a guess: the name of its random
+    # numbers. Then only the mean of each loss counts, and
+    # ``harm_annotations.guess_multipliers`` gives the spread.
+    guess: Optional[str] = None
 
     def __post_init__(self) -> None:
         incident_fields = (
@@ -312,6 +322,16 @@ class HarmEffect:
             raise ValueError(
                 f"Harm {self.id}: dose_band_group needs an incident-condition harm"
             )
+        if self.only_when_starting and (
+            self.event_probability is None
+            or self.event_qaly_loss is None
+            or self.annual_qaly_loss is not None
+            or self.relative_risk is not None
+        ):
+            raise ValueError(
+                f"Harm {self.id}: only_when_starting is for an event, with a "
+                "probability and a loss and nothing else"
+            )
 
 
 @dataclass
@@ -328,6 +348,8 @@ class InteractionRule:
     event_qaly_loss: Optional[Distribution] = None
     max_events: int = 1
     source: Optional[str] = None
+    # As on ``HarmEffect``.
+    guess: Optional[str] = None
 
     def matches(self, tag_counts: Mapping[str, int]) -> int:
         """How many of these tags count toward the rule."""

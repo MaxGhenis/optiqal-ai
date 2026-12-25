@@ -16,6 +16,7 @@ from .sleep_overlap import SleepOverlapEvaluator
 from .stack_interactions import (
     covered_dose_shares,
     expected_stack_interaction_qaly,
+    guessed_rule_spread,
     stack_exposure,
 )
 
@@ -149,6 +150,18 @@ class ProtocolInteractionEvaluator:
     def shared_qaly(self, item_ids: list[str]) -> float:
         """``evaluate`` for items whose draws leave out what the stack covers."""
         return self.evaluate(item_ids, details=False, refund_dose_bands=False)[0]
+
+    def shared_draws(self, item_ids: list[str], n_draws: int) -> np.ndarray:
+        """``shared_qaly`` in each draw: a rule that is a guess has its spread."""
+        spread = guessed_rule_spread(
+            item_ids,
+            self._catalog,
+            self._profile,
+            n_draws,
+            self._discount_rate,
+            item_active_years=self._active_years,
+        )
+        return np.full(n_draws, self.shared_qaly(item_ids)) + spread
 
     def charged_qaly(self, item_ids: list[str]) -> float:
         """``shared_qaly`` and the average dose-band charges, each exposure once."""

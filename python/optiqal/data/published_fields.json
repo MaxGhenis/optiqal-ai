@@ -481,6 +481,7 @@
         "qol_qaly",
         "range_high_qaly",
         "sleep_qol_qaly",
+        "starting_harm_qaly",
         "total_qaly",
         "within_range"
       ],
@@ -679,7 +680,9 @@
         "log_mean",
         "log_sd",
         "low",
+        "max",
         "mean",
+        "min",
         "sd",
         "value"
       ]

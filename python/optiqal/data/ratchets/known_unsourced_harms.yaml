@@ -39,10 +39,16 @@
 - id: harm:egcg_400:liver_injury
   reason: 'authored_guess: Authored event probability and per-event loss; no cited source.'
   since: '2026-11-29'
-- id: harm:finasteride_1.25mg:sexual_or_mood_side_effects
-  reason: 'authored_guess: Authored annual loss charged every active year; no source gives the modeled
-    magnitude. Utility lineage maps it to fallback sexual-function and stress weights.'
-  since: '2026-11-29'
+- id: harm:finasteride_1.25mg:first_year_sexual_side_effects
+  reason: 'cited_not_quantified: The label gives the chance (3.8% of men in the first year, 2.1% on placebo)
+    and Stolk 2000 the weight (0.11 a year). Neither says how long the side effects last. Judgment: up
+    to a year, any length as likely.'
+  since: '2026-12-25'
+- id: harm:finasteride_1.25mg:persistent_sexual_side_effects
+  reason: 'cited_not_quantified: The label puts each sexual side effect at 0.3% or less by the fifth year
+    and lists lasting ones without a rate. Judgment: a chance of 0 to 0.3%, any as likely, at the weight
+    of Stolk 2000 (0.11 a year), for as long as the drug is taken.'
+  since: '2026-12-25'
 - id: harm:hbot_60sessions:barotrauma_or_oxygen_toxicity
   reason: 'authored_guess: Authored event probability and per-event loss; no cited source.'
   since: '2026-11-29'

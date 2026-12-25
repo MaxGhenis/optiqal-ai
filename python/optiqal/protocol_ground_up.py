@@ -25,6 +25,7 @@ from . import exercise as ex
 from .bundles import BUNDLES, Bundle, purchase_cost, shared_product_costs
 from .catalog import (
     CATALOG,
+    FINASTERIDE_NOTE,
     UNINSURED,
     CatalogEntry,
     InsuranceContext,
@@ -35,9 +36,11 @@ from .harm_annotations import (
     UNSOURCED_HARM_GUARD,
     guarded_harm_effects,
     guarded_interaction_rules,
+    guess_multipliers,
     harm_guard,
     item_harm_evidence_payload,
     negative_qol_evidence,
+    negative_qol_guess,
 )
 from .intervention import (
     Distribution,
@@ -171,7 +174,8 @@ ACUTE_SEVERE_QOL = (
     "infectious_disease_acute_episode_severe_disability_weight_europe_2015",
 )
 HARM_UTILITY_WEIGHT_IDS: dict[str, tuple[str, ...]] = {
-    "sexual_or_mood_side_effects": SEXUAL_FUNCTION_QOL + STRESS_QOL,
+    "first_year_sexual_side_effects": SEXUAL_FUNCTION_QOL,
+    "persistent_sexual_side_effects": SEXUAL_FUNCTION_QOL,
     "sedation_stack": FUNCTION_QOL,
     "bleeding_stack": ACUTE_SEVERE_QOL,
     "duplicate_vitamin_d": ACUTE_MILD_QOL,
@@ -3306,7 +3310,7 @@ def build_specs(
                 high_qaly=0.06,
                 personalization=(
                     "Modeled almost entirely as quality of life: the value of keeping hair, less the "
-                    "risk of sexual side effects."
+                    f"risk of sexual side effects. {FINASTERIDE_NOTE}"
                 ),
                 rationale=(
                     "Hair-loss treatment has meaningful psychosocial value for some men, but very little "
@@ -5564,22 +5568,26 @@ def estimate_item(
         else [],
     }
     general_qol_draws = np.zeros(N_SIMULATIONS)
-    for component, part_qaly, evidence in (
-        ("general_qol", general_gain_qaly, gain_evidence),
-        (
-            "general_qol_penalty" if general_gain_qaly > 0 else "general_qol",
+    if general_gain_qaly != 0:
+        general_qol_draws = general_qol_draws + _evidence_scaled_draws(
+            general_gain_qaly,
+            item_id=item["id"],
+            component="general_qol",
+            evidence_quality=CATALOG[item["id"]].evidence_quality,
+            evidence=gain_evidence,
+        )
+    if loss_evidence is not None:
+        general_qol_draws = general_qol_draws + general_loss_qaly * guess_multipliers(
+            negative_qol_guess(item["id"]), N_SIMULATIONS
+        )
+    elif general_loss_qaly != 0:
+        general_qol_draws = general_qol_draws + _evidence_scaled_draws(
             general_loss_qaly,
-            loss_evidence,
-        ),
-    ):
-        if part_qaly != 0:
-            general_qol_draws = general_qol_draws + _evidence_scaled_draws(
-                part_qaly,
-                item_id=item["id"],
-                component=component,
-                evidence_quality=CATALOG[item["id"]].evidence_quality,
-                evidence=evidence,
-            )
+            item_id=item["id"],
+            component="general_qol_penalty" if general_gain_qaly > 0 else "general_qol",
+            evidence_quality=CATALOG[item["id"]].evidence_quality,
+            evidence=None,
+        )
     sleep_qol_draws = _evidence_scaled_draws(
         sleep_qol_qaly,
         item_id=item["id"],
@@ -5669,6 +5677,13 @@ def estimate_item(
         "time_of_day": item.get("time_of_day"),
         "mortality_qaly": round(mortality_qaly, 4),
         "direct_harm_qaly": round(direct_harm_qaly, 4),
+        # The part of it that only a person who starts the item is charged.
+        "starting_harm_qaly": round(
+            0.0
+            if qaly_draws.starting_charge is None
+            else float(np.mean(qaly_draws.starting_charge)),
+            6,
+        ),
         "general_qol_qaly": round(general_qol_qaly, 4),
         "general_qol_loss_qaly": round(general_loss_qaly, 4),
         "sleep_qol_qaly": round(sleep_qol_qaly, 4),
@@ -5761,6 +5776,34 @@ def public_estimate_payload(estimate: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in estimate.items() if not key.startswith("_")}
 
 
+def estimates_in_stack(
+    estimates_by_id: Mapping[str, dict[str, Any]], current_ids: Collection[str]
+) -> dict[str, dict[str, Any]]:
+    """The estimates that states are worked out from, for a stack with these items.
+
+    An item's estimate is that of a person who starts it. An item of the current stack
+    has been started, so no state is charged what only a start brings
+    (``HarmEffect.only_when_starting``): not the current one, and not one that takes the
+    item out and puts it back. Only the draws and the total are changed for that. The
+    other estimates are the same objects.
+    """
+    in_stack = dict(estimates_by_id)
+    for item_id in current_ids:
+        draws = (in_stack.get(item_id) or {}).get("_qaly_draws")
+        if draws is None or draws.starting_charge is None:
+            continue
+        draws = draws.once_started()
+        total_draws = draws.net()
+        in_stack[item_id] = {
+            # Not the latent draws that a state may have kept.
+            **{k: v for k, v in in_stack[item_id].items() if "_latent_" not in k},
+            "total_qaly": round(float(np.mean(total_draws)), 4),
+            "_total_draws": total_draws,
+            "_qaly_draws": draws,
+        }
+    return in_stack
+
+
 def active_state_item_ids(protocol_items: list[dict[str, Any]]) -> list[str]:
     """Return item ids that define the currently active protocol state."""
     return [
@@ -5816,7 +5859,11 @@ def evaluate_protocol_state(
     specs: dict[str, StackSpec],
     context: ProtocolContext,
 ) -> dict[str, Any]:
-    """Evaluate a full protocol state once, including shared stack effects."""
+    """Evaluate a full protocol state once, including shared stack effects.
+
+    An item counts as its estimate says. So for a person with a stack, give
+    ``estimates_in_stack``.
+    """
     state_ids = _ordered_state_ids(item_ids)
     # Added up in one order, so that a drop is the exact opposite of its add.
     sorted_ids = sorted(state_ids)
@@ -5846,7 +5893,7 @@ def evaluate_protocol_state(
 
     interaction_qaly, interaction_details = interactions.evaluate(state_ids)
     # Worked out again, because taking the refund off the total above leaves rounding.
-    state_draws = draws + interactions.shared_qaly(sorted_ids)
+    state_draws = draws + interactions.shared_draws(sorted_ids, N_SIMULATIONS)
     total_qaly = float(np.mean(state_draws))
     return {
         "item_ids": state_ids,
@@ -6026,12 +6073,15 @@ def build_state_marginal_decision_table(
 
     An item the stack doesn't have takes the place of any in its exclusive group.
     That row is a "swap", and ``replaces`` lists the items it takes out.
+
+    A drop is the exact opposite of adding the item to the stack without it, unless
+    a start brings a harm of its own (``estimates_in_stack``): the drop doesn't give
+    that back. An item's value alone (``standalone_...``) is always a new user's.
     """
     current_ids = active_state_item_ids(protocol_items)
+    in_stack = estimates_in_stack(estimates_by_id, current_ids)
     groups = exclusive_group_by_id([str(item["id"]) for item in protocol_items])
-    current_state = evaluate_protocol_state(
-        current_ids, estimates_by_id, specs, context
-    )
+    current_state = evaluate_protocol_state(current_ids, in_stack, specs, context)
     current_draws = current_state["_draws"]
     current_cost = protocol_state_cost(current_state)
     co_packaged = co_packaged_item_ids(current_ids, estimates_by_id)
@@ -6056,7 +6106,7 @@ def build_state_marginal_decision_table(
         else:
             continue
 
-        new_state = evaluate_protocol_state(new_ids, estimates_by_id, specs, context)
+        new_state = evaluate_protocol_state(new_ids, in_stack, specs, context)
         new_draws = new_state["_draws"]
         delta_draws = new_draws - current_draws
         delta_qaly = float(np.mean(delta_draws))
@@ -6120,7 +6170,7 @@ def build_state_marginal_decision_table(
             )
             row.update(
                 {
-                    "continue_total_qaly": estimate["total_qaly"],
+                    "continue_total_qaly": in_stack[item_id]["total_qaly"],
                     "drop_qaly": row["delta_qaly"],
                     "drop_days": row["delta_days"],
                     "p_drop_benefit": row["p_positive"],
@@ -6407,6 +6457,7 @@ def optimize_protocol_state(
     universe_ids = optimizable_protocol_item_ids(protocol_items)
     exclusive_groups = exclusive_group_by_id(universe_ids)
     stack_ids = _ordered_state_ids(active_state_item_ids(protocol_items))
+    estimates_by_id = estimates_in_stack(estimates_by_id, stack_ids)
     current_ids = start_ids = feasible_protocol_state(stack_ids, exclusive_groups)
     products = {
         name: {
@@ -6986,7 +7037,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("")
     lines.append(
         "† includes a harm with no primary source for its size, which counts at "
-        f"{UNSOURCED_HARM_GUARD.multiplier_mean:.1%} of the authored loss. See Notes By Item."
+        f"{UNSOURCED_HARM_GUARD.multiplier_mean:.1%} of the authored loss on average. "
+        "That is a guess: in each draw it lies between nothing and twice as much. See "
+        "Notes By Item."
     )
     lines.extend(estimated_price_lines(payload["items"]))
     lines.append("")
@@ -7059,9 +7112,10 @@ def main(context: ProtocolContext | None = None) -> None:
         for item in protocol_items
     ]
     estimates_by_id = {item["id"]: item for item in internal_estimates}
+    current_ids = active_state_item_ids(protocol_items)
     current_state = evaluate_protocol_state(
-        active_state_item_ids(protocol_items),
-        estimates_by_id,
+        current_ids,
+        estimates_in_stack(estimates_by_id, current_ids),
         specs,
         context,
     )
