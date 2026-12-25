@@ -11,6 +11,9 @@ describe("the home page's example ranking", () => {
     for (const row of homeExample.rows) {
       const item = within(screen.getByText(row.name).closest("li")!);
       expect(item.getByText(`+${row.days.toFixed(1)}`)).toBeInTheDocument();
+      const chance =
+        row.p_benefit === null ? "Not estimated" : `${Math.round(row.p_benefit * 100)}%`;
+      expect(item.getByText(chance)).toBeInTheDocument();
       expect(item.queryAllByText(/clinician required/)).toHaveLength(
         row.category === "rx" ? 1 : 0
       );

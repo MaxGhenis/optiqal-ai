@@ -68,3 +68,19 @@ export function assertDeployableCheckout(cwd, { remote = "origin", branch = "mai
 
   return head;
 }
+
+/**
+ * Throw if the home page's example is the live calculator's answer.
+ *
+ * A production deploy replaces that calculator's model, so the example would then
+ * show the numbers of the old one.
+ */
+export function assertExampleFromThisModel(example) {
+  if (example.taken_from) {
+    throw new Error(
+      "Refusing to deploy: src/lib/home-example.json has the numbers of the model that " +
+        "this deploy replaces. Run `uv run --all-extras python " +
+        "scripts/build_home_example.py` in python/, merge the result, and deploy that."
+    );
+  }
+}
