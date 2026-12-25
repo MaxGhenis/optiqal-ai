@@ -445,6 +445,7 @@ def optimize_sleep_stack(
         raise ValueError(
             f"{n_states} sleep-stack states exceed the {SLEEP_STACK_MAX_STATES} guard"
         )
+    pgu.require_own_values(estimates_by_id)
     by_id = {str(item["id"]): item for item in protocol_items}
     current_ids = pgu.active_state_item_ids(list(protocol_items))
     universe_set = set(universe)

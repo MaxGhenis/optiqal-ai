@@ -290,13 +290,39 @@ def test_the_sum_of_the_items_is_that_of_their_own_values(personal):
 
     held, started = state(pg.estimates_in_stack(estimates, ids)), state(estimates)
     assert held["additive_qaly"] == started["additive_qaly"] == pytest.approx(own)
-    assert held["uncharged_start_qaly"] == pytest.approx(STARTING, abs=1e-4)
+    assert held["uncharged_start_qaly"] == pytest.approx(STARTING, abs=5.1e-5)
     assert started["uncharged_start_qaly"] == 0.0
     for row in (held, started):
         parts = ("additive_qaly", "uncharged_start_qaly", "stack_interaction_qaly")
         assert sum(row[part] for part in parts) == pytest.approx(
             row["total_qaly"], abs=2.1e-4
         )
+
+
+def test_what_isnt_charged_again_does_not_depend_on_the_rest_of_the_value(personal):
+    """It is a mean of its own, and not the difference of two rounded values."""
+    context, _, specs, estimates = personal
+    own = estimates[FINASTERIDE]
+    expected = round(-float(np.mean(own["_qaly_draws"].starting_charge)), 4)
+    for more in np.arange(0.0, 1e-4, 2e-5):
+        draws = own["_qaly_draws"].plus(more)
+        shifted = {
+            **{k: v for k, v in own.items() if "_latent_" not in k},
+            "_qaly_draws": draws,
+            "_total_draws": draws.net(),
+            "total_qaly": round(float(np.mean(draws.net())), 4),
+        }
+        in_stack = pg.estimates_in_stack({FINASTERIDE: shifted}, [FINASTERIDE])
+        state = pg.evaluate_protocol_state([FINASTERIDE], in_stack, specs, context)
+        assert state["uncharged_start_qaly"] == expected
+
+
+def test_a_table_of_own_values_refuses_the_estimates_of_a_stack(personal):
+    context, items, specs, estimates = personal
+    in_stack = pg.estimates_in_stack(estimates, [FINASTERIDE])
+    listed = _listed(items, [FINASTERIDE])
+    with pytest.raises(ValueError, match="Pass the estimates of a person who starts"):
+        pg.build_state_marginal_decision_table(listed, in_stack, specs, context)
 
 
 def test_a_personal_drop_and_a_later_add_differ_by_the_start(personal):

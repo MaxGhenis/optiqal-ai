@@ -1,5 +1,5 @@
 {
- "about": "Draws of the model at commit 584b22a1, the last one in which a guessed loss had no random numbers of its own. Each list has the first three draws and the mean of all. tests/test_guessed_harms.py compares today's with them. Not to be written again.",
+ "about": "Draws of the model at commit 584b22a1, the last one in which a guessed loss had no random numbers of its own. Each list has the first three draws and the mean of all. tests/test_guessed_harms.py compares today's with them. Not to be written again. Where the catalog has a single event chance, the row has a made-up range, so that its draws can be compared too.",
  "n": 64,
  "seed": 5,
  "years": 20.0,

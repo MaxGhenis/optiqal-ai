@@ -1093,9 +1093,9 @@ _add(
             ),
         ],
         notes=(
-            "Hair preservation. The value also holds 7% fewer deaths, which the trial "
-            "it rests on (PCPT, 18,880 men) didn't find: 1.02 times the deaths on "
-            f"placebo, 0.97 to 1.08. {FINASTERIDE_NOTE}"
+            "Hair preservation. The value also starts from a hazard ratio for death of "
+            "0.93, which is an assumption. The trial that the item cites (PCPT, 18,880 "
+            f"men) found 1.02 (0.97 to 1.08). {FINASTERIDE_NOTE}"
         ),
     )
 )

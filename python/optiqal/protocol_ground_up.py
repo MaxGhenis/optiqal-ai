@@ -5789,15 +5789,17 @@ def estimates_in_stack(
     An item's estimate is that of a person who starts it. An item of the current stack
     has been started, so no state is charged what only a start brings
     (``HarmEffect.only_when_starting``): not the current one, and not one that takes the
-    item out and puts it back. Only the draws and the total are changed for that, and
-    ``_standalone_total_qaly`` keeps the item's value on its own. The other estimates
-    are the same objects.
+    item out and puts it back. Only the draws and the total are changed for that.
+    ``_standalone_total_qaly`` keeps the item's value on its own, and
+    ``_uncharged_start_qaly`` what isn't charged, unrounded. The other estimates are the
+    same objects.
     """
     in_stack = dict(estimates_by_id)
     for item_id in current_ids:
         draws = (in_stack.get(item_id) or {}).get("_qaly_draws")
         if draws is None or draws.starting_charge is None:
             continue
+        uncharged = -float(np.mean(draws.starting_charge))
         draws = draws.once_started()
         total_draws = draws.net()
         in_stack[item_id] = {
@@ -5805,10 +5807,25 @@ def estimates_in_stack(
             **{k: v for k, v in in_stack[item_id].items() if "_latent_" not in k},
             "total_qaly": round(float(np.mean(total_draws)), 4),
             "_standalone_total_qaly": in_stack[item_id]["total_qaly"],
+            "_uncharged_start_qaly": uncharged,
             "_total_draws": total_draws,
             "_qaly_draws": draws,
         }
     return in_stack
+
+
+def require_own_values(estimates_by_id: Mapping[str, dict[str, Any]]) -> None:
+    """Refuse estimates that ``estimates_in_stack`` changed, for a table of own values."""
+    changed = sorted(
+        item_id
+        for item_id, estimate in estimates_by_id.items()
+        if "_uncharged_start_qaly" in estimate
+    )
+    if changed:
+        raise ValueError(
+            f"The estimates of {', '.join(changed)} are those of a stack that has them. "
+            "Pass the estimates of a person who starts them."
+        )
 
 
 def active_state_item_ids(protocol_items: list[dict[str, Any]]) -> list[str]:
@@ -5899,10 +5916,10 @@ def evaluate_protocol_state(
             legacy_entry=interactions.legacy_entry(item_id),
             covered_shares=covered_shares.get(item_id),
         )
-        in_state = float(estimate["total_qaly"])
-        alone = float(estimate.get("_standalone_total_qaly", in_state))
-        additive_qaly += alone
-        uncharged_start_qaly += in_state - alone
+        additive_qaly += float(
+            estimate.get("_standalone_total_qaly", estimate["total_qaly"])
+        )
+        uncharged_start_qaly += estimate.get("_uncharged_start_qaly", 0.0)
     total_cost = purchase_cost(state_ids, estimates_by_id, "modeled_total_cost")
     product_costs = shared_product_costs(
         state_ids, estimates_by_id, "modeled_total_cost"
@@ -6097,6 +6114,7 @@ def build_state_marginal_decision_table(
     that back. An item's value alone (``standalone_...``) is always a new user's.
     """
     current_ids = active_state_item_ids(protocol_items)
+    require_own_values(estimates_by_id)
     in_stack = estimates_in_stack(estimates_by_id, current_ids)
     groups = exclusive_group_by_id([str(item["id"]) for item in protocol_items])
     current_state = evaluate_protocol_state(current_ids, in_stack, specs, context)
