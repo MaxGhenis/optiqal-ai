@@ -42,12 +42,14 @@
 - id: harm:finasteride_1.25mg:first_year_sexual_side_effects
   reason: 'cited_not_quantified: The label gives the chance (3.8% of men in the first year, 2.1% on placebo)
     and Stolk 2000 the weight (0.11 a year). Neither says how long the side effects last. Judgment: up
-    to a year, any length as likely.'
+    to a year, any length as likely. The label''s chance counts those that will last too, so a few cases
+    count twice in that year.'
   since: '2026-12-25'
 - id: harm:finasteride_1.25mg:persistent_sexual_side_effects
-  reason: 'cited_not_quantified: The label puts each sexual side effect at 0.3% or less by the fifth year
-    and lists lasting ones without a rate. Judgment: a chance of 0 to 0.3%, any as likely, at the weight
-    of Stolk 2000 (0.11 a year), for as long as the drug is taken.'
+  reason: 'cited_not_quantified: The label puts new cases of each sexual side effect at 0.3% or less by
+    the fifth year and lists lasting ones without a rate. It doesn''t say how many men have one that lasts.
+    Judgment: a chance of 0 to 0.3%, any as likely, which can be too high or too low, at the weight of
+    Stolk 2000 (0.11 a year), for as long as the drug is taken.'
   since: '2026-12-25'
 - id: harm:hbot_60sessions:barotrauma_or_oxygen_toxicity
   reason: 'authored_guess: Authored event probability and per-event loss; no cited source.'

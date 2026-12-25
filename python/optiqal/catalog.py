@@ -1014,7 +1014,9 @@ def _add(entry: CatalogEntry) -> None:
 # 2026-12-25; Propecia's text and a generic's give the same figures).
 #
 # "Drug-Related Adverse Experiences ... in Year 1": 36 of 945 men (3.8%) had one or
-# more sexual side effects, against 20 of 934 (2.1%) on placebo.
+# more sexual side effects, against 20 of 934 (2.1%) on placebo. That counts the ones
+# that will last too, and those are charged apart, below. So in the first year a few
+# cases count twice (0.00006 QALYs).
 FINASTERIDE_LABEL_URL = (
     "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm"
     "?setid=6f904709-65aa-44ce-b144-b4c8a0416e36"
@@ -1023,9 +1025,11 @@ FINASTERIDE_FIRST_YEAR_CHANCE = round(0.038 - 0.021, 3)
 # Judgment. The label says that they went away in the men who stopped and in most of
 # those who went on, not after how long.
 FINASTERIDE_FIRST_YEAR_MAX_YEARS = 1.0
-# Judgment. The label puts each of the three side effects at 0.3% or less by the fifth
-# year. It lists sexual dysfunction that went on after stopping, and depression, among
-# the reports since the drug came on the market, without a rate.
+# Judgment: a chosen scenario, unsure in both directions. The label puts new cases of
+# each of three side effects at 0.3% or less by the fifth year, among the men who were
+# still in the study. It doesn't say how many men had one that went on, or how many on
+# placebo did. It lists sexual dysfunction that went on after stopping, and depression,
+# among the reports since the drug came on the market, without a rate.
 FINASTERIDE_PERSISTENT_MAX_CHANCE = 0.003
 # Judgment: any of these side effects costs what erectile dysfunction does.
 SEXUAL_SIDE_EFFECT_YEARLY_LOSS = get_public_health_utility_weight(
@@ -1033,9 +1037,12 @@ SEXUAL_SIDE_EFFECT_YEARLY_LOSS = get_public_health_utility_weight(
 ).utility_decrement
 FINASTERIDE_NOTE = (
     "The value counts the sexual side effects that some men have in the first year "
-    "and get over. A stack that has finasteride already isn't charged for those. So "
+    "and get over. A stack that has finasteride already isn't charged for those: the "
+    "model assumes that you have taken it for a while without side effects. So "
     "dropping it doesn't give them back, and starting it again later costs them "
-    "again. If you have sexual or mood side effects now, this value is too high."
+    "again. If you have sexual or mood side effects now, this value is too high. It is "
+    "also too high if you started lately. It counts nothing for mood, because the "
+    "label gives no rate, and it takes the label's rates for 1 mg."
 )
 
 _add(
@@ -1085,7 +1092,11 @@ _add(
                 source=FINASTERIDE_LABEL_URL,
             ),
         ],
-        notes=f"PCPT RCT n=18882. Hair preservation. {FINASTERIDE_NOTE}",
+        notes=(
+            "Hair preservation. The value also holds 7% fewer deaths, which the trial "
+            "it rests on (PCPT, 18,880 men) didn't find: 1.02 times the deaths on "
+            f"placebo, 0.97 to 1.08. {FINASTERIDE_NOTE}"
+        ),
     )
 )
 _add(
@@ -4641,8 +4652,8 @@ def _simulate_qol_effect_draws(
     ) -> np.ndarray:
         """The guarded draws of a claim whose authored value for life is ``claimed``.
 
-        Its sign says whether the claim is a loss, not the sign of the draws' mean,
-        which for a claim near zero can be the other one.
+        A claimed loss is one whatever the mean of its draws, which for a claim near
+        zero can be a gain. A claimed gain goes by the mean of its draws.
         """
         if claimed < 0:
             if loss_evidence is None:
@@ -4652,7 +4663,17 @@ def _simulate_qol_effect_draws(
                 * loss_evidence.multiplier_mean
                 * guess_multipliers(negative_qol_guess(entry.id), n_simulations)
             )
-        if general_evidence is None or float(np.mean(raw_component)) <= 0:
+        mean_component = float(np.mean(raw_component))
+        if mean_component < 0:
+            # A gain so near zero that these few draws average a loss.
+            if loss_evidence is None:
+                return raw_component
+            theta = loss_evidence.transport_prior.sample(
+                n_simulations,
+                stable_seed(entry.id, component_name, "transport"),
+            )
+            return raw_component * (1.0 - loss_evidence.shrinkage) * theta
+        if general_evidence is None or mean_component <= 0:
             return raw_component * evidence_multiplier
         theta = general_evidence.transport_prior.sample(
             n_simulations,

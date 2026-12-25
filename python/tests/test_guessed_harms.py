@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -24,10 +26,13 @@ from optiqal.harm_annotations import (
     guard_interaction_rule,
     guess_multipliers,
 )
-from optiqal.intervention import Distribution
+from optiqal.intervention import (
+    AgeBandedIncidence,
+    Distribution,
+    HarmEffect,
+    InteractionRule,
+)
 from optiqal.profile import Profile
-from optiqal.qol_annotations import general_qol_evidence_for
-from optiqal.qol_evidence import stable_seed
 from optiqal.simulate import _sample_harm_parameters
 from optiqal.stack_interactions import expected_stack_interaction_qaly
 
@@ -145,11 +150,22 @@ def _estimate(personal, item_id, **changes):
         ({"qol_annual": -0.004}, 0.004),
         ({"qol_annual": 0.01, "qol_penalty_annual": 0.004}, 0.004),
         ({"qol_annual": -0.001, "qol_penalty_annual": 0.003}, 0.004),
+        # An effect with a name, which the public path reads too.
+        ({"qol_annual": 0.0, "named": -0.004}, 0.004),
+        ({"qol_annual": 0.01, "qol_penalty_annual": 0.001, "named": -0.003}, 0.004),
         # So near zero that a normal spread would leave gains.
         ({"qol_annual": -1e-9}, 1e-9),
         ({"qol_annual": -1e-14}, 1e-14),
     ],
-    ids=["net", "beside a gain", "both kinds", "near zero", "nearer"],
+    ids=[
+        "net",
+        "beside a gain",
+        "both kinds",
+        "named",
+        "named beside a gain",
+        "near zero",
+        "nearer",
+    ],
 )
 def test_a_personal_quality_of_life_loss_is_drawn_evenly(
     changes, mean_per_year, personal, monkeypatch
@@ -161,7 +177,19 @@ def test_a_personal_quality_of_life_loss_is_drawn_evenly(
     monkeypatch.setitem(
         CATALOG, item_id, replace(CATALOG[item_id], harm_effects=[], qol_effects=[])
     )
+    changes = dict(changes)
+    if named := changes.pop("named", None):
+        effect = QolEffect(
+            id="x",
+            label="x",
+            annual_qaly=Distribution("normal", {"mean": named, "sd": 0.01}),
+        )
+        entry = replace(CATALOG[item_id], qol_effects=[effect])
+        monkeypatch.setitem(CATALOG, item_id, entry)
     with_loss = _estimate(personal, item_id, **{**quiet, **changes})
+    if named:
+        assert with_loss["harm_evidence"][-1]["kind"] == "negative_qol"
+        monkeypatch.setitem(CATALOG, item_id, replace(entry, qol_effects=[]))
     without = _estimate(personal, item_id, **{**quiet, "qol_annual": gain})
     loss = without["_total_draws"] - with_loss["_total_draws"]
     years = pg.discount_factor(personal[3][item_id].qol_years)
@@ -176,10 +204,11 @@ def test_a_personal_quality_of_life_loss_is_drawn_evenly(
         assert loss.max() < 2.0 * mean + 1e-15
 
 
-@pytest.mark.parametrize("mean", [-1e-3, -1e-6, -1e-12])
-@pytest.mark.parametrize("n", [8, 200])
+@pytest.mark.parametrize(
+    "mean, n", [(-1e-3, 8), (-1e-6, 8), (-1e-6, 200), (-1e-12, 200)]
+)
 def test_a_small_named_loss_with_a_wide_spread_is_never_a_gain(mean, n):
-    """Public path. Its authored draws are gains almost as often as losses."""
+    """Public path. Its authored draws even average a gain here."""
     effect = QolEffect(
         id="x",
         label="x",
@@ -188,8 +217,22 @@ def test_a_small_named_loss_with_a_wide_spread_is_never_a_gain(mean, n):
     entry = replace(
         CATALOG["statin_5mg"], qol_annual=0.0, qol_effects=[effect], harm_effects=[]
     )
-    draws = _qol_draws(entry, n)
-    assert np.all(draws < 0.0)
+
+    def drawn(seed):
+        return _simulate_qol_effect_draws(
+            entry,
+            qol_factor=20.0,
+            evidence_multiplier=1.0,
+            n_simulations=n,
+            rng=np.random.default_rng(seed),
+            residual_mode="authored",
+        )
+
+    authored, draws, gain, _ = next(
+        run for run in map(drawn, range(200)) if np.mean(run[0]) > 0
+    )
+    assert np.mean(authored) > 0.0
+    assert np.all(draws < 0.0) and gain == 0.0
     assert np.mean(draws) == pytest.approx(mean * 20.0 * SHARE)
 
 
@@ -199,6 +242,17 @@ def test_the_guess_averages_its_mean_whatever_the_number_of_draws(n):
     assert np.mean(multipliers) == pytest.approx(1.0, rel=1e-12)
     assert 0.0 < multipliers.min() <= multipliers.max() < 2.0
     assert guess_multipliers("rule:x", 0).size == 0
+
+
+def test_no_caller_can_change_the_numbers_of_a_guess():
+    multipliers = guess_multipliers("rule:x", 6)
+    before = multipliers.copy()
+    with pytest.raises(ValueError):
+        multipliers[0] = 0.0
+    with pytest.raises(ValueError):
+        multipliers.setflags(write=True)
+    guess_multipliers("rule:x", 6).shape = (2, 3)
+    assert np.array_equal(guess_multipliers("rule:x", 6), before)
 
 
 def test_two_guesses_do_not_move_together():
@@ -212,91 +266,87 @@ def test_two_guesses_do_not_move_together():
 # Nothing else moves
 # ---------------------------------------------------------------------------
 
-
-def _sampled_before(harms, seed):
-    """How harms were drawn before a guess had numbers of its own: a frozen copy.
-
-    Every loss, chance and relative risk came from one stream, in this order.
-    """
-    rng = np.random.default_rng(seed)
-    rows = []
-    for harm in harms:
-        row = {}
-        names = ["annual_qaly_loss"]
-        if harm.event_probability is not None and harm.event_qaly_loss is not None:
-            names += ["event_probability", "event_qaly_loss"]
-        if getattr(harm, "baseline_incidence", None) is not None:
-            names += ["relative_risk", "chronic_annual_qaly_loss"]
-        for name in names:
-            distribution = getattr(harm, name)
-            if distribution is None:
-                continue
-            draws = distribution.sample(N, random_state=rng)
-            row[name] = np.clip(draws, 0, 1 if name == "event_probability" else None)
-        rows.append(row)
-    return rows
+# Harms and gains as they were written in the last commit in which a guessed loss had
+# no random numbers of its own, with the draws of that commit's model. So the catalog
+# may change without moving this. If the way of sampling changes on purpose, these
+# tests have done their work and can go.
+BEFORE = json.loads(
+    (Path(__file__).parent / "fixtures" / "draws_before_guesses.json").read_text()
+)
 
 
-def test_only_the_losses_of_guesses_move():
-    """All harms and rules in one stack, the hardest case: they share a stream."""
-    authored = [harm for _, harm in DIRECT] + list(RULES.values())
-    guarded = [guard_harm_effect(i, harm) for i, harm in DIRECT] + [
-        guard_interaction_rule(rule) for rule in RULES.values()
-    ]
-    # A chance that is itself uncertain has to stay too. No guess has one yet.
-    uncertain = Distribution("uniform", {"min": 0.0, "max": 0.01})
-    chance = [h.event_probability and uncertain for h in authored]
-    authored = [replace(h, event_probability=c) for h, c in zip(authored, chance)]
-    guarded = [replace(h, event_probability=c) for h, c in zip(guarded, chance)]
-    assert any(harm.guess is None for harm in guarded)
-    for harm, old, new in zip(
-        guarded, _sampled_before(authored, 5), _sampled(guarded, 5)
-    ):
-        for name, draws in old.items():
-            same = np.array_equal(draws, getattr(new, name))
-            assert same == (harm.guess is None or name not in LOSSES), (harm.id, name)
+def _as_written(row):
+    """The harm or stack rule of a stored row, and the harm as the model takes it."""
+    losses = {
+        name: Distribution(**authored) for name, authored in row["authored"].items()
+    }
+    if row["item"] is None:
+        rule = InteractionRule(
+            id=row["id"],
+            requires_tags=["x"],
+            max_events=row["max_events"],
+            **losses,
+        )
+        return guard_interaction_rule(rule)
+    if "relative_risk" in losses:
+        flat = ((0, 0.001),)
+        losses["baseline_incidence"] = AgeBandedIncidence(flat, flat, source="x")
+    harm = HarmEffect(id=row["id"], max_events=row["max_events"], **losses)
+    return guard_harm_effect(row["item"], harm)
+
+
+def _few(draws):
+    return [*draws[:3], np.mean(draws)]
+
+
+@pytest.mark.parametrize("how", ["alone", "together"])
+def test_only_the_losses_of_guesses_move(how):
+    """Harm by harm, and all in one stack, where they share a stream."""
+    rows = BEFORE["harms"]
+    harms = [_as_written(row) for row in rows]
+    if how == "together":
+        sampled = _sampled(harms, BEFORE["seed"], BEFORE["n"])
+    else:
+        sampled = [_sampled([h], BEFORE["seed"], BEFORE["n"])[0] for h in harms]
+    # A harm that the model no longer has isn't known as a guess.
+    gone = {("finasteride_1.25mg", "sexual_or_mood_side_effects")}
+    compared = {True: 0, False: 0}
+    for row, harm, new in zip(rows, harms, sampled):
+        if (row["item"], row["id"]) in gone:
+            continue
+        assert (harm.guess is None) == row["sourced"], row["id"]
+        for name, old in row[how].items():
+            same = _few(getattr(new, name)) == pytest.approx(old, rel=1e-12)
+            stays = row["sourced"] or name not in LOSSES
+            assert same == stays, (row["id"], name)
+            compared[stays] += 1
+    assert min(compared.values()) > 5
 
 
 @pytest.mark.parametrize(
-    "item_id",
-    [
-        item_id
-        for item_id, entry in CATALOG.items()
-        if entry.qol_annual > 0 or entry.qol_effects
-    ],
+    "row", BEFORE["gains"], ids=lambda row: f"{row['item']}-{row['n']}"
 )
-def test_no_gain_moves(item_id):
-    """Against a frozen copy of the formula, for the item's gains alone."""
-    entry = CATALOG[item_id]
+def test_no_gain_moves(row):
+    """Also not where a few draws of a gain average a loss (the last two rows)."""
     entry = replace(
-        entry,
-        qol_annual=max(entry.qol_annual, 0.0),
+        CATALOG[row["item"]],
+        qol_annual=row["qol_annual"],
         qol_penalty_annual=0.0,
-        qol_effects=[e for e in entry.qol_effects if e.annual_qaly.mean > 0],
+        qol_effects=[
+            QolEffect(id=name, label=name, annual_qaly=Distribution(**authored))
+            for name, authored in row["effects"].items()
+        ],
     )
-    evidence = general_qol_evidence_for(
-        item_id,
+    _, draws, gain, _ = _simulate_qol_effect_draws(
+        entry,
+        qol_factor=BEFORE["years"],
+        evidence_multiplier=entry.evidence_effect_multiplier(),
+        n_simulations=row["n"],
+        rng=_entry_qol_rng(row["item"], row["seed"]),
         residual_mode="authored",
-        sleep_component_relief=entry.sleep_component_relief,
     )
-
-    def shrunk(raw, name):
-        if evidence is None or np.mean(raw) <= 0:
-            return raw * entry.evidence_effect_multiplier()
-        theta = evidence.transport_prior.sample(
-            N, stable_seed(item_id, name, "transport")
-        )
-        return raw * (1.0 - evidence.shrinkage) * theta
-
-    expected = np.zeros(N)
-    if entry.qol_annual > 0:
-        expected += shrunk(np.full(N, entry.qol_annual * 20.0), "qol_annual")
-    rng = _entry_qol_rng(item_id, 42)
-    for effect in entry.qol_effects:
-        seed = int(rng.integers(0, np.iinfo(np.uint32).max))
-        raw = effect.annual_qaly.sample(N, random_state=seed) * 20.0
-        expected += shrunk(raw, effect.id)
-    assert np.array_equal(_qol_draws(entry), expected)
+    assert _few(draws) == pytest.approx(row["draws"], rel=1e-12)
+    assert gain == pytest.approx(row["gain"], rel=1e-12)
 
 
 # ---------------------------------------------------------------------------
@@ -354,6 +404,23 @@ def test_a_personal_stack_is_charged_a_guessed_rule_once(personal, monkeypatch):
     _assert_an_even_guess(-draws(SEDATIVES), -charge)
     assert np.array_equal(draws(SEDATIVES), draws(SEDATIVES[::-1]))
     assert not np.any(draws(SEDATIVES[:1]))
+
+
+def test_an_estimate_that_holds_a_share_of_a_rule_is_refused(personal, monkeypatch):
+    """A state charges the whole rule, so the shares would come on top."""
+    monkeypatch.setattr(pg, "N_SIMULATIONS", 64)
+    context, baseline, items, specs = personal
+
+    def estimates(tags):
+        rows = {i: items.get(i, {"id": i, "name": i}) for i in SEDATIVES}
+        return {
+            i: pg.estimate_item(row, specs[i], baseline, context, tags, True)
+            for i, row in rows.items()
+        }
+
+    pg.evaluate_protocol_state(SEDATIVES, estimates(()), specs, context)
+    with pytest.raises(ValueError, match="doxepin_3mg, trazodone_50mg already hold"):
+        pg.evaluate_protocol_state(SEDATIVES, estimates(("sedating",)), specs, context)
 
 
 def test_a_decision_shows_how_uncertain_a_stack_rule_is():

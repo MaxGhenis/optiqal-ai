@@ -41,6 +41,20 @@ class ProtocolInteractionEvaluator:
     ) -> None:
         if overlap_mode not in ("component", "legacy_rank_retention"):
             raise ValueError(f"Unknown overlap mode: {overlap_mode}")
+        shared = sorted(
+            item_id
+            for item_id, estimate in estimates_by_id.items()
+            if any(
+                row["kind"] == "interaction"
+                for row in estimate.get("harm_evidence", ())
+            )
+        )
+        if shared:
+            raise ValueError(
+                f"The estimates of {', '.join(shared)} already hold a share of a stack "
+                "rule, which a state charges itself. Estimate each item without "
+                "active_interaction_tags."
+            )
         self.mode = overlap_mode
         self._profile = profile
         self._discount_rate = discount_rate

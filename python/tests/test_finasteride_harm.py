@@ -10,7 +10,7 @@ import pytest
 import optiqal.protocol_ground_up as pg
 from optiqal import AnalysisConfig, Decision, analyze
 from optiqal.analyzer import evaluate_decisions
-from optiqal.catalog import CATALOG, simulate_catalog_entry
+from optiqal.catalog import CATALOG, FINASTERIDE_NOTE, simulate_catalog_entry
 from optiqal.combination import simulate_combined_qaly
 from optiqal.harm_annotations import DIRECT_HARM_EVIDENCE
 from optiqal.intervention import Distribution, HarmEffect, Intervention
@@ -274,7 +274,29 @@ def test_a_personal_estimate_is_a_new_users(personal):
         "If you have sexual or mood side effects now, this value is too high." in text
     )
     assert "starting it again later costs them again" in text
-    assert text.endswith(CATALOG[FINASTERIDE].notes.split("preservation. ")[1])
+    assert "too high if you started lately" in text
+    assert text.endswith(FINASTERIDE_NOTE)
+    assert CATALOG[FINASTERIDE].notes.endswith(FINASTERIDE_NOTE)
+
+
+def test_the_sum_of_the_items_is_that_of_their_own_values(personal):
+    """And what the stack isn't charged again makes up the difference."""
+    context, _, specs, estimates = personal
+    ids = [FINASTERIDE, "tadalafil_2.5mg"]
+    own = sum(estimates[i]["total_qaly"] for i in ids)
+
+    def state(estimates):
+        return pg.evaluate_protocol_state(ids, estimates, specs, context)
+
+    held, started = state(pg.estimates_in_stack(estimates, ids)), state(estimates)
+    assert held["additive_qaly"] == started["additive_qaly"] == pytest.approx(own)
+    assert held["uncharged_start_qaly"] == pytest.approx(STARTING, abs=1e-4)
+    assert started["uncharged_start_qaly"] == 0.0
+    for row in (held, started):
+        parts = ("additive_qaly", "uncharged_start_qaly", "stack_interaction_qaly")
+        assert sum(row[part] for part in parts) == pytest.approx(
+            row["total_qaly"], abs=2.1e-4
+        )
 
 
 def test_a_personal_drop_and_a_later_add_differ_by_the_start(personal):

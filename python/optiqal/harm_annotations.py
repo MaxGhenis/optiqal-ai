@@ -29,6 +29,7 @@ keeps its meaning and the expected loss scales exactly.
 
 An unsourced harm is a guess, so its draws are spread evenly from no loss to twice
 the share that counts (``guess_multipliers``), whatever spread its author gave it.
+Their mean is 67.5% of the mean that the author wrote.
 Judgment: shrinking that spread with the mean made a guess look precise. A harm has
 one such draw for all of its losses: a direct harm, a stack rule, or all of an
 item's negative quality-of-life claims together. The draw has random numbers of its
@@ -136,15 +137,17 @@ DIRECT_HARM_EVIDENCE: Dict[Tuple[str, str], HarmEvidence] = {
     ("finasteride_1.25mg", "first_year_sexual_side_effects"): _cited(
         "The label gives the chance (3.8% of men in the first year, 2.1% on placebo) "
         "and Stolk 2000 the weight (0.11 a year). Neither says how long the side "
-        "effects last. Judgment: up to a year, any length as likely.",
+        "effects last. Judgment: up to a year, any length as likely. The label's chance "
+        "counts those that will last too, so a few cases count twice in that year.",
         _FINASTERIDE_LABEL,
         _SEXUAL_FUNCTION_WEIGHT_SOURCE,
     ),
     ("finasteride_1.25mg", "persistent_sexual_side_effects"): _cited(
-        "The label puts each sexual side effect at 0.3% or less by the fifth year and "
-        "lists lasting ones without a rate. Judgment: a chance of 0 to 0.3%, any as "
-        "likely, at the weight of Stolk 2000 (0.11 a year), for as long as the drug is "
-        "taken.",
+        "The label puts new cases of each sexual side effect at 0.3% or less by the "
+        "fifth year and lists lasting ones without a rate. It doesn't say how many men "
+        "have one that lasts. Judgment: a chance of 0 to 0.3%, any as likely, which can "
+        "be too high or too low, at the weight of Stolk 2000 (0.11 a year), for as long "
+        "as the drug is taken.",
         _FINASTERIDE_LABEL,
         _SEXUAL_FUNCTION_WEIGHT_SOURCE,
     ),
@@ -336,18 +339,20 @@ def harm_multiplier(evidence: Optional[HarmEvidence]) -> float:
 
 
 @lru_cache(maxsize=32)
+def _guess_bytes(name: str, n_draws: int) -> bytes:
+    rng = np.random.default_rng(stable_seed("guessed loss", name))
+    return ((2.0 * rng.permutation(n_draws) + 1.0) / max(n_draws, 1)).tobytes()
+
+
 def guess_multipliers(name: str, n_draws: int) -> np.ndarray:
     """What each draw of the guess called ``name`` multiplies its mean loss by.
 
     The numbers are the middles of ``n_draws`` equal slices of 0 to 2, in random
     order. So they average 1, whatever ``n_draws`` is, and no draw is a gain. The
     order goes by the name and not by a run's ``random_state``, as the draws of the
-    quality-of-life transport priors do.
+    quality-of-life transport priors do. The array can't be written to.
     """
-    rng = np.random.default_rng(stable_seed("guessed loss", name))
-    multipliers = (2.0 * rng.permutation(n_draws) + 1.0) / max(n_draws, 1)
-    multipliers.flags.writeable = False
-    return multipliers
+    return np.frombuffer(_guess_bytes(name, n_draws), dtype=float)
 
 
 def negative_qol_guess(item_id: str) -> str:

@@ -419,7 +419,8 @@
         "p_positive",
         "stack_interaction_qaly",
         "total_days",
-        "total_qaly"
+        "total_qaly",
+        "uncharged_start_qaly"
       ],
       "catalog": [
         "draw_model"
@@ -1351,6 +1352,7 @@
         "needs_input",
         "standalone_additive_qaly",
         "state_stack_interaction_qaly",
+        "state_uncharged_start_qaly",
         "total_stack_days",
         "total_stack_qaly"
       ],

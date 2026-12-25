@@ -281,8 +281,9 @@ class HarmEffect:
 
     ``only_when_starting`` is for a harm that a person meets once, in the first year
     of taking the item. Its event has one chance, in that year, however long the item
-    is taken. A person who already takes the item isn't charged for it: whoever had
-    the harm has seen it end, or stopped.
+    is taken. A person who already takes the item isn't charged for it. That assumes
+    that they have taken it for a while and don't have the harm. For one who started
+    lately, or has the harm now, the item's value is too high.
     """
 
     id: str
@@ -554,6 +555,7 @@ class Intervention:
                         ),
                         max_events=harm_data.get("max_events", 1),
                         source=harm_data.get("source"),
+                        only_when_starting=harm_data.get("only_when_starting", False),
                     )
                 )
 

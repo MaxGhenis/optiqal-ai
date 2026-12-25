@@ -5483,8 +5483,13 @@ def estimate_item(
     )
     qol_factor = discount_factor(resolved.qol_years)
     claimed_gain_qaly = max(resolved.qol_annual, 0.0) * qol_factor
+    # The spec's yearly value stands in for the catalog's named gains, not for its
+    # named losses.
+    named_loss = sum(
+        min(effect.annual_qaly.mean, 0.0) for effect in CATALOG[item["id"]].qol_effects
+    )
     claimed_loss_qaly = (
-        min(resolved.qol_annual, 0.0) - resolved.qol_penalty_annual
+        min(resolved.qol_annual, 0.0) - resolved.qol_penalty_annual + named_loss
     ) * qol_factor
     general_qol_claimed_qaly = claimed_gain_qaly + claimed_loss_qaly
     gain_evidence = general_evidence if claimed_gain_qaly > 0 else None
@@ -5784,8 +5789,9 @@ def estimates_in_stack(
     An item's estimate is that of a person who starts it. An item of the current stack
     has been started, so no state is charged what only a start brings
     (``HarmEffect.only_when_starting``): not the current one, and not one that takes the
-    item out and puts it back. Only the draws and the total are changed for that. The
-    other estimates are the same objects.
+    item out and puts it back. Only the draws and the total are changed for that, and
+    ``_standalone_total_qaly`` keeps the item's value on its own. The other estimates
+    are the same objects.
     """
     in_stack = dict(estimates_by_id)
     for item_id in current_ids:
@@ -5798,6 +5804,7 @@ def estimates_in_stack(
             # Not the latent draws that a state may have kept.
             **{k: v for k, v in in_stack[item_id].items() if "_latent_" not in k},
             "total_qaly": round(float(np.mean(total_draws)), 4),
+            "_standalone_total_qaly": in_stack[item_id]["total_qaly"],
             "_total_draws": total_draws,
             "_qaly_draws": draws,
         }
@@ -5862,7 +5869,13 @@ def evaluate_protocol_state(
     """Evaluate a full protocol state once, including shared stack effects.
 
     An item counts as its estimate says. So for a person with a stack, give
-    ``estimates_in_stack``.
+    ``estimates_in_stack``. ``additive_qaly`` is the sum of the items' own values, each
+    for a person who starts it. ``uncharged_start_qaly`` is what that sum charges for
+    starts that the person has behind them. Those two and the shared adjustment add up
+    to the total.
+
+    A state charges a stack rule itself, once. So an estimate made next to other
+    items' tags, which holds a share of a rule, is refused.
     """
     state_ids = _ordered_state_ids(item_ids)
     # Added up in one order, so that a drop is the exact opposite of its add.
@@ -5877,6 +5890,7 @@ def evaluate_protocol_state(
     covered_shares = interactions.covered_dose_shares(sorted_ids)
     draws = np.zeros(N_SIMULATIONS)
     additive_qaly = 0.0
+    uncharged_start_qaly = 0.0
     for item_id in sorted_ids:
         estimate = estimates_by_id[item_id]
         draws += latent_protocol_item_draws(
@@ -5885,7 +5899,10 @@ def evaluate_protocol_state(
             legacy_entry=interactions.legacy_entry(item_id),
             covered_shares=covered_shares.get(item_id),
         )
-        additive_qaly += float(estimate["total_qaly"])
+        in_state = float(estimate["total_qaly"])
+        alone = float(estimate.get("_standalone_total_qaly", in_state))
+        additive_qaly += alone
+        uncharged_start_qaly += in_state - alone
     total_cost = purchase_cost(state_ids, estimates_by_id, "modeled_total_cost")
     product_costs = shared_product_costs(
         state_ids, estimates_by_id, "modeled_total_cost"
@@ -5899,6 +5916,7 @@ def evaluate_protocol_state(
         "item_ids": state_ids,
         "n_items": len(state_ids),
         "additive_qaly": round(additive_qaly, 4),
+        "uncharged_start_qaly": round(uncharged_start_qaly, 4),
         "stack_interaction_qaly": round(interaction_qaly, 4),
         "total_qaly": round(total_qaly, 4),
         "total_days": round(total_qaly * 365.25, 1),
@@ -6928,6 +6946,11 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"- Additive standalone value: {current_state['additive_qaly']:.4f} QALY; "
         f"shared stack adjustment: {current_state['stack_interaction_qaly']:.4f} QALY"
     )
+    if current_state["uncharged_start_qaly"]:
+        lines.append(
+            "- Side effects of starting that this stack isn't charged again: "
+            f"{current_state['uncharged_start_qaly']:.4f} QALY"
+        )
     if current_state["interaction_details"]:
         lines.append(
             "- Shared interaction adjustments: "
@@ -7195,6 +7218,7 @@ def main(context: ProtocolContext | None = None) -> None:
             "total_stack_qaly": current_state["total_qaly"],
             "total_stack_days": current_state["total_days"],
             "standalone_additive_qaly": current_state["additive_qaly"],
+            "state_uncharged_start_qaly": current_state["uncharged_start_qaly"],
             "state_stack_interaction_qaly": current_state["stack_interaction_qaly"],
             "items_within_range": sum(1 for item in estimates if item["within_range"]),
             "items_outside_range": sum(
