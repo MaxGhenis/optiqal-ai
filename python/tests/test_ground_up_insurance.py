@@ -258,7 +258,7 @@ def test_cost_perspective_payload_names_the_context():
     assert cost_perspective_payload(denies_all)["perspective"] == "sticker"
     for little_help in (
         replace(DC_MEDICAID_MANAGED_CARE, cost_share=0.99),
-        replace(DC_MEDICAID_MANAGED_CARE, denial_rate={"unlikely": 0.99}),
+        replace(DC_MEDICAID_MANAGED_CARE, denial_rate={"mixed": 0.99}),
     ):
         assert cost_perspective_payload(little_help)["perspective"] != "sticker"
     covered = cost_perspective_payload(DC_MEDICAID_MANAGED_CARE)
