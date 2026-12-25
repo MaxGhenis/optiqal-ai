@@ -2249,7 +2249,7 @@ _add(
         log_sd=0.021,
         deaths_study="ruizgarcia2023_vitamin_d_mortality",
         study_of_others=(
-            "The trials' people were 66 years old on average and 69% were women. The model "
+            "The trials' people had a mean age of 66 and 69% were women. The model "
             "means any adult whose level nobody has measured."
         ),
         # Supplied by Blueprint Essential Capsules (2000 IU/serving), not a
@@ -2262,7 +2262,7 @@ _add(
         interaction_rules=[DUPLICATE_VITAMIN_D_RULE],
         notes=(
             "Its odds ratio for death is that of 80 pooled trials, 0.95 (0.91 to 0.99). "
-            "Those people were 66 years old on average and 69% were women, so only a share "
+            "Those people had a mean age of 66 and 69% were women, so only a share "
             "of it counts, drawn evenly from 0 to 1. Two large trials inside the pool found "
             "0.99 (0.87 to 1.12, VITAL, at this dose) and 1.04 (0.93 to 1.18, D-Health)."
         ),

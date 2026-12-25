@@ -223,7 +223,7 @@ threshold for significance:
 | Finasteride 1.25 mg | The only large trial, PCPT: [1.02 (0.97 to 1.08)](https://pubmed.ncbi.nlm.nih.gov/23944298/) | Yes: the men were [55 or older and took 5 mg](https://pubmed.ncbi.nlm.nih.gov/12824459/) |
 | Aspirin 81 mg | 11 pooled trials: [0.98 (0.93 to 1.02)](https://pubmed.ncbi.nlm.nih.gov/30561620/) | No: people without vascular disease, as the item means |
 | Omega-3, two items | 45 pooled trials, [0.97 (0.93 to 1.01)](https://pubmed.ncbi.nlm.nih.gov/32114706/), and the later [STRENGTH](https://pmc.ncbi.nlm.nih.gov/articles/PMC7667577/), 1.13 (0.97 to 1.31) at 4 g a day: together 0.98 (0.94 to 1.02) | No: people with and without heart disease, from 0.5 to over 5 g a day, and the effect didn't differ by dose |
-| Vitamin D 2,000 IU | 80 pooled trials: [0.95 (0.91 to 0.99)](https://pubmed.ncbi.nlm.nih.gov/37111028/) | Yes: 66 years old on average, and 69% women |
+| Vitamin D 2,000 IU | 80 pooled trials: [0.95 (0.91 to 0.99)](https://pubmed.ncbi.nlm.nih.gov/37111028/) | Yes: a mean age of 66, and 69% women |
 | Rosuvastatin 5 mg | Pooled trials in people without vascular disease: [0.91 (0.85 to 0.97)](https://pubmed.ncbi.nlm.nih.gov/22607822/) for each mmol/L less LDL. 5 mg takes off about 1.36, so 0.88 | No |
 
 Two items have a large trial inside their pool that points the other way. For aspirin it's

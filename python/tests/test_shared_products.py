@@ -1113,12 +1113,26 @@ def test_a_decision_uses_the_callers_own_prices():
     assert (held["annual_cost"], held["total_cost"]) == (-21.0, -200.0)
 
 
+def _each_worth_two_thirds_of_the_capsule(pair):
+    """Items with a made-up value: about 0.045 QALYs, where the capsule costs 0.067."""
+    return {
+        item_id: replace(
+            CATALOG[item_id],
+            hr_observed=1.0,
+            has_direct_mortality_effect=False,
+            qol_annual=0.0031,
+            evidence_quality="moderate",
+        )
+        for item_id in pair
+    }
+
+
 def test_the_portfolio_buys_a_product_no_single_item_pays_for():
     """Vitamin D and NR each lose alone at the capsule's price."""
     pair = ["vitamin_d_2000", "nr_300"]
-    entries = {item_id: CATALOG[item_id] for item_id in pair}
+    entries = _each_worth_two_thirds_of_the_capsule(pair)
     for item_id in pair:
-        alone = analyze(_config(), catalog_entries={item_id: CATALOG[item_id]})
+        alone = analyze(_config(), catalog_entries={item_id: entries[item_id]})
         assert alone.selected_ids == []
     result = analyze(_config(), catalog_entries=entries)
     (step,) = result.portfolio
@@ -1154,7 +1168,7 @@ def test_a_decision_counts_no_purchase_that_is_only_advised():
     result = analyze(
         _config(),
         decisions=[Decision("add", "nr_300", "NR")],
-        catalog_entries={item_id: CATALOG[item_id] for item_id in pair},
+        catalog_entries=_each_worth_two_thirds_of_the_capsule(pair),
     )
     assert sorted(result.selected_ids) == sorted(pair)
     (add,) = result.decisions

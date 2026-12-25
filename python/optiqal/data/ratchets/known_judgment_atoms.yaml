@@ -470,8 +470,8 @@
   reason: per-item (conf_alpha, conf_beta) (3, 4) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:vitamin_d_2000:study_of_others
-  reason: 'only a share of 0 to 1 of ruizgarcia2023_vitamin_d_mortality counts: The trials'' people were
-    66 years old on average and 69% were women. The model means any adult whose level nobody has measured.'
+  reason: 'only a share of 0 to 1 of ruizgarcia2023_vitamin_d_mortality counts: The trials'' people had
+    a mean age of 66 and 69% were women. The model means any adult whose level nobody has measured.'
   since: '2026-12-25'
 - id: catalog:vitamin_d_2000:typed_value_differs
   reason: the item's ratio of deaths (0.95) isn't that of 3 cited studies
