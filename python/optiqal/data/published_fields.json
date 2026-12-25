@@ -2,11 +2,11 @@
   "reasons": {
     "result": "The model works it out from the public catalog, the public profile fields, the person's measurements on this page and the list of items.",
     "catalog": "A constant or text from the public catalog or the model's code.",
-    "price": "A shop's price, or what the model makes of it. Prices are compared with the price list right before the file is written.",
+    "price": "A shop's price, or what the model makes of it. Each item's own prices and each stack's total are compared with the price list right before the file is written.",
     "person": "One of the few profile fields that may be published (publishing.PUBLIC_PROFILE_FIELDS).",
     "unanswered": "Says that a question has no answer here, and what the model assumes instead. It is compared with a run without answers right before the file is written.",
     "measurement": "A measurement of the person that the page shows (averages, latest labs or the home sleep test), or a text that repeats some of them.",
-    "choice": "The person's list of items and products by their public names, which is what the page is about, or the model's changes to it.",
+    "choice": "The person's list of items, which is what the page is about, with products by their public names, or the model's changes to it.",
     "setting": "A setting of the run, its date or its running time.",
     "group": "Only holds the fields that are listed under its own name."
   },
@@ -101,13 +101,15 @@
         "waso_gap"
       ],
       "catalog": [
-        "airway_response_note",
-        "duration_construct"
+        "airway_response_note"
       ],
       "measurement": [
         "calibrated_self_report_sleep_h",
         "combined_sleep_h",
         "measured_sleep_h"
+      ],
+      "setting": [
+        "duration_construct"
       ],
       "group": [
         "sleep_airway",
@@ -193,9 +195,7 @@
         "supine_fraction",
         "supine_rei",
         "total_sleep_hours",
-        "type",
-        "used_nasal_steroid",
-        "used_nasal_strips"
+        "type"
       ],
       "group": [
         "nights"
@@ -212,9 +212,7 @@
         "supine_fraction",
         "supine_rei",
         "total_sleep_hours",
-        "type",
-        "used_nasal_steroid",
-        "used_nasal_strips"
+        "type"
       ]
     },
     "baseline.exercise_90d": {
@@ -300,10 +298,12 @@
       ]
     },
     "baseline.profile_inputs.hypertension.prior": {
+      "result": [
+        "probability"
+      ],
       "catalog": [
         "conditioned_on",
         "definition",
-        "probability",
         "source"
       ],
       "person": [
@@ -422,8 +422,7 @@
         "total_qaly"
       ],
       "catalog": [
-        "draw_model",
-        "overlap_mode"
+        "draw_model"
       ],
       "price": [
         "modeled_total_cost"
@@ -431,6 +430,9 @@
       "choice": [
         "item_ids",
         "n_items"
+      ],
+      "setting": [
+        "overlap_mode"
       ],
       "group": [
         "interaction_details",
@@ -477,6 +479,7 @@
         "p_benefit",
         "p_harm",
         "qol_qaly",
+        "range_high_qaly",
         "sleep_qol_qaly",
         "total_qaly",
         "within_range"
@@ -487,9 +490,7 @@
         "id",
         "insurance_context",
         "name",
-        "range_high_qaly",
         "range_low_qaly",
-        "rationale",
         "reference_case_status",
         "sources"
       ],
@@ -501,7 +502,8 @@
         "sticker_annual_cost"
       ],
       "measurement": [
-        "personalization"
+        "personalization",
+        "rationale"
       ],
       "choice": [
         "status",
@@ -520,6 +522,7 @@
       "result": [
         "cost_years",
         "effective_observed_hr",
+        "observed_hr",
         "profile_effect_multiplier",
         "qol_annual",
         "qol_penalty_annual",
@@ -531,8 +534,9 @@
       "catalog": [
         "apply_profile_effect_rules",
         "log_sd",
-        "observed_hr",
-        "qol_uncertainty_relative_sd",
+        "qol_uncertainty_relative_sd"
+      ],
+      "setting": [
         "residual_mode"
       ],
       "group": [
@@ -550,7 +554,7 @@
       ]
     },
     "items[].assumptions.confounding_prior": {
-      "catalog": [
+      "result": [
         "alpha",
         "beta"
       ]
@@ -559,21 +563,21 @@
       "result": [
         "annual_glycemic_qol_gain",
         "annual_lean_mass_penalty",
+        "annual_off_label_penalty",
         "annual_weight_qol_gain",
         "bmi_midpoint",
         "cardio_need",
         "cardiometabolic_signal",
         "cv_transport",
         "diabetes_signal",
+        "durable_weight_loss_fraction",
         "excess_bmi_reversal_fraction",
         "net_qol_annual",
+        "observed_hr",
         "prediabetes_signal"
       ],
       "catalog": [
-        "all_cause_proxy_hr_source",
-        "annual_off_label_penalty",
-        "durable_weight_loss_fraction",
-        "observed_hr"
+        "all_cause_proxy_hr_source"
       ],
       "person": [
         "bmi_category"
@@ -1341,6 +1345,7 @@
         "items_outside_range",
         "items_using_fallback_utility_lineage",
         "items_within_range",
+        "needs_input",
         "standalone_additive_qaly",
         "state_stack_interaction_qaly",
         "total_stack_days",
@@ -1348,9 +1353,6 @@
       ],
       "catalog": [
         "private_inputs_note"
-      ],
-      "unanswered": [
-        "needs_input"
       ],
       "choice": [
         "n_items"
@@ -1403,6 +1405,10 @@
   },
   "never_published": {
     "answer": [
+      "baseline.derived.sleep_study.nights[].used_nasal_steroid",
+      "baseline.derived.sleep_study.nights[].used_nasal_strips",
+      "baseline.derived.sleep_study.used_nasal_steroid",
+      "baseline.derived.sleep_study.used_nasal_strips",
       "baseline.exercise_doses.intervals.declared",
       "baseline.exercise_doses.intervals.minutes_per_session",
       "baseline.exercise_doses.intervals.minutes_per_session_is_default",

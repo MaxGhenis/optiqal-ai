@@ -791,9 +791,6 @@ def build_frontier_response_with_policy(
     def marginal_cost_value(selected: list[str], candidate: str) -> float:
         return marginal_purchase_cost(selected, candidate, rows, "total_cost")
 
-    def total_cost_value(item_ids: list[str]) -> float:
-        return purchase_cost(item_ids, rows, "total_cost")
-
     def total_annual_cost(item_ids: list[str]) -> float:
         return purchase_cost(item_ids, rows, "effective_annual_cost")
 

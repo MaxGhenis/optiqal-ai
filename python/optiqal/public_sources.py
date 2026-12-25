@@ -108,6 +108,7 @@ def public_sources(request: dict[str, Any]) -> dict[str, Any]:
             "taking_bp_medication": None,
             "alcohol_drinks_per_week": None,
         },
+        "listed_items": sorted(pgu.listed_item_ids(context)),
         "baseline_parts": list(baseline),
         "baseline": {name: baseline[name] for name in CHECKED_BASELINE_PARTS},
     }

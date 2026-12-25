@@ -743,27 +743,33 @@ def test_text_in_place_of_a_lab_is_refused_without_repeating_it(change, tmp_path
     assert refused.value.__suppress_context__ or not refused.value.__context__
 
 
-def test_a_published_run_names_only_products_from_the_public_list(tmp_path):
-    database = tmp_path / "health.db"
-    context = _context(_answers(), health_db=database)
-    shutil.copy(pgu.resolve_protocol_context(None).health_db, database)
-    names = {
-        "nr_300": "blueprint_essential_capsules",
-        "trazodone_50mg": "Invented plan, 32.1% copay",
-        "melatonin_300mcg": " Invented plan, 32.1% copay ",
-        "creatine_5g": "Another made-up name",
-    }
+def _with_products(context, folder, products, listed):
+    """The context on a copy of its database with these products, and a public list."""
+    folder.mkdir()
+    database = folder / "health.db"
+    protocol = folder / "protocol.json"
+    shutil.copy(context.health_db, database)
+    protocol.write_text(json.dumps({"supplements": [{"id": i} for i in listed]}))
     with sqlite3.connect(database) as conn:
         # Unlike the made-up database, one that allows a row without a name.
         conn.execute("DROP TABLE catalog_product_mappings")
         conn.execute(
             "CREATE TABLE catalog_product_mappings (catalog_id TEXT, product_name TEXT)"
         )
-        conn.executemany(
-            "INSERT INTO catalog_product_mappings VALUES (?, ?)",
-            [*names.items(), ("glycine_2g", None), ("taurine_500_topup", None)],
-        )
+        conn.executemany("INSERT INTO catalog_product_mappings VALUES (?, ?)", products)
     conn.close()
+    return replace(context, health_db=database, protocol_json=protocol)
+
+
+def test_a_published_run_names_only_products_from_the_public_list(tmp_path):
+    names = {
+        "nr_300": "blueprint_essential_capsules",
+        "trazodone_50mg": "Invented plan, 32.1% copay",
+        "melatonin_300mcg": " Invented plan, 32.1% copay ",
+        "creatine_5g": "Another made-up name",
+    }
+    products = [*names.items(), ("glycine_2g", None), ("taurine_500_topup", None)]
+    context = _with_products(_context(_answers()), tmp_path / "a", products, names)
     assert pgu.load_baseline(context)["supplying_products"] == names
     published = pgu.load_baseline(pub.without_private_inputs(context))
     assert published["supplying_products"] == {
@@ -772,6 +778,57 @@ def test_a_published_run_names_only_products_from_the_public_list(tmp_path):
         "nr_300": "Blueprint Essential Capsules",
         "trazodone_50mg": "Other product 2",
     }
+
+
+def test_a_published_run_keeps_to_the_items_of_the_public_file(
+    tmp_path, monkeypatch, nothing_and_its_check
+):
+    for made_up in ("made_up_pill_1mg", "made_up_pill_2mg"):
+        entry = replace(CATALOG["creatine_5g"], id=made_up, name=f"Item {made_up}")
+        monkeypatch.setitem(CATALOG, made_up, entry)
+    listed = ["nr_300", "creatine_5g", "magnesium_200"]
+    of_listed = [("creatine_5g", "A made-up tub"), ("nr_300", "Another one")]
+    others = [("made_up_pill_1mg", "A bottle"), ("made_up_pill_2mg", "A made-up tub")]
+    loaded = []
+    for folder, products in (("more", others + of_listed), ("listed", of_listed)):
+        context = _with_products(
+            _context(_answers()), tmp_path / folder, products, listed
+        )
+        loaded.append(pgu.load_baseline(pub.without_private_inputs(context)))
+        # The person's own run keeps every item.
+        own = pgu.load_baseline(context)["supplying_products"]
+        assert own.keys() == {item_id for item_id, _ in products}
+    assert loaded[0] == loaded[1]
+    assert loaded[0]["supplying_products"] == {
+        "creatine_5g": "Other product 1",
+        "nr_300": "Other product 2",
+    }
+    # Without a public file, there are no such items.
+    missing = replace(context, protocol_json=tmp_path / "none.json")
+    published = pgu.load_baseline(pub.without_private_inputs(missing))
+    assert published["supplying_products"] == {}
+
+    # The check goes by the public file too.
+    _, (text, markdown), sources = nothing_and_its_check
+    payload = json.loads(text)
+    products = {"made_up_pill_1mg": "Other product 1"}
+    payload["baseline"]["supplying_products"] = products
+    parts = {**sources["baseline"], "supplying_products": products}
+    for item_ids, refused in ((["made_up_pill_1mg"], False), (["nr_300"], True)):
+        changed = {**sources, "baseline": parts, "listed_items": item_ids}
+        if not refused:
+            pub.check_published(json.dumps(payload), markdown, changed)
+            continue
+        with pytest.raises(pub.UnsourcedOutputError, match="list of items") as error:
+            pub.check_published(json.dumps(payload), markdown, changed)
+        assert "made_up" not in str(error.value)
+
+
+def test_the_type_of_a_sleep_study_is_one_of_two_words():
+    study = pgu.HOME_SLEEP_STUDY_2026_03_25
+    for given, shown in (("Home", "home"), ("home, Dr Invented", "other")):
+        payload = pgu.sleep_study_payload(replace(study, study_type=given))
+        assert payload["type"] == shown
 
 
 def test_a_published_run_says_what_it_leaves_out(nothing):

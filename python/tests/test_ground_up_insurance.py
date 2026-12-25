@@ -142,6 +142,15 @@ def test_sticker_contexts_never_change_a_price(sticker, tier, outlook, denial):
     assert pgu.is_sticker_perspective(context)
 
 
+def test_a_plan_that_pays_for_no_catalog_item_is_at_sticker():
+    """No item has the outlook "unlikely", so this plan lowers no price."""
+    plan = InsuranceContext(name="odd", cost_share=0.5, denial_rate={"unlikely": 0.2})
+    assert pgu.is_sticker_perspective(plan)
+    assert not pgu.is_sticker_perspective(
+        InsuranceContext(name="some", cost_share=0.5, denial_rate={"mixed": 0.2})
+    )
+
+
 @settings(max_examples=200, deadline=None)
 @given(
     item_id=st.sampled_from(sorted(CATALOG)),

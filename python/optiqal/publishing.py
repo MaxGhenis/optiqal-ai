@@ -15,8 +15,10 @@ same whatever the answers are, and whether or not there are any.
 
 The protocol file is not private. It is the public list of what the person
 takes, and its items, statuses and times of day are published. The reader takes
-only those, from fixed lists, so other text in that file goes nowhere. The names of
-the products that the health database lists are free text, so a name that isn't in
+only those, from fixed lists, so other text in that file goes nowhere.
+
+A published run keeps to the items of that file when it says which product an item
+comes in. Product names are free text in the health database, so a name that isn't in
 ``bundles.BUNDLES`` becomes "Other product 1" and so on.
 
 The files are put together only from the fields in ``data/published_fields.json``
@@ -230,7 +232,8 @@ def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> Non
     leaves out is refused too, because the results rest on it. ``sources``
     (``public_sources.read_public_sources``) has the words about insurance and the price
     fields of each item for a run without any plan, the whole profile of a person who
-    answered nothing, and the ``CHECKED_BASELINE_PARTS``. The error names the field and
+    answered nothing, the ``CHECKED_BASELINE_PARTS``, and the items that the protocol
+    file names. The error names the field and
     never its value.
     """
 
@@ -289,6 +292,10 @@ def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> Non
             and payload["profile"][name] == sources["profile"][name],
         )
     baseline = payload["baseline"]
+    check(
+        "the list of items with a product",
+        baseline["supplying_products"].keys() <= set(sources["listed_items"]),
+    )
     check("the list of parts in baseline", list(baseline) == sources["baseline_parts"])
     for name, part in sources["baseline"].items():
         check(f"baseline.{name}", baseline[name] == part)

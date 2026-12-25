@@ -26,7 +26,6 @@ from .bundles import BUNDLES, Bundle, purchase_cost, shared_product_costs
 from .catalog import (
     CATALOG,
     UNINSURED,
-    AccessProfile,
     CatalogEntry,
     InsuranceContext,
     public_display_category,
@@ -1123,14 +1122,14 @@ def cost_per_qaly(total_cost: float, total_qaly: float) -> float | None:
 
 
 def is_sticker_perspective(insurance: InsuranceContext) -> bool:
-    """True when the plan leaves every price at sticker.
+    """True when the plan leaves the price of every catalog item at sticker.
 
-    That is so when a covered claim costs the full sticker, and when every claim
-    is denied.
+    That is so when a covered claim costs the full sticker, when every claim is
+    denied, and when the plan pays only for what no catalog item is.
     """
     return all(
-        insurance.patient_cost(1.0, AccessProfile("generic_rx", outlook)) == 1.0
-        for outlook in ("likely", "mixed", "unlikely")
+        insurance.patient_cost(1.0, item.access_profile) == 1.0
+        for item in CATALOG.values()
     )
 
 
@@ -1821,6 +1820,12 @@ def _listed_protocol_entries(path: Path) -> dict[str, dict[str, Any]]:
     }
 
 
+def listed_item_ids(context: ProtocolContext) -> set[str]:
+    """The items that the protocol file names; none if there is no file."""
+    path = context.protocol_json
+    return set(_listed_protocol_entries(path)) if path.exists() else set()
+
+
 def _listed_times_of_day(item_id: str, value: Any) -> str | None:
     """``value`` rewritten from the fixed list, so no other character is kept."""
     if value is None:
@@ -1983,7 +1988,8 @@ def sleep_study_payload(study: SleepStudyResult) -> dict[str, Any]:
     """
     payload: dict[str, Any] = {
         "date": study.study_date,
-        "type": study.study_type,
+        # The model asks only whether it was a home test.
+        "type": "home" if study.study_type.lower() == "home" else "other",
         "rei": _payload_number(study.rei),
         "mean_spo2": _payload_number(study.mean_spo2),
         "nadir_spo2": _payload_number(study.nadir_spo2),
@@ -2852,7 +2858,11 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         else {}
     )
     if not context.read_private_logs:
-        supplying_products = public_product_names(supplying_products)
+        # A published run keeps to the items of the public file.
+        listed = listed_item_ids(context)
+        supplying_products = public_product_names(
+            {key: name for key, name in supplying_products.items() if key in listed}
+        )
     if context.read_private_logs:
         exercise_baseline = ex.load_exercise_baseline(
             conn, anchor_date, context.self_reported_routine
@@ -6769,7 +6779,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         "Positive Drop ΔQALY means stopping the item is expected to help; negative means stopping is expected to hurt. "
         "These are full-state marginal drop values. In-stack $/QALY is what dropping saves divided by the QALY "
         "the stack loses without the item; Standalone $/QALY values the item on its own, outside the stack, at the "
-        "price of the whole product it comes in. "
+        "price of the whole product it comes in where that is known. "
         "The Droppable column shows which items share one capsule or powder with something else in the stack. "
         "Those cannot be stopped individually, so their drop row is a modeling counterfactual rather than an action."
     )
