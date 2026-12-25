@@ -2,6 +2,12 @@
 
 This is the quickest path from the Optiqal repo to a runnable AutoAgent workspace for public frontier policy tuning.
 
+Set `OPTIQAL_REPO` to your checkout first:
+
+```bash
+export OPTIQAL_REPO="$HOME/optiqal-ai"
+```
+
 ## 1. Clone AutoAgent
 
 ```bash
@@ -12,7 +18,7 @@ cd /tmp/optiqal-autoagent
 ## 2. Export the Optiqal sidecar into that workspace
 
 ```bash
-cd /Users/maxghenis/optiqal-ai/autoagent/public-frontier-policy
+cd "$OPTIQAL_REPO/autoagent/public-frontier-policy"
 python bootstrap_autoagent_workspace.py --target /tmp/optiqal-autoagent --include-root --force
 ```
 
@@ -41,13 +47,13 @@ export PATH=/Applications/Docker.app/Contents/Resources/bin:$PATH
 Choose one:
 
 ```bash
-export PYTHONPATH=/Users/maxghenis/optiqal-ai/python
+export PYTHONPATH="$OPTIQAL_REPO/python"
 ```
 
 or
 
 ```bash
-python -m pip install -e /Users/maxghenis/optiqal-ai/python
+python -m pip install -e "$OPTIQAL_REPO/python"
 ```
 
 The Harbor task environment already installs Optiqal from GitHub in its own Dockerfile. This step is for the exported root `agent.py`.
@@ -79,7 +85,7 @@ python agent.py --summary-json \
 Optional local verifier-style smoke:
 
 ```bash
-PYTHONPATH=/Users/maxghenis/optiqal-ai/python \
+PYTHONPATH="$OPTIQAL_REPO/python" \
 python tasks/public-frontier-policy/files/agent.py --summary-json > /tmp/public-frontier-task-summary.json
 
 HARBOR_VERIFIER_LOG_DIR=/tmp/harbor-verifier \
@@ -91,7 +97,7 @@ python tasks/public-frontier-policy/tests/score_task.py /tmp/public-frontier-tas
 Optional preflight:
 
 ```bash
-cd /Users/maxghenis/optiqal-ai/autoagent/public-frontier-policy
+cd "$OPTIQAL_REPO/autoagent/public-frontier-policy"
 export PATH=/Applications/Docker.app/Contents/Resources/bin:$PATH
 python check_autoagent_workspace.py --workspace /tmp/optiqal-autoagent
 ```

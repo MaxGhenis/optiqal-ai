@@ -1897,7 +1897,7 @@ _add(
         interaction_tags=["bleeding_stack"],
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
-        notes="ASPREE (>70yr): no benefit, more bleeding. USPSTF equivocal at 39.",
+        notes="ASPREE (>70yr): no benefit, more bleeding.",
     )
 )
 _add(
@@ -2133,7 +2133,7 @@ _add(
             "cardiometabolic_support",
         ],
         notes=(
-            "Current dose is 400mg supplemental magnesium. Benefit is capped for diminishing returns; "
+            "The dose is 400mg of supplemental magnesium. Benefit is capped for diminishing returns; "
             "watch GI tolerance because the NIH supplemental UL is 350mg/day."
         ),
     )
@@ -2376,8 +2376,7 @@ _add(
         benefit_tags=["gut_support"],
         notes=(
             "Modeled as a low-evidence GI-support intervention, not a hard-endpoint longevity lever. "
-            "Annual cost uses Sports Research Probiotic 60 Billion at the current official subscribe-and-save price; "
-            "the currently owned expiring bottle has near-zero marginal cost."
+            "Annual cost uses Sports Research Probiotic 60 Billion at the store's subscribe-and-save price."
         ),
         sources=[
             "https://www.sportsresearch.store/products/probiotic-60-billion",
@@ -2989,7 +2988,7 @@ _add(
         annual_cost=360,
         qol_annual=0.001,
         benefit_tags=["mitochondrial_support"],
-        notes="NAD+ precursor (alt to NR). Already getting NR 300mg. Expensive.",
+        notes="NAD+ precursor (alt to NR). Expensive.",
     )
 )
 _add(
@@ -3013,7 +3012,7 @@ _add(
         log_sd=0.08,
         annual_cost=15,
         qol_annual=0.000,
-        notes="Already getting 250mg from Longevity Mix. Obs meta: modest CVD.",
+        notes="On top of the 250mg in Longevity Mix. Obs meta: modest CVD.",
     )
 )
 # -------------------------------------------------------------------------
@@ -3244,11 +3243,11 @@ _add(
             "Magnesium citrate 150 mg (Blueprint Longevity Mix). Cohort meta-"
             "analyses link higher total magnesium intake to lower all-cause and "
             "cardiovascular mortality (Fang et al., BMC Med 2016, PMID 27927203), "
-            "but the effect is intake/deficiency-driven and confounded. Critically, "
-            "Max separately takes 400 mg magnesium glycinate nightly, so this 150 "
-            "mg is incremental on top of an already-adequate intake; to avoid "
-            "double-counting any magnesium mortality benefit, the incremental HR is "
-            "held at the 1.0 null (observational_speculative tier, very-low)."
+            "but the effect is intake/deficiency-driven and confounded. "
+            "Someone who also takes a magnesium supplement gets this 150 mg on top "
+            "of an adequate intake; to avoid double-counting any magnesium "
+            "mortality benefit, the incremental HR is held at the 1.0 null "
+            "(observational_speculative tier, very-low)."
         ),
         sources=("https://pubmed.ncbi.nlm.nih.gov/27927203/",),
         study_quality="observational_speculative",
@@ -3265,7 +3264,7 @@ _add(
         annual_cost=60,
         qol_annual=0.001,
         benefit_tags=["gut_support"],
-        notes="Gut barrier integrity. Already getting zinc 15mg.",
+        notes="Gut barrier integrity.",
     )
 )
 _add(
@@ -3282,7 +3281,7 @@ _add(
         benefit_tags=["performance_recovery"],
         notes=(
             "Modeled as a modest Finnish-style dry sauna intervention, not a direct mortality claim. "
-            "Effect assumes roughly 175-194F traditional dry sauna; cost uses current MINT DC club pricing as a local paid-access proxy."
+            "Effect assumes roughly 175-194F traditional dry sauna; cost takes one club's membership price as a proxy for paid access."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/25705824/",
@@ -3305,7 +3304,7 @@ _add(
         benefit_tags=["performance_recovery"],
         notes=(
             "Infrared sauna is modeled separately from Finnish dry sauna because the evidence is weaker and less directly transportable. "
-            "Cost uses current Pure Sweat Georgetown unlimited pricing for 4x/week access."
+            "Cost takes one studio's unlimited membership as a proxy for 4x/week access."
         ),
         sources=[
             "https://pubmed.ncbi.nlm.nih.gov/41049507/",
@@ -3733,10 +3732,10 @@ def _apply_annotations() -> None:
             ],
         )
 
-    # Statin at LDL 64 (normolipidemia). CTT's per-mmol/L slope is derived
-    # from trials starting at higher LDL; extrapolating to primary prevention
-    # in normolipidemic healthy adults is aggressive. Dampen via a profile
-    # rule so healthy users with normal labs see a smaller expected benefit.
+    # Statin at low risk. CTT's per-mmol/L slope is derived from trials starting
+    # at higher LDL; extrapolating to primary prevention in healthy adults is
+    # aggressive. So a person of normal weight without diabetes or hypertension
+    # gets a smaller expected benefit. The rule doesn't see their lipids.
     statin = CATALOG.get("statin_5mg")
     if statin is not None:
         _replace_entry(
@@ -4250,7 +4249,7 @@ def has_meaningful_public_condition_signal(
 def public_display_category(
     entry: CatalogEntry, policy: Optional[PublicPolicy] = None
 ) -> str:
-    """Generic public-facing category, separate from Max-specific stack status."""
+    """Generic public-facing category, separate from a person's stack status."""
     display_category_override = _effective_public_item_policy(
         entry,
         policy,

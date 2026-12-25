@@ -9,7 +9,7 @@ Invariants checked here:
 - the sleep-QoL leg is zero at zero relief and nondecreasing in each relief
   fraction (exhaustive grid through estimate_item);
 - the item is a sleep-stack candidate with no general-QoL leg, and no
-  mortality leg at Max's REI.
+  mortality leg at a mild REI.
 """
 
 from __future__ import annotations
@@ -144,7 +144,7 @@ def test_spec_is_sparse_and_the_estimate_is_sleep_only(engine_inputs):
     )
     assert resolved.qol_years == provisional.EIGHT_SLEEP_POD6_QOL_YEARS
     estimate = estimate_item(item, specs[ITEM], baseline, context)
-    # Max's REI (~8) gates breathing out of the sleep mortality signal and the
+    # A mild REI gates breathing out of the sleep mortality signal and the
     # item relieves no other mortality-weighted component: no mortality leg.
     assert estimate["mortality_qaly"] == pytest.approx(0.0, abs=1e-9)
     assert estimate["general_qol_qaly"] == 0.0

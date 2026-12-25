@@ -1,4 +1,4 @@
-"""Personalized protocol assumptions and ground-up analysis for Max.
+"""Personalized protocol assumptions and ground-up analysis for one person.
 
 This is the canonical implementation backing the protocol exports. Site scripts
 should call into this module rather than owning parallel model logic.
@@ -233,7 +233,7 @@ class ProtocolContext:
     output_json: Path
     output_md: Path
     profile: Profile
-    home_sleep_study: SleepStudyResult
+    home_sleep_study: SleepStudyResult | None
     duration_construct: DurationConstruct = "calibrated_self_report"
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
@@ -498,7 +498,7 @@ def resolve_protocol_context(
 ) -> ProtocolContext:
     """Return the provided protocol context or the default personalized context.
 
-    The default points at Max's personal files under ``~``. Environment
+    The default points at the owner's personal files under ``~``. Environment
     overrides let CI and other machines (which lack those files) redirect the
     health DB and protocol JSON to fixtures without code changes:
     ``OPTIQAL_HEALTH_DB`` and ``OPTIQAL_PROTOCOL_JSON``.
@@ -762,6 +762,78 @@ def _float_or_none(value: Any) -> float | None:
     return parsed
 
 
+# Stands in for a lab nobody measured. LDL is the mean and triglycerides the
+# geometric mean of US adults, 2007-2010 (Carroll et al. 2012, JAMA, PMID
+# 23073951). Judgment: the
+# others take the level from which the model sees nothing to correct. Vitamin D
+# is then replete, which leaves the item 5% of its effect.
+REFERENCE_LABS: dict[str, float] = {
+    "LDL": 116.0,
+    "Triglycerides": 110.0,
+    "Vitamin D": 30.0,
+    "eGFR": 80.0,
+    "Creatinine": 1.1,
+}
+
+
+def lab_or_reference(labs: Mapping[str, Any], name: str) -> float:
+    """The measured lab, or ``REFERENCE_LABS`` when it is missing."""
+    value = labs.get(name)
+    return REFERENCE_LABS[name] if value is None else float(value)
+
+
+def render_lab_line(baseline: Mapping[str, Any]) -> str:
+    """The latest labs. It names those not on record, and what stands in for them."""
+    note = " and ".join(
+        f"{name if name == 'LDL' else name.lower()} as {REFERENCE_LABS[name]:.0f} mg/dL"
+        for name in missing_lipid_labs(baseline["labs"])
+    )
+    note = note and f". **needs input**; the model takes {note}, typical for US adults"
+    if baseline["latest_lab_date"] is None:
+        return f"- Latest labs: none on record{note}"
+    shown = []
+    for name in (
+        "LDL",
+        "HDL",
+        "Triglycerides",
+        "HbA1c",
+        "Vitamin D",
+        "eGFR",
+        "Creatinine",
+    ):
+        value = baseline["labs"][name]
+        shown.append(f"{name} {'not on record' if value is None else value}")
+    return f"- Latest labs ({baseline['latest_lab_date']}): {', '.join(shown)}{note}"
+
+
+def missing_lipid_labs(labs: Mapping[str, Any]) -> list[str]:
+    return [name for name in ("LDL", "Triglycerides") if labs.get(name) is None]
+
+
+def lipid_need_text(labs: Mapping[str, Any]) -> str:
+    if missing_lipid_labs(labs):
+        return "a lipid need that takes a typical US level for a lab not on record"
+    return "your lipid need"
+
+
+def vitamin_d_personalization(labs: Mapping[str, Any]) -> str:
+    level = labs.get("Vitamin D")
+    if level is None:
+        return (
+            "Almost fully downweighted because no 25(OH)D level is on record, so "
+            "nothing shows a deficiency to correct."
+        )
+    if float(level) >= REFERENCE_LABS["Vitamin D"]:
+        return (
+            f"Almost fully downweighted because your latest 25(OH)D is {level} "
+            "ng/mL, already in a replete range."
+        )
+    return (
+        f"Your latest 25(OH)D is {level} ng/mL. The further it is below 30 ng/mL, the "
+        "more of its effect the item keeps."
+    )
+
+
 def latest_lab_value(
     baseline: dict[str, Any],
     marker: str,
@@ -873,8 +945,9 @@ def _glp1_effects(
     weight_loss_signal = clamp(durable_weight_loss_fraction / 0.10, 0.0, 1.0)
     return {
         "bmi_midpoint": bmi,
-        "a1c": a1c,
-        "glucose": glucose,
+        # As measured: the levels above stand in for a missing one.
+        "a1c": latest_lab_value(baseline, "HbA1c"),
+        "glucose": latest_lab_value(baseline, "Glucose"),
         "cardio_need": cardio_need,
         "diabetes_signal": diabetes_signal,
         "prediabetes_signal": prediabetes_signal,
@@ -1980,12 +2053,14 @@ def _payload_number(value: Any) -> Any:
     return value
 
 
-def sleep_study_payload(study: SleepStudyResult) -> dict[str, Any]:
-    """JSON view of the home sleep study the baseline was updated with.
+def sleep_study_payload(study: SleepStudyResult | None) -> dict[str, Any]:
+    """JSON view of the home sleep study the baseline was updated with, if any.
 
     A pooled record also lists its dates, its per-night records and its total
     sleep hours, so the per-night values stay visible next to the pooled ones.
     """
+    if study is None:
+        return {}
     payload: dict[str, Any] = {
         "date": study.study_date,
         # The model asks only whether it was a home test.
@@ -2041,9 +2116,62 @@ def sleep_study_subject(sleep_study: dict[str, Any], *, dated: bool) -> str:
     return "Your home study"
 
 
+def _shown_rei(sleep_study: dict[str, Any]) -> float:
+    """Respiratory events an hour, as printed, so that the words fit the number."""
+    return round(float(sleep_study["rei"]), 1)
+
+
 def _format_rei(sleep_study: dict[str, Any]) -> str:
-    value = sleep_study.get("rei")
-    return "n/a" if value is None else f"{float(value):.1f}"
+    """How severe the study's sleep apnea is, by its respiratory events an hour."""
+    rei = _shown_rei(sleep_study)
+    severity = next(
+        (
+            name
+            for top, name in ((5, "no"), (15, "mild"), (30, "moderate"))
+            if rei < top
+        ),
+        "severe",
+    )
+    return f"{severity} OSA (REI {rei:.1f}/hr)"
+
+
+def _sleep_value_basis(airway_probability: float) -> str:
+    """What the value of a sleep apnea treatment goes by when there is a study."""
+    return (
+        "The modeled value goes by a sleep burden from the study and any wearable "
+        f"data, and by an upper-airway probability of {airway_probability}."
+    )
+
+
+def pap_personalization(sleep_study: dict[str, Any], airway_probability: float) -> str:
+    if sleep_study.get("rei") is None:
+        return (
+            "No home sleep study is on record, and the modeled upper-airway "
+            f"probability is {airway_probability}."
+        )
+    return (
+        f"{sleep_study_subject(sleep_study, dated=True)} showed {_format_rei(sleep_study)}. "
+        f"{_sleep_value_basis(airway_probability)}"
+    )
+
+
+def oral_appliance_personalization(
+    sleep_study: dict[str, Any], airway_probability: float
+) -> str:
+    if sleep_study.get("rei") is None:
+        return "No home sleep study is on record, so this is a backup to PAP."
+    found = (
+        f"{sleep_study_subject(sleep_study, dated=False)} showed "
+        f"{_format_rei(sleep_study)}"
+    )
+    if _shown_rei(sleep_study) < 5:
+        return (
+            f"{found}, so it shows little for an oral appliance to treat. "
+            f"{_sleep_value_basis(airway_probability)}"
+        )
+    if _shown_rei(sleep_study) >= 30:
+        return f"{found}, and in the severe range PAP comes first."
+    return f"{found}, so a custom oral appliance is a concrete option without PAP."
 
 
 # Hypertension prevalence, US adults, NHANES August 2021-August 2023.
@@ -2710,6 +2838,8 @@ def needs_input_flags(baseline: dict[str, Any]) -> list[str]:
     flags.extend(f"{habit}_routine" for habit in habits)
     if (baseline.get("exercise_90d") or {}).get("volume_known") is False:
         flags.append("workout_log")
+    if missing_lipid_labs(baseline["labs"]):
+        flags.append("lipid_labs")
     return flags
 
 
@@ -2819,7 +2949,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             """
             SELECT value
             FROM bloodwork
-            WHERE marker = ?
+            WHERE marker = ? AND value IS NOT NULL
             ORDER BY date DESC
             LIMIT 1
             """,
@@ -2829,7 +2959,8 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     latest_lab_date = lab_date(
         query_one(
             conn,
-            "SELECT MAX(date) AS latest_lab_date FROM bloodwork",
+            "SELECT MAX(date) AS latest_lab_date FROM bloodwork "
+            "WHERE value IS NOT NULL",
         )["latest_lab_date"]
     )
     # Which physical product supplies each tracked item. Several catalog items
@@ -2942,9 +3073,9 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     waso_gap = sleep_estimate.component_burdens["continuity"]
     sleep_burden_annual_qaly = sleep_estimate.annual_qaly_loss
     cardio_need = clamp(
-        0.6 * clamp((float(labs.get("LDL", 64.0)) - 50.0) / 70.0, 0.0, 1.0)
+        0.6 * clamp((lab_or_reference(labs, "LDL") - 50.0) / 70.0, 0.0, 1.0)
         + 0.4
-        * clamp((float(labs.get("Triglycerides", 137.0)) - 100.0) / 150.0, 0.0, 1.0),
+        * clamp((lab_or_reference(labs, "Triglycerides") - 100.0) / 150.0, 0.0, 1.0),
         0.0,
         1.0,
     )
@@ -2975,11 +3106,13 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     interval_dose = ex.resolve_interval_dose(
         context.self_reported_routine, exercise_baseline
     )
-    vitamin_d_need = clamp((30.0 - float(labs.get("Vitamin D", 51.5))) / 20.0, 0.0, 1.0)
+    vitamin_d_need = clamp(
+        (30.0 - lab_or_reference(labs, "Vitamin D")) / 20.0, 0.0, 1.0
+    )
     kidney_caution = clamp(
         max(
-            (80.0 - float(labs.get("eGFR", 76.0))) / 30.0,
-            (float(labs.get("Creatinine", 1.24)) - 1.1) / 0.4,
+            (80.0 - lab_or_reference(labs, "eGFR")) / 30.0,
+            (lab_or_reference(labs, "Creatinine") - 1.1) / 0.4,
         ),
         0.0,
         1.0,
@@ -3099,10 +3232,10 @@ BP_STATUS_TEXT = {
 }
 
 
-def garlic_personalization(hypertension_status: str) -> str:
-    """Garlic's personalization text, from the resolved hypertension status."""
+def garlic_personalization(hypertension_status: str, labs: Mapping[str, Any]) -> str:
+    """Garlic's personalization text, from the hypertension status and the labs."""
     return (
-        "Scaled by your lipid need (LDL/TG) only. Garlic's BP signal is clearest "
+        f"Scaled by {lipid_need_text(labs)} (LDL/TG) only. Garlic's BP signal is clearest "
         "in hypertensive adults, but BP is not a term in this estimate; your BP "
         f"status: {BP_STATUS_TEXT[hypertension_status]}."
     )
@@ -3145,9 +3278,9 @@ def build_specs(
                 low_qaly=0.02,
                 high_qaly=0.09,
                 personalization=(
-                    "Kept meaningful on QOL because current use reveals real private value, but "
-                    "the mortality side is heavily shrunk because PDE5 survival data are mostly "
-                    "observational in older, higher-risk men."
+                    "The quality-of-life effect stands for sexual function and wellbeing in men who "
+                    "want the drug for that. The mortality side is heavily shrunk because PDE5 "
+                    "survival data are mostly observational in older, higher-risk men."
                 ),
                 rationale=(
                     "Tadalafil probably matters more through sexual-function / wellbeing utility than "
@@ -3172,8 +3305,8 @@ def build_specs(
                 low_qaly=-0.01,
                 high_qaly=0.06,
                 personalization=(
-                    "Modeled almost entirely as QOL: hair preservation seems clearly valued, but I netted "
-                    "that against sexual-side-effect risk rather than assuming pure upside."
+                    "Modeled almost entirely as quality of life: the value of keeping hair, less the "
+                    "risk of sexual side effects."
                 ),
                 rationale=(
                     "Hair-loss treatment has meaningful psychosocial value for some men, but very little "
@@ -3230,7 +3363,7 @@ def build_specs(
                 low_qaly=-0.01,
                 high_qaly=0.06,
                 personalization=(
-                    "Upweighted because sleep is still clearly below target, but netted against hangover / "
+                    "Weighted by how far the modeled sleep is from its target, and netted against hangover / "
                     "dependency / long-run medication burden rather than assuming all sleep-med utility is durable."
                 ),
                 rationale=(
@@ -3256,7 +3389,7 @@ def build_specs(
                 low_qaly=-0.01,
                 high_qaly=0.03,
                 personalization=(
-                    "Upweighted because short sleep is a live issue, but kept modest because human meta-analytic effects "
+                    "Weighted by how far the modeled sleep is from its target, but kept modest because human meta-analytic effects "
                     "are measured in minutes, not hours."
                 ),
                 rationale=(
@@ -3326,8 +3459,8 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.01,
                 personalization=(
-                    "Kept small because your current evidence points more to upper-airway obstruction and nasal inflammation "
-                    f"than to dry-air irritation alone; nasal-inflammation probability is {baseline['derived']['sleep_airway']['nasal_inflammation_probability']}."
+                    "Kept small because dry air is only one of several causes of nasal trouble; "
+                    f"your modeled nasal-inflammation probability is {baseline['derived']['sleep_airway']['nasal_inflammation_probability']}."
                 ),
                 rationale=(
                     "A bedroom humidifier is modeled as a modest nasal-comfort adjunct, not a real OSA treatment. "
@@ -3351,9 +3484,8 @@ def build_specs(
                 low_qaly=-0.002,
                 high_qaly=0.03,
                 personalization=(
-                    "You have confirmed mild OSA, with no dated airway-response evidence; "
-                    "but kept below strips and head elevation because mouth tape only really makes sense if mouth breathing "
-                    f"is part of the phenotype and your data still point heavily to nasal and upper-airway contributors; upper-airway probability is {baseline['derived']['sleep_airway']['upper_airway_probability']}."
+                    "Kept below nasal strips and head elevation, because mouth tape only makes sense if mouth breathing is "
+                    f"part of the problem; your modeled upper-airway probability is {baseline['derived']['sleep_airway']['upper_airway_probability']}."
                 ),
                 rationale=(
                     "Mouth tape is modeled as a plausible adjunct if habitual open-mouth breathing is part of the problem, "
@@ -3378,7 +3510,7 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.04,
                 personalization=(
-                    "Confirmed mild OSA supports an airway contributor, but no dated trial isolates head elevation from other airway changes."
+                    f"Your modeled upper-airway probability is {baseline['derived']['sleep_airway']['upper_airway_probability']}, and no dated trial isolates head elevation from other airway changes."
                 ),
                 rationale=(
                     "Head elevation is a low-risk positional airway aid with the best case in upper-airway-predominant sleep-disordered breathing."
@@ -3394,10 +3526,11 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.03,
                 personalization=(
-                    "Downweighted because LDL and glycemia are already good and COSMOS enrolled much older adults."
+                    f"Scaled by {lipid_need_text(baseline['labs'])}, and trimmed at any age. "
+                    "COSMOS enrolled only men from 60 and women from 65."
                 ),
                 rationale=(
-                    "Some plausible cardiometabolic value, but your current risk profile leaves less headroom."
+                    "Some plausible cardiometabolic value, with less headroom when lipids are already low."
                 ),
                 sources=("https://pubmed.ncbi.nlm.nih.gov/35294962/",),
             ),
@@ -3415,8 +3548,8 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.03,
                 personalization=(
-                    "Kept positive for muscle/performance resilience, but trimmed because you are 39 rather than sarcopenic "
-                    "and because creatinine/eGFR make me avoid giving it a free pass."
+                    "Kept positive for muscle/performance resilience, but trimmed at any age: the evidence is strongest in older adults "
+                    "who are losing muscle. Trimmed further when creatinine is above 1.1 mg/dL or eGFR below 80."
                 ),
                 rationale=(
                     "Creatine has decent functional evidence, but most of the compelling data are performance / body-composition "
@@ -3436,7 +3569,8 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.015,
                 personalization=(
-                    "Strongly downweighted because this is a low dose and your LDL/HbA1c are already favorable."
+                    "Strongly downweighted because this is a low dose, and scaled by "
+                    f"{lipid_need_text(baseline['labs'])}."
                 ),
                 rationale=(
                     "The marginal benefit of low-dose cod liver oil looks small at your baseline risk."
@@ -3457,7 +3591,8 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.03,
                 personalization=garlic_personalization(
-                    hypertension_input_for(baseline, context)["status"]
+                    hypertension_input_for(baseline, context)["status"],
+                    baseline["labs"],
                 ),
                 rationale=(
                     "Garlic is a plausible small cardiometabolic adjunct, not a major longevity mover for you."
@@ -3498,11 +3633,9 @@ def build_specs(
                 qol_years=15,
                 low_qaly=-0.02,
                 high_qaly=0.005,
-                personalization=(
-                    f"Almost fully downweighted because your latest 25(OH)D is {baseline['labs']['Vitamin D']} ng/mL, already in a replete range."
-                ),
+                personalization=vitamin_d_personalization(baseline["labs"]),
                 rationale=(
-                    "Vitamin D looks more like a deficiency correction tool than an additional-optimization tool at your current level."
+                    "Vitamin D looks more like a deficiency correction tool than an additional-optimization tool."
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/37004841/",
@@ -3521,7 +3654,7 @@ def build_specs(
                     "Kept near zero because the human literature is mostly biomarker and specialty-population work."
                 ),
                 rationale=(
-                    "Interesting antioxidant biomarker story, but weak evidence for durable clinical payoff in someone like you."
+                    "Interesting antioxidant biomarker story, but weak evidence for durable clinical payoff in healthy adults."
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/41596351/",
@@ -3550,7 +3683,7 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.015,
                 personalization=(
-                    "Trimmed because your sleep pattern and recent response point more to an upper-airway/nasal issue than a mucus-heavy phenotype. "
+                    "Trimmed because its best case is mucus-heavy airways, not nasal or upper-airway obstruction. "
                     "NAC keeps some value for fatigue or secretions, but much less than airway-targeted measures."
                 ),
                 rationale=(
@@ -3603,7 +3736,7 @@ def build_specs(
                         "Strongly downweighted because the better human data are in osteoarthritis / meniscopathy, not healthy adults without documented joint disease."
                     ),
                     rationale=(
-                        "Collagen may help joint or skin outcomes in the right phenotype, but your baseline does not scream high-yield collagen responder."
+                        "Collagen may help joint or skin outcomes in the right phenotype, but nothing here identifies who responds."
                     ),
                     sources=(
                         "https://pubmed.ncbi.nlm.nih.gov/39212129/",
@@ -3629,10 +3762,10 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.008,
                 personalization=(
-                    "Downweighted because AREDS2 is secondary prevention in older adults with existing AMD risk, not primary prevention for a 39-year-old."
+                    "Downweighted because AREDS2 is secondary prevention in older adults with existing AMD risk, not primary prevention in healthy adults."
                 ),
                 rationale=(
-                    "Reasonable eye-health hedge, but the extrapolation to you is thin."
+                    "Reasonable eye-health hedge, but the extrapolation to healthy adults is thin."
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/39025435/",
@@ -3651,7 +3784,7 @@ def build_specs(
                     "Kept near zero because the more favorable fracture/BMD data are mostly in older postmenopausal populations."
                 ),
                 rationale=(
-                    "Vitamin K2 is a weak preventive bet at your age unless there is a clearer bone-risk story."
+                    "Vitamin K2 is a weak preventive bet unless there is a clear bone risk."
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/35625785/",
@@ -3667,7 +3800,7 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.01,
                 personalization=(
-                    "Near zero because the strongest CoQ10 evidence is in heart failure, which is not your phenotype."
+                    "Near zero because the strongest CoQ10 evidence is in heart failure."
                 ),
                 rationale=(
                     "CoQ10 can be useful in cardiac disease or statin myalgia, but that is not the main story here."
@@ -3898,7 +4031,7 @@ def build_specs(
                     low_qaly=0.0,
                     high_qaly=0.01,
                     personalization=(
-                        "Small positive only because human data support biomarker improvements and some joint-pain benefit, but your baseline does not show an obvious inflammatory pain phenotype."
+                        "Small positive only: human data support biomarker improvements and some joint-pain benefit, which matters less without inflammatory pain."
                     ),
                     rationale=("Ginger looks mildly helpful, but not transformative."),
                     sources=(
@@ -4172,8 +4305,11 @@ def build_additional_specs(
                 qol_years=20,
                 low_qaly=-0.01,
                 high_qaly=0.05,
-                personalization="Strong causal class, but you already have LDL 64 and no documented ASCVD, so most trial effects shrink hard on transport.",
-                rationale="Statins are one of the more credible preventive drug classes, but the marginal benefit for a lean 39-year-old with already-good lipids is much smaller than headline meta-analytic averages.",
+                personalization=(
+                    f"Strong causal class, scaled by {lipid_need_text(baseline['labs'])}. "
+                    "Trial effects shrink on transport to people without vascular disease."
+                ),
+                rationale="Statins are one of the more credible preventive drug classes, but the marginal benefit for a healthy adult with good lipids is much smaller than headline meta-analytic averages.",
                 sources=("https://pubmed.ncbi.nlm.nih.gov/22607822/",),
             ),
             "metformin_500mg": make_spec(
@@ -4184,8 +4320,12 @@ def build_additional_specs(
                 qol_years=12,
                 low_qaly=-0.01,
                 high_qaly=0.02,
-                personalization="Downweighted heavily because your glycemia is already good and most compelling outcome data are in diabetic or prediabetic populations.",
-                rationale="Metformin is plausible as a modest metabolic-risk intervention, but not a big generic longevity lever for your phenotype.",
+                personalization=(
+                    "Downweighted heavily. The most compelling outcome data are in people "
+                    "with diabetes or prediabetes. This estimate doesn't count either, so "
+                    "it may be too low for them."
+                ),
+                rationale="Metformin is plausible as a modest metabolic-risk intervention, but not a big generic longevity lever.",
                 sources=("https://pubmed.ncbi.nlm.nih.gov/28802803/",),
             ),
             "empagliflozin": make_spec(
@@ -4196,8 +4336,12 @@ def build_additional_specs(
                 qol_years=10,
                 low_qaly=-0.01,
                 high_qaly=0.02,
-                personalization="Transport is extremely weak here because the flagship benefits are in diabetes, heart failure, and CKD populations rather than a healthy lean 39-year-old.",
-                rationale="SGLT2 inhibitors are clinically important in the right phenotype, but they should not look like a major longevity drug for you.",
+                personalization=(
+                    "Transport is extremely weak. The flagship benefits are in people with "
+                    "diabetes, heart failure or chronic kidney disease. This estimate "
+                    "doesn't count any of them, so it may be too low for them."
+                ),
+                rationale="SGLT2 inhibitors are clinically important in the right phenotype, but they should not look like a major longevity drug for a healthy adult.",
                 sources=("https://pubmed.ncbi.nlm.nih.gov/26378978/",),
             ),
             "aspirin_81mg": make_spec(
@@ -4208,7 +4352,7 @@ def build_additional_specs(
                 qol_years=12,
                 low_qaly=-0.03,
                 high_qaly=0.01,
-                personalization="The bleeding downside transports better to you than the net-prevention upside, because you are young and low-risk rather than high-ASCVD.",
+                personalization="The bleeding downside transports to low-risk adults better than the net-prevention upside does.",
                 rationale="Low-dose aspirin is now mostly a narrow-risk tool, not a generic prevention default.",
                 sources=("https://pubmed.ncbi.nlm.nih.gov/30221597/",),
             ),
@@ -4264,7 +4408,7 @@ def build_additional_specs(
                 low_qaly=-0.02,
                 high_qaly=0.01,
                 personalization="Modeled as mildly negative because GI burden transports better than lifespan-mouse optimism.",
-                rationale="Acarbose is more likely to create hassle than durable value for your current phenotype.",
+                rationale="Acarbose is more likely to create hassle than durable value for someone without diabetes.",
             ),
             "glycine_2g": make_spec(
                 "glycine_2g",
@@ -4284,7 +4428,7 @@ def build_additional_specs(
                 },
                 low_qaly=-0.01,
                 high_qaly=0.03,
-                personalization="Upweighted because sleep remains an active problem, but the evidence is still mainly symptom-level and measured in modest changes.",
+                personalization="Weighted by how far the modeled sleep is from its target, but the evidence is still mainly symptom-level and measured in modest changes.",
                 rationale="Glycine looks like a plausible sleep/QOL helper rather than a major mortality intervention.",
                 sources=("https://pubmed.ncbi.nlm.nih.gov/22529837/",),
             ),
@@ -4315,8 +4459,11 @@ def build_additional_specs(
                 qol_years=15,
                 low_qaly=-0.002,
                 high_qaly=0.02,
-                personalization="Marginally more plausible than low-dose omega-3 because triglycerides are not perfect, but still sharply trimmed at your baseline risk.",
-                rationale="Some cardiometabolic plausibility remains, but the incremental value over your existing health profile is modest.",
+                personalization=(
+                    f"Scaled by {lipid_need_text(baseline['labs'])}, and sharply trimmed because "
+                    "the trials of high doses disagree."
+                ),
+                rationale="Some cardiometabolic plausibility remains, but the incremental value for a healthy adult is modest.",
                 # Trials behind the claim: REDUCE-IT (4 g pure EPA vs mineral
                 # oil, HR 0.75), STRENGTH (4 g EPA+DHA vs corn oil, HR 0.99),
                 # VITAL (1 g, HR 0.92), Cochrane 2020 (all-cause RR 0.97), and
@@ -4394,7 +4541,7 @@ def build_additional_specs(
                 qol_years=10,
                 low_qaly=0.0,
                 high_qaly=0.01,
-                personalization="Incremental-only because you already get some sulforaphane exposure from food and the bundled broccoli seed extract.",
+                personalization="Incremental-only because food and the bundled broccoli seed extract may already supply some sulforaphane.",
                 rationale="The extra dose is mostly mechanistic optimism.",
             ),
             "pterostilbene_50": make_spec(
@@ -4416,7 +4563,7 @@ def build_additional_specs(
                 qol_years=10,
                 low_qaly=-0.01,
                 high_qaly=0.01,
-                personalization="Near zero or slightly negative because liver-risk transport is clearer than mortality benefit transport in a supplement user like you.",
+                personalization="Near zero or slightly negative because liver-risk transport is clearer than mortality benefit transport in a supplement user.",
                 rationale="Green-tea epidemiology should not become a large EGCG-capsule claim.",
             ),
             "berberine_500": make_spec(
@@ -4431,8 +4578,12 @@ def build_additional_specs(
                 ),
                 low_qaly=-0.02,
                 high_qaly=0.01,
-                personalization="Your glycemia is already good, so the GI downside matters more than the diabetes-trial upside.",
-                rationale="Berberine is not an attractive personal intervention at your baseline.",
+                personalization=(
+                    "The upside is from trials in people with diabetes. This estimate "
+                    "doesn't count diabetes, so the GI downside matters more, and it may "
+                    "be too low for them."
+                ),
+                rationale="Berberine is not an attractive intervention without diabetes or high lipids.",
             ),
             "alpha_lipoic_acid_300": make_spec(
                 "alpha_lipoic_acid_300",
@@ -4442,7 +4593,7 @@ def build_additional_specs(
                 qol_years=10,
                 low_qaly=0.0,
                 high_qaly=0.008,
-                personalization="Near zero because the best-supported use case is diabetic neuropathy, not your phenotype.",
+                personalization="Near zero because the best-supported use case is diabetic neuropathy.",
                 rationale="Weak general-prevention case.",
             ),
             "pqq_20": make_spec(
@@ -4485,7 +4636,7 @@ def build_additional_specs(
                 },
                 low_qaly=-0.015,
                 high_qaly=0.04,
-                personalization="This is one of the few candidates I’d keep meaningfully positive because your sleep/stress profile leaves room for symptomatic benefit.",
+                personalization="Kept positive because trials show symptomatic benefit for stress and poor sleep.",
                 rationale="Ashwagandha is best modeled as a stress/sleep/QOL intervention with non-zero rare downside.",
             ),
             "lions_mane_1g": make_spec(
@@ -4590,12 +4741,12 @@ def build_additional_specs(
                 low_qaly=-0.002,
                 high_qaly=0.01,
                 personalization=(
-                    "Downweighted because you do not have a strong documented GI indication, "
-                    "and you already run other gut-support items, so most of the plausible value here is small symptomatic upside."
+                    "Downweighted because the best evidence is for specific GI conditions, "
+                    "so most of the plausible value here is small symptomatic upside."
                 ),
                 rationale=(
                     "Daily probiotics are reasonable to test for GI comfort, but the broad long-run health case is weak "
-                    "and the marginal value on top of your existing gut stack should be small."
+                    "and the marginal value on top of other gut supplements should be small."
                 ),
                 sources=(
                     "https://www.sportsresearch.store/products/probiotic-60-billion",
@@ -4614,10 +4765,8 @@ def build_additional_specs(
                 ),
                 low_qaly=0.0,
                 high_qaly=0.15,
-                personalization=(
-                    f"{sleep_study_subject(sleep_study, dated=True)} showed mild OSA (REI {_format_rei(sleep_study)}/hr), "
-                    f"and the updated airway probability is {sleep_airway['upper_airway_probability']}, so PAP now gets "
-                    "credit from an actual diagnosis rather than only wearable inference."
+                personalization=pap_personalization(
+                    sleep_study, sleep_airway["upper_airway_probability"]
                 ),
                 rationale=(
                     "With confirmed OSA, PAP is the most evidence-backed next sleep intervention by a wide margin."
@@ -4639,8 +4788,8 @@ def build_additional_specs(
                 ),
                 low_qaly=0.0,
                 high_qaly=0.10,
-                personalization=(
-                    f"{sleep_study_subject(sleep_study, dated=False)} {'are' if sleep_study.get('pooled') else 'is'} already in the nonsevere range (REI {_format_rei(sleep_study)}/hr), so a custom oral appliance is now a concrete non-PAP option rather than a speculative backup."
+                personalization=oral_appliance_personalization(
+                    sleep_study, sleep_airway["upper_airway_probability"]
                 ),
                 rationale=(
                     "Custom oral appliance should usually underperform PAP on efficacy but can still be a credible option in mild OSA, especially if you prefer non-PAP treatment."
@@ -4739,7 +4888,7 @@ def build_additional_specs(
                 ),
                 rationale=(
                     "Suvorexant is still a plausible maintenance-insomnia option, but the respiratory-safety story in OSA is less clean, "
-                    "so it ranks below the other DORAs for you."
+                    "so it ranks below the other DORAs."
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/27397664/",
@@ -4769,7 +4918,7 @@ def build_additional_specs(
                     + " I treat sauna as a modest relaxation/recovery and BP-surrogate intervention rather than as a real direct-longevity claim."
                 ),
                 rationale=(
-                    "Traditional dry sauna is the most plausible of the classic biohacker add-ons, but the credible benefit for you still looks modest."
+                    "Traditional dry sauna is the most plausible of the classic biohacker add-ons, but the credible benefit still looks modest."
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/25705824/",
@@ -4812,7 +4961,7 @@ def build_additional_specs(
                     "I am treating HBOT as a high-cost surrogate-biomarker play with uncertain persistence, not as a demonstrated healthy-aging intervention."
                 ),
                 rationale=(
-                    "Interesting but weakly grounded for a healthy 39-year-old; the evidence does not justify a large QALY estimate."
+                    "Interesting but weakly grounded for a healthy adult; the evidence does not justify a large QALY estimate."
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/35649312/",
@@ -6705,12 +6854,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
             if value > 0
         )
     )
-    lines.append(
-        f"- Latest labs ({payload['baseline']['latest_lab_date']}): LDL {payload['baseline']['labs']['LDL']}, "
-        f"HDL {payload['baseline']['labs']['HDL']}, TG {payload['baseline']['labs']['Triglycerides']}, "
-        f"HbA1c {payload['baseline']['labs']['HbA1c']}, Vitamin D {payload['baseline']['labs']['Vitamin D']}, "
-        f"eGFR {payload['baseline']['labs']['eGFR']}, creatinine {payload['baseline']['labs']['Creatinine']}"
-    )
+    lines.append(render_lab_line(payload["baseline"]))
     lines.extend(render_profile_input_lines(payload["baseline"].get("profile_inputs")))
     lines.extend(render_exercise_input_lines(payload["baseline"]))
     if payload["summary"].get("private_inputs_note"):

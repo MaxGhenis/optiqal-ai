@@ -251,10 +251,10 @@ def test_osa_personalization_describes_the_study_the_context_carries():
     )
     march_specs = build_additional_specs(load_baseline(march_context), march_context)
     assert march_specs["apap_nightly"].personalization.startswith(
-        "Your March 25, 2026 home study showed mild OSA (REI 7.7/hr), "
+        "Your March 25, 2026 home study showed mild OSA (REI 7.7/hr). "
     )
     assert march_specs["oral_appliance_custom"].personalization.startswith(
-        "Your home study is already in the nonsevere range (REI 7.7/hr)"
+        "Your home study showed mild OSA (REI 7.7/hr), so "
     )
 
     pooled_context = replace(
@@ -266,8 +266,8 @@ def test_osa_personalization_describes_the_study_the_context_carries():
     pooled_specs = build_additional_specs(load_baseline(pooled_context), pooled_context)
     assert pooled_specs["apap_nightly"].personalization.startswith(
         "Your pooled home studies (March 25, 2026 and June 1, 2026) showed mild OSA "
-        "(REI 8.0/hr), "
+        "(REI 8.0/hr). "
     )
     assert pooled_specs["oral_appliance_custom"].personalization.startswith(
-        "Your pooled home studies are already in the nonsevere range (REI 8.0/hr)"
+        "Your pooled home studies showed mild OSA (REI 8.0/hr), so "
     )

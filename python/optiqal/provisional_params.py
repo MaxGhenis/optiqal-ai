@@ -6,8 +6,8 @@ so replacing one after adjudication is a one-line change in this file.
 
 ``l_theanine_200_bedtime`` (added 2026-09-23): a standalone 200 mg L-theanine
 product taken before bed, separate from the 200 mg in the morning Blueprint
-Longevity Mix (catalog id ``l_theanine_200``). The product and dose are the
-working assumption recorded in health.db; no study has been linked yet.
+Longevity Mix (catalog id ``l_theanine_200``). The dose is a working assumption;
+no study has been linked yet.
 """
 
 from __future__ import annotations
@@ -49,14 +49,13 @@ L_THEANINE_BEDTIME_SANITY_RANGE: tuple[float, float] = (-0.01, 0.03)
 
 
 # ---------------------------------------------------------------------------
-# ``eight_sleep_pod6_upgrade`` (added 2026-09-24): replacing Max's Eight Sleep
-# Pod 5 King cover + hub with a Pod 6 King cover + hub, keeping his existing
-# base and Autopilot plan. The item is a DELTA over the Pod 5: his measured
-# sleep baseline already reflects nightly Pod 5 use with Autopilot and
-# snore-triggered base elevation on, so the relief below is only what the
-# Pod 6 could add. Evidence and data behind each number:
-# ~/_tmp/pod6-20260924/REPORT.html (product pages fetched 2026-09-25; Europe PMC
-# abstracts fetched 2026-09-25; Max's Eight data from the 2026-09-24 snapshot).
+# ``eight_sleep_pod6_upgrade`` (added 2026-09-24): replacing an Eight Sleep
+# Pod 5 King cover + hub with a Pod 6 King cover + hub, keeping the existing
+# base and Autopilot plan. The item is a DELTA over the Pod 5: the measured
+# sleep baseline of a Pod 5 user already reflects nightly use with Autopilot
+# and snore-triggered base elevation on, so the relief below is only what the
+# Pod 6 could add. Product pages and Europe PMC abstracts were read on
+# 2026-09-25.
 
 EIGHT_SLEEP_POD6_UPGRADE_ID = "eight_sleep_pod6_upgrade"
 
@@ -66,10 +65,11 @@ EIGHT_SLEEP_POD6_UPGRADE_ID = "eight_sleep_pod6_upgrade"
 # is given. Expected relief = P(cleared and shipped to a Pod 6 King with base)
 # x relief if available x share of the device life it would be available for.
 # If the feature also reached a Pod 5 with a base, the upgrade's share of it
-# would be lower, so ignoring that is generous to the upgrade. The conditional relief is an increment over Max's
-# fixed 10 degree incline plus the Pod 5's snore-triggered elevation; the
-# head-of-bed literature (25-35% AHI reductions at 7.5-30 degrees vs flat)
-# bounds it, and his incline already captures part of that.
+# would be lower, so ignoring that is generous to the upgrade. The conditional
+# relief is an increment over a bed that is already inclined and a Pod 5 that
+# already raises it on snoring; the head-of-bed literature (25-35% AHI
+# reductions at 7.5-30 degrees vs flat) bounds it, and the incline already
+# captures part of that.
 POD6_P_APNEA_MITIGATION_AVAILABLE = 0.35
 POD6_BREATHING_RELIEF_IF_AVAILABLE = 0.08
 POD6_SHARE_OF_LIFE_AVAILABLE = 0.75
@@ -81,11 +81,9 @@ _POD6_EXPECTED_BREATHING = round(
 )
 
 # Quality: "20% faster" temperature changes (550 W vs 400 W). No study
-# compares Pod generations. In Max's last 51 scored nights, the coolest hourly
-# bed-surface reading from 1 h before sleep onset to wake was always the first
-# one, before he fell asleep, and his room stayed near 20.7 C (max 22.1 C).
-# The bed is already at its coolest before sleep; whether it hits its target
-# is not observable (the heating-level series is empty). The allowance is small.
+# compares Pod generations. A Pod 5 in a cool room can already be at its coolest
+# before sleep starts, which leaves little for faster changes to add. The
+# allowance is small.
 POD6_THERMAL_QUALITY_RELIEF = 0.01
 
 EIGHT_SLEEP_POD6_SLEEP_COMPONENT_RELIEF: dict[str, float] = {
@@ -115,8 +113,7 @@ EIGHT_SLEEP_POD6_QOL_YEARS = 5.0
 
 # Cost: one-time King price, list $2,999 (Eight Sleep press release,
 # 2026-09-23). The member discount and US trade-in credit are shown only in
-# the member shop, so the list price is modeled and the report gives the
-# break-even price. The Autopilot plan carries over (help article updated
+# the member shop, so the list price is modeled. The Autopilot plan carries over (help article updated
 # 2026-09-23), so there is no subscription delta. The engine counts
 # annual_cost x discount_factor(qol_years) (protocol_ground_up.modeled_total_cost),
 # and discount_factor counts year 0 undiscounted, so this annual figure

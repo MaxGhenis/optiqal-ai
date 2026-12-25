@@ -7,7 +7,7 @@ optional field. The catalog's ``GeneticEffectRule`` mechanism fires on
 Building a ``GeneticProfile`` from raw 23andMe data is a one-shot:
 
     from optiqal.genetics import build_genetic_profile
-    gp = build_genetic_profile("~/Downloads/genome_Max_Ghenis_v5.txt")
+    gp = build_genetic_profile("~/Downloads/genome.txt")
 
 The ``GeneticProfile`` is pure data — no raw genotypes retained — so it
 can safely be passed into the analyzer without risk of leaking the raw

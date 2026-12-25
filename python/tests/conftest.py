@@ -1,7 +1,7 @@
 """Shared pytest fixtures.
 
 The protocol-ground-up code defaults to reading a personal health database at
-``~/clawd/data/health.db`` (Max's machine). That file does not exist in CI or
+``~/clawd/data/health.db`` (the owner's machine). That file does not exist in CI or
 on other contributors' machines, so the protocol tests used to fail there with
 ``sqlite3.OperationalError: unable to open database file``.
 
