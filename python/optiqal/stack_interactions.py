@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
 import numpy as np
@@ -57,13 +58,7 @@ BENEFIT_OVERLAP_RETENTION: Dict[str, tuple[float, ...]] = {
 DEFAULT_UNNAMED_CLUSTER_RETENTION: tuple[float, ...] = (1.0, 0.70, 0.50, 0.35, 0.25)
 
 
-def _retained_fraction(tag: str, rank: int) -> float:
-    schedule = BENEFIT_OVERLAP_RETENTION.get(tag)
-    if schedule is None:
-        if rank == 0:
-            return 1.0
-        idx = min(rank, len(DEFAULT_UNNAMED_CLUSTER_RETENTION) - 1)
-        return DEFAULT_UNNAMED_CLUSTER_RETENTION[idx]
+def _retained_fraction(schedule: Tuple[float, ...], rank: int) -> float:
     return schedule[min(rank, len(schedule) - 1)]
 
 
@@ -73,16 +68,21 @@ def _baseline_survival(profile: Profile) -> np.ndarray:
     Empty when the profile is at or beyond the modeled horizon (age 100), so a
     stack has no exposure, and no interaction penalty, without a modeled year.
     """
-    max_age = 100
-    n_years = max_age - profile.age
-    if n_years <= 0:
-        return np.zeros(0)
-    years = np.arange(n_years)
-    ages = profile.age + years
-    base_qx = np.array([get_mortality_rate(int(a), profile.sex) for a in ages])
-    base_qx = np.minimum(base_qx * get_baseline_mortality_multiplier(profile), 0.99)
-    survival = np.cumprod(1 - base_qx)
-    return np.concatenate([[1.0], survival[:-1]])
+    # A copy, because what a caller does with it must not change the kept curve.
+    return _survival_curve(
+        profile.age, profile.sex, get_baseline_mortality_multiplier(profile)
+    ).copy()
+
+
+@lru_cache(maxsize=256)
+def _survival_curve(age: int, sex: str, mortality_multiplier: float) -> np.ndarray:
+    """One read-only curve per person: a search asks for it in every state."""
+    ages = np.arange(age, 100)
+    base_qx = np.array([get_mortality_rate(int(a), sex) for a in ages])
+    base_qx = np.minimum(base_qx * mortality_multiplier, 0.99)
+    survival = np.concatenate([[1.0], np.cumprod(1 - base_qx)])[: len(ages)]
+    survival.setflags(write=False)
+    return survival
 
 
 def _active_years_curve(n_years: int, active_years: Optional[float]) -> np.ndarray:
@@ -166,6 +166,57 @@ def _get_triggered_rules(
     ]
 
 
+@lru_cache(maxsize=2**14)
+def _overlap_by_year(
+    schedule: Tuple[float, ...],
+    members: Tuple[Tuple[str, float, Optional[float]], ...],
+    exposure_weights: Tuple[float, ...],
+    penalty_multiplier: float,
+) -> Tuple[Tuple[str, float, float], ...]:
+    """``(item, penalty, retained share)`` for each member that loses some gain.
+
+    ``schedule`` is the share kept at each rank, and ``members`` are ``(item, gain
+    in QALYs, active years)``. Each year ranks the items active in it. A search
+    asks for the same members in many states, so the answers are kept.
+    """
+    weights = np.array(exposure_weights)
+    annual_rates: Dict[str, float] = {}
+    active_curves: Dict[str, np.ndarray] = {}
+    for item_id, qaly, active_years in members:
+        exposure = _discounted_exposure_factor(weights, active_years)
+        if exposure <= 0:
+            continue
+        annual_rates[item_id] = qaly / exposure
+        active_curves[item_id] = _active_years_curve(len(weights), active_years)
+
+    penalties: Dict[str, float] = defaultdict(float)
+    retained_weights: Dict[str, float] = defaultdict(float)
+    base_weights: Dict[str, float] = defaultdict(float)
+    ranked = sorted(annual_rates.items(), key=lambda member: (-member[1], member[0]))
+    for year, weight in enumerate(exposure_weights):
+        active = [
+            (item_id, annual_rate, active_curves[item_id][year])
+            for item_id, annual_rate in ranked
+            if active_curves[item_id][year] > 0
+        ]
+        if len(active) < 2:
+            continue
+        for rank, (item_id, annual_rate, active_fraction) in enumerate(active):
+            retained = _retained_fraction(schedule, rank)
+            base = annual_rate * weight * float(active_fraction)
+            penalty = base * (1.0 - retained) * penalty_multiplier
+            if penalty <= 0:
+                continue
+            penalties[item_id] += penalty
+            retained_weights[item_id] += retained * base
+            base_weights[item_id] += base
+    # A penalty above zero needs a base above zero.
+    return tuple(
+        (item_id, penalty, retained_weights[item_id] / base_weights[item_id])
+        for item_id, penalty in penalties.items()
+    )
+
+
 def _expected_benefit_overlap_qaly(
     item_ids: List[str],
     catalog_entries: Dict[str, CatalogEntry],
@@ -195,6 +246,7 @@ def _expected_benefit_overlap_qaly(
         if len(members) < 2:
             continue
         tag_counts[tag] = len(members)
+        schedule = BENEFIT_OVERLAP_RETENTION.get(tag, DEFAULT_UNNAMED_CLUSTER_RETENTION)
         penalty_multiplier = float(
             max(0.0, (benefit_tag_multipliers or {}).get(tag, 1.0))
         )
@@ -204,50 +256,12 @@ def _expected_benefit_overlap_qaly(
             and all(item_id in item_active_years for item_id, _ in members)
         )
         if time_aware:
-            annual_rates: Dict[str, float] = {}
-            active_curves: Dict[str, np.ndarray] = {}
-            for item_id, qaly in members:
-                exposure = _discounted_exposure_factor(
-                    exposure_weights,
-                    item_active_years[item_id],
-                )
-                if exposure <= 0:
-                    continue
-                annual_rates[item_id] = qaly / exposure
-                active_curves[item_id] = _active_years_curve(
-                    len(exposure_weights),
-                    item_active_years[item_id],
-                )
-
-            penalties_by_item: Dict[str, float] = defaultdict(float)
-            retained_weighted_by_item: Dict[str, float] = defaultdict(float)
-            base_weight_by_item: Dict[str, float] = defaultdict(float)
-            for year, exposure_weight in enumerate(exposure_weights):
-                active_members = [
-                    (item_id, annual_rate, active_curves[item_id][year])
-                    for item_id, annual_rate in annual_rates.items()
-                    if active_curves[item_id][year] > 0
-                ]
-                if len(active_members) < 2:
-                    continue
-                for rank, (item_id, annual_rate, active_fraction) in enumerate(
-                    sorted(active_members, key=lambda m: (-m[1], m[0]))
-                ):
-                    retained = _retained_fraction(tag, rank)
-                    base = annual_rate * float(exposure_weight) * float(active_fraction)
-                    penalty = base * (1.0 - retained) * penalty_multiplier
-                    if penalty <= 0:
-                        continue
-                    penalties_by_item[item_id] += penalty
-                    retained_weighted_by_item[item_id] += retained * base
-                    base_weight_by_item[item_id] += base
-
-            for item_id, penalty in penalties_by_item.items():
-                retained = (
-                    retained_weighted_by_item[item_id] / base_weight_by_item[item_id]
-                    if base_weight_by_item[item_id] > 0
-                    else 1.0
-                )
+            for item_id, penalty, retained in _overlap_by_year(
+                schedule,
+                tuple((*member, item_active_years[member[0]]) for member in members),
+                tuple(exposure_weights.tolist()),
+                penalty_multiplier,
+            ):
                 current = item_penalties.get(item_id)
                 if current is None or penalty > current[0]:
                     item_penalties[item_id] = (penalty, tag, retained, True)
@@ -256,7 +270,7 @@ def _expected_benefit_overlap_qaly(
         for rank, (item_id, qaly) in enumerate(
             sorted(members, key=lambda m: (-m[1], m[0]))
         ):
-            retained = _retained_fraction(tag, rank)
+            retained = _retained_fraction(schedule, rank)
             penalty = qaly * (1.0 - retained) * penalty_multiplier
             current = item_penalties.get(item_id)
             if current is None or penalty > current[0]:

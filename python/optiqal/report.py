@@ -26,8 +26,32 @@ def format_header(config) -> str:
     return "\n".join(lines)
 
 
+SHARE_NOTE = (
+    "* Sold only inside a product. This row counts its share of that product's "
+    "price; the portfolio charges the whole product, once."
+)
+
+
+def _item_price(row: Mapping[str, Any]) -> str:
+    """An item's price a year, the one its gross value counts."""
+    return f"{row['effective_annual_cost']:.0f}"
+
+
+def _share_mark(row: Mapping[str, Any]) -> str:
+    return " *" if row.get("shared_product") else ""
+
+
+def _share_note(rows: Sequence[Mapping[str, Any]]) -> List[str]:
+    return [SHARE_NOTE] if any(row.get("shared_product") for row in rows) else []
+
+
 def format_item_table(item_results: List[dict]) -> str:
-    """Ranked table of all items."""
+    """Every item on its own, by gross value.
+
+    An item sold only inside a product is priced, and placed, at its share of
+    the product's price: a comparison, not an offer. The portfolio, bundle and
+    decision sections charge what a choice adds to the stack.
+    """
     lines = [
         "",
         f"{'#':<3} {'Item':<30} {'Cat':<20} {'HR→adj':>10} "
@@ -39,9 +63,14 @@ def format_item_table(item_results: List[dict]) -> str:
             f"{i:<3} {r['name']:<30} {r['category']:<20} "
             f"{r['hr_observed']:.2f}→{r['hr_corrected']:.3f} "
             f"{r['days']:>+7.1f} {r['p_benefit']:>4.0%} "
-            f"${r['annual_cost']:>6} ${r['gross_value']:>+9,.0f}"
+            f"${_item_price(r):>6} ${r['gross_value']:>+9,.0f}{_share_mark(r)}"
         )
-    return "\n".join(lines)
+    return "\n".join([*lines, *_share_note(item_results)])
+
+
+def step_item_ids(step: Mapping[str, Any]) -> List[str]:
+    """The items one step adds: usually one, several when they share a product."""
+    return list(step.get("added_interventions") or [step["added_intervention"]])
 
 
 def format_portfolio_table(portfolio: List[dict]) -> str:
@@ -49,14 +78,14 @@ def format_portfolio_table(portfolio: List[dict]) -> str:
     lines = [
         "",
         "=" * 110,
-        "GREEDY PORTFOLIO (adding best marginal value, stopping when negative)",
+        "GREEDY PORTFOLIO (best marginal value first, while it is above zero)",
         "=" * 110,
     ]
     for step in portfolio:
         lines.append(
-            f"  {step['step']:>2}. {step['added_intervention']:<30} "
+            f"  {step['step']:>2}. {' + '.join(step_item_ids(step)):<30} "
             f"+{step['marginal_qaly'] * 365.25:>5.1f}d  "
-            f"${step.get('total_annual_cost', 0) - sum(0 for _ in []):>6}/yr  "
+            f"${step.get('total_annual_cost', 0):>6,.0f}/yr  "
             f"marginal=${step['marginal_net_value']:>+8,.0f}"
         )
 
@@ -66,7 +95,7 @@ def format_portfolio_table(portfolio: List[dict]) -> str:
         total_cost = last["total_annual_cost"]
         lines.extend(
             [
-                f"\n  --- STOPPED at {len(portfolio)} items ---",
+                f"\n  --- STOPPED at {len(last['selected_interventions'])} items ---",
                 f"\n  Total E[days]: {total_days:.0f}",
                 f"  Total cost: ${total_cost:,.0f}/yr",
             ]
@@ -92,10 +121,10 @@ def format_excluded(
     for r in excluded:
         lines.append(
             f"  {r['name']:<30} [{r['category']:<20}] "
-            f"{r['days']:>+6.1f}d ${r['annual_cost']:>6}/yr "
-            f"gross=${r['gross_value']:>+8,.0f}"
+            f"{r['days']:>+6.1f}d ${_item_price(r):>6}/yr "
+            f"gross=${r['gross_value']:>+8,.0f}{_share_mark(r)}"
         )
-    return "\n".join(lines)
+    return "\n".join([*lines, *_share_note(excluded)])
 
 
 def format_category_summary(
@@ -141,13 +170,19 @@ def format_bundle_recommendations(bundles: List[dict]) -> str:
         lines.extend(
             [
                 f"\n  {b['bundle_name']} (${b['annual_cost']:.0f}/yr):",
-                f"    Contains {b['n_selected']}/{b['n_total']} selected items: "
-                f"{', '.join(b['selected_items'])}",
+                f"    Supplies {', '.join(b['selected_items'])}",
                 f"    Combined value: ${b['combined_value']:,.0f} vs "
                 f"cost ${b['total_cost']:,.0f}",
                 f"    → {verdict} (net ${b['net_value']:>+,.0f})",
             ]
         )
+        others = b["n_total"] - b["n_selected"]
+        if others > 0:
+            noun = "ingredient" if others == 1 else "ingredients"
+            lines.append(
+                f"    Not weighed: its other {others} {noun} in the catalog, harms "
+                "included"
+            )
 
     return "\n".join(lines)
 
@@ -223,16 +258,18 @@ def serialize_ranked_steps(
     ranking: Sequence[Mapping[str, Any]],
     *,
     item_name_by_id: Mapping[str, str],
-    include_cost_details: bool = False,
 ) -> List[dict[str, Any]]:
     """Serialize ranked intervention steps for JSON/report output."""
     rows: List[dict[str, Any]] = []
     for step in ranking:
-        item_id = step["added_intervention"]
+        item_ids = step_item_ids(step)
         row = {
             "step": step["step"],
-            "id": item_id,
-            "name": item_name_by_id.get(item_id, item_id),
+            "id": item_ids[0],
+            "ids": item_ids,
+            "name": " + ".join(
+                item_name_by_id.get(item_id, item_id) for item_id in item_ids
+            ),
             "marginal_qaly": round(step["marginal_qaly"], 4),
             "marginal_days": round(step["marginal_qaly"] * DAYS_PER_QALY, 1),
             "marginal_cost_per_qaly": round_cost_per_qaly(
@@ -244,12 +281,6 @@ def serialize_ranked_steps(
             "cumulative_days": round(step["total_qaly"] * DAYS_PER_QALY, 1),
             "total_annual_cost": round(step["total_annual_cost"]),
         }
-        if include_cost_details:
-            row["interaction_penalty_days"] = round(
-                step.get("interaction_penalty_qaly", 0) * DAYS_PER_QALY, 1
-            )
-            row["marginal_cost_value"] = round(step.get("marginal_cost_value", 0))
-            row["total_cost_value"] = round(step.get("total_cost_value", 0))
         rows.append(row)
     return rows
 
@@ -273,6 +304,7 @@ def serialize_item_results(
         result = effective_results_by_id[raw["id"]]
         entry = catalog_entries[result["id"]]
         category = entry.category
+        annual_cost = result.get("effective_annual_cost")
         row = {
             "id": result["id"],
             "name": entry.name,
@@ -285,6 +317,12 @@ def serialize_item_results(
             "p_benefit": round(result["p_benefit"], 2),
             "p_harm": round(result["p_harm"], 2),
             "annual_cost": entry.annual_cost,
+            # The price ``gross_value`` and ``cost_per_qaly`` count: for an item
+            # sold only inside a product, its share of that product's price.
+            "effective_annual_cost": (
+                None if annual_cost is None else round(annual_cost, 2)
+            ),
+            "shared_product": (result.get("shared_product") or {}).get("name"),
             "gross_value": round(result["gross_value"]),
             "harm_qaly": round(result.get("harm_qaly", 0), 4),
             "direct_harm_qaly": round(result.get("direct_harm_qaly", 0), 4),

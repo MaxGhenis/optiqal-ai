@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import replace
 
 import numpy as np
@@ -245,6 +246,33 @@ def test_the_draws_and_the_means_charge_a_stack_the_same(clo_years):
         item_dose_band_harms=means,
     )[0]
     assert charged.mean() == pytest.approx(clo.mean() + epa.mean() + refund)
+
+
+def test_kept_shares_outlive_a_change_to_the_catalog(monkeypatch):
+    """The evaluator answers by the harms it was made with, new questions too."""
+    clo, epa = OMEGA3_IDS
+    entry = replace(CATALOG[epa], harm_effects=list(CATALOG[epa].harm_effects))
+    monkeypatch.setitem(CATALOG, epa, entry)
+    evaluator = ProtocolInteractionEvaluator({}, {}, _profile(70), 0.03, "component")
+    first = evaluator.covered_dose_shares([clo, epa])
+    assert first[clo][OMEGA3_AF_DOSE_BAND_GROUP] == 1.0
+    entry.harm_effects.clear()
+    assert evaluator.covered_dose_shares([clo, epa]) == first
+    # One answer for the set, whatever its order.
+    assert evaluator.covered_dose_shares([epa, clo]) is evaluator.covered_dose_shares(
+        [clo, epa]
+    )
+    assert evaluator.covered_dose_shares([epa, clo]) == first
+    # What an answer rests on stays as it is, and so does the answer.
+    for name in ("profile", "discount_rate", "active_years"):
+        with pytest.raises(AttributeError):
+            setattr(evaluator, name, None)
+    for kept in (evaluator.active_years, first, first[clo]):
+        before = dict(kept)
+        for change in (dict.update, type(kept).__init__):
+            with contextlib.suppress(TypeError):
+                change(kept, {OMEGA3_AF_DOSE_BAND_GROUP: 0.5})
+        assert dict(kept) == before
 
 
 def test_the_doses_of_one_exposure_describe_one_condition():

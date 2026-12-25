@@ -425,6 +425,8 @@ def _weekly(*sessions, weeks: int = 13):
         ((("activity", 90.0),), 150.0),
         ((("activity", None),), 80.0),
         ((("activity", 90.0), ("kayaking", None)), 205.0),
+        # One without a length goes by its own label first.
+        ((("activity", 90.0), ("activity", None)), 240.0),
     ],
 )
 def test_a_run_without_a_length_takes_it_from_work_that_is_aerobic(extra, high):

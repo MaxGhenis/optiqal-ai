@@ -21,6 +21,7 @@ a value independent of the code under test, it recomputes it here from raw
 data (the draws themselves, or a closed form for additive portfolios).
 """
 
+import itertools
 import json
 import math
 import os
@@ -30,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import optiqal.analyzer as analyzer_module
@@ -216,9 +217,11 @@ def test_drop_is_negated_add_for_vitamin_d_regression():
     Both ADD and DROP returned +0.06423917056625499 QALYs and "DO IT", because
     DROP kept the item's hazard ratio.
     """
+    # Priced as a bottle of its own; the capsule it ships in costs more than it
+    # is worth alone.
     rows = evaluate_decisions(
         [
-            Decision(action, "vitamin_d_2000", "same label")
+            Decision(action, "vitamin_d_2000", "same label", override_cost=50)
             for action in ("add", "drop")
         ],
         _config(),
@@ -337,9 +340,10 @@ def test_add_without_overrides_reproduces_every_catalog_row(age, sex):
     """Harms preserved: an unmodified ADD equals the catalog row, every item.
 
     Every numeric decision field equals its catalog counterpart, so harms,
-    interaction rules, QoL draws, bundle cost allocation and uncertainty all
-    carry over. Items declaring an annual harm must show a strictly negative
-    direct harm.
+    interaction rules, QoL draws and uncertainty all carry over. Items
+    declaring an annual harm must show a strictly negative direct harm. An item
+    sold only inside a product is priced at the whole product, not at the share
+    its catalog row compares it by.
     """
     config = _config(age, sex, n_simulations=16, random_state=7)
     catalog_rows = {
@@ -353,6 +357,16 @@ def test_add_without_overrides_reproduces_every_catalog_row(age, sex):
     assert sorted(row["item_id"] for row in decisions) == SHIPPED_IDS
     for decision in decisions:
         catalog_row = catalog_rows[decision["item_id"]]
+        product = catalog_row["shared_product"]
+        if product is not None:
+            total_cost, total_qaly = product["total_cost"], catalog_row["total_qaly"]
+            catalog_row = {
+                **catalog_row,
+                "effective_annual_cost": product["effective_annual_cost"],
+                "total_cost": total_cost,
+                "cost_per_qaly": total_cost / total_qaly if total_qaly > 0 else None,
+                "gross_value": total_qaly * config.wtp - total_cost,
+            }
         for decision_field, catalog_field in DECISION_TO_CATALOG_FIELD.items():
             expected = catalog_row[catalog_field]
             if decision_field == "posterior_hr" and expected is None:
@@ -708,6 +722,112 @@ def test_every_optimizer_matches_closed_form_with_exclusive_groups(portfolio):
     assert [step["added_intervention"] for step in ranking] == expected
     for step in ranking:
         _assert_one_per_group(step["selected_interventions"], groups)
+
+
+@st.composite
+def product_portfolios(draw):
+    """Like ``additive_portfolios``, but most items come in one of two products."""
+    ids = [f"i{index}" for index in range(draw(st.integers(4, 7)))]
+    products = {i: draw(st.sampled_from("pq")) for i in ids if draw(st.integers(0, 4))}
+    qalys = {i: draw(st.integers(-4, 24)) / 8 for i in ids}
+    own_costs = {i: float(draw(st.integers(0, 60))) for i in ids}
+    groups = {i: draw(st.sampled_from(["g0", "g1", None, None, None])) for i in ids}
+    held = draw(st.sampled_from([None, None, None, *ids]))
+    return (
+        ids,
+        qalys,
+        own_costs,
+        {i: group for i, group in groups.items() if group},
+        [held] if held else [],
+        draw(st.sampled_from([1, 8, 64, 200])),
+        products,
+    )
+
+
+def _two_pairs(qalys):
+    """Two products of two items worth ``qalys`` at $1 per QALY."""
+    ids = ["i0", "i1", "i2", "i3"]
+    worth, free = dict(zip(ids, qalys)), dict.fromkeys(ids, 0.0)
+    return ids, worth, free, {}, [], 1, dict(zip(ids, "ppqq"))
+
+
+@settings(max_examples=150, deadline=None, derandomize=True, database=None)
+@given(
+    portfolio=product_portfolios(),
+    eighths=st.tuples(st.integers(3, 9), st.integers(3, 9)),
+    room=st.integers(0, 7),
+)
+# Only the second product is worth its price, and only as a whole.
+@example(portfolio=_two_pairs([1.0, 1.0, 3.0, 3.0]), eighths=(12, 7), room=7)
+# There is no room for the two items that would pay for their product.
+@example(portfolio=_two_pairs([3.0, 3.0, 0.0, 0.0]), eighths=(7, 0), room=1)
+def test_the_portfolio_stops_only_when_no_purchase_is_worth_making(
+    portfolio, eighths, room
+):
+    """Products: at the stop, no item and no part of one product has positive value.
+
+    Checked by trying every subset of every product. A product's first item pays
+    for all of it, so items that each lose alone can be worth buying together. A
+    product's price is some eighths of what its good items are worth together, so
+    many products are worth buying only as a set.
+    """
+    ids, qalys, own_costs, groups, preselected, wtp, products = portfolio
+    price = {
+        name: share
+        / 8
+        * wtp
+        * sum(max(qalys[i], 0.0) for i in products if products[i] == name)
+        for name, share in zip("pq", eighths)
+    }
+
+    def cost(items):
+        own = sum(own_costs[i] for i in items if i not in products)
+        return own + sum(
+            price[name] for name in {products.get(i) for i in items} - {None}
+        )
+
+    def net(items):
+        return sum(qalys[i] for i in items) * wtp - cost(items)
+
+    path = find_optimal_portfolio_with_costs(
+        qalys,
+        {item_id: 0.0 for item_id in ids},
+        cost_values=own_costs,
+        wtp=wtp,
+        max_interventions=room,
+        preselected=preselected,
+        exclusive_groups=groups,
+        marginal_cost_value_fn=lambda held, i: cost([*held, i]) - cost(held),
+        total_annual_cost_fn=cost,
+        products=products,
+    )
+    held = list(preselected)
+    for step in path:
+        assert step["added_intervention"] == step["added_interventions"][0]
+        before, held = held, held + step["added_interventions"]
+        assert step["selected_interventions"] == held
+        assert step["marginal_net_value"] == net(held) - net(before) > 0
+        assert step["marginal_cost_value"] == cost(held) - cost(before)
+        assert step["total_cost_value"] == step["total_annual_cost"] == cost(held)
+        assert len({products.get(i, i) for i in step["added_interventions"]}) == 1
+        _assert_one_per_group(held, groups)
+    assert len(held) - len(preselected) <= room
+
+    left = [i for i in ids if i not in held]
+    choices = [[i] for i in left] + [
+        list(items)
+        for name in "pq"
+        for size in range(2, len(left) + 1)
+        for items in itertools.combinations(
+            [i for i in left if products.get(i) == name], size
+        )
+    ]
+    for items in choices:
+        together = [groups[i] for i in [*held, *items] if i in groups]
+        if len(held) - len(preselected) + len(items) > room:
+            continue
+        if len(together) == len(set(together)):
+            assert net([*held, *items]) <= net(held), items
 
 
 @settings(max_examples=60, deadline=None, derandomize=True, database=None)

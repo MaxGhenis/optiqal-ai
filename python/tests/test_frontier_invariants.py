@@ -142,6 +142,38 @@ def test_frontier_adds_only_helpful_items_and_respects_exclusivity(responses, na
         assert len(groups) == len(set(groups)), selected
 
 
+@pytest.mark.parametrize("name", sorted(REQUESTS))
+def test_the_cost_column_adds_up_to_the_total_shown(responses, name):
+    """To the cent: each step shows the difference of the two totals it shows."""
+    steps = responses[name]["frontier"]
+    for previous, step in zip(steps, steps[1:]):
+        assert step["marginal_cost_value"] == round(
+            step["total_cost_value"] - previous["total_cost_value"], 2
+        )
+    # The first step starts from what the current stack costs.
+    current = set(REQUESTS[name].get("current_stack_ids", ()))
+    held = sum(i["total_cost"] for i in responses[name]["items"] if i["id"] in current)
+    assert (held > 0) == bool(current)
+    if steps:
+        assert steps[0]["marginal_cost_value"] == pytest.approx(
+            steps[0]["total_cost_value"] - held, abs=0.001
+        )
+
+
+def test_the_prices_of_a_stack_and_the_steps_add_up_to_the_cent():
+    """Both prices round down here, and their unrounded sum rounds up."""
+    held = ["metformin_500mg", "semaglutide"]
+    response = build_frontier_response(
+        {"profile": _profile(), "current_stack_ids": held, "n_simulations": 64}
+    )
+    shown = {item["id"]: item["total_cost"] for item in response["items"]}
+    total = sum(shown[item_id] for item_id in held)
+    assert response["frontier"]
+    for step in response["frontier"]:
+        total += step["marginal_cost_value"]
+        assert round(total, 2) == step["total_cost_value"]
+
+
 def test_one_remaining_year_bounds_every_effect(responses):
     """Age 99 leaves one modeled year (the engine integrates to age 100).
 

@@ -632,3 +632,86 @@ class TestEveryMemberKeepsItsOwnPrior:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_products_need_both_cost_callbacks():
+    """Item prices alone would charge a product once for every item in it."""
+    values = {"a": 0.003, "b": 0.003}
+    prices = dict.fromkeys(values, 596.0)
+    products = dict.fromkeys(values, "Capsule")
+
+    def marginal(held, item_id):
+        return 0.0 if held else 596.0
+
+    for callbacks in ({}, {"marginal_cost_value_fn": marginal}):
+        with pytest.raises(ValueError, match="products need"):
+            find_optimal_portfolio_with_costs(
+                values, prices, wtp=100_000, products=products, **callbacks
+            )
+    path = find_optimal_portfolio_with_costs(
+        values,
+        prices,
+        wtp=100_000,
+        products=products,
+        marginal_cost_value_fn=marginal,
+        total_annual_cost_fn=lambda held: 596.0 if held else 0.0,
+    )
+    assert path[-1]["total_annual_cost"] == path[-1]["total_cost_value"] == 596.0
+
+
+def test_a_product_step_leaves_out_an_item_that_adds_nothing():
+    """A gain too small to count in a step of its own doesn't count here either."""
+    values = {"a": 1.0, "b": 5e-13, "c": 1.0}
+
+    def cost(held):
+        return 150.0 if held else 0.0
+
+    (step,) = find_optimal_portfolio_with_costs(
+        values,
+        dict.fromkeys(values, 0.0),
+        wtp=100.0,
+        products=dict.fromkeys(values, "Capsule"),
+        marginal_cost_value_fn=lambda held, i: cost([*held, i]) - cost(held),
+        total_annual_cost_fn=cost,
+    )
+    assert step["added_interventions"] == ["a", "c"]
+
+
+def test_a_step_reports_the_interaction_it_adds():
+    """Three items that lose 0.01 times the square of their number."""
+    values = {"a": 0.3, "b": 0.2, "c": 0.2}
+    products = {"b": "Capsule", "c": "Capsule"}
+
+    def cost(held):
+        return 25.0 if {"b", "c"} & set(held) else 0.0
+
+    first, second = find_optimal_portfolio_with_costs(
+        values,
+        dict.fromkeys(values, 0.0),
+        wtp=100.0,
+        products=products,
+        marginal_cost_value_fn=lambda held, i: cost([*held, i]) - cost(held),
+        total_annual_cost_fn=cost,
+        stack_interaction_penalty_fn=lambda ids: -0.01 * len(ids) ** 2,
+    )
+    assert second["added_interventions"] == ["b", "c"]
+    assert first["marginal_interaction_qaly"] == pytest.approx(-0.01)
+    assert second["marginal_interaction_qaly"] == pytest.approx(-0.09 + 0.01)
+
+
+def test_equal_products_go_in_the_order_of_their_first_item():
+    products = {"a": "Z", "b": "Z", "x": "A", "y": "A"}
+
+    def cost(held):
+        return 5.0 * len({products[i] for i in held})
+
+    path = find_optimal_portfolio_with_costs(
+        dict.fromkeys(products, 3.0),
+        dict.fromkeys(products, 0.0),
+        wtp=1.0,
+        max_interventions=2,
+        products=products,
+        marginal_cost_value_fn=lambda held, i: cost([*held, i]) - cost(held),
+        total_annual_cost_fn=cost,
+    )
+    assert path[0]["added_interventions"] == ["a", "b"]
