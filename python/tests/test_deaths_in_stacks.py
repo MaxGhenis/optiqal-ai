@@ -15,6 +15,7 @@ import optiqal.protocol_ground_up as pg
 from optiqal.analyzer import AnalysisConfig, Decision, analyze
 from optiqal.catalog import CATALOG, simulate_catalog_entry
 from optiqal.combination import (
+    _StackHazard,
     combined_harm_model,
     find_optimal_portfolio_with_costs,
     rank_interventions_by_marginal_cost_per_qaly,
@@ -206,6 +207,26 @@ def test_two_members_with_a_share_draw_it_apart():
     ).std
     # Two independent halves spread less than one whole, by the square root of two.
     assert spread("a", "b") == pytest.approx(alone / 2**0.5, rel=0.05)
+
+
+def test_a_members_share_does_not_depend_on_who_else_is_in_the_stack():
+    """In each draw, the stack's ratio is the product of what each has alone."""
+    share = Distribution("uniform", {"min": 0.0, "max": 1.0})
+    ratios = {"a": 0.8, "b": 0.7, "c": 1.1}
+    members = [
+        replace(
+            _drug(item_id), mortality=MortalityEffect(_point(ratio), carry_over=share)
+        )
+        for item_id, ratio in ratios.items()
+    ]
+    logs = {item_id: float(np.log(ratio)) for item_id, ratio in ratios.items()}
+
+    def drawn(held):
+        return _StackHazard(held, logs).sample(200, np.random.default_rng(3))
+
+    alone = [drawn([member]) for member in members]
+    assert drawn(members) == pytest.approx(np.prod(alone, axis=0), rel=1e-12)
+    assert abs(np.corrcoef(alone[0], alone[1])[0, 1]) < 0.3
 
 
 def test_the_share_moves_no_other_draw():
