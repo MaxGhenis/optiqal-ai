@@ -139,15 +139,21 @@ def test_the_texts_follow_the_profile_and_the_labs(person):
     # Magnesium does nothing to LDL.
     assert "The model assumes" not in texts(taking=[MAGNESIUM])[COCOA]
     alone = "By itself the item then lowers LDL by {} mg/dL"
-    assert f"{alone.format(38)} on average. That is from the LDL without" in now[STATIN]
     assert (
-        "By itself the item then lowers systolic pressure by 2.3 mm Hg" in now[GARLIC]
+        f"{alone.format(37.8)} on average. That is from the LDL without" in now[STATIN]
+    )
+    assert (
+        "By itself the item then raises LDL by 0.5 mg/dL and lowers systolic pressure "
+        "by 1.5 mm Hg on average. That is from the LDL without" in now[GARLIC]
     )
     assert "BP status" not in now[STATIN] + now["egcg_400"]
     # What garlic takes off by itself is not what is left of it beside the statin.
     high = texts(taking=[STATIN], LDL=93.0)[GARLIC]
-    assert f"{alone.format(8)} and systolic pressure by 2.3 mm Hg on average" in high
-    assert "Beside another one that lowers LDL it takes off less." in high
+    assert (
+        f"{alone.format(8.1)} and lowers systolic pressure by 1.5 mm Hg on average"
+        in high
+    )
+    assert "Beside another one that lowers LDL it changes LDL by less." in high
     # The model's own rules read as such, and not as a diagnosis or a measured risk.
     for hba1c, phrase in (
         (None, "Your HbA1c is not measured, so the model takes the average US rate"),
@@ -157,10 +163,15 @@ def test_the_texts_follow_the_profile_and_the_labs(person):
     ):
         assert phrase in texts(HbA1c=hba1c)[STATIN]
     specs = specs_of(*person())
-    # How thin garlic's evidence is with normal pressure.
-    assert "six small trials with 282 people, which was not" in specs[GARLIC].rationale
-    assert "another review found no fall" in specs[GARLIC].rationale
-    assert "A six-month trial in 192 people" in specs[GARLIC].rationale
+    # What of garlic's figures is thin, what is the model's own, and what speaks against it.
+    for phrase in (
+        "the fall was 1.5 mm Hg and not significant",
+        "moves one that the review has in the wrong group",
+        "The review itself prints a fall of 9.1 and a rise of 3.5",
+        "192 people whose LDL was between 130 and 190 mg/dL",
+        "started at 136 mg/dL on average and those on placebo at 139",
+    ):
+        assert phrase in specs[GARLIC].rationale
     assert "COSMOS" in specs[COCOA].rationale
     assert "a hazard ratio of 0.90 (0.78 to 1.02)" in specs[COCOA].rationale
     assert "a secondary outcome, it was 0.73 (0.54 to 0.98)" in specs[COCOA].rationale
@@ -180,7 +191,7 @@ def test_with_normal_pressure_the_statin_beats_garlic_and_cocoa(person):
 
 
 def test_garlic_with_normal_pressure_and_ldl_may_do_nothing(person):
-    """2.28 mm Hg (-0.05 to 4.61), and a small rise in LDL (-7.83 to 8.79) up to 130."""
+    """1.5 mm Hg (-0.4 to 3.4), and a small rise in LDL (-7.83 to 8.79) up to 130."""
     garlic = estimates_of(*person(LDL=100.0), [GARLIC])[GARLIC]
     assert garlic["total_qaly"] > 0
     assert 0.65 < garlic["p_benefit"] < 0.95
@@ -436,7 +447,7 @@ def test_what_an_item_adds_has_the_spread_of_what_is_left_of_it(person):
     assert 0 < added.mean() < 0.8 * alone.mean()
     assert added.std() < 0.8 * alone.std()
     both, statin = (by_hand(i, stack, 150.0, 0.0) for i in ([STATIN, GARLIC], [STATIN]))
-    np.testing.assert_allclose(added, both - statin, atol=1e-13)
+    np.testing.assert_allclose(added, both - statin, rtol=0, atol=1e-13)
 
 
 def in_order(draws, item_id):
@@ -593,6 +604,15 @@ def test_an_item_that_another_covers_changes_no_simulation(person, hypertension)
         ]
         assert row["p_marginal_positive"] == row["marginal_qaly"] == 0.0
         assert row["marginal_ci80"] == [0.0, 0.0]
+    # The rows are rounded, so here are the search's own numbers. With every simulation
+    # the same, there is no chance of a gain and none of a loss.
+    evaluator = SleepStackEvaluator(
+        [STATIN], [MAGNESIUM, CITRATE], stack[2], stack[1], context
+    )
+    with_it, without = evaluator.state_draws([0, 1]), evaluator.state_draws([0])
+    np.testing.assert_array_equal(with_it, without)
+    assert evaluator.mean_qaly([0, 1]) == evaluator.mean_qaly([0])
+    assert evaluator.state_draws([1]).mean() != without.mean()
 
 
 def test_a_current_statin_user_is_not_charged_for_the_start_again(person):
@@ -617,7 +637,7 @@ def test_a_current_statin_user_is_not_charged_for_the_start_again(person):
         for each in (estimates, held)
     )
     added = [state["_draws"] - own for state, own in zip((new, current), alone)]
-    np.testing.assert_allclose(*added, atol=1e-15)
+    np.testing.assert_allclose(*added, rtol=0, atol=1e-15)
 
 
 def test_a_guessed_rule_keeps_its_spread_beside_the_shared_slopes(person):
@@ -655,7 +675,14 @@ def test_kept_draws_can_not_be_changed_from_outside(stack):
     for item_id in (STATIN, GARLIC, "omega3_epa_2g"):
         for estimate in (estimates[item_id], held[item_id]):
             kept = pgu.latent_protocol_item_draws(item_id, estimate)
-            assert pgu.latent_protocol_item_draws(item_id, estimate) is kept
+            again = pgu.latent_protocol_item_draws(item_id, estimate)
+            assert np.shares_memory(again, kept)
+            # Another shape or type of what one caller got is not the next one's.
+            before = kept.copy()
+            again.shape, again.dtype = (1, again.size), np.int64
+            np.testing.assert_array_equal(
+                pgu.latent_protocol_item_draws(item_id, estimate), before, strict=True
+            )
             parts = estimate["_qaly_draws"]
             in_parts = [parts.rest, parts.starting_charge, parts.risk_factor_gain]
             in_parts += parts.dose_band_charges.values()
@@ -664,7 +691,6 @@ def test_kept_draws_can_not_be_changed_from_outside(stack):
             # statin comes on top.
             assert len(there) == (3 if estimate is estimates[STATIN] else 2)
             for draws in (kept, estimate["_total_draws"], *there):
-                assert isinstance(draws.base, bytes)
                 with pytest.raises(ValueError, match="read-only"):
                     draws[0] = 0.0
                 with pytest.raises(ValueError, match="WRITEABLE"):

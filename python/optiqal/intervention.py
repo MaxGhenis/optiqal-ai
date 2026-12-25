@@ -183,7 +183,10 @@ class Distribution:
 
 
 def immutable_draws(draws: np.ndarray) -> np.ndarray:
-    """A copy that nobody can write to, or make writable again."""
+    """A copy that nobody can write to, or make writable again.
+
+    Its shape and type can still be set. So who keeps one gives others a view of it.
+    """
     draws = np.asarray(draws)
     return np.frombuffer(draws.tobytes(), dtype=draws.dtype)
 
@@ -211,7 +214,7 @@ class PairedDraws:
     ) -> np.ndarray:
         if n != len(self.draws):
             raise ValueError(f"{len(self.draws)} paired draws can't give {n} samples")
-        return self.draws
+        return self.draws.view()
 
     @property
     def mean(self) -> float:

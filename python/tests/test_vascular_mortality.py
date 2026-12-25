@@ -238,7 +238,9 @@ def test_a_share_of_one_at_every_age_is_the_all_cause_case(
     every, every_draws = run(
         item(ratio, "all_cause", confounding_prior=prior), **fields
     )
-    np.testing.assert_allclose(vascular_draws.net(), every_draws.net(), atol=1e-12)
+    np.testing.assert_allclose(
+        vascular_draws.net(), every_draws.net(), rtol=0, atol=1e-12
+    )
     for name in ("continuation_adjusted_mean", "one_year_mean", "life_years_gained"):
         assert getattr(vascular, name) == pytest.approx(getattr(every, name), abs=1e-12)
 
@@ -262,7 +264,7 @@ def test_a_vascular_ratio_changes_only_the_vascular_part_of_each_year():
         share = lifecycle.get_vascular_share(age)
         without *= 1 - rate
         with_item *= 1 - rate * sleep * ((1 - share) + share * ratio)
-    np.testing.assert_allclose(draws.net(), gain, atol=1e-14)
+    np.testing.assert_allclose(draws.net(), gain, rtol=0, atol=1e-14)
 
 
 def split(ratio, applies_to="vascular", sleep=1.0, timing=None, age=50, **fields):
@@ -278,17 +280,66 @@ def split(ratio, applies_to="vascular", sleep=1.0, timing=None, age=50, **fields
     )
 
 
-def split_by_hand(ratio, sleep, effect_by_year):
+def split_by_hand(ratio, sleep, effect_by_year, age=50, own_ratio=1.0):
     """The deaths that each of the two ratios changes, year by year."""
     vascular = other = 0.0
     alive = 1.0
     for year, effect in enumerate(effect_by_year):
-        rate = lifecycle.get_mortality_rate(50 + year, "male")
-        share = lifecycle.get_vascular_share(50 + year)
-        vascular += alive * rate * effect * share * abs(1 - ratio * sleep)
-        other += alive * rate * effect * (1 - share) * abs(1 - sleep)
+        rate = min(lifecycle.get_mortality_rate(age + year, "male") * own_ratio, 0.99)
+        share = lifecycle.get_vascular_share(age + year)
+        asked = effect * (share * ratio * sleep + (1 - share) * sleep - 1)
+        # Survival stops at 99% a year. What is over that changes no deaths.
+        done = min(1.0, (0.99 / rate - 1) / asked) if asked > 0 else 1.0
+        vascular += alive * rate * effect * done * share * abs(1 - ratio * sleep)
+        other += alive * rate * effect * done * (1 - share) * abs(1 - sleep)
         alive *= 1 - rate
     return vascular / (vascular + other), 0.0, other / (vascular + other)
+
+
+HIGHEST_RISK = {
+    "bmi_category": "severely_obese",
+    "smoking_status": "current",
+    "activity_level": "sedentary",
+}
+
+
+def split_at_the_highest_risk(ratio, sleep=1.0, age=90, **fields):
+    person = replace(population_average_profile(age, "male"), **HIGHEST_RISK)
+    result, _ = run(
+        item(ratio), person, global_intervention_hr_multiplier=sleep, **fields
+    )
+    return (
+        result.cvd_contribution,
+        result.cancer_contribution,
+        result.other_contribution,
+    )
+
+
+def test_a_death_rate_at_its_limit_has_no_parts():
+    """At 90 with these risks, 8.08 times the average rate is over the limit already."""
+    assert split_at_the_highest_risk(1.3, active_years=1.0) == (0.0, 0.0, 0.0)
+    assert split_at_the_highest_risk(1.3, sleep=1.1) == (0.0, 0.0, 0.0)
+    # A fall starts from the limit, and is a change.
+    assert split_at_the_highest_risk(0.7) == (1.0, 0.0, 0.0)
+
+
+def test_a_year_that_reaches_the_limit_counts_by_what_it_changed():
+    """From 80 on: first a full rise, then the rest of the way to 99%, then nothing."""
+    own_ratio = 2.06 * 2.80 * 1.40
+    rates = [
+        lifecycle.get_mortality_rate(80 + year, "male") * own_ratio
+        for year in range(20)
+    ]
+    risen = [
+        rate * (1.4 * (1 + 0.5 * lifecycle.get_vascular_share(80 + year)))
+        for year, rate in enumerate(rates)
+    ]
+    assert risen[0] < 0.99 < rates[-1]
+    assert any(rate < 0.99 < after for rate, after in zip(rates, risen))
+    expected = split_by_hand(1.5, 1.4, [1.0] * 20, 80, own_ratio)
+    assert split_at_the_highest_risk(1.5, 1.4, age=80) == pytest.approx(
+        expected, abs=1e-12
+    )
 
 
 @pytest.mark.parametrize("sleep", [0.95, 1.1])
@@ -454,7 +505,13 @@ def test_paired_draws_are_not_resampled():
     given[0] = 5.0
     with pytest.raises(ValueError, match="read-only"):
         draws.sample(2)[0] = 5.0
-    assert draws.sample(2, np.random.default_rng(1)) is draws.draws
+    np.testing.assert_array_equal(
+        draws.sample(2, np.random.default_rng(1)), draws.draws, strict=True
+    )
+    # Nor does another shape or type of a sample.
+    sample = draws.sample(2)
+    sample.shape, sample.dtype = (1, 2), np.int64
+    np.testing.assert_array_equal(draws.sample(2), [0.7, 0.9], strict=True)
     assert draws.mean == pytest.approx(0.8)
     with pytest.raises(ValueError, match="2 paired draws can't give 3"):
         draws.sample(3)

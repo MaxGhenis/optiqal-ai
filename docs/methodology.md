@@ -428,7 +428,7 @@ items the hazard ratios it had.
 | Item | LDL cholesterol | Systolic pressure with hypertension | Without |
 | --- | --- | --- | --- |
 | Rosuvastatin 5 mg | −38% (SD 3 points) | | |
-| Garlic, LDL above 130 mg/dL | −8.09 mg/dL (−14.29 to −1.88) | −8.7 mm Hg (SE 2.2) | −2.28 mm Hg (−4.61 to 0.05) |
+| Garlic, LDL above 130 mg/dL | −8.09 mg/dL (−14.29 to −1.88) | −8.7 mm Hg (−10.9 to −6.5) | −1.5 mm Hg (−3.4 to 0.4) |
 | Garlic, LDL of 130 mg/dL or less | +0.48 mg/dL (−7.83 to 8.79) | the same | the same |
 | Cocoa flavanols | −5.90 mg/dL (−10.47 to −1.32) | −4.00 mm Hg (−6.71 to −1.30) | −0.65 mm Hg (−2.13 to 0.84) |
 | Magnesium, 365 mg or more | | −2.96 mm Hg (−5.53 to −0.38) | −0.59 mm Hg (−1.54 to 0.37) |
@@ -436,14 +436,19 @@ items the hazard ratios it had.
 
 Where a paper prints the figure of a group, the model takes it with its interval, whether
 it is significant or not and whichever way it points. Garlic's LDL figures are the one
-exception, below. Its figure for people without hypertension is the thinnest: six small
-trials with 282 people, not significant (P = 0.06), and another review of the same year
-found no fall in people without raised pressure. With hypertension the source prints 8.7 ±
-2.2 and calls the 2.2 a standard error. It may be half an interval, because the abstract
-has P < 0.001 for 5.1 ± 2.2 in all trials together. The model takes the label, which is
-the wider reading. A smaller magnesium dose gets its part of 365 mg, the median dose of
-the trials. The doses of several magnesium items add up, and together they get the whole
-fall at most.
+exception, below. A smaller magnesium dose gets its part of 365 mg, the median dose of the
+trials. The doses of several magnesium items add up, and together they get the whole fall
+at most.
+
+**Garlic and pressure.** Of the reviews we found with a figure for each group the model takes
+the newest, Ried 2016 (tables 2 and 3): a fall of 8.7 ± 2.2 mm Hg with hypertension, and
+of 1.5 ± 1.9 without it, which isn't significant. The paper calls the ± a standard error.
+It is half of a 95% interval, and the paper's own P value shows that: P < 0.001 for 5.1 ± 2.2
+in all trials together, where a standard error of 2.2 would give 0.02. An earlier review
+by the same author prints the same ± with the interval beside it: 8.4 ± 2.8 is −11.13 to
+−5.62 in Ried 2008. For people without hypertension that review has a fall of 2.28 mm Hg
+(−4.61 to 0.05) from six small trials, and Reinhart 2008 found no significant fall in
+people without raised pressure.
 
 **Garlic and LDL.** Ried 2013 (table 4A) splits its trials by the average LDL they started
 from. It prints −9.05 mg/dL (−15.19 to −2.91) above 130 mg/dL and +3.51 (−2.57 to 9.59) at
@@ -458,9 +463,12 @@ trial's abstract has +0.2 against −3.9 with placebo, which is +4.1. With that 
 group has −8.24 (−14.30 to −2.17). The model keeps the paper's figure.
 
 Gardner 2007 is also evidence against garlic: in six months none of raw garlic, garlic
-powder and aged extract lowered LDL in its 192 people. The change at 130 mg/dL is a step,
-because the paper doesn't say what the two groups started from on average. It is a limit
-between trials, and whether it holds for a person isn't known.
+powder and aged extract lowered LDL in its 192 people. They could enter with 130 to 190
+mg/dL. On average those on aged extract started from 136 and those on placebo from 139.
+
+The change at 130 mg/dL is a step, because Ried 2013 doesn't say what its two groups
+started from on average. It is a limit between trials, and whether it holds for a person
+isn't known.
 
 **Where the person starts.** A measured LDL already holds the effect of the items in use,
 so their middle effect is divided out first. That assumes that the person took them when
@@ -574,9 +582,9 @@ Sources: LDL slopes and rates of heart attacks,
 [CTT 2024](https://pubmed.ncbi.nlm.nih.gov/38554713/),
 [Benoit 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6557467/) and the
 [US label](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=325a5d0e-9a72-4015-9fcd-1655fb504cee);
-garlic, [Ried 2016](https://pubmed.ncbi.nlm.nih.gov/26764326/) with hypertension,
+garlic, [Ried 2016](https://pubmed.ncbi.nlm.nih.gov/26764326/), tables 2 and 3,
 [Ried 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2442048/), figure 3, and
-[Reinhart 2008](https://pubmed.ncbi.nlm.nih.gov/19017826/) without, and
+[Reinhart 2008](https://pubmed.ncbi.nlm.nih.gov/19017826/) for pressure, and
 [Ried 2013](https://pubmed.ncbi.nlm.nih.gov/23590705/), table 4A and figure 4, and
 [Gardner 2007](https://pubmed.ncbi.nlm.nih.gov/17325296/) for LDL; cocoa,
 [Cochrane 2017](https://pmc.ncbi.nlm.nih.gov/articles/PMC6478304/), analysis 2.1,

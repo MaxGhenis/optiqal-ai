@@ -32,6 +32,7 @@ from .intervention import (
 )
 from .lifecycle import (
     LOW_VASCULAR_DEATH_RATE,
+    MAX_ANNUAL_MORTALITY,
     QUALITY_WEIGHT_STD,
     get_cause_fraction,
     get_mortality_rate,
@@ -97,7 +98,7 @@ class QalyDraws:
 
         The risk factors' part comes last, as a stack adds it.
         """
-        draws = self.rest
+        draws = self.rest.view()
         if self.starting_charge is not None:
             draws = draws + self.starting_charge
         for group, charge in self.dose_band_charges.items():
@@ -555,6 +556,15 @@ def _intervention_effect_fraction(
     )
 
 
+def _within_limits(death_rates: np.ndarray) -> np.ndarray:
+    """The yearly death rates that survival uses.
+
+    The lower limit keeps survival from rising even for a sampled ratio below zero. For
+    positive ratios it never binds.
+    """
+    return np.clip(death_rates, 0.0, MAX_ANNUAL_MORTALITY)
+
+
 def _simulate_reversible_policy(
     base_qx: np.ndarray,
     policy_hr: np.ndarray,
@@ -587,9 +597,7 @@ def _simulate_reversible_policy(
     if excess.ndim == 1:
         excess = excess[:, None]  # (n_simulations, 1)
     policy_multiplier = 1.0 + effect_curve[None, :] * excess
-    # The lower clip keeps survival non-increasing even for a nonpositive
-    # sampled HR; for positive HRs it never binds.
-    policy_qx = np.clip(base_qx[None, :] * policy_multiplier, 0.0, 0.99)
+    policy_qx = _within_limits(base_qx[None, :] * policy_multiplier)
 
     policy_survival = np.cumprod(1 - policy_qx, axis=1)
     policy_survival = np.concatenate(
@@ -650,7 +658,8 @@ def baseline_death_rates(
     ages = age + np.arange(MAX_MODELED_AGE - age)
     base_qx = np.array([get_mortality_rate(int(a), sex) for a in ages])
     base_qx = np.minimum(
-        base_qx * mortality_multiplier * float(max(hazard_multiplier, 0.0)), 0.99
+        base_qx * mortality_multiplier * float(max(hazard_multiplier, 0.0)),
+        MAX_ANNUAL_MORTALITY,
     )
     return ages, base_qx
 
@@ -775,18 +784,36 @@ def vascular_qaly_by_year(
 
 
 def _vascular_split(
-    deaths: np.ndarray, shares: np.ndarray, ratio: float, all_deaths_ratio: float
+    survival: np.ndarray,
+    death_rates: np.ndarray,
+    effect: np.ndarray,
+    shares: np.ndarray,
+    ratio: float,
+    all_deaths_ratio: float,
 ) -> tuple[float, float]:
     """How much of a change in deaths is vascular, and how much is any other cause.
 
-    ``deaths`` are the deaths of each year without the item, times the part of the
-    item's effect that the year has. ``ratio`` changes the vascular ``shares`` of them
-    and ``all_deaths_ratio`` changes all of them, as in survival. A rise and a fall
-    count by their size, so the two parts lie between 0 and 1 and add up to 1. Without
-    any change both are 0.
+    ``survival`` and ``death_rates`` are those of each year without the item, and
+    ``effect`` is the part of the item's effect that the year has. ``ratio`` changes the
+    vascular ``shares`` of deaths and ``all_deaths_ratio`` changes all of them, as in
+    survival. A rate that survival cuts off at its limit changes by less than the ratios
+    ask for, and both parts of that year shrink alike. A rise and a fall count by their
+    size, so the two parts lie between 0 and 1 and add up to 1. Without any change both
+    are 0.
     """
-    vascular = float(np.sum(deaths * shares)) * abs(1.0 - all_deaths_ratio * ratio)
-    other = float(np.sum(deaths * (1.0 - shares))) * abs(1.0 - all_deaths_ratio)
+    vascular_change = shares * (all_deaths_ratio * ratio - 1.0)
+    other_change = (1.0 - shares) * (all_deaths_ratio - 1.0)
+    asked = death_rates * (1.0 + effect * (vascular_change + other_change))
+    reached = _within_limits(asked)
+    done = np.divide(
+        reached - death_rates,
+        asked - death_rates,
+        out=np.ones_like(asked),
+        where=reached != asked,
+    )
+    deaths = survival * death_rates * effect * done
+    vascular = float(np.sum(deaths * np.abs(vascular_change)))
+    other = float(np.sum(deaths * np.abs(other_change)))
     total = vascular + other
     return (vascular / total, other / total) if total else (0.0, 0.0)
 
@@ -1557,7 +1584,9 @@ def simulate_qaly_profile_vectorized(
     if is_vascular:
         cancer_contrib = 0.0
         cvd_contrib, other_contrib = _vascular_split(
-            baseline_survival * base_qx * full_curve * effect_fraction,
+            baseline_survival,
+            base_qx,
+            full_curve * effect_fraction,
             vascular_shares,
             float(np.median(own_hrs)),
             max(global_intervention_hr_multiplier, 1e-6),

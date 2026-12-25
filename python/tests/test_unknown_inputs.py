@@ -670,7 +670,7 @@ def test_garlic_text_says_how_bp_counts(db_with):
     assert "measured hypertensive" in texts["high"]
     assert "systolic pressure by 8.7 mm Hg" in texts["high"]
     assert "what trials found in people without hypertension" in texts["normal"]
-    assert "systolic pressure by 2.3 mm Hg" in texts["normal"]
+    assert "systolic pressure by 1.5 mm Hg" in texts["normal"]
 
 
 _NO_MEDS = pgu.SelfReportedRoutine(taking_bp_medication=False)

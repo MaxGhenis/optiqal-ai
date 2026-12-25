@@ -45,7 +45,6 @@ from .intervention import (
     HeartAttackEffect,
     MortalityEffect,
     PairedDraws,
-    immutable_draws,
 )
 from .lifecycle import CONDITION_DECREMENTS
 from .simulate import (
@@ -76,23 +75,35 @@ def _log_sd(low: float, high: float, z: float = _Z_95) -> float:
     return _sd(math.log(low), math.log(high), z)
 
 
+# What is kept here is bytes. Each caller gets an array of its own over them, so nobody
+# can change what the next one gets: not the numbers, and not their shape or type.
+
+
 @lru_cache(maxsize=128)
-def _normal_draws(name: str, n: int) -> np.ndarray:
-    """Standard normal draws that belong to ``name``. They are kept, so none can change."""
+def _normal_bytes(name: str, n: int) -> bytes:
     generator = np.random.default_rng(stable_random_seed("cardiometabolic", name))
-    return immutable_draws(generator.normal(size=n))
+    return generator.normal(size=n).tobytes()
+
+
+def _normal_draws(name: str, n: int) -> np.ndarray:
+    """Standard normal draws that belong to ``name``."""
+    return np.frombuffer(_normal_bytes(name, n), dtype=float)
 
 
 @lru_cache(maxsize=16)
-def _hypertension_draws(chance: float, n: int) -> np.ndarray:
-    """In which simulations the person has hypertension. Kept, so none can change.
-
-    Their number is ``chance * n``, rounded, so the chance itself adds no error.
-    """
+def _hypertension_bytes(chance: float, n: int) -> bytes:
     places = np.random.default_rng(
         stable_random_seed("cardiometabolic", "hypertension")
     ).permutation(n)
-    return immutable_draws((places + 0.5) / n < chance)
+    return ((places + 0.5) / n < chance).tobytes()
+
+
+def _hypertension_draws(chance: float, n: int) -> np.ndarray:
+    """In which simulations the person has hypertension.
+
+    Their number is ``chance * n``, rounded, so the chance itself adds no error.
+    """
+    return np.frombuffer(_hypertension_bytes(chance, n), dtype=bool)
 
 
 @dataclass(frozen=True)
@@ -256,16 +267,16 @@ RISK_FACTOR_EFFECTS: dict[str, RiskFactorEffect] = {
         evidence="rosuvastatin_5mg", ldl_share=Fall(0.38, 0.03)
     ),
     # LDL: see above. Registered judgments: the group of Gardner 2007, and that a limit
-    # between trials holds for a person. Pressure: Ried 2016 (PMID 26764326) with
-    # hypertension, and Ried 2008 (PMC2442048, figure 3B) without. Ried 2016 calls its 2.2
-    # a standard error. It may be half an interval, so the spread is the wider reading.
+    # between trials holds for a person. Pressure: Ried 2016 (PMID 26764326), tables 2 and
+    # 3, the newest review with a figure for each group: 8.7 ± 2.2 and 1.5 ± 1.9. It calls
+    # the ± a standard error, but it is half of a 95% interval (docs/methodology.md).
     "garlic_1200": RiskFactorEffect(
         evidence="garlic",
         ldl_mg_dl=GARLIC_LDL_UP_TO_SPLIT,
         ldl_mg_dl_above=GARLIC_LDL_ABOVE_SPLIT,
         ldl_split=GARLIC_LDL_SPLIT,
-        sbp_with_hypertension=Fall(8.7, 2.2),
-        sbp_without_hypertension=Fall(2.28, _sd(-0.05, 4.61)),
+        sbp_with_hypertension=Fall(8.7, _sd(6.5, 10.9)),
+        sbp_without_hypertension=Fall(1.5, _sd(-0.4, 3.4)),
     ),
     # Pressure: Cochrane 2017 (PMC6478304), analysis 2.1. LDL: Tokede 2011 (PMID
     # 21559039).
@@ -332,7 +343,9 @@ def ldl_without_items(measured: float, in_use: Sequence[RiskFactorEffect]) -> fl
 
     It takes the centre of every effect. Two levels can fit an effect that is larger
     above some LDL: with 125 mg/dL measured, garlic may have changed 124.5 a little or
-    have taken 8 mg/dL off 133. The lower one counts then (judgment).
+    have taken 8 mg/dL off 133. The lower one counts then (judgment). No level can fit an
+    item that adds to LDL and a measured level below what it adds. That is refused, and
+    the error doesn't repeat the level.
     """
     _check_ldl(measured)
     if measured == 0.0:
@@ -350,8 +363,11 @@ def ldl_without_items(measured: float, in_use: Sequence[RiskFactorEffect]) -> fl
         # A larger fall means more LDL without it, so this ends.
         now = [_is_above_split(ldl, effect) for effect in in_use]
         if now == above:
-            return ldl
+            break
         above = now
+    if not math.isclose(ldl_with_items(ldl, in_use), measured, abs_tol=1e-6):
+        raise ValueError("no LDL level without the items in use fits the measured one")
+    return ldl
 
 
 def _solve_ldl(
@@ -659,10 +675,10 @@ def _active_sets(
 
 # At 40,000 simulations one answer takes 0.3 MB.
 @lru_cache(maxsize=64)
-def _risk_draws(
+def _risk_bytes(
     members: tuple[Member, ...], setting: RiskSetting, life: VascularYears, seed: int
-) -> np.ndarray:
-    """The answers are kept, so nobody can write to them.
+) -> bytes:
+    """The answers are kept.
 
     Each rests on its arguments and the constants of this file. ``life`` has what the
     model's tables say about each year, so an answer from other tables is never used.
@@ -695,7 +711,7 @@ def _risk_draws(
             discount_rate=setting.discount_rate,
             random_state=seed,
         )
-    return immutable_draws(draws)
+    return draws.tobytes()
 
 
 def risk_draws(members: Iterable[Member], setting: RiskSetting) -> np.ndarray:
@@ -711,12 +727,13 @@ def risk_draws(members: Iterable[Member], setting: RiskSetting) -> np.ndarray:
         setting.mortality_multiplier,
         setting.hazard_multiplier,
     )
-    return _risk_draws(
+    kept = _risk_bytes(
         _each_item_once(members),
         setting,
         vascular_years(ages, base_qx),
         RISK_FACTOR_SEED,
     )
+    return np.frombuffer(kept, dtype=float)
 
 
 # ---------------------------------------------------------------------------

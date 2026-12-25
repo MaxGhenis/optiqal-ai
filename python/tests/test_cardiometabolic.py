@@ -216,7 +216,9 @@ def test_the_spreads_give_back_the_published_intervals():
         (cocoa.sbp_with_hypertension, (1.30, 6.71)),
         (cocoa.sbp_without_hypertension, (-0.84, 2.13)),
         (tea.ldl_mg_dl, (2.80, 6.31)),
-        (garlic.sbp_without_hypertension, (-0.05, 4.61)),
+        # Ried 2016: 8.7 ± 2.2 and 1.5 ± 1.9, half of each interval.
+        (garlic.sbp_with_hypertension, (6.5, 10.9)),
+        (garlic.sbp_without_hypertension, (-0.4, 3.4)),
         (garlic.ldl_mg_dl, (-8.79, 7.83)),
         (garlic.ldl_mg_dl_above, (1.88, 14.29)),
         (pill.sbp_with_hypertension, (0.38, 5.53)),
@@ -369,8 +371,8 @@ def test_items_on_one_slope_share_its_draw():
 def test_falls_have_their_own_draws_on_their_own_scale():
     garlic = EFFECTS["garlic_1200"]
     fall = cm.sbp_fall_draws(0.0, [garlic], 20_000)
-    assert fall.mean() == pytest.approx(2.28, abs=0.03)
-    assert fall.std() == pytest.approx(1.19, rel=0.02)
+    assert fall.mean() == pytest.approx(1.5, abs=0.03)
+    assert fall.std() == pytest.approx(1.9 / 1.96, rel=0.02)
     cocoa = cm.sbp_fall_draws(1.0, [EFFECTS["cocoa_flavanols_500"]], 20_000)
     garlic_with = cm.sbp_fall_draws(1.0, [garlic], 20_000)
     assert abs(np.corrcoef(cocoa, garlic_with)[0, 1]) < 0.03
@@ -395,8 +397,8 @@ def test_an_unknown_status_is_drawn_once_for_all_items():
             np.where(has_it, falls(1.0, [item]), falls(0.0, [item])),
         )
     garlic = falls(chance, items[:1])
-    assert garlic.mean() == pytest.approx(chance * 8.7 + (1 - chance) * 2.28, abs=0.05)
-    # Far from the 1.3 mm Hg of the average of both.
+    assert garlic.mean() == pytest.approx(chance * 8.7 + (1 - chance) * 1.5, abs=0.05)
+    # Far from the 0.8 mm Hg of the average of both.
     assert garlic.std() > 3.5
     # More chance only adds to those who have it.
     more = falls(0.7) == yes
@@ -456,6 +458,30 @@ def test_garlic_lowers_ldl_above_130_only():
     assert cm.ldl_without_items(90.0, [garlic, statin]) == pytest.approx(
         90 / 0.62 + 8.09
     )
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    st.just(0.0) | st.floats(0.001, 2.0) | st.floats(1, 400),
+    st.lists(st.sampled_from(sorted(EFFECTS)), unique=True),
+)
+@example(0.3, ["garlic_1200"])
+@example(0.48, ["garlic_1200"])
+@example(0.49, ["garlic_1200"])
+@example(0.3, ["garlic_1200", "statin_5mg"])
+def test_a_measured_level_comes_back_or_is_refused(measured, in_use):
+    """Garlic adds 0.48 mg/dL to a low LDL, so nobody on garlic alone has less."""
+    effects = [EFFECTS[item_id] for item_id in in_use]
+    after_shares = measured / (0.62 if "statin_5mg" in in_use else 1.0)
+    # Cocoa and green tea can take a low LDL down to any level.
+    lowers = {"cocoa_flavanols_500", "egcg_400"} & set(in_use)
+    if "garlic_1200" in in_use and not lowers and 0 < after_shares <= 0.48:
+        with pytest.raises(ValueError, match="no LDL level .* fits") as error:
+            cm.ldl_without_items(measured, effects)
+        assert not any(character.isdigit() for character in str(error.value))
+        return
+    start = cm.ldl_without_items(measured, effects)
+    assert cm.ldl_with_items(start, effects) == pytest.approx(measured, abs=1e-6)
 
 
 @settings(max_examples=300, deadline=None)
@@ -579,7 +605,9 @@ def test_one_item_gives_the_same_draws_in_a_stack_as_alone():
             mortality_multiplier=simulate.get_baseline_mortality_multiplier(person),
         )
         in_a_stack = draws_of(item_id, setting=setting, years=years)
-        np.testing.assert_allclose(in_a_stack, draws.risk_factor_gain, atol=1e-14)
+        np.testing.assert_allclose(
+            in_a_stack, draws.risk_factor_gain, rtol=0, atol=1e-14
+        )
         # It is all there is to an item without harms.
         assert not draws.without_risk_factors().net().any()
 
@@ -609,7 +637,7 @@ def test_the_order_of_a_stack_makes_no_difference(chosen, ldl):
     for _, effect, years in members:
         curve = sum(part for active, part in lasts.items() if effect in active)
         expected = simulate.active_years_curve(60, years)
-        np.testing.assert_allclose(curve + np.zeros(60), expected, atol=1e-15)
+        np.testing.assert_allclose(curve + np.zeros(60), expected, rtol=0, atol=1e-15)
 
 
 def test_falls_through_one_risk_factor_compose_by_themselves():
@@ -643,7 +671,7 @@ def test_the_spread_of_a_stack_shows_the_slope_that_its_items_share():
     members = [cm.Member(name, known[name], 20.0) for name in ("one", "other")]
     # From 100, each takes 15% of what the other leaves: 100 - 0.85 x 0.85 x 100.
     together = cm.risk_draws(members, setting)
-    np.testing.assert_allclose(together, both, atol=1e-14)
+    np.testing.assert_allclose(together, both, rtol=0, atol=1e-14)
     # A steep slope helps both, so the stack is more uncertain than two items with a
     # slope each would be.
     assert together.std() > 1.2 * math.hypot(one.std(), other.std())
@@ -709,6 +737,26 @@ def test_no_kept_answer_serves_another_setting(monkeypatch):
         first[0] = 0.0
     with pytest.raises(ValueError, match="WRITEABLE"):
         first.setflags(write=True)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda: cm.risk_draws(
+            [cm.Member("made_up", EFFECTS["cocoa_flavanols_500"], 5)], MAN
+        ),
+        lambda: cm._normal_draws("made up", 40),
+        lambda: cm._hypertension_draws(0.4, 40),
+    ],
+)
+def test_a_caller_can_not_reshape_what_the_next_one_gets(read):
+    first = read()
+    before, kind, size = first.copy(), first.dtype, first.size
+    first.shape = (1, size)
+    first.dtype = np.int8
+    again = read()
+    assert (again.shape, again.dtype) == ((size,), kind)
+    np.testing.assert_array_equal(again, before)
 
 
 def test_an_empty_stack_and_an_old_person_give_nothing():

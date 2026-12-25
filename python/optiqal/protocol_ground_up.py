@@ -1944,7 +1944,7 @@ def latent_protocol_item_draws(
     if estimate.get("risk_factors"):
         if covered_shares:
             return estimate["_qaly_draws"].net(covered_shares)
-        return estimate["_total_draws"]
+        return estimate["_total_draws"].view()
     if covered_shares:
         return rank_preserving_latent_draws(
             estimate["_qaly_draws"].net(covered_shares),
@@ -1974,7 +1974,7 @@ def latent_protocol_item_draws(
             rank_preserving_latent_draws(source, score)
         )
         estimate[f"{cache_key}_made_from"] = (source, order)
-    return estimate[cache_key]
+    return estimate[cache_key].view()
 
 
 def item_draws_in_state(
@@ -3446,19 +3446,22 @@ def risk_factor_fall_text(item_id: str, person: RiskFactorPerson) -> str:
     """
     effect = RISK_FACTOR_EFFECTS[item_id]
     ldl_fall, sbp_fall = central_falls(person.ldl, person.hypertension, [effect])
-    falls = []
-    if round(ldl_fall):
-        falls.append(f"LDL by {ldl_fall:.0f} mg/dL")
-    if round(sbp_fall, 1):
-        falls.append(f"systolic pressure by {sbp_fall:.1f} mm Hg")
-    if not falls:
-        return "By itself the item then lowers nothing on average."
-    text = f"By itself the item then lowers {' and '.join(falls)} on average."
-    if not round(ldl_fall):
+    changes = [
+        f"{'lowers' if fall > 0 else 'raises'} {name} by {abs(round(fall, 1)):g} {unit}"
+        for name, fall, unit in (
+            ("LDL", ldl_fall, "mg/dL"),
+            ("systolic pressure", sbp_fall, "mm Hg"),
+        )
+        if round(fall, 1)
+    ]
+    if not changes:
+        return "By itself the item then changes neither LDL nor pressure on average."
+    text = f"By itself the item then {' and '.join(changes)} on average."
+    if not round(ldl_fall, 1):
         return text
     return (
         f"{text} That is from the LDL without any of these items. Beside another one "
-        "that lowers LDL it takes off less."
+        "that lowers LDL it changes LDL by less."
     )
 
 
@@ -3877,16 +3880,20 @@ def build_specs(
                 ),
                 rationale=(
                     "In trials garlic lowered systolic pressure by 8.7 mm Hg in people with "
-                    "hypertension. With normal pressure the evidence is thin: 2.3 mm Hg in "
-                    "six small trials with 282 people, which was not significant, and "
-                    "another review found no fall. LDL cholesterol fell by 8 mg/dL in "
-                    "trials that started above 130 mg/dL on average, and it didn't fall in "
-                    "those that started lower. So the estimate counts that fall when LDL "
-                    "without any of these items is above 130 mg/dL. A six-month trial in "
-                    "192 people who started at 130 to 190 mg/dL is against it: raw garlic, "
-                    "garlic powder and aged garlic extract had no effect on their LDL. "
-                    "These trials measured pressure and cholesterol, and not heart attacks "
-                    f"or deaths. {SURROGATE_NOTE}"
+                    "hypertension. In people without it the fall was 1.5 mm Hg and not "
+                    "significant. For LDL the model groups the trials of a 2013 review by "
+                    "the level they started from, and moves one that the review has in the "
+                    "wrong group. By that grouping LDL fell by 8.1 mg/dL in trials that "
+                    "started above 130 mg/dL on average. In the others it rose by 0.5 "
+                    "mg/dL, which may be chance. The review itself prints a fall of 9.1 and "
+                    "a rise of 3.5. The estimate takes the first figure when LDL without "
+                    "any of these items is above 130 mg/dL, and the second one otherwise. "
+                    "The trial that was moved is evidence against garlic. It took 192 "
+                    "people whose LDL was between 130 and 190 mg/dL. Those on aged garlic "
+                    "extract started at 136 mg/dL on average and those on placebo at 139. "
+                    "In six months neither the extract nor raw garlic nor garlic powder "
+                    "lowered LDL. These trials measured pressure and cholesterol, and not "
+                    f"heart attacks or deaths. {SURROGATE_NOTE}"
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/26764326/",
