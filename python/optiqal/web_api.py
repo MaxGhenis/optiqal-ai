@@ -786,6 +786,10 @@ def build_frontier_response_with_policy(
             item_id: analysis.item_results_by_id[item_id]["dose_band_harm_qaly"]
             for item_id in single_qalys
         },
+        item_shared_deaths={
+            item_id: analysis.item_results_by_id[item_id]["shared_deaths_qaly"]
+            for item_id in single_qalys
+        },
     )
     # A set of items pays for each shared product once.
     rows = analysis.item_results_by_id
@@ -809,6 +813,11 @@ def build_frontier_response_with_policy(
         item_mortality_hrs=item_mortality_hrs,
         item_qol_qalys=item_qol_qalys,
         mortality_qaly_fn=_stack_mortality_qaly,
+        mortality_groups={
+            item_id: group
+            for item_id in single_qalys
+            for group in analysis.item_results_by_id[item_id]["shared_deaths_qaly"]
+        },
     )
 
     selected_ids = (

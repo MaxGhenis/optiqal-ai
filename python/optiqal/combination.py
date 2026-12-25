@@ -5,18 +5,26 @@ Combines multiple interventions with interaction adjustments.
 Uses multiplicative hazard ratio model with overlap corrections.
 """
 
-from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+import math
+import zlib
+from copy import deepcopy
+from dataclasses import dataclass, replace
+from typing import Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 
 import numpy as np
 
-from .confounding import ConfoundingPrior
-from .intervention import Distribution, HarmEffect, Intervention, MortalityEffect
+from .intervention import (
+    HarmEffect,
+    Intervention,
+    MortalityEffect,
+    covered_deaths,
+    rule_active_years,
+)
 from .profile import (
     Profile,
     get_intervention_modifier,
 )
-from .simulate import SimulationResult, simulate_qaly_profile
+from .simulate import SimulationResult, _active_years_curve, simulate_qaly_profile
 
 # =============================================================================
 # INTERVENTION OVERLAP MATRIX
@@ -86,6 +94,13 @@ class CombinedEffect:
         return 1.0 - self.combined_hr
 
 
+def _covered_members(interventions: List[Intervention]) -> set[str]:
+    """The members whose effect on deaths another one already brings."""
+    return covered_deaths(
+        (i.id, i.mortality and i.mortality.group, i.taken_years) for i in interventions
+    )
+
+
 def combine_intervention_effects(
     interventions: List[Intervention],
     profile: Optional[Profile] = None,
@@ -95,7 +110,8 @@ def combine_intervention_effects(
     Combine multiple intervention effects using multiplicative HR model.
 
     The model:
-    1. Start with each intervention's hazard ratio
+    1. Start with each intervention's hazard ratio, or 1.0 where another member already
+       brings the effect on deaths that they share (``MortalityEffect.group``)
     2. Apply profile-specific effect modifiers (if profile provided)
     3. Apply overlap corrections for interventions with shared mechanisms
     4. Multiply all adjusted HRs
@@ -121,12 +137,13 @@ def combine_intervention_effects(
 
     # Get base HRs with profile modifiers
     individual_hrs = {}
+    covered = _covered_members(interventions)
     for intervention in interventions:
         # The all-cause HR lives on the mortality effect; a no-mortality
         # intervention contributes a neutral 1.0.
         base_hr = (
             intervention.mortality.hazard_ratio.mean
-            if intervention.mortality is not None
+            if intervention.mortality is not None and intervention.id not in covered
             else 1.0
         )
 
@@ -194,20 +211,36 @@ def combine_intervention_effects(
 
 
 def combined_harm_model(interventions: List[Intervention]) -> List[HarmEffect]:
-    """Every member's own harms, with one dose band per exposure."""
-    harms = [harm for member in interventions for harm in member.harm_model]
-    top_band = {
-        harm.dose_band_group: harm
-        for harm in sorted(
-            (harm for harm in harms if harm.dose_band_group is not None),
-            key=lambda harm: harm.relative_risk.mean,
-        )
-    }
-    return [
-        harm
-        for harm in harms
-        if harm.dose_band_group is None or top_band[harm.dose_band_group] is harm
+    """Every member's own harms, each for as long as the member is taken.
+
+    An exposure counts at the highest dose band that is still taken. So a lower band is
+    charged only for the years after the higher ones stop, if there are any.
+    """
+    harms = [
+        (harm, math.inf if member.taken_years is None else member.taken_years)
+        for member in interventions
+        for harm in member.harm_model
     ]
+    # The bands of each exposure, highest first.
+    bands: Dict[str, List[Tuple[float, float, int]]] = {}
+    for index, (harm, end) in enumerate(harms):
+        if harm.dose_band_group is not None:
+            bands.setdefault(harm.dose_band_group, []).append(
+                (-harm.relative_risk.mean, -end, index)
+            )
+    model = []
+    for index, (harm, end) in enumerate(harms):
+        start = 0.0
+        for _, other_end, other in sorted(bands.get(harm.dose_band_group, ())):
+            if other == index:
+                break
+            start = max(start, -other_end)
+        if start == 0.0 and end == math.inf:
+            model.append(harm)
+        elif start < end:
+            years = (start, None if end == math.inf else end)
+            model.append(replace(harm, charged_years=years))
+    return model
 
 
 @dataclass
@@ -217,24 +250,51 @@ class _StackHazard:
     Judgment: one random number per simulation sets every share, each at that
     quantile of the member's own prior. So members with the same prior have the same
     share, and a member's share doesn't depend on its place in the stack. A member's
-    ``MortalityEffect.carry_over`` multiplies its log ratio by a draw of its own.
+    ``MortalityEffect.carry_over`` multiplies its log ratio by a draw of its own, from
+    random numbers that go by its id.
     """
 
-    log_hrs: List[float]
-    priors: List[Optional[ConfoundingPrior]]
-    carry_overs: List[Optional[Distribution]] = field(default_factory=list)
+    members: List[Intervention]
+    log_hrs: Mapping[str, float]
     type: str = "stack"
 
-    def sample(self, n: int, random_state: np.random.Generator) -> np.ndarray:
+    @property
+    def changes_by_year(self) -> bool:
+        return any(member.taken_years is not None for member in self.members)
+
+    def _member_log_hrs(
+        self, n: int, random_state: np.random.Generator
+    ) -> Iterator[Tuple[Intervention, np.ndarray]]:
         quantiles = random_state.uniform(size=n)
-        log_hr = np.zeros(n)
-        carry_overs = self.carry_overs or [None] * len(self.log_hrs)
-        for observed, prior, carry_over in zip(self.log_hrs, self.priors, carry_overs):
-            share = 1.0 if prior is None else prior.quantile(quantiles)
-            if carry_over is not None:
-                share = share * carry_over.sample(n, random_state=random_state)
-            log_hr += observed * share
-        return np.exp(log_hr)
+        seed = int(random_state.integers(2**32))
+        # In one order, because sums round.
+        for member in sorted(self.members, key=lambda member: member.id):
+            prior = member.confounding_prior
+            share = np.ones(n) if prior is None else prior.quantile(quantiles)
+            if member.mortality is not None and member.mortality.carry_over is not None:
+                own = np.random.default_rng([seed, zlib.crc32(member.id.encode())])
+                share = share * member.mortality.carry_over.sample(n, random_state=own)
+            yield member, self.log_hrs[member.id] * share
+
+    def sample(self, n: int, random_state: np.random.Generator) -> np.ndarray:
+        """The ratio while every member is taken."""
+        return np.exp(
+            sum(log_hr for _, log_hr in self._member_log_hrs(n, random_state))
+        )
+
+    def sample_by_year(
+        self, n: int, random_state: np.random.Generator, n_years: int
+    ) -> np.ndarray:
+        """One column a year: a member counts for the part in which it's taken."""
+        by_years: Dict[Optional[float], np.ndarray] = {}
+        for member, log_hr in self._member_log_hrs(n, random_state):
+            years = member.taken_years
+            by_years[years] = by_years.get(years, 0.0) + log_hr
+        ratio = np.ones((n, n_years))
+        for years, log_hr in by_years.items():
+            curve = _active_years_curve(n_years, years)
+            ratio *= 1.0 + curve * (np.exp(log_hr) - 1.0)[:, None]
+        return ratio
 
 
 def simulate_combined_qaly(
@@ -267,10 +327,13 @@ def simulate_combined_qaly(
     :func:`optiqal.stack_interactions.expected_stack_interaction_qaly`; charging
     each carrier of a shared rule would count the one stack harm repeatedly.
     Harms that are dose bands of one exposure (``HarmEffect.dose_band_group``)
-    are likewise charged once, at the band with the highest relative risk.
-    The joint HR applies from the first year and for life: members' onset, ramp-up and
-    decay timing, and the years for which one is taken, are not carried into the
-    combined effect.
+    are likewise charged once, at the band with the highest relative risk. And one
+    effect on deaths that members share (``MortalityEffect.group``) counts once.
+
+    A member's effect on deaths and its harms end when it does
+    (``Intervention.taken_years``). The joint HR applies from the first year: members'
+    onset, ramp-up and decay timing is not carried into the combined effect. The result's
+    cost and quality-of-life factors are those of something taken for life.
 
     Args:
         interventions: List of interventions to combine
@@ -305,28 +368,22 @@ def simulate_combined_qaly(
 
     # The first intervention is only the template: everything that the
     # simulation reads is set below.
-    from copy import deepcopy
-    from dataclasses import replace
-
     combined_intervention = deepcopy(interventions[0])
     combined_intervention.id = "+".join(i.id for i in interventions)
     combined_intervention.name = " + ".join(i.name for i in interventions)
     # The simulator derives the per-pathway split from cause fractions
     # internally, so there is no separate cause_pathways field to merge.
-    log_hrs = [combined.effective_log_hrs[i.id] for i in interventions]
+    log_hrs = combined.effective_log_hrs
     combined_intervention.mortality = (
-        MortalityEffect(
-            hazard_ratio=_StackHazard(
-                log_hrs,
-                [i.confounding_prior for i in interventions],
-                [i.mortality and i.mortality.carry_over for i in interventions],
-            )
-        )
-        if any(log_hrs)
+        MortalityEffect(hazard_ratio=_StackHazard(interventions, log_hrs))
+        if any(log_hrs.values())
         else None
     )
     combined_intervention.confounding_prior = None  # in the hazard ratio already
-    combined_intervention.harm_model = deepcopy(combined_harm_model(interventions))
+    combined_intervention.taken_years = None  # in the hazard ratio and the harms
+    # In one order, because each harm takes the next random numbers.
+    in_order = sorted(interventions, key=lambda member: member.id)
+    combined_intervention.harm_model = deepcopy(combined_harm_model(in_order))
     # All members' tags together are the tag context each member sees inside
     # the stack. Rules are deduplicated by id so a rule several members carry
     # is charged once; the synthetic intervention stands for every contributor,
@@ -336,10 +393,17 @@ def simulate_combined_qaly(
         tag for member in interventions for tag in member.interaction_tags
     ]
     stack_rules = {}
-    for member in interventions:
+    for member in in_order:
         for rule in member.interaction_rules:
-            stack_rules.setdefault(
-                rule.id, replace(deepcopy(rule), allocation="per_item")
+            if rule.id in stack_rules:
+                continue
+            years = rule_active_years(
+                rule, [(i.taken_years, i.interaction_tags) for i in interventions]
+            )
+            stack_rules[rule.id] = replace(
+                deepcopy(rule),
+                allocation="per_item",
+                charged_years=None if years is None else (0.0, years),
             )
     combined_intervention.interaction_rules = list(stack_rules.values())
 
@@ -397,6 +461,28 @@ def _blocked_by_exclusive_group(
     return bool(group) and group in taken_groups
 
 
+def stack_mortality_hr(
+    item_ids: Iterable[str],
+    item_mortality_hrs: Mapping[str, float],
+    mortality_groups: Optional[Mapping[str, str]] = None,
+) -> float:
+    """The items' hazard ratios multiplied, one effect that several share taken once.
+
+    ``mortality_groups`` gives the group of an item that has one
+    (``MortalityEffect.group``). The items of a group have the same ratio.
+    """
+    combined_hr = 1.0
+    counted = set()
+    for item_id in item_ids:
+        group = (mortality_groups or {}).get(item_id)
+        if group is not None:
+            if group in counted:
+                continue
+            counted.add(group)
+        combined_hr *= item_mortality_hrs.get(item_id, 1.0)
+    return combined_hr
+
+
 def _saturate_total_qaly(
     raw_total: float, ceiling: Optional[float], losses: float = 0.0
 ) -> float:
@@ -446,6 +532,7 @@ def find_optimal_portfolio_with_costs(
     item_mortality_hrs: Optional[Dict[str, float]] = None,
     item_qol_qalys: Optional[Dict[str, float]] = None,
     mortality_qaly_fn: Optional[Callable[[float], float]] = None,
+    mortality_groups: Optional[Mapping[str, str]] = None,
     exclusive_groups: Optional[Dict[str, str]] = None,
     stack_loss_fn: Optional[Callable[[List[str]], float]] = None,
     products: Optional[Mapping[str, str]] = None,
@@ -457,7 +544,8 @@ def find_optimal_portfolio_with_costs(
     supplied, a stack's mortality QALYs are computed by combining the per-item
     all-cause hazard ratios multiplicatively (one joint survival integration via
     ``mortality_qaly_fn``) and adding the non-mortality (QoL/harm) QALYs across
-    items. This avoids double-counting the shared baseline survival that summing
+    items. ``mortality_groups`` names items that share one effect on deaths, which
+    counts once (``stack_mortality_hr``). This avoids double-counting the shared baseline survival that summing
     per-item totals (the ``single_qalys`` fallback) introduces.
 
     At each step, adds the intervention with highest marginal net value,
@@ -539,9 +627,9 @@ def find_optimal_portfolio_with_costs(
 
     def _base_total_qaly(item_ids: List[str]) -> float:
         if _hazard_aware:
-            combined_hr = 1.0
-            for s in item_ids:
-                combined_hr *= item_mortality_hrs.get(s, 1.0)
+            combined_hr = stack_mortality_hr(
+                item_ids, item_mortality_hrs, mortality_groups
+            )
             qol_total = sum(item_qol_qalys.get(s, 0.0) for s in item_ids)
             return float(mortality_qaly_fn(combined_hr)) + qol_total
         return sum(single_qalys[s] for s in item_ids)
@@ -694,6 +782,7 @@ def rank_interventions_by_marginal_cost_per_qaly(
     item_mortality_hrs: Optional[Dict[str, float]] = None,
     item_qol_qalys: Optional[Dict[str, float]] = None,
     mortality_qaly_fn: Optional[Callable[[float], float]] = None,
+    mortality_groups: Optional[Mapping[str, str]] = None,
 ) -> List[Dict]:
     """
     Rank interventions by marginal cost-effectiveness without applying a WTP cutoff.
@@ -730,9 +819,9 @@ def rank_interventions_by_marginal_cost_per_qaly(
 
     def _base_total_qaly(item_ids: List[str]) -> float:
         if _hazard_aware:
-            combined_hr = 1.0
-            for s in item_ids:
-                combined_hr *= item_mortality_hrs.get(s, 1.0)
+            combined_hr = stack_mortality_hr(
+                item_ids, item_mortality_hrs, mortality_groups
+            )
             qol_total = sum(item_qol_qalys.get(s, 0.0) for s in item_ids)
             return float(mortality_qaly_fn(combined_hr)) + qol_total
         return sum(single_qalys[s] for s in item_ids)

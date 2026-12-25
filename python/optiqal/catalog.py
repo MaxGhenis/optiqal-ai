@@ -606,17 +606,19 @@ class CatalogEntry:
     qol_effects: List[QolEffect] = field(default_factory=list)
     qol_years: float = 40.0
     has_direct_mortality_effect: bool = True
-    # The study in ``study_ids`` whose ratio of deaths ``hr_observed`` is, and how many
-    # of that study's own steps the item takes, where its ratio is for each step
-    # (``study_differences``).
+    # The study whose ratio of deaths ``hr_observed`` is: one in ``study_ids``, or one of
+    # ``study_differences.POOLS_FROM_PAPERS``.
     deaths_study: Optional[str] = None
-    deaths_study_steps: float = 1.0
-    # Why that study is of clearly different people or of another dose. Then only a share
-    # of its log ratio holds here, drawn evenly from 0 to 1.
+    # Why that study can't say whether its ratio holds for the item's people or dose.
+    # Then only a share of its log ratio holds here, drawn evenly from 0 to 1.
     study_of_others: Optional[str] = None
     # Whether the cost, the harms and the effect on deaths end after ``qol_years`` too, as
     # they do in a personal run. Else they go on for life.
     stops_after_qol_years: bool = False
+    # Items with the same group have one effect on deaths between them, measured against
+    # none of them: a stack counts it once (``MortalityEffect.group``). They have one
+    # ratio and one prior.
+    deaths_group: Optional[str] = None
     harm_effects: List[HarmEffect] = field(default_factory=list)
     interaction_tags: List[str] = field(default_factory=list)
     interaction_rules: List[InteractionRule] = field(default_factory=list)
@@ -776,6 +778,11 @@ class CatalogEntry:
             return None
         return Distribution(type="uniform", params={"min": 0.0, "max": 1.0})
 
+    @property
+    def taken_years(self) -> Optional[float]:
+        """For how many years it's taken, or None for life."""
+        return self.qol_years if self.stops_after_qol_years else None
+
     def effective_annual_cost(
         self,
         insurance: Optional["InsuranceContext"] = None,
@@ -901,6 +908,7 @@ class CatalogEntry:
                     params={"hr": hr, "log_sd": self.log_sd},
                 ),
                 carry_over=self.carry_over(),
+                group=self.deaths_group,
             )
             confounding_prior = ConfoundingPrior(
                 alpha=self.conf_alpha,
@@ -920,6 +928,7 @@ class CatalogEntry:
             interaction_tags=list(self.interaction_tags),
             interaction_rules=guarded_interaction_rules(self.interaction_rules),
             confounding_prior=confounding_prior,
+            taken_years=self.taken_years,
             evidence_quality=self.evidence_quality,
             lineage=InterventionLineage(
                 estimand="Lifetime net QALY delta versus not doing the intervention",
@@ -1157,8 +1166,10 @@ _add(
         ],
         interaction_tags=["vasodilator"],
         notes=(
-            "In a cohort of men with type 2 diabetes, users had 0.54 times the deaths of "
-            "others (Anderson 2016). The model claims less. Endothelial RCTs."
+            "The effect on deaths is a guess. In a cohort of men with type 2 diabetes, "
+            "those who used a drug of this class on demand had an adjusted hazard ratio "
+            "for death of 0.54 (Anderson 2016). That says nothing about a low dose every "
+            "day, and the model claims less. Endothelial RCTs."
         ),
     )
 )
@@ -1994,10 +2005,10 @@ _add(
         "aspirin_81mg",
         "Low-dose aspirin 81mg",
         "rx_candidate",
-        # Deaths in 11 pooled trials: 0.98 (0.93 to 1.02).
-        hr_observed=0.98,
-        log_sd=0.024,
-        deaths_study="mahmoud2019_aspirin_primary_mortality",
+        # Deaths in 14 pooled trials: 0.97 (0.93 to 1.01).
+        hr_observed=0.97,
+        log_sd=0.021,
+        deaths_study="laferriere2023_aspirin_mortality",
         annual_cost=15,
         qol_annual=-0.001,
         harm_effects=[
@@ -2015,13 +2026,19 @@ _add(
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
         notes=(
-            "For people without vascular disease. Its hazard ratio for death is that of 11 "
-            "pooled trials, 0.98 (0.93 to 1.02). One of them, ASPREE, in 19,114 people of "
-            "about 70 and older, found 1.14 (1.01 to 1.29). Its authors didn't expect that "
-            "and ask for caution, and over a longer follow-up it was 1.06 (0.99 to 1.14). "
-            "The bleeding rate is ASPREE's, which is too high for a younger person. The "
-            "value leaves out the heart attacks that aspirin prevents."
+            "For people without vascular disease. Its risk ratio for death is that of 14 "
+            "pooled trials with 167,587 people, 0.97 (0.93 to 1.01). It didn't change with "
+            "age, sex or diabetes. One of the trials, ASPREE, in 19,114 people of about 70 "
+            "and older, found 1.14 (1.01 to 1.29). Its authors didn't expect that and ask "
+            "for caution, and over a longer follow-up it was 1.06 (0.99 to 1.14). The "
+            "bleeding rate is ASPREE's, which may be too high for a younger person. Heart "
+            "attacks and strokes count through deaths alone."
         ),
+        sources=[
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC10774080/",
+            "https://pubmed.ncbi.nlm.nih.gov/30221595/",
+            "https://pubmed.ncbi.nlm.nih.gov/41043446/",
+        ],
     )
 )
 _add(
@@ -2108,16 +2125,20 @@ _add(
         "statin_5mg",
         "Statin (rosuvastatin 5mg)",
         "rx_candidate",
-        # Pooled trials in people without vascular disease: 0.91 (0.85 to 0.97) for each
-        # mmol/L less LDL. 5 mg takes off about 41%, which is 1.36 from a level of 3.3.
+        # People without vascular disease, for each mmol/L less LDL: 0.91 (0.85 to 0.97) in
+        # pooled trials, with HOPE-3 added. 5 mg takes off 1.36 (``study_differences``).
         hr_observed=0.88,
-        log_sd=0.046,
+        log_sd=0.042,
         deaths_study="ctt2012_ldl_low_risk_mortality",
-        deaths_study_steps=1.36,
         annual_cost=120,
         qol_annual=-0.002,
         benefit_tags=["cardiometabolic_support"],
-        notes="CTT meta: 21% CVD reduction per mmol/L LDL.",
+        notes=(
+            "For people without vascular disease. Its rate ratio for death is 0.91 (0.86 to "
+            "0.97) for each 1 mmol/L less LDL: 0.91 (0.85 to 0.97) in 27 pooled trials (CTT "
+            "2012), with HOPE-3 added, a later trial of 12,705 people. 5 mg takes off about "
+            "1.36 mmol/L from a level of 3.3, which makes 0.88."
+        ),
     )
 )
 
@@ -2186,20 +2207,27 @@ OMEGA3_AF_SOURCES = (
 )
 
 
-# Deaths with more long-chain omega-3. 45 trials pooled by Cochrane found 0.97 (0.93 to
-# 1.01), whatever the dose, in people with and without heart disease (Abdelhamid 2020,
-# PMID 32114706). STRENGTH, a later trial of 13,078 people at 4 g a day, found 1.13 (0.97
-# to 1.31). Added by its precision, that makes 0.98 (0.94 to 1.02)
-# (``study_differences.LATER_TRIALS``).
-OMEGA3_DEATHS_RATIO = 0.98
-OMEGA3_DEATHS_LOG_SD = 0.020
-OMEGA3_DEATHS_STUDY = "abdelhamid2020_omega3_mortality"
+# Deaths with omega-3 capsules, against none: 0.97 (0.93 to 1.02) in 24 pooled trials, of
+# people with and without heart disease (Khan 2021, PMID 34505026). Cochrane found no
+# effect of the dose or of heart disease (Abdelhamid 2020, PMID 32114706). So both
+# products have this one effect, with one prior (``confounding.SAME_EFFECT_AS``), and a
+# stack with both counts it once.
+OMEGA3_DEATHS: Dict[str, Any] = {
+    "hr_observed": 0.97,
+    "log_sd": 0.024,
+    "deaths_study": "khan2021_omega3_mortality",
+    "deaths_group": "omega3_deaths",
+}
 OMEGA3_DEATHS_NOTE = (
-    "Its hazard ratio for death is 0.98 (0.94 to 1.02): 0.97 in 45 pooled trials (Cochrane "
-    "2020), with STRENGTH added, a later trial of 13,078 people at 4 g a day, which found "
-    "1.13 (0.97 to 1.31). One trial inside the pool, VITAL, in adults at usual risk, found "
-    "1.02 (0.90 to 1.15) at 1 g a day."
+    "Its rate ratio for death is that of 24 pooled trials with 140,983 people, 0.97 (0.93 "
+    "to 1.02), against no omega-3. The authors call the certainty low. One of the trials, "
+    "VITAL, in adults at usual risk, found 1.02 (0.90 to 1.15) at 1 g a day. A higher dose "
+    "hasn't been shown to prevent more deaths."
 )
+OMEGA3_DEATHS_SOURCES = [
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/",
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC7049091/",
+]
 
 
 def omega3_atrial_fibrillation_harm(relative_risk: Distribution) -> HarmEffect:
@@ -2226,9 +2254,7 @@ _add(
         "omega3_clo",
         "Omega-3 CLO ~500mg",
         "supplement_current",
-        hr_observed=OMEGA3_DEATHS_RATIO,
-        log_sd=OMEGA3_DEATHS_LOG_SD,
-        deaths_study=OMEGA3_DEATHS_STUDY,
+        **OMEGA3_DEATHS,
         annual_cost=180,
         qol_annual=0.001,
         # ~500 mg/d EPA+DHA: Gencer 2021's <=1 g/d band.
@@ -2236,7 +2262,11 @@ _add(
         interaction_tags=["bleeding_stack"],
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
-        notes=(OMEGA3_DEATHS_NOTE),
+        notes=(
+            f"{OMEGA3_DEATHS_NOTE} So next to another omega-3 product it adds no effect on "
+            "deaths."
+        ),
+        sources=OMEGA3_DEATHS_SOURCES,
     )
 )
 _add(
@@ -2249,8 +2279,9 @@ _add(
         log_sd=0.021,
         deaths_study="ruizgarcia2023_vitamin_d_mortality",
         study_of_others=(
-            "The trials' people had a mean age of 66 and 69% were women. The model "
-            "means any adult whose level nobody has measured."
+            "The effect may depend on a person's blood level of vitamin D. The pool didn't "
+            "compare its trials by it, and the model means an adult whose level nobody has "
+            "measured."
         ),
         # Supplied by Blueprint Essential Capsules (2000 IU/serving), not a
         # standalone bottle — see BUNDLE_ALLOCATIONS. A standalone annual_cost
@@ -2262,9 +2293,11 @@ _add(
         interaction_rules=[DUPLICATE_VITAMIN_D_RULE],
         notes=(
             "Its odds ratio for death is that of 80 pooled trials, 0.95 (0.91 to 0.99). "
-            "Those people had a mean age of 66 and 69% were women, so only a share "
-            "of it counts, drawn evenly from 0 to 1. Two large trials inside the pool found "
-            "0.99 (0.87 to 1.12, VITAL, at this dose) and 1.04 (0.93 to 1.18, D-Health)."
+            "Only a share of it counts, drawn evenly from 0 to 1, because the effect may "
+            "depend on a person's blood level: another review found 0.95 (0.90 to 1.01) in "
+            "trials of people below 50 nmol/L (20 ng/mL) and 1.04 (0.97 to 1.12) above. Two "
+            "large trials inside the pool found 0.99 (0.87 to 1.12, VITAL, at this dose) and "
+            "1.04 (0.93 to 1.18, D-Health)."
         ),
     )
 )
@@ -2446,13 +2479,18 @@ _add(
         "vitamin_k2",
         "Vitamin K2 MK-7+MK-4",
         "supplement_current",
-        hr_observed=0.92,
-        log_sd=0.15,
+        hr_observed=1.0,
+        log_sd=0.05,
+        has_direct_mortality_effect=False,
         # Supplied by Blueprint Advanced Antioxidants (MK-4 5mg + MK-7 0.6mg
         # per serving), not a standalone bottle — see BUNDLE_ALLOCATIONS.
         annual_cost=0,
         qol_annual=0.000,
-        notes="Rotterdam obs. Calcification RCTs.",
+        notes=(
+            "No effect on deaths. In a cohort, people who ate more K2 died less often "
+            "(Rotterdam Study), but that was K2 in food, and this is a capsule. "
+            "Calcification RCTs."
+        ),
     )
 )
 _add(
@@ -2839,9 +2877,7 @@ _add(
         "omega3_epa_2g",
         "High-EPA Omega-3 +2g",
         "supplement_bought",
-        hr_observed=OMEGA3_DEATHS_RATIO,
-        log_sd=OMEGA3_DEATHS_LOG_SD,
-        deaths_study=OMEGA3_DEATHS_STUDY,
+        **OMEGA3_DEATHS,
         annual_cost=227,  # $27.95 / 90 softgels * 2/day = 45 days, * 365/45
         qol_annual=0.002,
         # 2 g/d (product label, not verified here): Gencer 2021's >1 g/d band.
@@ -2850,10 +2886,9 @@ _add(
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
         notes=(
-            f"{OMEGA3_DEATHS_NOTE} That is against little or no omega-3, so beside cod "
-            "liver oil the gain is smaller. The quality-of-life figure is the gain over "
-            "cod liver oil. The atrial fibrillation risk is against no omega-3; a stack "
-            "with both is charged it once."
+            f"{OMEGA3_DEATHS_NOTE} So next to cod liver oil it adds no effect on deaths. "
+            "The quality-of-life figure is the gain over cod liver oil. The atrial "
+            "fibrillation risk is against no omega-3; a stack with both is charged it once."
         ),
         # Trial evidence. REDUCE-IT, VITAL and Cochrane are cited through
         # verified study rows (STUDY_IDS_BY_ID); STRENGTH and Gencer have no
@@ -2879,7 +2914,7 @@ _add(
             "https://www.amazon.com/dp/B07DX89ZHN",
             "https://pubmed.ncbi.nlm.nih.gov/30415628/",
             "https://pubmed.ncbi.nlm.nih.gov/30415637/",
-            "https://pubmed.ncbi.nlm.nih.gov/32114706/",
+            *OMEGA3_DEATHS_SOURCES,
         ],
     )
 )
@@ -4942,7 +4977,6 @@ def simulate_catalog_entry(
             random_state=random_state,
             return_qaly_gains=True,
             already_taken=already_taken,
-            active_years=entry.qol_years if entry.stops_after_qol_years else None,
         )
 
     r, draws = _simulate(sleep_mortality_hr_multiplier)
@@ -5090,6 +5124,10 @@ def simulate_catalog_entry(
         "dose_band_harm_qaly": {
             group: float(np.mean(charge))
             for group, charge in draws.dose_band_charges.items()
+        },
+        "shared_deaths_qaly": {
+            group: float(np.mean(deaths))
+            for group, deaths in draws.shared_deaths.items()
         },
         "raw_qol_qaly": raw_qol_qaly,
         "qol_qaly": qol_qaly,

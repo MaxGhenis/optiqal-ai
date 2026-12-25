@@ -244,7 +244,7 @@ class SleepStackEvaluator:
             )
             for item_id in all_ids
         }
-        # Averages without the dose-band charges, which depend on the state.
+        # Averages without the parts that items share, which depend on the state.
         self.base_mean = sum(self._rest_mean(item_id) for item_id in self.base_ids)
         self.base_cost = sum(self.cost[item_id] for item_id in self.base_ids)
         self.universe_mean = [self._rest_mean(item_id) for item_id in self.universe_ids]
@@ -277,7 +277,7 @@ class SleepStackEvaluator:
             np.mean(
                 self.draws[item_id]
                 if qaly_draws is None
-                else qaly_draws.without_dose_bands()
+                else qaly_draws.without_shared_parts()
             )
         )
 
@@ -304,7 +304,7 @@ class SleepStackEvaluator:
 
     def state_draws(self, subset: Sequence[int]) -> np.ndarray:
         ids = self.state_ids(subset)
-        covered_shares = self.interactions.covered_dose_shares(ids)
+        covered_shares = self.interactions.covered_shares(ids)
         draws = np.zeros(pgu.N_SIMULATIONS)
         for item_id in ids:
             draws += (

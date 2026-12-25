@@ -254,15 +254,13 @@ def test_kept_shares_outlive_a_change_to_the_catalog(monkeypatch):
     entry = replace(CATALOG[epa], harm_effects=list(CATALOG[epa].harm_effects))
     monkeypatch.setitem(CATALOG, epa, entry)
     evaluator = ProtocolInteractionEvaluator({}, {}, _profile(70), 0.03, "component")
-    first = evaluator.covered_dose_shares([clo, epa])
+    first = evaluator.covered_shares([clo, epa])
     assert first[clo][OMEGA3_AF_DOSE_BAND_GROUP] == 1.0
     entry.harm_effects.clear()
-    assert evaluator.covered_dose_shares([clo, epa]) == first
+    assert evaluator.covered_shares([clo, epa]) == first
     # One answer for the set, whatever its order.
-    assert evaluator.covered_dose_shares([epa, clo]) is evaluator.covered_dose_shares(
-        [clo, epa]
-    )
-    assert evaluator.covered_dose_shares([epa, clo]) == first
+    assert evaluator.covered_shares([epa, clo]) is evaluator.covered_shares([clo, epa])
+    assert evaluator.covered_shares([epa, clo]) == first
     # What an answer rests on stays as it is, and so does the answer.
     for name in ("profile", "discount_rate", "active_years"):
         with pytest.raises(AttributeError):

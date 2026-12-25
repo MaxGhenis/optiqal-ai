@@ -321,7 +321,6 @@ confounding:
     hyaluronic_acid_120: {alpha: 1.0, beta: 7.0, source: "No item-specific prior source was recorded in catalog.py."}
     glycine_2g: {alpha: 1.5, beta: 6.0, source: "No item-specific prior source was recorded in catalog.py."}
     apigenin_50: {alpha: 1.0, beta: 6.0, source: "No item-specific prior source was recorded in catalog.py."}
-    omega3_epa_2g: {alpha: 2.5, beta: 3.0, source: "No item-specific prior source was recorded in catalog.py."}
     taurine_500_topup: {alpha: 1.2, beta: 6.0, source: "No item-specific prior source was recorded in catalog.py."}
     urolithin_a_500: {alpha: 1.5, beta: 4.5, source: "No item-specific prior source was recorded in catalog.py."}
     ergothioneine_5: {alpha: 1.2, beta: 5.0, source: "No item-specific prior source was recorded in catalog.py."}
@@ -400,7 +399,6 @@ confounding:
     acarbose_50mg: {alpha: 1.4, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     glycine_2g: {alpha: 1.5, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     apigenin_50: {alpha: 1.2, beta: 6.3, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    omega3_epa_2g: {alpha: 2.5, beta: 4.5, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     taurine_500_topup: {alpha: 1.2, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     urolithin_a_500: {alpha: 1.5, beta: 5.8, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     ergothioneine_5: {alpha: 1.1, beta: 6.2, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}

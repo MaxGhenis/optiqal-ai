@@ -24,6 +24,7 @@ from optiqal.stack_interactions import (
     _baseline_survival,
     _overlap_by_year,
     _survival_curve,
+    covered_deaths_shares,
     covered_dose_shares,
     expected_stack_interaction_qaly,
     stack_exposure,
@@ -245,10 +246,15 @@ def test_an_evaluator_keeps_covered_shares_for_its_own_inputs(person, rate, year
         given["omega3_epa_2g"] = 1.0
         exposure = stack_exposure(who, discount)
         for state in (ids[:2], ids, ids[:1], ids[2:], ids[::-1], ids, ids[:2]):
-            assert evaluator.covered_dose_shares(state) == covered_dose_shares(
+            harms = covered_dose_shares(
                 state, CATALOG, who, *exposure, item_active_years=active
             )
-        shares = evaluator.covered_dose_shares(ids)
+            deaths = covered_deaths_shares(state, CATALOG, active)
+            assert evaluator.covered_shares(state) == {
+                item_id: {**harms.get(item_id, {}), **deaths.get(item_id, {})}
+                for item_id in {*harms, *deaths}
+            }
+        shares = evaluator.covered_shares(ids)
         assert shares
         for kept in (shares, *shares.values()):
             with pytest.raises(TypeError):

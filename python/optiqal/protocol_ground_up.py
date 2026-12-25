@@ -31,7 +31,7 @@ from .catalog import (
     InsuranceContext,
     public_display_category,
 )
-from .confounding import CATEGORY_PRIORS, ConfoundingPrior
+from .confounding import CATEGORY_PRIORS, SAME_EFFECT_AS, ConfoundingPrior
 from .harm_annotations import (
     UNSOURCED_HARM_GUARD,
     guarded_harm_effects,
@@ -479,7 +479,7 @@ def _apply_protocol_confounding_priors(
     """Fill shipped protocol priors without overriding explicit caller values."""
     resolved: dict[str, StackSpec] = {}
     for item_id, spec in specs.items():
-        prior = PROTOCOL_CONFOUNDING_PRIORS.get(item_id)
+        prior = PROTOCOL_CONFOUNDING_PRIORS.get(SAME_EFFECT_AS.get(item_id, item_id))
         if prior is None:
             resolved[item_id] = spec
             continue
@@ -753,6 +753,11 @@ def apply_spec_to_catalog_entry(
     )
 
 
+def omega3_deaths_scale(cardio_need: float) -> float:
+    """How far the omega-3 trials' ratio of deaths holds at this need, for any product."""
+    return 0.20 + 0.80 * cardio_need
+
+
 def scaled_deaths(item_id: str, scale: float) -> dict[str, float]:
     """The catalog's ratio of deaths and its spread, for a person's own need.
 
@@ -784,16 +789,16 @@ def _float_or_none(value: Any) -> float | None:
 
 # Stands in for a lab nobody measured. LDL is the mean and triglycerides the
 # geometric mean of US adults, 2007-2010 (Carroll et al. 2012, JAMA, PMID
-# 23073951). Judgment: the
-# others take the level from which the model sees nothing to correct. Vitamin D
-# is then replete, which leaves the item 5% of its effect.
+# 23073951). Judgment: the others take the level from which the model sees nothing to
+# correct. Nothing stands in for a level of vitamin D (``vitamin_d_need``).
 REFERENCE_LABS: dict[str, float] = {
     "LDL": 116.0,
     "Triglycerides": 110.0,
-    "Vitamin D": 30.0,
     "eGFR": 80.0,
     "Creatinine": 1.1,
 }
+# In ng/mL. Judgment: from here up, the item keeps 5% of its effect.
+REPLETE_VITAMIN_D = 30.0
 
 
 def lab_or_reference(labs: Mapping[str, Any], name: str) -> float:
@@ -836,14 +841,38 @@ def lipid_need_text(labs: Mapping[str, Any]) -> str:
     return "your lipid need"
 
 
+def vitamin_d_need(labs: Mapping[str, Any]) -> float | None:
+    """How far a measured level is below replete, from 0 to 1. None without a level.
+
+    A level that nobody measured isn't a level without a need.
+    """
+    level = labs.get("Vitamin D")
+    if level is None:
+        return None
+    return clamp((REPLETE_VITAMIN_D - float(level)) / 20.0, 0.0, 1.0)
+
+
+def vitamin_d_deaths(need: float | None) -> dict[str, float]:
+    """The ratio of deaths by the person's need, or the catalog's own without a level.
+
+    The catalog's counts in part, because the trials' people had all kinds of levels
+    (``CatalogEntry.study_of_others``).
+    """
+    if need is None:
+        return {}
+    return scaled_deaths("vitamin_d_2000", 0.05 + 0.95 * need)
+
+
 def vitamin_d_personalization(labs: Mapping[str, Any]) -> str:
     level = labs.get("Vitamin D")
     if level is None:
         return (
-            "Almost fully downweighted because no 25(OH)D level is on record, so "
-            "nothing shows a deficiency to correct."
+            "No 25(OH)D level is on record. So the item keeps the ratio of deaths of 80 "
+            "pooled trials, 0.95 (0.91 to 0.99), and only a share of it counts, drawn evenly "
+            "from 0 to 1, because the effect may depend on the level. With a measured "
+            "level, the estimate goes by that."
         )
-    if float(level) >= REFERENCE_LABS["Vitamin D"]:
+    if float(level) >= REPLETE_VITAMIN_D:
         return (
             f"Almost fully downweighted because your latest 25(OH)D is {level} "
             "ng/mL, already in a replete range."
@@ -1854,8 +1883,8 @@ def latent_protocol_item_draws(
 ) -> np.ndarray:
     """Pair draws, keeping the restored legacy tag ordering in its own cache.
 
-    ``covered_shares`` is what the rest of the stack covers of the item's dose-band
-    charges. The item is then paired by the draws that are left.
+    ``covered_shares`` is what the rest of the stack covers of the parts that the item
+    shares. The item is then paired by the draws that are left.
     """
     if covered_shares:
         return rank_preserving_latent_draws(
@@ -3126,9 +3155,6 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     interval_dose = ex.resolve_interval_dose(
         context.self_reported_routine, exercise_baseline
     )
-    vitamin_d_need = clamp(
-        (30.0 - lab_or_reference(labs, "Vitamin D")) / 20.0, 0.0, 1.0
-    )
     kidney_caution = clamp(
         max(
             (80.0 - lab_or_reference(labs, "eGFR")) / 30.0,
@@ -3233,7 +3259,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "structured_intensity_headroom": round(structured_intensity_headroom, 3),
             "fitness_signal": round(fitness_signal, 3),
             "hiit_headroom": round(hiit_headroom, 3),
-            "vitamin_d_need": round(vitamin_d_need, 3),
+            "vitamin_d_need": _round_or_none(vitamin_d_need(labs), 3),
             "kidney_caution": round(kidney_caution, 3),
         },
     }
@@ -3268,12 +3294,10 @@ def build_specs(
     context = resolve_protocol_context(context)
     sleep_need = baseline["derived"]["sleep_need"]
     cardio_need = baseline["derived"]["cardio_need"]
-    vitamin_d_need = baseline["derived"]["vitamin_d_need"]
     kidney_caution = baseline["derived"]["kidney_caution"]
 
     sleep_multiplier = 0.75 + 0.5 * sleep_need
     cardio_multiplier = 0.20 + 0.80 * cardio_need
-    vitamin_d_multiplier = 0.05 + 0.95 * vitamin_d_need
     eye_multiplier = 0.20
     joint_multiplier = 0.30
     fatigue_multiplier = 0.45
@@ -3322,14 +3346,18 @@ def build_specs(
                 low_qaly=-0.01,
                 high_qaly=0.06,
                 personalization=(
-                    "Modeled almost entirely as quality of life: the value of keeping hair, less the "
-                    f"risk of sexual side effects. {FINASTERIDE_NOTE}"
+                    "It has three parts: the value of keeping hair, the risk of sexual side "
+                    "effects, and the ratio of deaths of the largest trial, 1.02 (0.97 to 1.08), "
+                    "of which only a share counts. The deaths weigh more with age: at 60 they take "
+                    f"back about two thirds of what the hair is worth. {FINASTERIDE_NOTE}"
                 ),
                 rationale=(
-                    "Hair-loss treatment has meaningful psychosocial value for some men, but very little "
-                    "credible mortality effect."
+                    "Hair-loss treatment has meaningful psychosocial value for some men. No trial "
+                    "shows that it prevents deaths."
                 ),
                 sources=(
+                    # The deaths (PCPT).
+                    "https://pubmed.ncbi.nlm.nih.gov/23944298/",
                     "https://pubmed.ncbi.nlm.nih.gov/21806672/",
                     "https://pubmed.ncbi.nlm.nih.gov/37605428/",
                     "https://pubmed.ncbi.nlm.nih.gov/28396101/",
@@ -3579,19 +3607,22 @@ def build_specs(
             ),
             "omega3_clo": StackSpec(
                 item_id="omega3_clo",
-                **scaled_deaths("omega3_clo", cardio_multiplier),
+                **scaled_deaths("omega3_clo", omega3_deaths_scale(cardio_need)),
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=0.0,
                 high_qaly=0.015,
                 personalization=(
-                    "Strongly downweighted because this is a low dose, and scaled by "
-                    f"{lipid_need_text(baseline['labs'])}."
+                    "The ratio of deaths of 24 pooled trials, 0.97 (0.93 to 1.02), scaled down by "
+                    f"{lipid_need_text(baseline['labs'])}. Another omega-3 product has the same "
+                    "effect, and the two count once together."
                 ),
                 rationale=(
                     "The marginal benefit of low-dose cod liver oil looks small at your baseline risk."
                 ),
                 sources=(
+                    # The deaths (Khan 2021).
+                    "https://pubmed.ncbi.nlm.nih.gov/34505026/",
                     "https://pubmed.ncbi.nlm.nih.gov/32722395/",
                     "https://pubmed.ncbi.nlm.nih.gov/24638908/",
                     # Gencer 2021: the atrial-fibrillation harm.
@@ -3643,7 +3674,7 @@ def build_specs(
             ),
             "vitamin_d_2000": StackSpec(
                 item_id="vitamin_d_2000",
-                **scaled_deaths("vitamin_d_2000", vitamin_d_multiplier),
+                **vitamin_d_deaths(baseline["derived"]["vitamin_d_need"]),
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=-0.02,
@@ -3653,6 +3684,9 @@ def build_specs(
                     "Vitamin D looks more like a deficiency correction tool than an additional-optimization tool."
                 ),
                 sources=(
+                    # The deaths, and how they went with the level.
+                    "https://pubmed.ncbi.nlm.nih.gov/37111028/",
+                    "https://pubmed.ncbi.nlm.nih.gov/31405892/",
                     "https://pubmed.ncbi.nlm.nih.gov/37004841/",
                     "https://pubmed.ncbi.nlm.nih.gov/28096125/",
                 ),
@@ -4370,7 +4404,8 @@ def build_additional_specs(
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/30221595/",
                     "https://pubmed.ncbi.nlm.nih.gov/30221597/",
-                    "https://pubmed.ncbi.nlm.nih.gov/30561620/",
+                    # The deaths (14 trials, 2023).
+                    "https://pubmed.ncbi.nlm.nih.gov/38204851/",
                 ),
             ),
             "semaglutide": semaglutide_spec,
@@ -4470,14 +4505,15 @@ def build_additional_specs(
             ),
             "omega3_epa_2g": make_spec(
                 "omega3_epa_2g",
-                **scaled_deaths("omega3_epa_2g", 0.25 + 0.60 * cardio_need),
+                **scaled_deaths("omega3_epa_2g", omega3_deaths_scale(cardio_need)),
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=-0.002,
                 high_qaly=0.02,
                 personalization=(
-                    f"Scaled by {lipid_need_text(baseline['labs'])}, and sharply trimmed because "
-                    "the trials of high doses disagree."
+                    "The same effect on deaths as cod liver oil, because a higher dose hasn't been "
+                    "shown to prevent more: 0.97 (0.93 to 1.02) in 24 pooled trials, scaled down by "
+                    f"{lipid_need_text(baseline['labs'])}. Next to cod liver oil it adds none."
                 ),
                 rationale="Some cardiometabolic plausibility remains, but the incremental value for a healthy adult is modest.",
                 # Trials behind the claim: REDUCE-IT (4 g pure EPA vs mineral
@@ -4485,6 +4521,8 @@ def build_additional_specs(
                 # VITAL (1 g, HR 0.92), Cochrane 2020 (all-cause RR 0.97), and
                 # Gencer 2021 (AF HR 1.49 above 1 g/d).
                 sources=(
+                    # The deaths (Khan 2021).
+                    "https://pubmed.ncbi.nlm.nih.gov/34505026/",
                     "https://pubmed.ncbi.nlm.nih.gov/30415628/",
                     "https://pubmed.ncbi.nlm.nih.gov/33190147/",
                     "https://pubmed.ncbi.nlm.nih.gov/30415637/",
@@ -5242,6 +5280,7 @@ def simulate_structured_qaly(
             carry_over=(
                 catalog_entry.carry_over() if spec.observed_hr is None else None
             ),
+            group=catalog_entry.deaths_group,
         ),
         harm_model=guarded_harm_effects(item_id, catalog_entry.harm_effects),
         interaction_tags=list(catalog_entry.interaction_tags),
@@ -5275,7 +5314,10 @@ def simulate_structured_qaly(
         ),
         active_interaction_tags=active_interaction_tags,
         active_years=resolved.qol_years,
-        random_state=stable_random_seed(item_id, "structured_qaly"),
+        # Items that share one effect on deaths have the same draws of it.
+        random_state=stable_random_seed(
+            catalog_entry.deaths_group or item_id, "structured_qaly"
+        ),
         return_qaly_gains=True,
     )
     direct_harm_qaly = float(
@@ -5922,7 +5964,7 @@ def evaluate_protocol_state(
         QALY_DISCOUNT_RATE,
         context.overlap_mode,
     )
-    covered_shares = interactions.covered_dose_shares(sorted_ids)
+    covered_shares = interactions.covered_shares(sorted_ids)
     draws = np.zeros(N_SIMULATIONS)
     additive_qaly = 0.0
     uncharged_start_qaly = 0.0

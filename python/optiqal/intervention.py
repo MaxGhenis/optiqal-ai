@@ -8,7 +8,17 @@ Reads the packaged YAML intervention definitions under
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Union
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Tuple,
+    Union,
+)
 
 import numpy as np
 import yaml
@@ -217,6 +227,10 @@ class MortalityEffect:
     ramp_up: float = 0
     decay_rate: float = 0
     carry_over: Optional[Distribution] = None
+    # Items with the same group have one effect on deaths between them, each measured
+    # against none of them. A stack counts it once, for as long as any of them is taken
+    # (``covered_deaths``).
+    group: Optional[str] = None
 
     def __post_init__(self) -> None:
         for name in ("onset_delay", "ramp_up", "decay_rate"):
@@ -310,6 +324,10 @@ class HarmEffect:
     # numbers. Then only the mean of each loss counts, and
     # ``harm_annotations.guess_multipliers`` gives the spread.
     guess: Optional[str] = None
+    # Set by a combination (``combination.simulate_combined_qaly``): the years, from one
+    # to another, in which this harm is charged. An item's own harms last as long as the
+    # item is taken.
+    charged_years: Optional[Tuple[float, Optional[float]]] = None
 
     def __post_init__(self) -> None:
         incident_fields = (
@@ -356,6 +374,7 @@ class InteractionRule:
     source: Optional[str] = None
     # As on ``HarmEffect``.
     guess: Optional[str] = None
+    charged_years: Optional[Tuple[float, Optional[float]]] = None
 
     def matches(self, tag_counts: Mapping[str, int]) -> int:
         """How many of these tags count toward the rule."""
@@ -426,6 +445,48 @@ def item_interaction_rules(
     ]
 
 
+def rule_active_years(
+    rule: InteractionRule,
+    members: Iterable[Tuple[Optional[float], Iterable[str]]],
+    outside: Optional[Mapping[str, int]] = None,
+) -> Optional[float]:
+    """How long the members keep a rule set off, or None for life.
+
+    ``members`` are the years for which each one is taken (None for life) and its tags.
+    ``outside`` counts tags from outside the stack: they last as long as the members do.
+    """
+    stops = [
+        (np.inf if years is None else float(years), list(tags))
+        for years, tags in members
+    ]
+    for stop in sorted({years for years, _ in stops}, reverse=True):
+        counts = Counter(outside or {})
+        for years, tags in stops:
+            if years >= stop:
+                counts.update(tags)
+        if rule.is_set_off_by(counts):
+            return None if stop == np.inf else stop
+    return 0.0
+
+
+def covered_deaths(
+    members: Iterable[Tuple[str, Optional[str], Optional[float]]],
+) -> set[str]:
+    """The items whose effect on deaths another member of their group already brings.
+
+    ``members`` are ``(item, group, years taken)``, with None for no group and for life.
+    A group's effect is that of its member who takes longest, or of the first by id. It
+    starts in the first year for all of them, so it leaves nothing for the others.
+    """
+    groups: Dict[str, List[Tuple[float, str]]] = {}
+    for item_id, group, years in members:
+        if group is not None:
+            groups.setdefault(group, []).append(
+                (-np.inf if years is None else -float(years), item_id)
+            )
+    return {item_id for held in groups.values() for _, item_id in sorted(held)[1:]}
+
+
 @dataclass
 class InterventionLineage:
     """Study- and prior-level provenance for an intervention estimate."""
@@ -459,6 +520,9 @@ class Intervention:
     mechanisms: List[MechanismEffect] = field(default_factory=list)
     mortality: Optional[MortalityEffect] = None
     harm_model: List[HarmEffect] = field(default_factory=list)
+    # For how many years it's taken, from now. None: for life. Its effect on deaths and
+    # its harms end then.
+    taken_years: Optional[float] = None
     interaction_tags: List[str] = field(default_factory=list)
     interaction_rules: List[InteractionRule] = field(default_factory=list)
 

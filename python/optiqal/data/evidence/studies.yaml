@@ -695,7 +695,7 @@
   role: transport
   extracted_by: claude-opus-5.6 death ratios 2026-12-25
   verified: 2026-12-25
-  verified_by: scripts/verify_evidence.py against Europe PMC 2026-12-25; second reader pending
+  verified_by: gpt-6.3-astra review lane 2026-12-25; europepmc refetch 2026-12-25
   notes: 'At a mean follow-up of 6.6 years, aspirin was not associated with a lower incidence of all-cause mortality [risk ratio (RR) 0.98, 95% confidence interval (CI) 0.93-1.02; P = 0.30];'
 
 - id: ctt2012_ldl_low_risk_mortality
@@ -709,7 +709,7 @@
   role: transport
   extracted_by: claude-opus-5.6 death ratios 2026-12-25
   verified: 2026-12-25
-  verified_by: scripts/verify_evidence.py against Europe PMC 2026-12-25; second reader pending
+  verified_by: gpt-6.3-astra review lane 2026-12-25; europepmc refetch 2026-12-25
   notes: 'In participants without a history of vascular disease, statins reduced the risks of vascular (RR per 1·0 mmol/L LDL cholesterol reduction 0·85, 95% CI 0·77-0·95) and all-cause mortality (RR 0·91, 95% CI 0·85-0·97), and the proportional reductions were similar by baseline risk.'
 
 - id: manson2019_vital_vitamin_d_mortality
@@ -723,7 +723,7 @@
   role: direct
   extracted_by: claude-opus-5.6 death ratios 2026-12-25
   verified: 2026-12-25
-  verified_by: scripts/verify_evidence.py against Europe PMC 2026-12-25; second reader pending
+  verified_by: Claude (Optiqal coordinating session), 2026-12-25; europepmc refetch 2026-12-25
   notes: 'In the analysis of death from any cause (978 deaths), the hazard ratio was 0.99 (95% CI, 0.87 to 1.12).'
 
 - id: neale2022_dhealth_mortality
@@ -737,7 +737,7 @@
   role: transport
   extracted_by: claude-opus-5.6 death ratios 2026-12-25
   verified: 2026-12-25
-  verified_by: scripts/verify_evidence.py against Europe PMC 2026-12-25; second reader pending
+  verified_by: Claude (Optiqal coordinating session), 2026-12-25; europepmc refetch 2026-12-25
   notes: 'The HR of vitamin D 3 effect on all-cause mortality was 1.04 [95% CI 0·93 to 1·18]; p=0·47)and the HR of vitamin D 3 effect on cardiovascular disease mortality was 0·96 (95% CI 0·72 to 1·28; p=0·77).'
 
 - id: manson2019_vital_omega3_mortality
@@ -751,7 +751,7 @@
   role: direct
   extracted_by: claude-opus-5.6 death ratios 2026-12-25
   verified: 2026-12-25
-  verified_by: scripts/verify_evidence.py against Europe PMC 2026-12-25; second reader pending
+  verified_by: Claude (Optiqal coordinating session), 2026-12-25; europepmc refetch 2026-12-25
   notes: 'In the analysis of death from any cause (978 deaths overall), the hazard ratio was 1.02 (95% CI, 0.90 to 1.15).'
 
 - id: ruizgarcia2023_vitamin_d_mortality
@@ -765,5 +765,5 @@
   role: transport
   extracted_by: claude-opus-5.6 death ratios 2026-12-25
   verified: 2026-12-25
-  verified_by: scripts/verify_evidence.py against Europe PMC 2026-12-25; second reader pending
+  verified_by: gpt-6.3-astra review lane 2026-12-25; europepmc refetch 2026-12-25
   notes: 'Vitamin D supplementation was associated with a lower risk of ACM (OR: 0.95 [95%CI 0.91-0.99] p = 0.013), was close to statistical significance for a lower risk of non-CVM (OR: 0.94 [95%CI 0.87-1.00] p = 0.055), and was not statistically associated with a lower risk of any cardiovascular morbi-mortality outcome.'

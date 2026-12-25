@@ -16,7 +16,12 @@ from .harm_annotations import (
     guard_interaction_rule,
     guess_multipliers,
 )
-from .intervention import HarmEffect, InteractionRule
+from .intervention import (
+    HarmEffect,
+    InteractionRule,
+    covered_deaths,
+    rule_active_years,
+)
 from .lifecycle import get_mortality_rate
 from .profile import Profile, get_baseline_mortality_multiplier
 from .simulate import expected_event_loss, expected_incident_condition_loss
@@ -129,19 +134,17 @@ def _rule_active_years(
 
     Tags from outside the stack count for as long as the items do.
     """
-    stops = []
-    for item_id in item_ids:
-        years = (item_active_years or {}).get(item_id, active_years)
-        tags = getattr(catalog_entries.get(item_id), "interaction_tags", [])
-        stops.append((np.inf if years is None else float(years), tags))
-    for stop in sorted({years for years, _ in stops}, reverse=True):
-        counts = Counter(outside)
-        for years, tags in stops:
-            if years >= stop:
-                counts.update(tags)
-        if rule.is_set_off_by(counts):
-            return None if stop == np.inf else stop
-    return 0.0
+    return rule_active_years(
+        rule,
+        [
+            (
+                (item_active_years or {}).get(item_id, active_years),
+                getattr(catalog_entries.get(item_id), "interaction_tags", []),
+            )
+            for item_id in item_ids
+        ],
+        outside,
+    )
 
 
 def _get_triggered_rules(
@@ -622,6 +625,50 @@ def covered_dose_shares(
     return dict(covered)
 
 
+def covered_deaths_shares(
+    item_ids: List[str],
+    catalog_entries: Dict[str, CatalogEntry],
+    item_active_years: Optional[Mapping[str, float]] = None,
+    active_years: Optional[float] = None,
+) -> Dict[str, Dict[str, float]]:
+    """By item and deaths group, the share of the effect that the stack has already.
+
+    It's all of it for every item but one of a group (``intervention.covered_deaths``).
+    """
+    groups = {
+        item_id: group
+        for item_id in item_ids
+        if (group := getattr(catalog_entries.get(item_id), "deaths_group", None))
+    }
+    covered = covered_deaths(
+        (item_id, group, (item_active_years or {}).get(item_id, active_years))
+        for item_id, group in groups.items()
+    )
+    return {item_id: {groups[item_id]: 1.0} for item_id in covered}
+
+
+def stack_deaths_qaly(
+    item_ids: List[str],
+    item_shared_deaths: Mapping[str, Mapping[str, HarmQaly]],
+    item_active_years: Mapping[str, Optional[float]],
+) -> HarmQaly:
+    """The effects on deaths that items of the stack share, each counted once.
+
+    ``item_shared_deaths`` is what each item has alone, by item and group, as a mean or
+    as draws. Every item needs an entry, an empty one if it shares nothing.
+    ``item_active_years`` is None for an item that is taken for life.
+    """
+    shared = [
+        (item_id, group, deaths)
+        for item_id in item_ids
+        for group, deaths in item_shared_deaths[item_id].items()
+    ]
+    covered = covered_deaths(
+        (item_id, group, item_active_years[item_id]) for item_id, group, _ in shared
+    )
+    return sum((deaths for item_id, _, deaths in shared if item_id not in covered), 0.0)
+
+
 def stack_harm_qaly(
     item_ids: List[str],
     catalog_entries: Dict[str, CatalogEntry],
@@ -685,6 +732,8 @@ def expected_stack_interaction_qaly(
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
     item_dose_band_harms: Optional[Mapping[str, Mapping[str, float]]] = None,
     refund_dose_bands: bool = True,
+    item_shared_deaths: Optional[Mapping[str, Mapping[str, float]]] = None,
+    take_off_shared_deaths: bool = False,
 ) -> Tuple[float, List[dict]]:
     """
     Return expected stack-level interaction QALYs and the details behind them.
@@ -700,6 +749,11 @@ def expected_stack_interaction_qaly(
     band (``dose_band_refund_qaly``). ``refund_dose_bands=False`` is for items that
     are already charged only what the stack doesn't cover. ``extra_tags`` are
     interaction tags from outside the stack.
+
+    ``item_shared_deaths`` are the items' mean gains through an effect on deaths that
+    they share with others, by item and group. Where the stack has that effect already,
+    it's no gain that could overlap. ``take_off_shared_deaths`` is for items whose values
+    are added up with it: then it comes off here.
     """
     survival, discount = stack_exposure(profile, qaly_discount_rate)
     rules = _stack_rules(
@@ -728,6 +782,31 @@ def expected_stack_interaction_qaly(
         )
         harm += refund
         details.extend(refund_details)
+    counted_twice = {
+        (item_id, group): (item_shared_deaths or {}).get(item_id, {}).get(group, 0.0)
+        for item_id, groups in covered_deaths_shares(
+            item_ids, catalog_entries, item_active_years, active_years
+        ).items()
+        for group in groups
+    }
+    if take_off_shared_deaths:
+        for (item_id, group), deaths in sorted(counted_twice.items()):
+            harm -= deaths
+            details.append(
+                {
+                    "id": f"shared_deaths:{group}",
+                    "description": "One effect on deaths, counted once.",
+                    "requires_tags": [],
+                    "matched_tag_count": 1,
+                    "item_ids": [item_id],
+                    "penalty_qaly": -deaths,
+                }
+            )
+    if item_qalys is not None and counted_twice:
+        item_qalys = dict(item_qalys)
+        for (item_id, _), deaths in counted_twice.items():
+            if item_id in item_qalys:
+                item_qalys[item_id] -= max(deaths, 0.0)
     overlap, overlap_details = _expected_benefit_overlap_qaly(
         item_ids=item_ids,
         catalog_entries=catalog_entries,
@@ -752,8 +831,13 @@ def build_stack_interaction_penalty_fn(
     item_qalys: Optional[Dict[str, float]] = None,
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
     item_dose_band_harms: Optional[Mapping[str, Mapping[str, float]]] = None,
+    item_shared_deaths: Optional[Mapping[str, Mapping[str, float]]] = None,
 ):
-    """Create a callable suitable for the greedy portfolio optimizer."""
+    """Create a callable suitable for the greedy portfolio optimizer.
+
+    The optimizer multiplies hazard ratios, so it counts a shared effect on deaths once
+    itself (``combination.stack_mortality_hr``).
+    """
 
     def _penalty(item_ids: List[str]) -> float:
         penalty, _ = expected_stack_interaction_qaly(
@@ -767,6 +851,7 @@ def build_stack_interaction_penalty_fn(
             item_qalys=item_qalys,
             benefit_tag_multipliers=benefit_tag_multipliers,
             item_dose_band_harms=item_dose_band_harms,
+            item_shared_deaths=item_shared_deaths,
         )
         return penalty
 

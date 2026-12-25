@@ -198,64 +198,100 @@ disagree, the registry wins and this document is stale.
 
 ### From randomized trials to an item's ratio of deaths
 
-Where randomized trials have counted deaths, one rule holds for every catalog item, with no
-threshold for significance:
+Where randomized trials have counted deaths, a catalog item takes its ratio from them by one
+rule, with no threshold for significance. What the rule leaves out is listed below.
 
-1. **The study's own ratio, with its interval.** The item takes the newest pool of trials
-   that covers the large ones, or the only trial if there is one. It does so on either side
-   of 1, and whether or not the result is significant. A large trial (10,000 people or
-   more) that came after the pool is added by its precision: the inverse variance of its log
-   ratio.
+1. **The study's own ratio, with its interval.** The item takes the newest systematic review
+   that (a) looked for all randomized trials of the item that counted deaths, in people and
+   at doses like the item's, and (b) holds every trial of 10,000 people or more that was
+   known when it searched. A later trial of that size is added by its precision: the inverse
+   variance of its log ratio. If the figure isn't in the abstract, it's taken from the paper,
+   with its place (`POOLS_FROM_PAPERS` in `optiqal/study_differences.py`). An item without
+   such a review takes its only large trial. The ratio counts on either side of 1, and
+   whether or not the result is significant.
 2. **The usual discount.** The corrections above apply to the log ratio, the same for more
-   deaths as for fewer.
-3. **Other people or another dose.** If the trials' people were clearly different from those
-   the item means, or their dose was more than twice or less than half, the log ratio is also
-   multiplied by a share drawn evenly from 0 to 1, one draw for each simulation. On average
-   that's half.
+   deaths as for fewer. The confounding prior stands for the study's own flaws.
+3. **Other people or another dose.** Where the trials can't say whether their ratio holds for
+   the item's people or dose, the log ratio is also multiplied by a share drawn evenly from 0
+   to 1, one draw for each simulation. On average that's half. That's so if no large trial
+   had people like them or a dose within a factor of 2, or if the pool mixed people in whom
+   the effect should differ, by the way the item works, and didn't show that it's the same in
+   them. A higher average age isn't a reason by itself: the model multiplies the person's own
+   death rate, which goes by age and sex. The share is a judgment. It can't make an effect
+   larger or turn it around.
 4. **Only while it's taken.** The effect runs for the years in which the item is taken, like
-   its other harms and its cost. In the catalog finasteride is taken for 15 years, and the
-   other items below for life.
+   its other harms and its cost, alone and next to other items. In the catalog finasteride is
+   taken for 15 years, and the other items below for life.
 5. **A single trial inside a pool changes no value.** The item's text gives its figures
    where they matter.
 
 | Item | Study that carries the value | A share for other people or dose |
 | --- | --- | --- |
-| Finasteride 1.25 mg | The only large trial, PCPT: [1.02 (0.97 to 1.08)](https://pubmed.ncbi.nlm.nih.gov/23944298/) | Yes: the men were [55 or older and took 5 mg](https://pubmed.ncbi.nlm.nih.gov/12824459/) |
-| Aspirin 81 mg | 11 pooled trials: [0.98 (0.93 to 1.02)](https://pubmed.ncbi.nlm.nih.gov/30561620/) | No: people without vascular disease, as the item means |
-| Omega-3, two items | 45 pooled trials, [0.97 (0.93 to 1.01)](https://pubmed.ncbi.nlm.nih.gov/32114706/), and the later [STRENGTH](https://pmc.ncbi.nlm.nih.gov/articles/PMC7667577/), 1.13 (0.97 to 1.31) at 4 g a day: together 0.98 (0.94 to 1.02) | No: people with and without heart disease, from 0.5 to over 5 g a day, and the effect didn't differ by dose |
-| Vitamin D 2,000 IU | 80 pooled trials: [0.95 (0.91 to 0.99)](https://pubmed.ncbi.nlm.nih.gov/37111028/) | Yes: a mean age of 66, and 69% women |
-| Rosuvastatin 5 mg | Pooled trials in people without vascular disease: [0.91 (0.85 to 0.97)](https://pubmed.ncbi.nlm.nih.gov/22607822/) for each mmol/L less LDL. 5 mg takes off about 1.36, so 0.88 | No |
+| Finasteride 1.25 mg | The only large trial, PCPT: hazard ratio [1.02 (0.97 to 1.08)](https://pubmed.ncbi.nlm.nih.gov/23944298/) | Yes: the men were [55 or older and took 5 mg](https://pubmed.ncbi.nlm.nih.gov/12824459/) |
+| Aspirin 81 mg | 14 pooled trials: risk ratio [0.97 (0.93 to 1.01)](https://pmc.ncbi.nlm.nih.gov/articles/PMC10774080/), under "Other clinical events" | No: the same dose in most trials, people without heart disease, and no change with age, sex or diabetes |
+| Omega-3, two items | 24 pooled trials: rate ratio [0.97 (0.93 to 1.02)](https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/), in the first paragraph of the results. The authors call the certainty low | No: people with and without heart disease, and [Cochrane](https://pmc.ncbi.nlm.nih.gov/articles/PMC7049091/) saw no effect of the dose |
+| Vitamin D 2,000 IU | 80 pooled trials: odds ratio [0.95 (0.91 to 0.99)](https://pubmed.ncbi.nlm.nih.gov/37111028/) | Yes: the effect may depend on the blood level, and the pool didn't compare by it. [Another review](https://pmc.ncbi.nlm.nih.gov/articles/PMC6689821/) found 0.95 (0.90 to 1.01) below 50 nmol/L and 1.04 (0.97 to 1.12) above |
+| Rosuvastatin 5 mg | Pooled trials in people without vascular disease: rate ratio [0.91 (0.85 to 0.97)](https://pubmed.ncbi.nlm.nih.gov/22607822/) for each mmol/L less LDL, and the later trial [HOPE-3](https://pubmed.ncbi.nlm.nih.gov/27040132/), 0.93 (0.81 to 1.08) for 0.90 mmol/L. 5 mg takes off about 1.36, so 0.88 | No |
 
-Two items have a large trial inside their pool that points the other way. For aspirin it's
+These are hazard, risk, rate and odds ratios, each as its paper has it. The model multiplies
+the yearly chance of dying by all of them alike. That's an approximation, most of all for an
+odds ratio and over many years. HOPE-3's ratio is worked out from its [numbers of
+deaths](https://pmc.ncbi.nlm.nih.gov/articles/PMC7590109/) on rosuvastatin and on placebo, 334
+of 6,361 people and 357 of 6,344 (table A3). The paper doesn't print it.
+
+**Two products, one effect.** Both omega-3 items have the ratio of omega-3 against none, and a
+higher dose hasn't been shown to prevent more deaths. So they have one ratio and one prior,
+and a stack with both counts the effect once.
+
+**Large trials that point the other way.** Three pools hold one. For aspirin it's
 [ASPREE](https://pubmed.ncbi.nlm.nih.gov/30221595/), in people of about 70 and older: 1.14
-(1.01 to 1.29). Its authors didn't expect that and ask for caution, and over a
-[longer follow-up](https://pubmed.ncbi.nlm.nih.gov/41043446/) it was 1.06 (0.99 to 1.14). For
-omega-3 it's [VITAL](https://pubmed.ncbi.nlm.nih.gov/30415637/): 1.02 (0.90 to 1.15).
+(1.01 to 1.29). Its authors didn't expect that and ask for caution, and over a [longer
+follow-up](https://pubmed.ncbi.nlm.nih.gov/41043446/) it was 1.06 (0.99 to 1.14). For omega-3
+it's [VITAL](https://pubmed.ncbi.nlm.nih.gov/30415637/): 1.02 (0.90 to 1.15). For vitamin D
+it's [D-Health](https://pubmed.ncbi.nlm.nih.gov/35026158/), in Australians of 60 and older:
+1.04 (0.93 to 1.18).
 
-There are newer pools than some of these. They change little:
+**Newer or larger reviews that don't pass:**
 
-- **Aspirin.** The [review for the US task force](https://pubmed.ncbi.nlm.nih.gov/35471507/) of
-  2022, the newest, has the same ratio: 0.98 (0.93 to 1.03). Its abstract doesn't give it, and
-  the evidence table takes figures from abstracts alone. So the pool of 2019 with that ratio
-  carries the value. [Another pool of 2019](https://pubmed.ncbi.nlm.nih.gov/31196447/), a few
-  months newer, found 0.97 (0.93 to 1.01) in 15 trials.
-- **Omega-3.** A [pool of 2022](https://pubmed.ncbi.nlm.nih.gov/35905212/) without STRENGTH found
-  0.97 (0.92 to 1.03). A [pool of 2023](https://pubmed.ncbi.nlm.nih.gov/39076869/) with STRENGTH
-  and without VITAL found 0.96 (0.89 to 1.04).
-- **Vitamin D.** A [narrower pool](https://pubmed.ncbi.nlm.nih.gov/39525782/) of 2024, of trials
-  that reported heart disease, found 0.96 (0.92 to 1.00).
+- **Omega-3.** A pool of [2022](https://pubmed.ncbi.nlm.nih.gov/35905212/) looked only for
+  people with heart disease or at high risk of it, [another](https://pubmed.ncbi.nlm.nih.gov/35187035/)
+  only for trials of 1,000 people or more, and two of [2022](https://pubmed.ncbi.nlm.nih.gov/36103100/)
+  and [2023](https://pubmed.ncbi.nlm.nih.gov/39076869/) lack large trials (GISSI-Prevenzione and
+  JELIS; VITAL). One of [2024](https://pubmed.ncbi.nlm.nih.gov/39639295/) is of prescription
+  products alone.
+- **Vitamin D.** A pool of [2024](https://pubmed.ncbi.nlm.nih.gov/39525782/) looked for heart
+  disease. It found 0.96 (0.92 to 1.00).
+- **Statins.** The [review for the US task force](https://pubmed.ncbi.nlm.nih.gov/35997724/) of
+  2022 found 0.92 (0.87 to 0.98) for statins as given, and not for each mmol/L less LDL. So it
+  can't say what 5 mg does. The trialists' [update of 2019](https://pubmed.ncbi.nlm.nih.gov/30712900/)
+  has 0.91 (0.88 to 0.93) for each mmol/L, with heart patients in it.
+- **Finasteride.** [Two](https://pubmed.ncbi.nlm.nih.gov/32314009/)
+  [reviews](https://pubmed.ncbi.nlm.nih.gov/32745485/) mix it with dutasteride, and trials with
+  cohorts.
 
-An item that cites cohorts alone may claim less than they found, for example because the
-people who took it were healthier. It may never claim more, or the other way.
+**What the rule leaves out:**
+
+- **Three items** take a ratio of heart events as one of deaths: semaglutide, empagliflozin and
+  cocoa flavanols.
+- **53 items** claim an effect on deaths and cite no study of deaths (`NO_STUDY_OF_DEATHS`).
+- **Items that cite cohorts alone** may claim less than those found, for example because the
+  people who took them were healthier. They may never claim more, or the other way. A cohort of
+  something else than the item carries no claim. Vitamin K2 and magnesium citrate have such
+  cohorts, of food where the item is a capsule, and no effect on deaths.
+- **Six exercise items** count their quality of life for 12 years, and their effect on deaths
+  and their cost for life.
 
 Tests hold this. They fail if an item's ratio or spread isn't the one that its marked study
-gives, and no written reason changes that. Every other ratio that an item cites needs a
-reason for the difference, in `optiqal/study_differences.py`. The list
+gives, and no written reason changes that. They also fail if an item outside these lists claims
+an effect on deaths without a study of deaths from any cause. Every other ratio that an item
+cites needs a reason for the difference, in `optiqal/study_differences.py`. The list
 `optiqal/data/ratchets/known_judgment_atoms.yaml` shows both numbers with it. A reason that is
 missing, empty or left over fails too.
 
-The rule is for the catalog. A personal run scales the ratios of vitamin D and omega-3 to
-the person's own blood values, and has a ratio of its own for the statin and a few others.
+The rule is for the catalog. A personal run scales the ratio of vitamin D to the person's
+measured blood level, and that of omega-3 to the blood fats. Without a measured level, vitamin D
+keeps the catalog's ratio and its share. A personal run has a ratio of its own for the statin
+and a few others.
 
 ## Quality-of-Life Evidence Guarding
 

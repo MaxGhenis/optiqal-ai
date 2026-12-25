@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import optiqal.protocol_ground_up as pg
+import optiqal.study_differences as study_differences_module
 from optiqal import AnalysisConfig, Decision
 from optiqal.analyzer import evaluate_decisions
 from optiqal.catalog import (
@@ -25,8 +26,13 @@ from optiqal.profile import Profile
 from optiqal.ratchets import generate_known_judgment_atoms, write_ratchets
 from optiqal.simulate import simulate_qaly_profile_vectorized
 from optiqal.study_differences import (
+    HEART_EVENTS_AS_DEATHS,
     LATER_TRIALS,
+    NO_STUDY_OF_DEATHS,
+    POOLS_FROM_PAPERS,
     WHY_IT_DIFFERS,
+    PaperFigure,
+    differing_studies,
     how_it_differs,
     ratio_from_studies,
     study_differences,
@@ -39,14 +45,15 @@ STUDIES = {row.id: row for row in load_studies()}
 PCPT = "thompson2013_pcpt_survival"
 # item -> its ratio, the spread of its log, and whether only a share of it counts.
 # By hand: a 95% interval is 3.92 spreads wide. PCPT: (ln 1.08 - ln 0.97) / 3.92 = 0.027.
+# Aspirin: (ln 1.01 - ln 0.93) / 3.92 = 0.021. Omega-3: (ln 1.02 - ln 0.93) / 3.92 = 0.024.
 FROM_TRIALS = {
     FINASTERIDE: (1.02, 0.027, True),
-    ASPIRIN: (0.98, 0.024, False),
-    "omega3_clo": (0.98, 0.020, False),
-    "omega3_epa_2g": (0.98, 0.020, False),
+    ASPIRIN: (0.97, 0.021, False),
+    "omega3_clo": (0.97, 0.024, False),
+    "omega3_epa_2g": (0.97, 0.024, False),
     VITAMIN_D: (0.95, 0.021, True),
-    # 0.91 for each mmol/L, to the power 1.36. Its spread is 1.36 x 0.0337.
-    "statin_5mg": (0.88, 0.046, False),
+    # See ``test_a_later_trial_is_added_by_its_precision``.
+    "statin_5mg": (0.88, 0.042, False),
 }
 
 
@@ -89,11 +96,7 @@ def test_every_difference_has_a_reason_that_a_reader_can_check():
     carries = {
         (i, r.study) for i, rows in found.items() for r in rows if r.carries_the_value
     }
-    assert carries == {
-        ("omega3_clo", "abdelhamid2020_omega3_mortality"),
-        ("omega3_epa_2g", "abdelhamid2020_omega3_mortality"),
-        ("statin_5mg", "ctt2012_ldl_low_risk_mortality"),
-    }
+    assert carries == {("statin_5mg", "ctt2012_ldl_low_risk_mortality")}
 
 
 @pytest.mark.parametrize("reason", [None, "", "  \n"])
@@ -128,7 +131,13 @@ def test_a_reason_for_no_difference_fails():
         # No mark, or one on a study that can't carry it.
         lambda e: {"deaths_study": None},
         lambda e: {"deaths_study": "li2020_glucosamine_mortality"},
-        lambda e: {"deaths_study_steps": 0.5},
+        # The study's ratio for another number of its steps.
+        lambda e: {
+            "hr_observed": round(e.hr_observed**2, 2),
+            "log_sd": round(2 * e.log_sd, 3),
+        },
+        # A share without a reason.
+        lambda e: {"study_of_others": " "},
     ],
 )
 def test_no_reason_excuses_another_ratio(item_id, change, tmp_path, monkeypatch):
@@ -177,16 +186,90 @@ def test_an_item_with_cohorts_alone_may_claim_less_and_never_more(claimed, fails
     assert bool(wrong_ratios({item_id: entry})) is fails
 
 
+def test_an_item_can_not_claim_an_effect_on_deaths_from_a_study_of_something_else():
+    """A study of heart deaths, and a cohort of the nutrient in food."""
+    aspree = STUDIES["mcneil2018_aspree_mortality"]
+    row = replace(aspree, endpoint="cardiovascular_mortality")
+    entry = replace(CATALOG["statin_5mg"], study_ids=[row.id], deaths_study=None)
+    claim = "without a study of it"
+    assert claim in wrong_ratios({entry.id: entry}, [row])[entry.id]
+    assert claim in wrong_ratios({entry.id: entry}, [])[entry.id]
+    assert wrong_ratios({entry.id: replace(entry, hr_observed=1.0)}, [row]) == {}
+    k2 = CATALOG["vitamin_k2"]
+    assert (k2.hr_observed, k2.has_direct_mortality_effect) == (1.0, False)
+    claims = replace(k2, hr_observed=0.92, has_direct_mortality_effect=True)
+    assert claim in wrong_ratios({k2.id: claims})[k2.id]
+
+
+def test_the_items_that_the_rule_leaves_out_are_listed_by_name(monkeypatch):
+    """Those, and no others."""
+    listed = HEART_EVENTS_AS_DEATHS | NO_STUDY_OF_DEATHS
+    assert not HEART_EVENTS_AS_DEATHS & NO_STUDY_OF_DEATHS
+    for name in ("HEART_EVENTS_AS_DEATHS", "NO_STUDY_OF_DEATHS"):
+        monkeypatch.setattr(study_differences_module, name, frozenset())
+    wrong = wrong_ratios()
+    assert set(wrong) == listed
+    assert all("without a study of it" in why for why in wrong.values())
+    for item_id in HEART_EVENTS_AS_DEATHS:
+        (study_id,) = CATALOG[item_id].study_ids
+        assert STUDIES[study_id].endpoint != "all_cause_mortality"
+
+
+def test_an_interval_counts_at_its_own_level():
+    """A 99% interval is 5.15 spreads wide."""
+    row = STUDIES[PCPT]
+    _, narrow = ratio_from_studies(row)
+    wide = replace(row, estimate=replace(row.estimate, ci_level=0.99))
+    assert narrow == pytest.approx(math.log(1.08 / 0.97) / 3.92, rel=1e-3)
+    assert ratio_from_studies(wide)[1] == pytest.approx(
+        math.log(1.08 / 0.97) / 5.152, rel=1e-3
+    )
+    # So such a study's spread isn't that of a 95% one.
+    assert wrong_ratios({FINASTERIDE: CATALOG[FINASTERIDE]}, [wide])
+
+
+def test_a_difference_of_a_hundredth_needs_a_reason():
+    """Studies report two decimals."""
+    row = replace(
+        STUDIES["anderson2016_pde5_mortality"],
+        estimate=StudyEstimate("HR", 1.01, 0.9, 1.1),
+    )
+    item_id = "glucosamine_sulfate_750"
+    for ratio, differs in ((1.0, True), (1.01, False), (1.014, False), (1.02, True)):
+        entry = replace(CATALOG[item_id], hr_observed=ratio, study_ids=[row.id])
+        assert bool(differing_studies(entry, {row.id: row})) is differs
+
+
 def test_a_later_trial_is_added_by_its_precision():
-    """By hand: weights 1 / 0.02105^2 = 2,257 and 1 / 0.07666^2 = 170."""
-    pool = STUDIES["abdelhamid2020_omega3_mortality"]
-    ratio, spread = ratio_from_studies(pool, later=LATER_TRIALS["omega3_clo"])
-    log_ratio = (2_257 * math.log(0.97) + 170 * math.log(1.13)) / (2_257 + 170)
-    assert ratio == pytest.approx(math.exp(log_ratio), abs=1e-4)
-    assert spread == pytest.approx((2_257 + 170) ** -0.5, abs=1e-4)
-    interval = [ratio * math.exp(side * 1.96 * spread) for side in (-1, 1)]
-    assert interval == pytest.approx([0.94, 1.02], abs=0.005)
-    assert ratio_from_studies(pool)[0] == pytest.approx(0.97)
+    """The statin by hand, for each mmol/L.
+
+    CTT: ln 0.91 = -0.0943, spread 0.0337, weight 881. HOPE-3, over 0.90 mmol/L: -0.0806,
+    spread 0.0734 / 0.90 = 0.0815, weight 150. Together -0.0923 and 0.0311.
+    """
+    pool = STUDIES["ctt2012_ldl_low_risk_mortality"]
+    (hope3,) = LATER_TRIALS["statin_5mg"]
+    ratio, spread = ratio_from_studies(pool, later=[hope3])
+    assert (ratio, spread) == pytest.approx((math.exp(-0.0923), 0.0311), abs=1e-4)
+    assert ratio_from_studies(pool, 1.36, [hope3]) == pytest.approx(
+        (0.882, 0.0424), abs=1e-4
+    )
+    assert ratio_from_studies(pool)[0] == pytest.approx(0.91)
+    # The paper's table gives the deaths, and the ratio is worked out from them.
+    risk_ratio = (334 / 6_361) / (357 / 6_344)
+    log_sd = math.sqrt(1 / 334 - 1 / 6_361 + 1 / 357 - 1 / 6_344)
+    worked_out = [risk_ratio * math.exp(side * 1.96 * log_sd) for side in (-1, 0, 1)]
+    assert worked_out == pytest.approx(
+        [hope3.ci_low, hope3.value, hope3.ci_high], abs=0.005
+    )
+
+
+def test_a_pool_whose_figure_is_in_the_paper_can_carry_the_value(monkeypatch):
+    assert set(POOLS_FROM_PAPERS) == {
+        CATALOG[i].deaths_study for i in (ASPIRIN, "omega3_clo", "omega3_epa_2g")
+    }
+    figure = PaperFigure("x", "risk ratio", 0.90, 0.80, 1.01, "https://x", "Table 1")
+    monkeypatch.setitem(POOLS_FROM_PAPERS, CATALOG[ASPIRIN].deaths_study, figure)
+    assert set(wrong_ratios()) == {ASPIRIN}
 
 
 def test_the_share_for_other_people_is_in_the_list_of_judgments():
@@ -468,15 +551,23 @@ def test_the_personal_share_goes_with_the_catalogs_own_ratio(personal, monkeypat
 
     assert share(FINASTERIDE) == CATALOG[FINASTERIDE].carry_over() is not None
     assert share(FINASTERIDE, observed_hr=0.9) is None
-    # Vitamin D's ratio is scaled by the person's own level instead.
+    # A measured level of vitamin D scales the ratio instead.
     assert share(VITAMIN_D) is None
+    assert share(VITAMIN_D, observed_hr=None, log_sd=None) is not None
 
 
 # ---------------------------------------------------------------------------
 # What the public calculator can say about the items that changed
 # ---------------------------------------------------------------------------
 
-CHANGED = (FINASTERIDE, ASPIRIN, VITAMIN_D, "omega3_clo", "omega3_epa_2g")
+CHANGED = (
+    FINASTERIDE,
+    ASPIRIN,
+    VITAMIN_D,
+    "omega3_clo",
+    "omega3_epa_2g",
+    "vitamin_k2",
+)
 REQUEST = {
     "profile": {
         "age": 72,

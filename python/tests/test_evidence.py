@@ -26,6 +26,7 @@ from optiqal.evidence import (
     number_appears,
     text_digest,
 )
+from optiqal.study_differences import LATER_TRIALS, POOLS_FROM_PAPERS
 from scripts import verify_evidence
 
 PYTHON_ROOT = Path(__file__).resolve().parents[1]
@@ -462,8 +463,8 @@ def test_canonical_text_keeps_bare_comparison_operators():
 
 # Each committed batch: (extractor, independent verifier). The 2026-11-29
 # batch (one row) was re-fetched and checked by the unit's review lane, not
-# by the lane that extracted it. For the 2026-12-25 batch (six rows) the script
-# found each quote in its abstract. A second reader hasn't read them yet.
+# by the lane that extracted it. The 2026-12-25 batch (six rows) had two readers, three
+# rows each, neither of which had extracted them.
 VERIFIED_BATCHES = {
     "gpt-5.6-sol lane 2026-09-04": (
         "claude-opus-5 review lane 2026-09-04; europepmc refresh 2026-09-04"
@@ -472,18 +473,44 @@ VERIFIED_BATCHES = {
         "claude-opus-5.5 review lane 2026-11-29; "
         "pubmed efetch and europepmc refetch 2026-11-29"
     ),
-    "claude-opus-5.6 death ratios 2026-12-25": (
-        "scripts/verify_evidence.py against Europe PMC 2026-12-25; "
-        "second reader pending"
-    ),
+}
+DEATH_RATIOS = "claude-opus-5.6 death ratios 2026-12-25"
+DEATH_RATIO_READERS = {
+    "gpt-6.3-astra review lane 2026-12-25; europepmc refetch 2026-12-25": {
+        "ctt2012_ldl_low_risk_mortality",
+        "mahmoud2019_aspirin_primary_mortality",
+        "ruizgarcia2023_vitamin_d_mortality",
+    },
+    "Claude (Optiqal coordinating session), 2026-12-25; europepmc refetch 2026-12-25": {
+        "manson2019_vital_omega3_mortality",
+        "manson2019_vital_vitamin_d_mortality",
+        "neale2022_dhealth_mortality",
+    },
 }
 
 
 def test_every_committed_row_carries_its_verifier():
+    read_by: dict[str, set[str]] = {}
     for row in load_studies():
-        assert row.extracted_by in VERIFIED_BATCHES, row.id
-        assert row.verified_by == VERIFIED_BATCHES[row.extracted_by], row.id
         assert row.verified_by.split(";")[0] != row.extracted_by, row.id
+        assert "pending" not in row.verified_by, row.id
+        if row.extracted_by == DEATH_RATIOS:
+            read_by.setdefault(row.verified_by, set()).add(row.id)
+        else:
+            assert row.verified_by == VERIFIED_BATCHES[row.extracted_by], row.id
+    assert read_by == DEATH_RATIO_READERS
+
+
+def test_every_figure_from_a_paper_has_its_place_and_a_reader():
+    """The script reads abstracts alone, so nothing else checks these."""
+    figures = [*POOLS_FROM_PAPERS.values(), *sum(LATER_TRIALS.values(), ())]
+    assert len(figures) == 3
+    for figure in figures:
+        assert figure.ci_low < figure.value < figure.ci_high
+        assert figure.where and figure.source.startswith("https://"), figure.name
+        assert figure.read_by == "Claude (Optiqal coordinating session), 2026-12-25"
+    ids = {row.id for row in load_studies()}
+    assert not ids & set(POOLS_FROM_PAPERS)
 
 
 def test_committed_evidence_fixture_passes_cli_check():

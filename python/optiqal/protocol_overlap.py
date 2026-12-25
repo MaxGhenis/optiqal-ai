@@ -14,6 +14,7 @@ from .profile import Profile
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 from .sleep_overlap import SleepOverlapEvaluator
 from .stack_interactions import (
+    covered_deaths_shares,
     covered_dose_shares,
     expected_stack_interaction_qaly,
     guessed_rule_spread,
@@ -59,13 +60,16 @@ class ProtocolInteractionEvaluator:
         self._profile = profile
         self._discount_rate = discount_rate
         self._active_years = MappingProxyType(dict(item_active_years))
-        self._dose_band_ids = frozenset(
+        dose_band_ids = frozenset(
             item_id
             for item_id, entry in CATALOG.items()
             if any(harm.dose_band_group is not None for harm in entry.harm_effects)
         )
+        self._sharing_ids = dose_band_ids.union(
+            item_id for item_id, entry in CATALOG.items() if entry.deaths_group
+        )
         catalog = dict(CATALOG)
-        for item_id in self._dose_band_ids:
+        for item_id in dose_band_ids:
             entry = catalog[item_id]
             catalog[item_id] = replace(
                 entry, harm_effects=tuple(deepcopy(entry.harm_effects))
@@ -74,6 +78,14 @@ class ProtocolInteractionEvaluator:
             item_id: {
                 group: float(np.mean(charge))
                 for group, charge in estimate["_qaly_draws"].dose_band_charges.items()
+            }
+            for item_id, estimate in estimates_by_id.items()
+            if "_qaly_draws" in estimate
+        }
+        self.shared_deaths = {
+            item_id: {
+                group: float(np.mean(deaths))
+                for group, deaths in estimate["_qaly_draws"].shared_deaths.items()
             }
             for item_id, estimate in estimates_by_id.items()
             if "_qaly_draws" in estimate
@@ -143,27 +155,38 @@ class ProtocolInteractionEvaluator:
         """The entry whose tags order the item's draws in the legacy mode."""
         return self._catalog[item_id] if self.mode == "legacy_rank_retention" else None
 
-    def covered_dose_shares(
-        self, item_ids: list[str]
-    ) -> Mapping[str, Mapping[str, float]]:
-        """Read-only, and worked out once for each set of items with a dose band."""
-        banded = tuple(sorted(self._dose_band_ids.intersection(item_ids)))
-        if banded not in self._covered:
-            shares = covered_dose_shares(
-                list(banded),
+    def covered_shares(self, item_ids: list[str]) -> Mapping[str, Mapping[str, float]]:
+        """By item and group, the share of a dose band's harm or of an effect on deaths
+        that the rest of the state brings.
+
+        Read-only, and worked out once for each set of items that share something.
+        """
+        sharing = tuple(sorted(self._sharing_ids.intersection(item_ids)))
+        if sharing not in self._covered:
+            harms = covered_dose_shares(
+                list(sharing),
                 self._catalog,
                 self._profile,
                 *stack_exposure(self._profile, self._discount_rate),
                 item_active_years=self._active_years,
             )
-            self._covered[banded] = MappingProxyType(
-                {item_id: MappingProxyType(share) for item_id, share in shares.items()}
+            deaths = covered_deaths_shares(
+                list(sharing), self._catalog, self._active_years
             )
-        return self._covered[banded]
+            self._covered[sharing] = MappingProxyType(
+                {
+                    item_id: MappingProxyType(
+                        {**harms.get(item_id, {}), **deaths.get(item_id, {})}
+                    )
+                    for item_id in sharing
+                    if item_id in harms or item_id in deaths
+                }
+            )
+        return self._covered[sharing]
 
     def shared_qaly(self, item_ids: list[str]) -> float:
         """``evaluate`` for items whose draws leave out what the stack covers."""
-        return self.evaluate(item_ids, details=False, refund_dose_bands=False)[0]
+        return self.evaluate(item_ids, details=False, added_up_whole=False)[0]
 
     def shared_draws(self, item_ids: list[str], n_draws: int) -> np.ndarray:
         """``shared_qaly`` in each draw: a rule that is a guess has its spread."""
@@ -178,12 +201,13 @@ class ProtocolInteractionEvaluator:
         return np.full(n_draws, self.shared_qaly(item_ids)) + spread
 
     def charged_qaly(self, item_ids: list[str]) -> float:
-        """``shared_qaly`` and the average dose-band charges, each exposure once."""
-        covered = self.covered_dose_shares(item_ids)
+        """``shared_qaly`` and the averages of what items share, each counted once."""
+        covered = self.covered_shares(item_ids)
         return self.shared_qaly(item_ids) + sum(
-            (1.0 - covered.get(item_id, {}).get(group, 0.0)) * charge
+            (1.0 - covered.get(item_id, {}).get(group, 0.0)) * part
             for item_id in item_ids
-            for group, charge in self.dose_band_harms.get(item_id, {}).items()
+            for parts in (self.dose_band_harms, self.shared_deaths)
+            for group, part in parts.get(item_id, {}).items()
         )
 
     def evaluate(
@@ -191,8 +215,13 @@ class ProtocolInteractionEvaluator:
         item_ids: list[str],
         *,
         details: bool = True,
-        refund_dose_bands: bool = True,
+        added_up_whole: bool = True,
     ) -> tuple[float, list[dict]]:
+        """What the items' own values, added up, count wrongly, and the details.
+
+        ``added_up_whole=False`` is for items whose draws leave out what the rest of the
+        state brings already.
+        """
         value, rows = expected_stack_interaction_qaly(
             item_ids=item_ids,
             catalog_entries=self._catalog,
@@ -201,7 +230,9 @@ class ProtocolInteractionEvaluator:
             item_active_years=self._active_years,
             item_qalys=self.item_qalys,
             item_dose_band_harms=self.dose_band_harms,
-            refund_dose_bands=refund_dose_bands,
+            refund_dose_bands=added_up_whole,
+            item_shared_deaths=self.shared_deaths,
+            take_off_shared_deaths=added_up_whole,
         )
         if self.sleep is not None:
             if details:
