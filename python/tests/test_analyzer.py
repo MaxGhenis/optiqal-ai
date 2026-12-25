@@ -473,13 +473,15 @@ class TestAnalyze:
         assert alone["harm_qaly"] == rows[clo]["direct_harm_qaly"] < 0.0
         added, _ = decide("add", clo, [epa])
         assert added["harm_qaly"] == pytest.approx(0.0, abs=1e-12)
+        # Its effect on deaths is there already too, so only its quality of life is new.
+        assert added["mort_qaly"] == pytest.approx(0.0, abs=1e-12) != alone["mort_qaly"]
         assert added["total_qaly"] == pytest.approx(
-            alone["total_qaly"] - alone["harm_qaly"], abs=1e-12
+            alone["total_qaly"] - alone["harm_qaly"] - alone["mort_qaly"], abs=1e-12
         )
         assert added["net_value"] == pytest.approx(
             added["total_qaly"] * config.wtp - added["total_cost"]
         )
-        # Nor does one with a mortality effect of its own, which changes the charge.
+        # Nor does one with another effect on deaths, which counts and changes the charge.
         longer = Decision(type="add", item_id=clo, label=clo, override_hr=0.9)
         (row,) = analyze(
             config, current_stack=[epa], decisions=[longer], catalog_entries=entries
