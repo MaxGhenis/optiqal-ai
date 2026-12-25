@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Literal, Mapping, Optional
 import numpy as np
 
 from . import exercise as _exercise
+from .bundles import BUNDLES, Bundle
 from .confounding import (
     CATEGORY_PRIORS,
     INTERVENTION_PRIORS,
@@ -150,8 +151,8 @@ class InsuranceContext:
         sticker * [(1 - p_denied) * cost_share + p_denied * 1.0]
 
     i.e. a covered claim costs ``cost_share`` of sticker, and a denied one
-    reverts to full retail. Items outside ``COVERABLE_TIERS`` always cost
-    sticker.
+    reverts to full retail. Items outside ``COVERABLE_TIERS`` and items without a
+    coverage estimate (outlook ``na``) always cost sticker.
 
     ``denial_rate`` is a modelling prior, not a measured statistic. No payer
     publishes prior-authorization denial rates by coverage outlook, so these
@@ -161,32 +162,52 @@ class InsuranceContext:
     needs prior authorization sometimes fails it.
     """
 
-    name: str = "uninsured"
+    name: str = "unnamed_plan"
     cost_share: float = 1.0
-    denial_rate: Mapping[str, float] = field(
-        default_factory=lambda: {
-            "likely": 0.15,
-            "mixed": 0.50,
-            "unlikely": 0.85,
-            "na": 1.00,
-        }
+    # A mapping may be given. It is kept as sorted pairs, which nothing can change.
+    denial_rate: Mapping[str, float] | tuple[tuple[str, float], ...] = (
+        ("likely", 0.15),
+        ("mixed", 0.50),
+        ("na", 1.00),
+        ("unlikely", 0.85),
     )
+
+    def __post_init__(self) -> None:
+        rates = dict(self.denial_rate)
+        if not rates.keys() <= {"likely", "mixed", "unlikely", "na"}:
+            # The plan is private, so the error doesn't repeat what was given.
+            raise ValueError("denial_rate has a name that is no coverage outlook")
+        object.__setattr__(self, "denial_rate", tuple(sorted(rates.items())))
+        shares = {"cost_share": self.cost_share}
+        shares.update({f"denial_rate[{key!r}]": rate for key, rate in rates.items()})
+        for name, value in shares.items():
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not 0.0 <= value <= 1.0
+            ):
+                # The plan is private, so the error doesn't repeat the value.
+                raise ValueError(f"{name} must be a share from 0 to 1")
 
     def patient_cost(self, sticker: float, access: AccessProfile) -> float:
         """Expected annual out-of-pocket cost for an item at ``sticker``."""
         if sticker <= 0:
             return 0.0
-        if access.tier not in COVERABLE_TIERS:
+        if access.tier not in COVERABLE_TIERS or access.coverage_outlook == "na":
             return float(sticker)
-        p_denied = float(self.denial_rate.get(access.coverage_outlook, 1.0))
-        p_denied = min(max(p_denied, 0.0), 1.0)
+        p_denied = float(dict(self.denial_rate).get(access.coverage_outlook, 1.0))
         share = (1.0 - p_denied) * float(self.cost_share) + p_denied
         return float(sticker) * share
 
 
-#: Nobody's coverage. Every price is retail. This reproduces the model's
-#: behaviour before insurance was represented at all, so it is the default.
-UNINSURED = InsuranceContext(name="uninsured", cost_share=1.0)
+def cash_price_plan() -> InsuranceContext:
+    """A plan that pays nothing, so every price is retail; a new one on each call."""
+    return InsuranceContext(name="cash_price", cost_share=1.0)
+
+
+#: The default. A published run doesn't use this one, which every caller can reach,
+#: but one that it makes for itself.
+UNINSURED = cash_price_plan()
 
 #: DC Medicaid managed care. DHCF states there is no cost sharing for
 #: beneficiaries enrolled in Medicaid managed care, so a covered claim costs
@@ -610,8 +631,8 @@ class CatalogEntry:
     study_quality: Optional[str] = None
     # Optional allocation of bundled cost. When this item is packaged inside a
     # larger bundle (e.g. Blueprint Essential Capsules), ``bundle_cost_share``
-    # is the dollar amount attributed to this item per year. The sim uses
-    # ``effective_annual_cost()`` so $0 bundled items no longer free-ride.
+    # is the dollar amount attributed to this item per year.
+    # ``effective_annual_cost()`` reads it when the item has no other price.
     bundle_cost_share: float = 0.0
     bundle_id: Optional[str] = None
     # A yearly quality-of-life loss kept apart from ``qol_annual`` so it takes
@@ -741,21 +762,25 @@ class CatalogEntry:
         self,
         insurance: Optional["InsuranceContext"] = None,
     ) -> float:
-        """Dollar cost attributed to this item, including any bundle allocation.
+        """This item's yearly price, or its share of the product it comes in.
 
-        Bundled catalog items historically declared ``annual_cost=0`` because
-        their price was absorbed by the bundle (e.g. Blueprint Essentials).
-        That understated true cost. When ``bundle_cost_share`` is set, it is
-        added to ``annual_cost`` so $/QALY reflects the real marginal spend.
+        An item with a price of its own is bought on its own and pays only
+        that. One without (``annual_cost=0``) is free, or it comes inside a product
+        and ``bundle_cost_share`` is its part of the product's price: right for
+        comparing items, not for adding them up. A set of items pays for the
+        whole product once (``bundles.purchase_cost``).
 
-        ``insurance`` converts that sticker price into expected out-of-pocket
-        cost via ``access_profile``. Omitting it prices everything at retail,
-        which is what this model did before insurance was represented.
+        ``insurance`` converts the sticker price into expected out-of-pocket
+        cost via ``access_profile``. Omitting it prices everything at retail.
         """
-        sticker = float(self.annual_cost) + float(self.bundle_cost_share)
+        sticker = float(self.annual_cost) or float(self.bundle_cost_share)
         if insurance is None:
             return sticker
         return insurance.patient_cost(sticker, self.access_profile)
+
+    def shared_product(self) -> Optional[Bundle]:
+        """The product this item has to be bought in; None if sold on its own."""
+        return None if self.annual_cost else BUNDLES.get(self.bundle_id or "")
 
     def _effective_sleep_component_relief(
         self,
@@ -2992,7 +3017,7 @@ _add(
     )
 )
 # -------------------------------------------------------------------------
-# Blueprint Longevity Mix actives (1 scoop = 14.8 g, ~$537/yr, 30 servings).
+# Blueprint Longevity Mix actives (1 scoop = 14.8 g, ~$596/yr, 30 servings).
 # Added so the Mix can be modeled as a bundle AND ingredient-by-ingredient.
 # Every prior traces to a cited source (see notes/sources). Where the
 # longevity/mortality evidence is animal-only or biomarker-only, hr_observed is
@@ -3525,49 +3550,43 @@ STUDY_IDS_BY_ID: Dict[str, List[str]] = {
 }
 
 # Bundle cost allocation. Each tuple is (bundle_id, annual_dollar_share).
-# Prices approximate current Blueprint subscription pricing, allocated evenly
-# across the Optiqal-tracked constituent ingredients. Prior to this
-# annotation, bundled items had annual_cost=0 and inflated their $/QALY.
+# Each product's shares sum to its price in ``bundles.BUNDLES``.
 BUNDLE_ALLOCATIONS: Dict[str, tuple[str, float]] = {
-    # Blueprint Essential Capsules subscription: ~$480/yr across 9 tracked
-    # constituents → ~$53.33/yr each. Vitamin D belongs here (2000 IU per
+    # Blueprint Essential Capsules: $596/yr split evenly across 9 tracked
+    # constituents → about $66.22/yr each. Vitamin D belongs here (2000 IU per
     # serving) rather than carrying a standalone bottle cost.
-    "fisetin_100": ("blueprint_essential_capsules", 53.33),
-    "spermidine_10": ("blueprint_essential_capsules", 53.33),
-    "nr_300": ("blueprint_essential_capsules", 53.33),
-    "ubiquinol_50": ("blueprint_essential_capsules", 53.33),
-    "lithium_1mg_orotate": ("blueprint_essential_capsules", 53.33),
-    "boron_3": ("blueprint_essential_capsules", 53.33),
-    "broccoli_seed_200": ("blueprint_essential_capsules", 53.33),
-    "luteolin_100": ("blueprint_essential_capsules", 53.33),
-    "vitamin_d_2000": ("blueprint_essential_capsules", 53.33),
-    # Blueprint Advanced Antioxidants: ~$180/yr across 4 tracked items → $45
+    "fisetin_100": ("blueprint_essential_capsules", 596 / 9),
+    "spermidine_10": ("blueprint_essential_capsules", 596 / 9),
+    "nr_300": ("blueprint_essential_capsules", 596 / 9),
+    "ubiquinol_50": ("blueprint_essential_capsules", 596 / 9),
+    "lithium_1mg_orotate": ("blueprint_essential_capsules", 596 / 9),
+    "boron_3": ("blueprint_essential_capsules", 596 / 9),
+    "broccoli_seed_200": ("blueprint_essential_capsules", 596 / 9),
+    "luteolin_100": ("blueprint_essential_capsules", 596 / 9),
+    "vitamin_d_2000": ("blueprint_essential_capsules", 596 / 9),
+    # Blueprint Advanced Antioxidants: $596/yr across 4 tracked items → $149
     # each. K2 (MK-4 5mg + MK-7 0.6mg per serving) is in this capsule too.
-    "astaxanthin_12": ("blueprint_advanced_antioxidants", 45.0),
-    "lutein_zeaxanthin": ("blueprint_advanced_antioxidants", 45.0),
-    "lycopene_15": ("blueprint_advanced_antioxidants", 45.0),
-    "vitamin_k2": ("blueprint_advanced_antioxidants", 45.0),
-    # Blueprint Longevity Mix: 1 scoop (14.8 g) = ~$537/yr across 11 actives.
-    # Shares are allocated in proportion to each active's dose (mg) so they sum
-    # to the real $537 retail price (total dose 9920 mg). Reused items
-    # (creatine, taurine, glycine, vitamin C, HA) get their Mix-attributable
-    # share here; their standalone annual_cost models the separate unbundled
-    # product they could also be bought as.
-    "caakg_2000": ("blueprint_longevity_mix", 108.0),
-    "taurine_500_topup": ("blueprint_longevity_mix", 81.0),
-    "creatine_5g": ("blueprint_longevity_mix", 135.0),
-    "glycine_2g": ("blueprint_longevity_mix", 65.0),
-    "l_lysine_1000": ("blueprint_longevity_mix", 54.0),
-    "glucosamine_sulfate_750": ("blueprint_longevity_mix", 41.0),
-    "glutathione_250": ("blueprint_longevity_mix", 14.0),
-    "hyaluronic_acid_120": ("blueprint_longevity_mix", 6.0),
-    "l_theanine_200": ("blueprint_longevity_mix", 11.0),
-    "magnesium_citrate_150": ("blueprint_longevity_mix", 8.0),
-    "vitamin_c_500_extra": ("blueprint_longevity_mix", 14.0),
-    # Blueprint NAC+Ginger+Curcumin: one capsule, ~$329/yr, split
-    # across its three tracked actives. Pricing NAC and curcumin as standalone
-    # bottles made each of them look individually cost-saving to drop, which is
-    # not possible while the capsule stays in the stack.
+    "astaxanthin_12": ("blueprint_advanced_antioxidants", 149.0),
+    "lutein_zeaxanthin": ("blueprint_advanced_antioxidants", 149.0),
+    "lycopene_15": ("blueprint_advanced_antioxidants", 149.0),
+    "vitamin_k2": ("blueprint_advanced_antioxidants", 149.0),
+    # Blueprint Longevity Mix: 1 scoop (14.8 g) = $596/yr across 11 actives, in
+    # proportion to each one's dose (9920 mg in all). Creatine, taurine, glycine
+    # and vitamin C have a price of their own, for the separate product they are
+    # also sold as, and that is what they cost.
+    "caakg_2000": ("blueprint_longevity_mix", 596 * 2000 / 9920),
+    "taurine_500_topup": ("blueprint_longevity_mix", 596 * 1500 / 9920),
+    "creatine_5g": ("blueprint_longevity_mix", 596 * 2500 / 9920),
+    "glycine_2g": ("blueprint_longevity_mix", 596 * 1200 / 9920),
+    "l_lysine_1000": ("blueprint_longevity_mix", 596 * 1000 / 9920),
+    "glucosamine_sulfate_750": ("blueprint_longevity_mix", 596 * 750 / 9920),
+    "glutathione_250": ("blueprint_longevity_mix", 596 * 250 / 9920),
+    "hyaluronic_acid_120": ("blueprint_longevity_mix", 596 * 120 / 9920),
+    "l_theanine_200": ("blueprint_longevity_mix", 596 * 200 / 9920),
+    "magnesium_citrate_150": ("blueprint_longevity_mix", 596 * 150 / 9920),
+    "vitamin_c_500_extra": ("blueprint_longevity_mix", 596 * 250 / 9920),
+    # Blueprint NAC+Ginger+Curcumin: one capsule, ~$329/yr, split evenly across
+    # its three tracked actives.
     "nac_1200": ("blueprint_nac_ginger_curcumin", 109.67),
     "curcumin_250": ("blueprint_nac_ginger_curcumin", 109.67),
     "ginger_400": ("blueprint_nac_ginger_curcumin", 109.66),
@@ -4700,8 +4719,8 @@ def simulate_catalog_entry(
     """Simulate one catalog entry: its row and its QALY draws.
 
     This is the per-entry body of ``simulate_catalog``, and the decision
-    analyzer calls it too, so a decision without overrides reproduces the
-    catalog row exactly. The draws' ``net()`` is the per-simulation total QALY
+    analyzer calls it too, so a decision without overrides has the catalog
+    row's effects exactly. The draws' ``net()`` is the per-simulation total QALY
     change: the mortality-and-harm draws of the vectorized simulation plus the
     QoL-effect draws plus the (deterministic) sleep QoL. ``total_qaly`` is
     their mean, and ``p_benefit``, ``p_harm``, the 95% interval (``ci_low``,
@@ -4819,15 +4838,30 @@ def simulate_catalog_entry(
     draws = draws.plus(qol_draws).plus(sleep_qol_qaly)
     total_fields = total_qaly_fields(draws.net())
     total_qaly = total_fields["total_qaly"]
-    # Survival-weighted discounted cost. Uses effective_annual_cost so
-    # bundled items (NR, ubiquinol, astaxanthin, etc.) get their allocated
-    # share of the Blueprint Essentials bundle price instead of free-riding.
+    # Survival-weighted discounted cost. An item sold only inside a product
+    # (NR, ubiquinol, astaxanthin, etc.) shows its share of the product's
+    # price here, for comparing items. No purchase costs that share: anything
+    # that prices a choice (a decision, a stack, a portfolio step) charges the
+    # whole product once, through ``shared_product`` (``bundles.purchase_cost``).
+    # The personal run has one exception, an ingredient whose own product has no
+    # known price (``protocol_ground_up.item_price``).
     effective_cost = (
         entry.effective_annual_cost(insurance)
         if annual_cost_override is None
         else float(annual_cost_override)
     )
     total_cost = effective_cost * r.expected_discounted_cost_factor
+    product = entry.shared_product() if annual_cost_override is None else None
+    shared_product = None
+    if product is not None:
+        product_cost = float(product.annual_cost)
+        if insurance is not None:
+            product_cost = insurance.patient_cost(product_cost, entry.access_profile)
+        shared_product = {
+            "name": product.name,
+            "effective_annual_cost": product_cost,
+            "total_cost": product_cost * r.expected_discounted_cost_factor,
+        }
     cost_per_qaly = (
         total_cost / total_qaly if total_qaly > 0 and effective_cost > 0 else None
     )
@@ -4940,6 +4974,7 @@ def simulate_catalog_entry(
         "effective_annual_cost": effective_cost,
         "bundle_cost_share": entry.bundle_cost_share,
         "bundle_id": entry.bundle_id,
+        "shared_product": shared_product,
         "total_cost": total_cost,
         "cost_per_qaly": cost_per_qaly,
         "expected_discounted_cost_factor": r.expected_discounted_cost_factor,

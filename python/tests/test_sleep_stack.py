@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import optiqal.protocol_ground_up as protocol_ground_up
+import optiqal.sleep_stack as sleep_stack
 from optiqal.catalog import CATALOG
 from optiqal.protocol_ground_up import (
     build_additional_specs,
@@ -270,17 +271,9 @@ def test_default_universe_rules():
         {"id": "apigenin_50", "status": "stopped"},
     ]
     estimates = {item["id"]: {"name": CATALOG[item["id"]].name} for item in items}
-    baseline = {
-        "supplying_products": {
-            "nac_1200": "Blueprint NAC+Ginger+Curcumin",
-            "curcumin_250": "Blueprint NAC+Ginger+Curcumin",
-            "ginger_400": "Blueprint NAC+Ginger+Curcumin",
-            "taurine_500_topup": "Taurine 500mg",
-        }
-    }
-    universe, excluded = select_sleep_stack_universe(
-        items, estimates, baseline=baseline
-    )
+    for item_id in ("nac_1200", "curcumin_250", "ginger_400"):
+        estimates[item_id]["_supplying_product"] = "Blueprint NAC+Ginger+Curcumin"
+    universe, excluded = select_sleep_stack_universe(items, estimates)
 
     assert universe == ["trazodone_50mg", "doxepin_3mg", "taurine_500_topup"]
     assert [row["id"] for row in excluded] == ["nac_1200"]
@@ -299,19 +292,112 @@ def test_held_fixed_item_blocks_its_exclusive_group():
         {"id": "trazodone_50mg", "status": "taking"},
         {"id": "doxepin_3mg", "status": "considering"},
     ]
-    estimates = {item["id"]: {"name": item["id"]} for item in items}
     # Trazodone ships in a (hypothetical) combination product, so it is held
     # fixed; doxepin would then break the one-per-group constraint.
-    baseline = {"supplying_products": {"trazodone_50mg": "Combo", "doxepin_3mg": "X"}}
     items.append({"id": "melatonin_300mcg", "status": "taking"})
-    baseline["supplying_products"]["melatonin_300mcg"] = "Combo"
-    estimates["melatonin_300mcg"] = {"name": "melatonin"}
-    universe, excluded = select_sleep_stack_universe(
-        items, estimates, baseline=baseline
-    )
+    estimates = {item["id"]: {"name": item["id"]} for item in items}
+    for item_id in ("trazodone_50mg", "melatonin_300mcg"):
+        estimates[item_id]["_supplying_product"] = "Combo"
+    universe, excluded = select_sleep_stack_universe(items, estimates)
     assert universe == []
     reasons = {row["id"]: row["reason"] for row in excluded}
     assert "occupied by held-fixed item trazodone_50mg" in reasons["doxepin_3mg"]
+
+
+def test_an_item_with_a_cost_of_its_own_is_not_tied_to_its_product(real_inputs):
+    """Theanine comes in the mix with magnesium citrate, unless the caller prices it."""
+    _, specs, context = real_inputs
+    statuses = {
+        "l_theanine_200": "taking",
+        "magnesium_citrate_150": "considering",
+        "trazodone_50mg": "taking",
+    }
+    loaded = {item["id"]: item for item in load_protocol_items()}
+    baseline = {**load_baseline(), "supplying_products": {}}
+    estimates = {
+        i: estimate_item(loaded[i], specs[i], baseline, context, include_draws=True)
+        for i in statuses
+    }
+    items = [
+        {"id": i, "status": status, "time_of_day": "bedtime"}
+        for i, status in statuses.items()
+    ]
+
+    def searched(**changes):
+        result = optimize_sleep_stack(
+            items, estimates, specs, context, wtps=(200_000,), **changes
+        )
+        return {row["id"] for row in result["excluded"]}
+
+    assert {"l_theanine_200", "magnesium_citrate_150"} <= searched()
+    assert searched(cost_overrides={"l_theanine_200": 1.0}) == set()
+
+
+def test_the_sleep_items_of_the_whole_catalog_fit_one_search():
+    """So a run finds a sleep stack whatever else the person takes at bedtime."""
+    sleep_ids = [
+        item_id for item_id in CATALOG if sleep_domain_reasons({"id": item_id})
+    ]
+    assert expected_state_count(sleep_ids) <= sleep_stack.SLEEP_STACK_MAX_STATES
+
+
+@pytest.mark.parametrize("estimated", ["trazodone_50mg", "doxepin_3mg"])
+def test_a_swap_with_an_estimated_price_on_either_side_says_so(
+    synthetic_inputs, estimated
+):
+    items, estimates, *rest = synthetic_inputs
+    # Trazodone is the best of its group here, so the others swap with it.
+    estimates = {
+        i: {
+            **estimate,
+            "price_is_estimate": i == estimated,
+            "modeled_total_cost": 0.0 if i == "trazodone_50mg" else 1e5,
+        }
+        for i, estimate in estimates.items()
+    }
+    result = _small_result((items, estimates, *rest))
+    swaps = 0
+    for block in result["net_benefit"].values():
+        for row in block["single_flip_neighbours"]:
+            swaps += row["swap_out"] is not None
+            moved = {row["id"], row["swap_out"]}
+            assert row["price_is_estimate"] is (estimated in moved)
+    assert swaps
+
+
+def test_what_only_shares_the_hour_stays_as_it_is_when_there_is_too_much_to_try(
+    synthetic_inputs, monkeypatch
+):
+    protocol_items, *rest = synthetic_inputs
+    # One the person takes and one they don't. Neither is modeled to change sleep.
+    # The other items are, and a bedtime of their own changes nothing for them.
+    shares_hour = {"omega3_clo": "taking", "vitamin_d_2000": "considering"}
+    items = [
+        {
+            **item,
+            "status": shares_hour.get(item["id"], item["status"]),
+            "time_of_day": "bedtime",
+        }
+        for item in protocol_items
+    ]
+    inputs = (items, *rest)
+    monkeypatch.setattr(sleep_stack, "SLEEP_STACK_MAX_STATES", 4 * 96)
+    assert _small_result(inputs)["state_count"] == 4 * 96
+
+    monkeypatch.setattr(sleep_stack, "SLEEP_STACK_MAX_STATES", 4 * 96 - 1)
+    result = _small_result(inputs)
+    assert result["state_count"] == result["expected_state_count"] == 96
+    assert result["held_fixed_item_count"] == 1  # the one they take
+    assert {row["id"] for row in result["excluded"]} == set(shares_hour)
+    assert all("too many combinations" in r["reason"] for r in result["excluded"])
+    assert "too many combinations" in "\n".join(render_sleep_stack_markdown(result))
+
+    # Nothing is left out unasked of a list that the caller chose.
+    with pytest.raises(ValueError, match="384 sleep-stack states exceed"):
+        _small_result(inputs, universe_ids=[item["id"] for item in items])
+    monkeypatch.setattr(sleep_stack, "SLEEP_STACK_MAX_STATES", 95)
+    with pytest.raises(ValueError, match="96 sleep-stack states exceed"):
+        _small_result(inputs)
 
 
 def test_explicit_universe_is_validated(synthetic_inputs):
@@ -416,7 +502,9 @@ def test_fast_path_cost_overrides_equal_overridden_estimates(real_inputs):
     )
     overridden = {
         item_id: (
-            estimate | {"modeled_total_cost": overrides[item_id]}
+            # An override is the item's whole cost, its share of a product too.
+            estimate
+            | {"modeled_total_cost": overrides[item_id], "shared_product": None}
             if item_id in overrides
             else estimate
         )

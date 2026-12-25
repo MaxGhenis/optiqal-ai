@@ -1,7 +1,7 @@
 """Tests for the Blueprint Longevity Mix bundle and its ingredients.
 
-The Blueprint Longevity Mix is a multi-ingredient longevity supplement that
-Max takes (1 scoop/day, 14.8 g, ~$537/yr, 30 servings/package). It contains
+The Blueprint Longevity Mix is a multi-ingredient longevity supplement
+(1 scoop/day, 14.8 g, ~$596/yr, 30 servings/package). It contains
 11 actives. This module verifies that all 11 are represented in the catalog,
 that they are wired into the ``blueprint_longevity_mix`` bundle with cost
 shares that sum to the real retail price, and that each newly-added ingredient
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import pytest
 
+from optiqal.bundles import BUNDLES
 from optiqal.catalog import (
     BUNDLE_ALLOCATIONS,
     get_catalog,
@@ -79,8 +80,8 @@ NEW_MIX_INGREDIENT_IDS = (
     "l_theanine_200",
 )
 
-# Real retail price of the Mix: ~$537/yr.
-MIX_ANNUAL_PRICE = 537.0
+# $49 for 30 servings (the store's price on 2026-12-22).
+MIX_ANNUAL_PRICE = 596.0
 
 
 def test_all_eleven_ingredients_exist_in_catalog():
@@ -115,8 +116,21 @@ def test_all_ingredients_in_bundle_allocations():
         )
 
 
+def test_product_prices_are_365_daily_servings():
+    """A package is $49 or, for the NAC capsule, $27, and holds 30 servings."""
+    prices = {bundle_id: bundle.annual_cost for bundle_id, bundle in BUNDLES.items()}
+    assert prices == {
+        "blueprint_essential_capsules": 596,
+        "blueprint_advanced_antioxidants": 596,
+        "blueprint_longevity_mix": 596,
+        "blueprint_nac_ginger_curcumin": 329,
+    }
+    assert 49 / 30 * 365 == pytest.approx(596, abs=0.5)
+    assert 27 / 30 * 365 == pytest.approx(329, abs=0.5)
+
+
 def test_bundle_cost_shares_sum_to_retail_price():
-    """The Mix ingredients' bundle_cost_share sums to ~$537/yr."""
+    """The Mix ingredients' bundle_cost_share sums to its price."""
     catalog = get_catalog()
     total = sum(
         catalog[i].bundle_cost_share for i in MIX_INGREDIENT_IDS if i in catalog
@@ -257,15 +271,16 @@ def test_simulate_catalog_returns_mix_items_with_ci():
         assert res["effective_annual_cost"] >= 0.0
 
 
-def test_entry_effective_annual_cost_equals_annual_plus_bundle_share():
-    """CatalogEntry.effective_annual_cost() = annual_cost + bundle_cost_share."""
+def test_an_item_without_a_price_of_its_own_shows_its_share_of_the_product():
     entry = get_entry("caakg_2000")
     assert entry is not None
     assert entry.annual_cost == 0.0  # CaAKG has no separate standalone cost
-    assert entry.bundle_cost_share == pytest.approx(108.0, abs=1.0)
-    assert entry.effective_annual_cost() == pytest.approx(
-        entry.annual_cost + entry.bundle_cost_share
-    )
+    assert entry.bundle_cost_share == pytest.approx(596 * 2000 / 9920)
+    assert entry.effective_annual_cost() == entry.bundle_cost_share
+    # One with a price of its own pays that price, never both.
+    creatine = get_entry("creatine_5g")
+    assert creatine.annual_cost > 0 and creatine.bundle_cost_share > 0
+    assert creatine.effective_annual_cost() == creatine.annual_cost
 
 
 def test_simulate_catalog_bundle_cost_scales_with_share():

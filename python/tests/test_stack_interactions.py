@@ -18,7 +18,10 @@ from optiqal.intervention import (
     item_interaction_rules,
 )
 from optiqal.protocol_ground_up import triggered_interaction_rules
-from optiqal.stack_interactions import expected_stack_interaction_qaly
+from optiqal.stack_interactions import (
+    expected_stack_interaction_qaly,
+    stack_exposure,
+)
 
 
 def _profile() -> Profile:
@@ -350,7 +353,8 @@ def test_benefit_overlap_multiplier_can_reduce_penalty():
     assert penalty == pytest.approx(-0.00675)
 
 
-def test_benefit_overlap_respects_shared_active_window():
+@pytest.mark.parametrize("part_year", [0.0, 0.5])
+def test_benefit_overlap_respects_shared_active_window(part_year):
     catalog = {
         "short": CatalogEntry(
             id="short",
@@ -387,12 +391,43 @@ def test_benefit_overlap_respects_shared_active_window():
         catalog_entries=catalog,
         profile=_profile(),
         item_qalys={"short": 0.05, "long": 0.04},
-        item_active_years={"short": 1.0, "long": 10.0},
+        item_active_years={"short": 1.0, "long": 10.0 + part_year},
     )
 
     assert old_penalty == pytest.approx(-0.018)
-    assert abs(new_penalty) < abs(old_penalty) * 0.25
+    # They overlap in the first year only. The longer item loses the same share
+    # of what it gives in that year, which is the year's part of its ten years
+    # or more of life lived, discounted.
+    survival, discount = stack_exposure(_profile(), 0.03)
+    weights = survival * discount
+    long = weights[:10].sum() + part_year * weights[10]
+    assert new_penalty == pytest.approx(-0.018 * weights[0] / long)
+    assert abs(new_penalty) > 0.0018
     assert details[0]["time_aware"] is True
+    assert details[0]["item_ids"] == ["long"]
+    assert details[0]["retained_fractions"] == pytest.approx([0.55])
+
+    # An item that only overlaps, part of a year included, loses its share of it all.
+    penalty, details = expected_stack_interaction_qaly(
+        item_ids=["short", "long"],
+        catalog_entries=catalog,
+        profile=_profile(),
+        item_qalys={"short": 0.001, "long": 0.4},
+        item_active_years={"short": 1.0 + part_year, "long": 10.0},
+    )
+    assert details[0]["item_ids"] == ["short"]
+    assert penalty == pytest.approx(-0.45 * 0.001)
+
+    # Each year ranks by what the items give in it. The short one gives more a year,
+    # so it keeps its gain when the long one adds up to more.
+    _, details = expected_stack_interaction_qaly(
+        item_ids=["short", "long"],
+        catalog_entries=catalog,
+        profile=_profile(),
+        item_qalys={"short": 0.05, "long": 0.06},
+        item_active_years={"short": 1.0, "long": 10.0 + part_year},
+    )
+    assert details[0]["item_ids"] == ["long"]
 
 
 class TestMechanismClusters:

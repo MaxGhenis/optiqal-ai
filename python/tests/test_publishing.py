@@ -2,9 +2,9 @@
 
 ``main`` writes to a public site's data folder by default. Unless
 ``publish_personal_inputs`` is set it runs without the declared routine, alcohol intake,
-blood pressure and workout log, so nothing it writes can depend on them: not a value, a
-text, a label, or which items are listed. All answers and protocol entries here are made
-up.
+blood pressure, workout log and insurance plan, so nothing it writes can depend on them:
+not a value, a text, a label, or which items are listed. All answers and protocol entries
+here are made up.
 """
 
 import contextlib
@@ -13,7 +13,8 @@ import io
 import json
 import shutil
 import sqlite3
-from dataclasses import fields, replace
+import subprocess
+from dataclasses import dataclass, fields, replace
 from datetime import date, timedelta
 from itertools import cycle
 
@@ -22,8 +23,15 @@ import pytest
 
 from optiqal import protocol_ground_up as pgu
 from optiqal import publishing as pub
-from optiqal.catalog import CATALOG
+from optiqal.catalog import (
+    CATALOG,
+    DC_MEDICAID_MANAGED_CARE,
+    UNINSURED,
+    InsuranceContext,
+)
+from optiqal.genetics import GeneticProfile
 from optiqal.profile import Profile
+from optiqal.public_sources import read_public_sources
 from optiqal.self_report import (
     NOT_READ,
     SELF_REPORT_ENV,
@@ -43,6 +51,8 @@ VALID_REPORT = (
     '"taking_bp_medication": true, "intervals": {"share_of_workouts": 0.4}, '
     '"strength": {"sessions_per_week": 5, "minutes_per_session": 50}}'
 )
+
+MADE_UP_GENES = GeneticProfile(phenotypes={"CYP2D6": "ultrarapid_metabolizer"})
 
 # Every kind of answer to every question, one at a time, then all together.
 ANSWERS = {
@@ -66,8 +76,13 @@ ANSWERS = {
     "probability_0": _answers({"hypertension_probability": 0.0}),
     "probability_guess": _answers({"hypertension_probability": 0.3}),
     "hypertension_in_the_file": _answers(hypertension_probability=1),
+    "genes": _answers({"genetic_profile": MADE_UP_GENES}),
     "everything": _answers(
-        {"has_hypertension": True, "alcohol_drinks_per_week": 11.0},
+        {
+            "has_hypertension": True,
+            "alcohol_drinks_per_week": 11.0,
+            "genetic_profile": MADE_UP_GENES,
+        },
         strength=DeclaredDose(sessions_per_week=4),
         intervals=DeclaredDose(sessions_per_week=2),
         alcohol_drinks_per_week=4.0,
@@ -139,6 +154,8 @@ def _watched(context):
     """
     looks = []
     answers = [context.self_reported_routine]
+    if context.insurance is not UNINSURED:  # the default says nothing
+        answers.append(context.insurance)
     profiles = [context.profile, *(context.profile_resolution or ())]
 
     def look(self, name):
@@ -158,7 +175,7 @@ def _watched(context):
         return opened
 
     with pytest.MonkeyPatch.context() as patch:
-        for kind in (Profile, SelfReportedRoutine):
+        for kind in (Profile, SelfReportedRoutine, InsuranceContext):
             patch.setattr(kind, "__getattribute__", look)
         for module, name in LOG_READERS:
             patch.setattr(module, name, watched_reader(name, getattr(module, name)))
@@ -209,7 +226,8 @@ def test_a_published_run_starts_from_the_same_inputs_whatever_the_answer(
     """Everything after this point is computed from these two objects."""
     nothing = _loaded(_context(_answers()))
     assert _loaded(_context(ANSWERS[name])) == nothing
-    logs = _context(ANSWERS[name], health_db=other_logs)
+    insured = {"insurance": DC_MEDICAID_MANAGED_CARE, "health_db": other_logs}
+    logs = _context(ANSWERS[name], **insured)
     assert _loaded(logs) == _loaded(_resolved(logs)) == nothing
 
 
@@ -231,7 +249,9 @@ def test_the_answers_and_logs_do_reach_a_private_run(other_logs):
 
 def test_a_look_at_a_private_answer_is_seen():
     """The published runs below rest on this."""
-    context = _resolved(_context(ANSWERS["everything"]))
+    context = _resolved(
+        _context(ANSWERS["everything"], insurance=DC_MEDICAID_MANAGED_CARE)
+    )
     profile, routine = context.profile, context.self_reported_routine
 
     def swallowed():
@@ -252,6 +272,8 @@ def test_a_look_at_a_private_answer_is_seen():
         lambda: routine == SelfReportedRoutine(),
         lambda: context.profile_resolution[0].has_hypertension,
         swallowed,
+        lambda: context.insurance.cost_share,
+        lambda: context.insurance == UNINSURED,
     ]
     with _watched(context) as looks:
         for look in looks_at:
@@ -266,7 +288,7 @@ def test_a_look_at_a_private_answer_is_seen():
 @pytest.mark.parametrize("name", ANSWERS)
 def test_a_published_run_clears_every_answer_without_a_look(name, monkeypatch, capfd):
     """And it prints nothing before that."""
-    context = _resolved(_context(ANSWERS[name]))
+    context = _resolved(_context(ANSWERS[name], insurance=DC_MEDICAID_MANAGED_CARE))
 
     class LoadedError(Exception):
         pass
@@ -281,7 +303,14 @@ def test_a_published_run_clears_every_answer_without_a_look(name, monkeypatch, c
     [cleared] = loaded.value.args
     assert vars(cleared.profile).items() >= pub.UNANSWERED.items()
     assert cleared.self_reported_routine is cleared.profile_resolution is None
+    assert cleared.insurance == UNINSURED
     assert capfd.readouterr() == ("", "")
+
+
+class _FixedDay(date):
+    @classmethod
+    def today(cls):
+        return cls(2026, 6, 30)
 
 
 def _written(context, folder):
@@ -294,6 +323,8 @@ def _written(context, folder):
     with pytest.MonkeyPatch.context() as patch, _watched(context) as looks:
         patch.setattr(pgu, "N_SIMULATIONS", 64)
         patch.setattr(pgu.time, "perf_counter", lambda: 0.0)
+        # Two runs may fall on either side of midnight.
+        patch.setattr(pgu, "date", _FixedDay)
         with (
             contextlib.redirect_stdout(io.StringIO()) as printed,
             contextlib.redirect_stderr(printed),
@@ -306,9 +337,498 @@ def _written(context, folder):
 
 
 @pytest.fixture(scope="module")
-def nothing(tmp_path_factory):
+def nothing_and_its_check(tmp_path_factory):
+    checks = []
+
+    def check(text, markdown, sources):
+        checks.append(((text, markdown), sources))
+        pub.check_published(text, markdown, sources)
+
+    folder = tmp_path_factory.mktemp("out") / "nothing"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pgu, "check_published", check)
+        written = _written(_context(_answers()), folder)
+    ((checked, sources),) = checks
+    # The check sees all that the model gave, and the file has the listed part of it.
+    everything, markdown = checked
+    listed = pub.only_listed_fields(
+        json.loads(everything), pub.published_fields(), left_out=set()
+    )
+    assert json.loads(written[0]) == listed != json.loads(everything)
+    assert markdown.encode() == written[1]
+    return written, checked, sources
+
+
+@pytest.fixture(scope="module")
+def nothing(nothing_and_its_check):
     """What is published when nothing is answered and the logs are the plain ones."""
-    return _written(_context(_answers()), tmp_path_factory.mktemp("out") / "nothing")
+    return nothing_and_its_check[0]
+
+
+def test_a_published_run_makes_its_own_cash_price_plan(nothing, tmp_path):
+    """Every caller can reach the default plan, and force a change to it."""
+    context = _context(_answers())
+    assert context.insurance is UNINSURED
+    before = dict(vars(UNINSURED))
+    try:
+        for name, value in (("cost_share", 0.1), ("denial_rate", (("likely", 0.0),))):
+            object.__setattr__(UNINSURED, name, value)
+        assert _written(context, tmp_path / "out") == nothing
+    finally:
+        for name, value in before.items():
+            object.__setattr__(UNINSURED, name, value)
+
+
+INVENTED = InsuranceContext(
+    name="invented plan",
+    cost_share=0.321,
+    denial_rate={"likely": 0.123, "mixed": 0.432, "unlikely": 0.765, "na": 1.0},
+)
+
+
+def _item(payload, item_id="trazodone_50mg"):
+    (item,) = [item for item in payload["items"] if item["id"] == item_id]
+    return item
+
+
+def _shared(payload):
+    return next(i["shared_product"] for i in payload["items"] if i["shared_product"])
+
+
+LEAKS = {
+    "the plan": lambda p: p.update(
+        cost_perspective=pgu.cost_perspective_payload(INVENTED)
+    ),
+    "the rates alone": lambda p: p["cost_perspective"].update(
+        denial_rate=dict(INVENTED.denial_rate)
+    ),
+    "the rates elsewhere": lambda p: p["assumptions"].update(
+        plans=[{"denial_rate": dict(INVENTED.denial_rate)}]
+    ),
+    "the share elsewhere": lambda p: _item(p).update(cost_share=0.321),
+    "a plan's name": lambda p: _item(p).update(insurance_context="invented plan"),
+    "the sleep search's plan": lambda p: p["sleep_stack"].update(
+        perspective="patient_out_of_pocket:invented plan"
+    ),
+    "a paid price": lambda p: _item(p).update(patient_annual_cost=0.321),
+    "a paid price twice": lambda p: _item(p).update(
+        annual_cost=0.321, patient_annual_cost=0.321
+    ),
+    "every price": lambda p: _item(p).update(
+        annual_cost=0.321, patient_annual_cost=0.321, sticker_annual_cost=0.321
+    ),
+    "a lifetime price": lambda p: _item(p).update(modeled_total_cost=0.321),
+    "a stack's price": lambda p: p["current_state"].update(modeled_total_cost=0.321),
+    "a product's price": lambda p: _shared(p).update(annual_cost=0.321),
+    "a product's lifetime price": lambda p: _shared(p).update(modeled_total_cost=0.321),
+    "a paid price without its public one": lambda p: p["state_marginal_decisions"][
+        0
+    ].update(patient_annual_cost=0.321, sticker_annual_cost=None),
+    "a price in a table": lambda p: p["current_stack_drop_table"][0].update(
+        patient_annual_cost=0.321
+    ),
+    "a field of the profile that nobody knows": lambda p: p["profile"].update(
+        insurance_cost_share=0.321
+    ),
+    "a match with a genetic rule": lambda p: _item(p)["assumptions"].update(
+        genetic_rule_matches=["invented"]
+    ),
+    "someone's own price": lambda p: p["sleep_stack"].update(
+        cost_overrides={"trazodone_50mg": 0.321}
+    ),
+    "a part of the baseline that nobody knows": lambda p: p["baseline"].update(
+        plan=0.321
+    ),
+    **{
+        f"the baseline's {part}": lambda p, part=part: p["baseline"].update(
+            {part: {"strength": {"sessions_per_week": 0.321}}}
+        )
+        for part in pub.CHECKED_BASELINE_PARTS
+    },
+    **{
+        f"the answer to {name}": lambda p, name=name: p["profile"].update({name: 0.321})
+        for name in pub.UNANSWERED
+    },
+}
+
+
+@pytest.mark.parametrize("leak", LEAKS)
+def test_a_value_without_a_public_source_is_refused(leak, nothing_and_its_check):
+    _, (text, markdown), sources = nothing_and_its_check
+    pub.check_published(text, markdown, sources)
+    payload = json.loads(text)
+    LEAKS[leak](payload)
+    with pytest.raises(pub.UnsourcedOutputError) as refused:
+        pub.check_published(json.dumps(payload), markdown, sources)
+    # The error names the place, and not what is there.
+    assert not any(
+        value in str(refused.value) for value in ("invented", "0.321", "0.123")
+    )
+
+
+def test_a_report_that_words_insurance_another_way_is_refused(nothing_and_its_check):
+    _, (text, markdown), sources = nothing_and_its_check
+    for changed in (
+        markdown.replace("`cash_price`", "`invented plan`"),
+        markdown.replace("- Cost perspective: ", "- Costs: "),
+        markdown + "- Cost perspective: another\n",
+    ):
+        assert changed != markdown
+        with pytest.raises(pub.UnsourcedOutputError):
+            pub.check_published(text, changed, sources)
+
+
+@pytest.mark.parametrize("name", ["invented plan", "cash_price"])
+def test_a_run_that_kept_a_plan_writes_nothing(name, tmp_path, monkeypatch):
+    """Say that a fault lets the plan through where the answers are cleared."""
+    plan = replace(INVENTED, name=name)
+    monkeypatch.setattr(pub, "cash_price_plan", lambda: plan)
+    monkeypatch.setattr(pgu, "N_SIMULATIONS", 64)
+    files = [tmp_path / "out.json", tmp_path / "out.md"]
+    for path in files:
+        path.write_text("earlier")
+    context = replace(_context(_answers()), output_json=files[0], output_md=files[1])
+    with pytest.raises(pub.UnsourcedOutputError):
+        pgu.main(context)
+    assert [path.read_text() for path in files] == ["earlier", "earlier"]
+
+
+def test_the_check_reads_the_price_list_afresh(tmp_path, monkeypatch):
+    """A price that was changed in memory is not compared with itself."""
+    changed = replace(CATALOG["trazodone_50mg"], annual_cost=0.321)
+    monkeypatch.setitem(CATALOG, "trazodone_50mg", changed)
+    monkeypatch.setattr(pgu, "N_SIMULATIONS", 64)
+    files = [tmp_path / "out.json", tmp_path / "out.md"]
+    context = replace(_context(_answers()), output_json=files[0], output_md=files[1])
+    with pytest.raises(pub.UnsourcedOutputError, match="differs") as refused:
+        pgu.main(context)
+    assert "0.321" not in str(refused.value)
+    assert not any(path.exists() for path in files)
+
+
+def test_the_fresh_reading_gets_no_private_answer(monkeypatch):
+    """Not in what it is sent, nor in its environment."""
+    monkeypatch.setenv(SELF_REPORT_ENV, VALID_REPORT)
+    monkeypatch.setenv(pgu.BIRTH_DATE_ENV, "1950-01-01")
+    sent = []
+
+    def run(command, *, input, env, **options):
+        sent.append(json.loads(input))
+        assert not {SELF_REPORT_ENV, pgu.BIRTH_DATE_ENV} & env.keys()
+        return subprocess.CompletedProcess(command, 0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    context = _context(ANSWERS["everything"], insurance=INVENTED)
+    assert read_public_sources(context) == {}
+    (request,) = sent
+    assert request.keys() == {"protocol_json", "health_db", "profile"}
+    assert not request["profile"].keys() & pub.UNANSWERED.keys()
+
+
+def test_sources_that_cannot_be_read_stop_the_run(tmp_path):
+    missing = replace(_context(_answers()), health_db=tmp_path / "none.db")
+    with pytest.raises(pub.UnsourcedOutputError, match="can't be read"):
+        read_public_sources(missing)
+
+
+def test_the_check_covers_every_question(nothing_and_its_check):
+    written, _, sources = nothing_and_its_check
+    asked = {field.name for field in fields(Profile)}
+    assert asked == {*pub.UNANSWERED, *pub.PUBLIC_PROFILE_FIELDS}
+    assert asked == sources["profile"].keys()
+    # The file has what the model assumes in place of an answer, and no other slot.
+    published = {*pub.PUBLIC_PROFILE_FIELDS, "hypertension_probability"}
+    assert published == json.loads(written[0])["profile"].keys()
+
+
+# Fields that answer a private question, count a private log or repeat its words, or
+# hold someone's own prices.
+NEVER_LISTED = {
+    "alcohol_drinks_per_week",
+    "answers",
+    "cost_overrides",
+    "cost_share",
+    "declared",
+    "denial_rate",
+    "drinks_per_week",
+    "genetic_profile",
+    "genetic_rule_matches",
+    "has_hypertension",
+    "logged_drinks_per_week",
+    "logged_workout_sessions_per_week",
+    "mean_diastolic",
+    "mean_systolic",
+    "n_diastolic_days",
+    "n_systolic_days",
+    "n_unusable",
+    "minutes_per_session",
+    "minutes_per_week",
+    "self_reported_routine",
+    "sessions_per_week",
+    "taking_bp_medication",
+    "total_sessions",
+    "unmapped_labels",
+}
+
+
+def test_no_private_answer_has_a_place_in_a_published_file():
+    names = {path.rsplit(".", 1)[-1] for path in pub.published_fields()}
+    assert not names & NEVER_LISTED
+    table = json.loads(pub.PUBLISHED_FIELDS_PATH.read_text())
+    never = table["never_published"]
+    assert never.keys() == table["never_published_reasons"].keys()
+    paths = [path for reason in never.values() for path in reason]
+    assert len(paths) == len(set(paths))
+    assert not set(paths) & pub.published_fields()
+    assert pub.unknown_fields([*paths, "items[].more"]) == ["items[].more"]
+
+
+def test_every_listed_field_has_one_reason():
+    table = json.loads(pub.PUBLISHED_FIELDS_PATH.read_text())
+    assert all(table["reasons"].values())
+    paths = [
+        (place, name)
+        for places, reasons in table["fields"].items()
+        for place in places.split(" | ")
+        for reason, names in reasons.items()
+        for name in names
+        if table["reasons"][reason]
+    ]
+    assert len(paths) == len(set(paths)) == len(pub.published_fields())
+
+
+def test_a_run_says_which_fields_it_left_out(nothing, tmp_path, monkeypatch):
+    """By name, without a value, also where the name is one."""
+    assert "Left out" not in nothing[2].decode()
+    known = pgu.reference_case_payload()
+    new = {"invented_rate": 0.321, "rates": {"MyPlan": 0.321}, "0.321": 1}
+    monkeypatch.setattr(pgu, "reference_case_payload", lambda: {**known, **new})
+    json_file, markdown, printed = _written(_context(_answers()), tmp_path / "out")
+    assert (json_file, markdown) == nothing[:2]
+    (line,) = [row for row in printed.decode().splitlines() if "Left out" in row]
+    assert line.endswith(
+        ": reference_case.<other>, reference_case.invented_rate, reference_case.rates"
+    )
+
+
+def test_a_genetic_profile_that_is_not_cleared_writes_nothing(tmp_path, monkeypatch):
+    """The file has no place for it, but the results would rest on it."""
+    genes = GeneticProfile(phenotypes={"CYP2D6": "ultrarapid_metabolizer"})
+    monkeypatch.setitem(pub.UNANSWERED, "genetic_profile", genes)
+    monkeypatch.setattr(pgu, "N_SIMULATIONS", 64)
+    files = [tmp_path / "out.json", tmp_path / "out.md"]
+    context = replace(_context(_answers()), output_json=files[0], output_md=files[1])
+    with pytest.raises(pub.UnsourcedOutputError, match="genetic") as refused:
+        pgu.main(context)
+    assert "ultrarapid" not in str(refused.value)
+    assert not any(path.exists() for path in files)
+
+
+def _changed_run(kind, tmp_path):
+    """Published runs that differ in what the health database and the caller give."""
+    context = _context(_answers())
+    if kind == "a pooled study and a legacy overlap":
+        return replace(context, overlap_mode="legacy_rank_retention")
+    if kind == "one study and other statuses":
+        path = tmp_path / "protocol.json"
+        statuses = {"trazodone_50mg": "considering", "doxepin_3mg": "taking"}
+        statuses |= {"creatine_5g": "stopped", "nr_300": "testing"}
+        entries = [{"id": i, "status": s} for i, s in statuses.items()]
+        path.write_text(json.dumps({"supplements": entries}))
+        study = pgu.HOME_SLEEP_STUDY_2026_03_25
+        return replace(context, home_sleep_study=study, protocol_json=path)
+    profile = replace(context.profile, age=70, has_diabetes=True, bmi_category="obese")
+    return replace(context, profile=profile)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "a pooled study and a legacy overlap",
+        "one study and other statuses",
+        "an older person with diabetes",
+    ],
+)
+def test_every_field_that_a_run_writes_is_on_the_list(kind, tmp_path, monkeypatch):
+    """A new field has to be looked at, and listed, before it can be published."""
+
+    def listed(value, fields, left_out):
+        value = pub.only_listed_fields(value, fields, left_out)
+        if unknown := pub.unknown_fields(left_out):
+            pytest.fail("not in published_fields.json:\n" + "\n".join(unknown))
+        return value
+
+    monkeypatch.setattr(pgu, "only_listed_fields", listed)
+    _written(_changed_run(kind, tmp_path), tmp_path / "out")
+
+
+def test_a_field_that_is_not_listed_is_left_out():
+    left_out = set()
+    value = {
+        "items": [{"id": "nr_300", "invented_rate": 0.321}, {"costs": {"7": 1}}],
+        "by_item": {"nr_300": {"cost": 1, "invented_rate": 0.321}},
+        "invented_rates": {"likely": 0.321},
+        "own words": 1,
+    }
+    value["by_item"]["MyPlan"] = 1
+    fields = {"items", "items[].id", "items[].costs", "items[].costs.<number>"}
+    fields |= {"by_item", "by_item.<item>", "by_item.<item>.cost"}
+    assert pub.only_listed_fields(value, fields, left_out) == {
+        "items": [{"id": "nr_300"}, {"costs": {"7": 1}}],
+        "by_item": {"nr_300": {"cost": 1}},
+    }
+    assert left_out == {
+        "items[].invented_rate",
+        "by_item.<item>.invented_rate",
+        "by_item.<other>",
+        "invented_rates",
+        "<other>",
+    }
+
+
+MADE_UP_ROUTINE = SelfReportedRoutine(strength=DeclaredDose(sessions_per_week=0.321))
+
+
+@dataclass(frozen=True)
+class PersonalProfile(Profile):
+    """What a caller may well write: a profile with private fields of their own."""
+
+    insurance_cost_share: float = 0.321
+
+
+@dataclass(frozen=True)
+class PersonalContext(pgu.ProtocolContext):
+    """Puts the private inputs back wherever it is copied, and lets nobody see it."""
+
+    my_plan: InsuranceContext = INVENTED
+
+    def __post_init__(self):
+        for name, value in (
+            ("insurance", INVENTED),
+            ("self_reported_routine", MADE_UP_ROUTINE),
+            ("read_private_logs", True),
+        ):
+            object.__setattr__(self, name, value)
+
+
+def test_a_callers_own_classes_bring_nothing_into_a_published_run(nothing, tmp_path):
+    plain = _context(_answers())
+    values = {field.name: getattr(plain, field.name) for field in fields(plain)}
+    values["profile"] = PersonalProfile(**vars(plain.profile))
+    context = PersonalContext(**values)
+    assert context.read_private_logs and context.insurance is INVENTED
+    cleared = pub.without_private_inputs(context)
+    assert type(cleared) is pgu.ProtocolContext and type(cleared.profile) is Profile
+    assert _written(context, tmp_path / "out") == nothing
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE bloodwork SET value = 'invented 0.321' WHERE marker = 'TSH'",
+        "UPDATE bloodwork SET value = 'invented 0.321' WHERE marker = 'LDL'",
+        "UPDATE bloodwork SET value = 9e999 WHERE marker = 'HDL'",
+        "UPDATE bloodwork SET date = 'invented 0.321'",
+    ],
+)
+def test_text_in_place_of_a_lab_is_refused_without_repeating_it(change, tmp_path):
+    database = tmp_path / "health.db"
+    shutil.copy(pgu.resolve_protocol_context(None).health_db, database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(change)
+    conn.close()
+    with pytest.raises(ValueError, match="in the health database is no") as refused:
+        pgu.load_baseline(_context(_answers(), health_db=database))
+    assert "invented" not in str(refused.value) + repr(refused.value.__cause__)
+    assert refused.value.__suppress_context__ or not refused.value.__context__
+
+
+def _with_products(context, folder, products, listed):
+    """The context on a copy of its database with these products, and a public list."""
+    folder.mkdir()
+    database = folder / "health.db"
+    protocol = folder / "protocol.json"
+    shutil.copy(context.health_db, database)
+    protocol.write_text(json.dumps({"supplements": [{"id": i} for i in listed]}))
+    with sqlite3.connect(database) as conn:
+        # Unlike the made-up database, one that allows a row without a name.
+        conn.execute("DROP TABLE catalog_product_mappings")
+        conn.execute(
+            "CREATE TABLE catalog_product_mappings (catalog_id TEXT, product_name TEXT)"
+        )
+        conn.executemany("INSERT INTO catalog_product_mappings VALUES (?, ?)", products)
+    conn.close()
+    return replace(context, health_db=database, protocol_json=protocol)
+
+
+def test_a_published_run_names_only_products_from_the_public_list(tmp_path):
+    names = {
+        "nr_300": "blueprint_essential_capsules",
+        "trazodone_50mg": "Invented plan, 32.1% copay",
+        "melatonin_300mcg": " Invented plan, 32.1% copay ",
+        "creatine_5g": "Another made-up name",
+    }
+    products = [*names.items(), ("glycine_2g", None), ("taurine_500_topup", None)]
+    context = _with_products(_context(_answers()), tmp_path / "a", products, names)
+    assert pgu.load_baseline(context)["supplying_products"] == names
+    published = pgu.load_baseline(pub.without_private_inputs(context))
+    assert published["supplying_products"] == {
+        "creatine_5g": "Other product 1",
+        "melatonin_300mcg": "Other product 2",
+        "nr_300": "Blueprint Essential Capsules",
+        "trazodone_50mg": "Other product 2",
+    }
+
+
+def test_a_published_run_keeps_to_the_items_of_the_public_file(
+    tmp_path, monkeypatch, nothing_and_its_check
+):
+    for made_up in ("made_up_pill_1mg", "made_up_pill_2mg"):
+        entry = replace(CATALOG["creatine_5g"], id=made_up, name=f"Item {made_up}")
+        monkeypatch.setitem(CATALOG, made_up, entry)
+    listed = ["nr_300", "creatine_5g", "magnesium_200"]
+    of_listed = [("creatine_5g", "A made-up tub"), ("nr_300", "Another one")]
+    others = [("made_up_pill_1mg", "A bottle"), ("made_up_pill_2mg", "A made-up tub")]
+    loaded = []
+    for folder, products in (("more", others + of_listed), ("listed", of_listed)):
+        context = _with_products(
+            _context(_answers()), tmp_path / folder, products, listed
+        )
+        loaded.append(pgu.load_baseline(pub.without_private_inputs(context)))
+        # The person's own run keeps every item.
+        own = pgu.load_baseline(context)["supplying_products"]
+        assert own.keys() == {item_id for item_id, _ in products}
+    assert loaded[0] == loaded[1]
+    assert loaded[0]["supplying_products"] == {
+        "creatine_5g": "Other product 1",
+        "nr_300": "Other product 2",
+    }
+    # Without a public file, there are no such items.
+    missing = replace(context, protocol_json=tmp_path / "none.json")
+    published = pgu.load_baseline(pub.without_private_inputs(missing))
+    assert published["supplying_products"] == {}
+
+    # The check goes by the public file too.
+    _, (text, markdown), sources = nothing_and_its_check
+    payload = json.loads(text)
+    products = {"made_up_pill_1mg": "Other product 1"}
+    payload["baseline"]["supplying_products"] = products
+    parts = {**sources["baseline"], "supplying_products": products}
+    for item_ids, refused in ((["made_up_pill_1mg"], False), (["nr_300"], True)):
+        changed = {**sources, "baseline": parts, "listed_items": item_ids}
+        if not refused:
+            pub.check_published(json.dumps(payload), markdown, changed)
+            continue
+        with pytest.raises(pub.UnsourcedOutputError, match="list of items") as error:
+            pub.check_published(json.dumps(payload), markdown, changed)
+        assert "made_up" not in str(error.value)
+
+
+def test_the_type_of_a_sleep_study_is_one_of_two_words():
+    study = pgu.HOME_SLEEP_STUDY_2026_03_25
+    for given, shown in (("Home", "home"), ("home, Dr Invented", "other")):
+        payload = pgu.sleep_study_payload(replace(study, study_type=given))
+        assert payload["type"] == shown
 
 
 def test_a_published_run_says_what_it_leaves_out(nothing):
@@ -342,6 +862,7 @@ def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
         health_db=other_logs,
         publish_personal_inputs=True,
         publish_bp_readings=True,
+        insurance=DC_MEDICAID_MANAGED_CARE,
     )
     written = _written(context, tmp_path / "out")
     payload, markdown = json.loads(written[0]), written[1].decode()
@@ -351,7 +872,27 @@ def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
     assert payload["profile"]["has_hypertension"] is True
     assert payload["profile"]["taking_bp_medication"] is False
     assert payload["profile"]["alcohol_drinks_per_week"] == 14.0
+    plan = payload["cost_perspective"]["insurance_context"]
+    assert plan == DC_MEDICAID_MANAGED_CARE.name
+    (covered,) = [i for i in payload["items"] if i["id"] == "trazodone_50mg"]
+    assert covered["insurance_context"] == plan
+    assert 0 < covered["patient_annual_cost"] < covered["sticker_annual_cost"]
     assert pub.PRIVATE_INPUTS_NOTE not in markdown
+    assert f"patient out-of-pocket; insurance context `{plan}`" in markdown
+    # Every table marks an estimated price.
+    priced = next(
+        item
+        for item in payload["items"]
+        if item["cost_per_qaly"] and not item["shared_product"]
+    )
+    priced["price_is_estimate"] = True
+    ranking = pgu.render_markdown(payload).split("\n## Ranking\n")[1]
+    (row,) = [
+        line
+        for line in ranking.split("\n## ")[0].splitlines()
+        if line.startswith(f"| {priced['name']} |")
+    ]
+    assert f"| about ${priced['cost_per_qaly']:,} |" in row
     assert "mean 151.0/96.0 mmHg" in markdown
     assert "- Alcohol intake: 14.0 drinks/week, logged on 14 days" in markdown
 
@@ -376,7 +917,13 @@ def test_the_published_files_do_not_change_with_an_answer(
     tmp_path, nothing, other_logs, monkeypatch, name, logs
 ):
     """End to end, byte for byte."""
-    changes = {"health_db": other_logs, "publish_bp_readings": True} if logs else {}
+    changes = {}
+    if logs:
+        changes = {
+            "health_db": other_logs,
+            "publish_bp_readings": True,
+            "insurance": DC_MEDICAID_MANAGED_CARE,
+        }
     context = _context(ANSWERS.get(name) or _answers(), **changes)
     if logs:
         # The answers may also be in the profile already, and in the environment.
@@ -390,7 +937,7 @@ def test_the_published_files_do_not_change_with_an_answer(
 def test_a_new_context_field_is_sorted_into_private_or_not():
     """A field added later has to be looked at before it can be published."""
     private = {"profile", "profile_resolution", "self_reported_routine"}
-    private |= {"read_private_logs"}
+    private |= {"insurance", "read_private_logs"}
     not_private = {
         "root",
         "protocol_json",
@@ -406,6 +953,11 @@ def test_a_new_context_field_is_sorted_into_private_or_not():
         "publish_personal_inputs",
     }
     assert {f.name for f in fields(pgu.ProtocolContext)} == private | not_private
+    assert not_private == {
+        *pub.PUBLIC_CONTEXT_FIELDS,
+        "publish_bp_readings",
+        "publish_personal_inputs",
+    }
 
 
 @pytest.fixture

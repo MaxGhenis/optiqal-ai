@@ -28,30 +28,31 @@ def run_web_frontier(payload: dict) -> dict:
     return json.loads(result.stdout)
 
 
-def test_web_frontier_emits_branching_sleep_sequence_and_states():
-    payload = {
-        "profile": {
-            "age": 39,
-            "sex": "male",
-            "weight_kg": 74.8,
-            "height_cm": 178.0,
-            "smoker": False,
-            "has_diabetes": False,
-            "has_hypertension": False,
-            "activity_level": "active",
-            "sleep_hours_per_night": 7.0,
-        },
-        "sleep_metrics": {
-            "duration_hours": 6.8,
-            "breathing_score": 0.78,
-            "spo2": 95.1,
-            "snore_pct": 3.2,
-            "airway_response_signal": 0.4,
-        },
-        "n_simulations": 500,
-    }
+SLEEP_REQUEST = {
+    "profile": {
+        "age": 39,
+        "sex": "male",
+        "weight_kg": 74.8,
+        "height_cm": 178.0,
+        "smoker": False,
+        "has_diabetes": False,
+        "has_hypertension": False,
+        "activity_level": "active",
+        "sleep_hours_per_night": 7.0,
+    },
+    "sleep_metrics": {
+        "duration_hours": 6.8,
+        "breathing_score": 0.78,
+        "spo2": 95.1,
+        "snore_pct": 3.2,
+        "airway_response_signal": 0.4,
+    },
+    "n_simulations": 500,
+}
 
-    response = run_web_frontier(payload)
+
+def test_web_frontier_emits_branching_sleep_sequence_and_states():
+    response = run_web_frontier(SLEEP_REQUEST)
 
     assert any(
         lane["id"] == "consumer_public" for lane in response["public_policy"]["lanes"]
@@ -99,6 +100,20 @@ def test_web_frontier_emits_branching_sleep_sequence_and_states():
     assert "rx_after_apap_if_needed" not in state_ids
     assert "rx_after_oral_appliance_if_needed" not in state_ids
 
+    # A choice counts what its items cost over the years they are used, as the item
+    # list does.
+    lifetime = {item["id"]: item["total_cost"] for item in response["items"]}
+    options = [
+        option
+        for state in response["decision_states"]
+        if state["kind"] == "choice"
+        for option in state["options"]
+    ]
+    assert any(option["marginal_cost_value"] > 1_000 for option in options)
+    for option in options:
+        cost = sum(lifetime[item_id] for item_id in option["added_item_ids"])
+        assert option["marginal_cost_value"] == pytest.approx(cost, abs=1)
+
     branching_state = response["decision_states"][-1]
     assert branching_state["kind"] == "choice"
     assert branching_state["best_biology_option_id"] is not None
@@ -117,6 +132,46 @@ def test_web_frontier_emits_branching_sleep_sequence_and_states():
             "lemborexant_5mg",
             "suvorexant_10mg",
         }
+    )
+
+
+@pytest.mark.parametrize("held", [[], ["apap_nightly"]])
+def test_a_choice_pays_for_a_kit_once_and_not_if_the_stack_has_it(held, monkeypatch):
+    """Say strips and Nasacort are sold only in a kit, together with APAP."""
+    from optiqal.bundles import BUNDLES, Bundle
+    from optiqal.web_api import build_frontier_response
+
+    kit = ("apap_nightly", "nasal_strips_nightly", "nasacort_nightly")
+    monkeypatch.setitem(BUNDLES, "kit", Bundle("kit", "Kit", 300, kit))
+    for item_id in kit:
+        entry = replace(
+            CATALOG[item_id], annual_cost=0, bundle_id="kit", bundle_cost_share=100.0
+        )
+        monkeypatch.setitem(CATALOG, item_id, entry)
+    response = build_frontier_response(
+        {**SLEEP_REQUEST, "current_stack_ids": held, "n_simulations": 64}
+    )
+    choices = {
+        option["id"]: option
+        for state in response["decision_states"]
+        if state["id"] == "conservative_airway_support"
+        for option in state["options"]
+    }
+    yearly = 0 if held else 300
+    for item_id in kit[1:]:
+        assert choices[item_id]["marginal_annual_cost"] == yearly
+        lifetime = choices[item_id]["marginal_cost_value"]
+        # With the kit in the stack, only the few days longer that the person lives.
+        assert 0 <= lifetime < 30 if held else lifetime > 300 * 10
+    both = choices["combined_airway_support"]
+    assert set(kit[1:]) < set(both["added_item_ids"])
+    others = [choices[i] for i in both["added_item_ids"] if i not in kit]
+    assert both["marginal_annual_cost"] == yearly + sum(
+        option["marginal_annual_cost"] for option in others
+    )
+    dearest = max(choices[i]["marginal_cost_value"] for i in kit[1:])
+    assert both["marginal_cost_value"] == pytest.approx(
+        dearest + sum(option["marginal_cost_value"] for option in others), abs=2
     )
 
 

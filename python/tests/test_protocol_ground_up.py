@@ -20,7 +20,6 @@ from optiqal.protocol_ground_up import (
     StackSpec,
     apply_joint_fall_pathway,
     build_additional_specs,
-    build_current_stack_drop_table,
     build_decision_rankings,
     build_glp1_phenotype_model,
     build_protocol_optimizers,
@@ -33,7 +32,6 @@ from optiqal.protocol_ground_up import (
     estimate_item,
     evaluate_protocol_state,
     format_drop_granularity,
-    format_marginal_cost_per_qaly,
     latent_protocol_item_draws,
     latent_protocol_item_score,
     load_baseline,
@@ -47,7 +45,6 @@ from optiqal.protocol_ground_up import (
     reference_case_payload,
     resolve_profile_age,
     resolve_stack_spec,
-    resolve_supplying_products,
     simulate_structured_qaly,
 )
 from optiqal.protocol_personalization import (
@@ -85,15 +82,21 @@ def test_profile_age_ignores_unusable_birth_dates(monkeypatch, raw):
 
 def test_co_packaged_items_are_not_reported_as_separably_droppable():
     """Ingredients sharing one capsule cannot be stopped one at a time."""
-    baseline = load_baseline()
-    state_ids = ["vitamin_d_2000", "nr_300", "trazodone_50mg"]
+    capsule = {"_supplying_product": "Blueprint Essential Capsules"}
+    estimates = {
+        "vitamin_d_2000": capsule,
+        "nr_300": capsule,
+        "trazodone_50mg": {"_supplying_product": None},
+    }
 
-    co_packaged = co_packaged_item_ids(baseline, state_ids)
+    co_packaged = co_packaged_item_ids(estimates, estimates)
 
-    assert set(co_packaged["vitamin_d_2000"]) == {"nr_300"}
-    assert set(co_packaged["nr_300"]) == {"vitamin_d_2000"}
     # Trazodone is its own product, so it is droppable on its own.
-    assert co_packaged["trazodone_50mg"] == []
+    assert co_packaged == {
+        "vitamin_d_2000": ["nr_300"],
+        "nr_300": ["vitamin_d_2000"],
+    }
+    assert co_packaged_item_ids(["nr_300"], estimates) == {}
 
     assert format_drop_granularity({"separably_droppable": True}) == "on its own"
     assert "Blueprint Essential Capsules" in format_drop_granularity(
@@ -105,41 +108,13 @@ def test_co_packaged_items_are_not_reported_as_separably_droppable():
     )
 
 
-def test_co_packaging_falls_back_to_catalog_bundle_ids():
-    """Longevity Mix actives are bundle-only in the catalog, not in health.db."""
+def test_an_unmapped_mix_ingredient_comes_in_the_mix():
+    """These come only in the mix, and health.db doesn't say what they come in."""
     baseline = load_baseline()
-    state_ids = ["caakg_2000", "l_lysine_1000", "hyaluronic_acid_120"]
-
-    supplying = resolve_supplying_products(baseline, state_ids)
-    co_packaged = co_packaged_item_ids(baseline, state_ids)
-
-    # hyaluronic_acid_120 is mapped by name in the DB; the other two resolve
-    # through their shared catalog bundle id to the same product name.
-    assert supplying["caakg_2000"] == "Blueprint Longevity Mix"
-    assert supplying["l_lysine_1000"] == "Blueprint Longevity Mix"
-    assert set(co_packaged["caakg_2000"]) == {
-        "l_lysine_1000",
-        "hyaluronic_acid_120",
-    }
-
-
-def test_marginal_cost_label_separates_zero_qaly_cases():
-    """A zero-QALY drop that saves money dominates; it is not "net negative"."""
-    assert (
-        format_marginal_cost_per_qaly({"delta_qaly": -0.01, "delta_cost": -100})
-        == "net negative"
-    )
-    assert (
-        format_marginal_cost_per_qaly({"delta_qaly": 0.0, "delta_cost": -383})
-        == "dominant"
-    )
-    assert (
-        format_marginal_cost_per_qaly({"delta_qaly": 0.0, "delta_cost": 0.0}) == "flat"
-    )
-    assert (
-        format_marginal_cost_per_qaly({"delta_qaly": 0.0, "delta_cost": 500})
-        == "cost, no gain"
-    )
+    for item_id in ("caakg_2000", "l_lysine_1000"):
+        assert item_id not in baseline["supplying_products"]
+        price, product, _ = protocol_ground_up.item_price(item_id, 0.0, baseline)
+        assert (price, product.name) == (0.0, "Blueprint Longevity Mix"), item_id
 
 
 def test_bundle_supplied_items_carry_no_standalone_cost():
@@ -1301,60 +1276,6 @@ def test_decision_rankings_split_actionable_items():
     }
 
 
-def test_current_stack_drop_table_uses_drop_sign_convention():
-    estimates = [
-        {
-            "id": "bad_current",
-            "name": "Bad current",
-            "status": "taking",
-            "display_category": "supplement",
-            "annual_cost": 10,
-            "modeled_total_cost": 100,
-            "total_qaly": -0.01,
-            "p_harm": 0.8,
-            "cost_per_qaly": None,
-            "reference_case_status": "fallback_utility_lineage",
-            "qaly_lineage": {
-                "issues": ["direct_harm_uses_fallback_disability_weights"]
-            },
-        },
-        {
-            "id": "good_current",
-            "name": "Good current",
-            "status": "testing",
-            "display_category": "supplement",
-            "annual_cost": 10,
-            "modeled_total_cost": 100,
-            "total_qaly": 0.02,
-            "p_harm": 0.1,
-            "cost_per_qaly": 5000,
-            "reference_case_status": "reference_case_ready",
-            "qaly_lineage": {"issues": []},
-        },
-        {
-            "id": "candidate",
-            "name": "Candidate",
-            "status": "watching",
-            "display_category": "supplement",
-            "annual_cost": 10,
-            "modeled_total_cost": 100,
-            "total_qaly": -0.03,
-            "p_harm": 0.9,
-            "cost_per_qaly": None,
-            "reference_case_status": "needs_utility_lineage",
-            "qaly_lineage": {"issues": []},
-        },
-    ]
-
-    rows = build_current_stack_drop_table(estimates)
-
-    assert [row["id"] for row in rows] == ["bad_current", "good_current"]
-    assert rows[0]["drop_qaly"] == pytest.approx(0.01)
-    assert rows[0]["p_drop_benefit"] == pytest.approx(0.8)
-    assert rows[1]["drop_qaly"] == pytest.approx(-0.02)
-    assert rows[1]["continue_cost_per_qaly"] == 5000
-
-
 def test_joint_support_specs_gain_small_indirect_fall_pathway():
     baseline = load_baseline()
     specs = build_specs(baseline)
@@ -1479,12 +1400,8 @@ def test_apply_protocol_spec_uses_specs_directly_without_metadata_roundtrip():
 # ``supplement_current`` entries, so load_protocol_items() returns them and
 # main() requires a StackSpec for each. Five of them already had specs in
 # build_specs (creatine, glycine, taurine, hyaluronic acid, vitamin C); the
-# remaining six did not, which broke main(). We add sparse specs that supply
-# only the predeclared sanity range and inherit every evidence field (HR,
-# uncertainty, QoL, sources, rationale) from the catalog entry, so nothing is
-# fabricated. Only glucosamine carries a cohort mortality signal (catalog HR
-# 0.92); the other five hold mortality at the 1.0 null, though l-theanine adds
-# a small cited QoL term (so the cohort distinction is on mortality_qaly).
+# remaining six did not, which broke main(). ``build_additional_specs`` says
+# what their sparse specs declare and what they inherit from the catalog.
 # ----------------------------------------------------------------------
 LONGEVITY_MIX_MISSING_SPEC_IDS = [
     "caakg_2000",
@@ -1606,6 +1523,13 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
     sleep_stack = payload["sleep_stack"]
     assert sleep_stack["state_count"] == sleep_stack["expected_state_count"] > 1
     assert sleep_stack["perspective"] == "cash"
+    assert payload["cost_perspective"]["insurance_context"] == "cash_price"
+    assert payload["cost_perspective"]["perspective"] == "sticker"
+    assert not {"cost_share", "denial_rate"} & payload["cost_perspective"].keys()
+    assert "- Cost perspective: sticker (cash retail)" in out_md.read_text()
+    for item in payload["items"]:
+        assert item["sticker_annual_cost"] == item["patient_annual_cost"]
+        assert item["annual_cost"] == item["sticker_annual_cost"]
     # A published run reads none of the private inputs, the synthetic DB's workout
     # log included: each surfaces as needing input.
     assert payload["summary"]["needs_input"] == [
@@ -1643,6 +1567,42 @@ def test_main_runs_to_temp_dir_and_writes_valid_outputs(tmp_path, monkeypatch):
     assert report.count("| swap |") == len(swaps)
     assert "Marginal Decisions has the difference" in report
     assert "takes out every item that the new one can't be combined with" in report
+
+    # The report names an item at an estimated price. None is in this run.
+    line = "These items come in a product with no known price"
+    assert line not in protocol_ground_up.render_markdown(payload)
+    item = payload["items"][0]
+    item["price_is_estimate"] = True
+    report = protocol_ground_up.render_markdown(payload)
+    (text,) = [row for row in report.splitlines() if row.startswith(line)]
+    assert f"holds one: {item['name']}. The optimizer" in text
+
+    # The ranking has no price for an ingredient, and one line has its product's.
+    ranking = report.split("\n## Ranking\n")[1].split("\n## ")[0]
+    (row,) = [row for row in ranking.splitlines() if row.startswith("| NR 300mg |")]
+    assert "| in Blueprint Essential Capsules | — |" in row
+    assert report.count("the stack pays once for each shared product: ") == 1
+
+    # Every price in every table says so when it is an estimate, and only then.
+    def prices(estimated):
+        def mark(value):
+            if isinstance(value, list):
+                return [mark(v) for v in value]
+            if not isinstance(value, dict):
+                return value
+            marked = {k: mark(v) for k, v in value.items()}
+            if "price_is_estimate" in marked:
+                marked["price_is_estimate"] = estimated
+            return marked
+
+        lines = protocol_ground_up.render_markdown(mark(payload)).splitlines()
+        cells = [c.strip() for r in lines if r.startswith("| ") for c in r.split("|")]
+        # "$50,000/QALY" names a search and is no price.
+        return [c for c in cells if "$" in c and not c.endswith("QALY")]
+
+    assert len(prices(True)) == len(prices(False)) > 100
+    assert all(cell.startswith("about ") for cell in prices(True))
+    assert not any("about" in cell for cell in prices(False))
 
 
 @pytest.mark.slow

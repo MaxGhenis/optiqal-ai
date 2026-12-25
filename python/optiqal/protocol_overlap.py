@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
-from typing import Literal
+from types import MappingProxyType
+from typing import Literal, Mapping
 
 import numpy as np
 
@@ -21,6 +23,13 @@ OverlapMode = Literal["component", "legacy_rank_retention"]
 
 
 class ProtocolInteractionEvaluator:
+    """Interactions of any set of these items, for one person.
+
+    It keeps answers. So the person, the discount rate and the years stay as given,
+    and so do the catalog's entries and dose-band harms, as they were when the
+    evaluator was made.
+    """
+
     def __init__(
         self,
         estimates_by_id: dict,
@@ -32,10 +41,20 @@ class ProtocolInteractionEvaluator:
         if overlap_mode not in ("component", "legacy_rank_retention"):
             raise ValueError(f"Unknown overlap mode: {overlap_mode}")
         self.mode = overlap_mode
-        self.profile = profile
-        self.discount_rate = discount_rate
-        self.active_years = item_active_years
-        self.catalog = dict(CATALOG)
+        self._profile = profile
+        self._discount_rate = discount_rate
+        self._active_years = MappingProxyType(dict(item_active_years))
+        self._dose_band_ids = frozenset(
+            item_id
+            for item_id, entry in CATALOG.items()
+            if any(harm.dose_band_group is not None for harm in entry.harm_effects)
+        )
+        catalog = dict(CATALOG)
+        for item_id in self._dose_band_ids:
+            entry = catalog[item_id]
+            catalog[item_id] = replace(
+                entry, harm_effects=tuple(deepcopy(entry.harm_effects))
+            )
         self.dose_band_harms = {
             item_id: {
                 group: float(np.mean(charge))
@@ -44,6 +63,7 @@ class ProtocolInteractionEvaluator:
             for item_id, estimate in estimates_by_id.items()
             if "_qaly_draws" in estimate
         }
+        self._covered: dict[tuple[str, ...], Mapping[str, Mapping[str, float]]] = {}
         self.item_qalys = {}
         for item_id, estimate in estimates_by_id.items():
             legacy_qaly = estimate.get(
@@ -66,14 +86,14 @@ class ProtocolInteractionEvaluator:
             # Retention remains unchanged for every non-sleep tag, but its
             # benefit scalar now contains general QoL and direct-HR mortality
             # only. The existing largest-penalty-per-item rule still applies.
-            self.catalog = {
+            catalog = {
                 item_id: replace(
                     entry,
                     benefit_tags=[
                         tag for tag in entry.benefit_tags if tag not in sleep_tags
                     ],
                 )
-                for item_id, entry in self.catalog.items()
+                for item_id, entry in catalog.items()
             }
             self.sleep = SleepOverlapEvaluator(estimates_by_id, discount_rate)
         else:
@@ -83,32 +103,48 @@ class ProtocolInteractionEvaluator:
                 "ashwagandha_600": ["anti_inflammatory"],
                 "apigenin_50": ["anti_inflammatory", "senolytic_support"],
             }.items():
-                entry = self.catalog[item_id]
-                self.catalog[item_id] = replace(
+                entry = catalog[item_id]
+                catalog[item_id] = replace(
                     entry,
                     benefit_tags=list(dict.fromkeys([*entry.benefit_tags, *tags])),
                 )
-            entry = self.catalog["nac_1200"]
-            self.catalog["nac_1200"] = replace(
+            entry = catalog["nac_1200"]
+            catalog["nac_1200"] = replace(
                 entry,
                 benefit_tags=[
                     tag for tag in entry.benefit_tags if tag != "sleep_quality_support"
                 ],
             )
             self.sleep = None
+        self._catalog = catalog
+
+    # What the kept answers rest on. For another person, rate or list of years, make
+    # another evaluator.
+    profile = property(lambda self: self._profile)
+    discount_rate = property(lambda self: self._discount_rate)
+    active_years = property(lambda self: self._active_years)
 
     def legacy_entry(self, item_id: str) -> CatalogEntry | None:
         """The entry whose tags order the item's draws in the legacy mode."""
-        return self.catalog[item_id] if self.mode == "legacy_rank_retention" else None
+        return self._catalog[item_id] if self.mode == "legacy_rank_retention" else None
 
-    def covered_dose_shares(self, item_ids: list[str]) -> dict[str, dict[str, float]]:
-        return covered_dose_shares(
-            item_ids,
-            self.catalog,
-            self.profile,
-            *stack_exposure(self.profile, self.discount_rate),
-            item_active_years=self.active_years,
-        )
+    def covered_dose_shares(
+        self, item_ids: list[str]
+    ) -> Mapping[str, Mapping[str, float]]:
+        """Read-only, and worked out once for each set of items with a dose band."""
+        banded = tuple(sorted(self._dose_band_ids.intersection(item_ids)))
+        if banded not in self._covered:
+            shares = covered_dose_shares(
+                list(banded),
+                self._catalog,
+                self._profile,
+                *stack_exposure(self._profile, self._discount_rate),
+                item_active_years=self._active_years,
+            )
+            self._covered[banded] = MappingProxyType(
+                {item_id: MappingProxyType(share) for item_id, share in shares.items()}
+            )
+        return self._covered[banded]
 
     def shared_qaly(self, item_ids: list[str]) -> float:
         """``evaluate`` for items whose draws leave out what the stack covers."""
@@ -132,10 +168,10 @@ class ProtocolInteractionEvaluator:
     ) -> tuple[float, list[dict]]:
         value, rows = expected_stack_interaction_qaly(
             item_ids=item_ids,
-            catalog_entries=self.catalog,
-            profile=self.profile,
-            qaly_discount_rate=self.discount_rate,
-            item_active_years=self.active_years,
+            catalog_entries=self._catalog,
+            profile=self._profile,
+            qaly_discount_rate=self._discount_rate,
+            item_active_years=self._active_years,
             item_qalys=self.item_qalys,
             item_dose_band_harms=self.dose_band_harms,
             refund_dose_bands=refund_dose_bands,

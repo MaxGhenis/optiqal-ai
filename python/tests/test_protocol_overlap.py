@@ -9,14 +9,25 @@ import pytest
 
 from optiqal import protocol_ground_up as pgu
 from optiqal.catalog import CATALOG
+from optiqal.lifecycle import get_mortality_rate
+from optiqal.profile import Profile, get_baseline_mortality_multiplier
 from optiqal.protocol_overlap import ProtocolInteractionEvaluator
+from optiqal.simulate import QalyDraws
 from optiqal.sleep import (
     effective_sleep_component_relief,
     estimate_sleep_relief_annual_qaly,
 )
 from optiqal.sleep_overlap import SleepOverlapEvaluator
 from optiqal.sleep_stack import SleepStackEvaluator, enumerate_feasible_subsets
-from optiqal.stack_interactions import expected_stack_interaction_qaly
+from optiqal.stack_interactions import (
+    BENEFIT_OVERLAP_RETENTION,
+    _baseline_survival,
+    _overlap_by_year,
+    _survival_curve,
+    covered_dose_shares,
+    expected_stack_interaction_qaly,
+    stack_exposure,
+)
 
 BASE_IDS = ["nac_1200"]
 UNIVERSE_IDS = [
@@ -113,9 +124,11 @@ def test_legacy_mode_matches_original_rank_retention_to_1e9(real_estimates):
         pgu.QALY_DISCOUNT_RATE,
         "legacy_rank_retention",
     )
-    assert "anti_inflammatory" in evaluator.catalog["ashwagandha_600"].benefit_tags
-    assert "senolytic_support" in evaluator.catalog["apigenin_50"].benefit_tags
-    assert "sleep_quality_support" not in evaluator.catalog["nac_1200"].benefit_tags
+    assert "anti_inflammatory" in evaluator.legacy_entry("ashwagandha_600").benefit_tags
+    assert "senolytic_support" in evaluator.legacy_entry("apigenin_50").benefit_tags
+    assert (
+        "sleep_quality_support" not in evaluator.legacy_entry("nac_1200").benefit_tags
+    )
     for subset in enumerate_feasible_subsets(UNIVERSE_IDS)[::7]:
         ids = BASE_IDS + [UNIVERSE_IDS[index] for index in subset]
         expected, _ = expected_stack_interaction_qaly(
@@ -128,6 +141,118 @@ def test_legacy_mode_matches_original_rank_retention_to_1e9(real_estimates):
         )
         actual, _ = evaluator.evaluate(ids)
         assert abs(actual - expected) <= 1e-9
+
+
+MADE_UP = Profile(60, "male", "normal", "never", False)
+OVERLAPPING = ["statin_5mg", "omega3_clo", "omega3_epa_2g", "garlic_1200"]
+
+
+def test_a_kept_answer_is_the_one_a_fresh_run_gives(monkeypatch):
+    """A search keeps survival and overlap answers for its next state."""
+
+    # Items that all run equally long lose the same whatever survival is.
+    uneven = (12.0, 3.5, 20.0, 8.0)
+
+    def state(ids=OVERLAPPING, gains=(0.04, 0.03, 0.02, 0.01), years=uneven, **other):
+        return {
+            "item_ids": ids,
+            "profile": MADE_UP,
+            "qaly_discount_rate": 0.03,
+            "item_active_years": dict(zip(ids, years)),
+            "item_qalys": dict(zip(ids, gains)),
+            **other,
+        }
+
+    # Each differs from the first in one thing, some of them by little.
+    states = [
+        state(),
+        state(profile=replace(MADE_UP, age=61)),
+        state(profile=replace(MADE_UP, sex="female")),
+        state(profile=replace(MADE_UP, smoking_status="current")),
+        state(qaly_discount_rate=0.0),
+        state(years=(12.0, 3.0, 20.0, 8.0)),
+        state(years=(12.0,) * 4),
+        state(gains=(0.04, 0.03, 0.02, 0.0101)),
+        state(gains=(0.04, 0.03, 0.025, 0.01)),
+        state(benefit_tag_multipliers={"cardiometabolic_support": 0.5}),
+        # Two pairs with the same gains and years.
+        state(OVERLAPPING[:2], years=(12.0,) * 2),
+        state(OVERLAPPING[2:], gains=(0.04, 0.03), years=(12.0,) * 2),
+    ]
+
+    def value(state):
+        return expected_stack_interaction_qaly(catalog_entries=CATALOG, **state)
+
+    def fresh(state):
+        _overlap_by_year.cache_clear()
+        _survival_curve.cache_clear()
+        return value(state)
+
+    apart = [fresh(state) for state in states]
+    fresh(states[0])
+    assert [value(state) for state in states for _ in range(2)] == [
+        answer for answer in apart for _ in range(2)
+    ]
+    # The two pairs lose the same and differ in whose loss it is.
+    losses = [round(loss, 9) for loss, _ in apart]
+    assert losses[-1] == losses[-2]
+    assert len(set(losses)) == len(states) - 1
+    assert apart[-1] != apart[-2]
+    monkeypatch.setitem(
+        BENEFIT_OVERLAP_RETENTION, "cardiometabolic_support", (1.0, 0.1)
+    )
+    assert value(states[0]) != apart[0]
+    with pytest.raises(ValueError, match="read-only"):
+        _survival_curve(60, "male", 1.0)[0] = 0.5
+    # What a caller does with the curve it gets is its own affair.
+    curve, _ = stack_exposure(MADE_UP, 0.03)
+    before = curve.copy()
+    curve *= 0.5
+    curve.shape = (-1, 1)
+    np.testing.assert_array_equal(stack_exposure(MADE_UP, 0.03)[0], before)
+
+
+@pytest.mark.parametrize("sex", ["male", "female"])
+@pytest.mark.parametrize("age", [60, 61, 98])
+def test_survival_follows_the_life_table(age, sex):
+    person = replace(MADE_UP, age=age, sex=sex)
+    alive, expected = 1.0, []
+    for year in range(age, 100):
+        expected.append(alive)
+        risk = get_mortality_rate(year, sex) * get_baseline_mortality_multiplier(person)
+        alive *= 1 - min(risk, 0.99)
+    assert _baseline_survival(person) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("person", "rate", "years"),
+    [
+        (MADE_UP, 0.03, 5.0),
+        (replace(MADE_UP, age=80), 0.03, 5.0),
+        (MADE_UP, 0.0, 5.0),
+        (MADE_UP, 0.03, 9.0),
+    ],
+)
+def test_an_evaluator_keeps_covered_shares_for_its_own_inputs(person, rate, years):
+    ids = OVERLAPPING
+    items = {item_id: {"_qaly_draws": QalyDraws(np.zeros(2))} for item_id in ids}
+    for who, discount, epa_years in ((MADE_UP, 0.03, 5.0), (person, rate, years)):
+        active = {"omega3_clo": 20.0, "omega3_epa_2g": epa_years}
+        given = dict(active)
+        evaluator = ProtocolInteractionEvaluator(
+            items, given, who, discount, "component"
+        )
+        given["omega3_epa_2g"] = 1.0
+        exposure = stack_exposure(who, discount)
+        for state in (ids[:2], ids, ids[:1], ids[2:], ids[::-1], ids, ids[:2]):
+            assert evaluator.covered_dose_shares(state) == covered_dose_shares(
+                state, CATALOG, who, *exposure, item_active_years=active
+            )
+        shares = evaluator.covered_dose_shares(ids)
+        assert shares
+        for kept in (shares, *shares.values()):
+            with pytest.raises(TypeError):
+                kept["omega3_clo"] = 0.0
 
 
 def test_legacy_restores_pre_b2_latent_ordering_without_reusing_component_cache(

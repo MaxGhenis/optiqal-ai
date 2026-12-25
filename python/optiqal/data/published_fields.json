@@ -1,0 +1,1467 @@
+{
+  "reasons": {
+    "result": "The model works it out from the public catalog, the public profile fields, the person's measurements on this page and the list of items.",
+    "catalog": "A constant or text from the public catalog or the model's code.",
+    "price": "A shop's price, or what the model makes of it. Each item's own prices and each stack's total are compared with the price list right before the file is written.",
+    "person": "One of the few profile fields that may be published (publishing.PUBLIC_PROFILE_FIELDS).",
+    "unanswered": "Says that a question has no answer here, and what the model assumes instead. It is compared with a run without answers right before the file is written.",
+    "measurement": "A measurement of the person that the page shows (averages, latest labs or the home sleep test), or a text that repeats some of them.",
+    "choice": "The person's list of items, which is what the page is about, with products by their public names, or the model's changes to it.",
+    "setting": "A setting of the run, its date or its running time.",
+    "group": "Only holds the fields that are listed under its own name."
+  },
+  "fields": {
+    "": {
+      "setting": [
+        "generated_at"
+      ],
+      "group": [
+        "assumptions",
+        "baseline",
+        "cost_perspective",
+        "current_stack_drop_table",
+        "current_state",
+        "items",
+        "profile",
+        "protocol_optimizers",
+        "rankings",
+        "reference_case",
+        "sleep_stack",
+        "state_marginal_decisions",
+        "summary"
+      ]
+    },
+    "assumptions": {
+      "catalog": [
+        "caveat",
+        "method"
+      ],
+      "setting": [
+        "cost_discount_rate",
+        "n_simulations",
+        "qaly_discount_rate"
+      ],
+      "group": [
+        "protocol_optimizer",
+        "state_draw_model"
+      ]
+    },
+    "assumptions.protocol_optimizer": {
+      "catalog": [
+        "search_strategy"
+      ],
+      "setting": [
+        "min_improvement",
+        "wtp"
+      ]
+    },
+    "assumptions.state_draw_model": {
+      "catalog": [
+        "category_score_weight",
+        "description",
+        "global_score_weight",
+        "max_shared_score_weight",
+        "mechanism_score_weight",
+        "type"
+      ]
+    },
+    "baseline": {
+      "measurement": [
+        "latest_lab_date",
+        "window_end_date"
+      ],
+      "group": [
+        "derived",
+        "exercise_90d",
+        "exercise_doses",
+        "labs",
+        "profile_inputs",
+        "sleep_3_months",
+        "supplying_products",
+        "training_6_months"
+      ]
+    },
+    "baseline.derived": {
+      "result": [
+        "airway_response_signal",
+        "calibrated_self_report_duration_burden",
+        "cardio_need",
+        "fitness_signal",
+        "hiit_headroom",
+        "kidney_caution",
+        "measured_duration_burden",
+        "recovery_gap",
+        "sleep_breathing_mortality_gate",
+        "sleep_burden_annual_qaly",
+        "sleep_mortality_signal",
+        "sleep_need",
+        "sleep_quality_gap",
+        "structured_intensity_headroom",
+        "vitamin_d_need",
+        "waso_gap"
+      ],
+      "catalog": [
+        "airway_response_note"
+      ],
+      "measurement": [
+        "calibrated_self_report_sleep_h",
+        "combined_sleep_h",
+        "measured_sleep_h"
+      ],
+      "setting": [
+        "duration_construct"
+      ],
+      "group": [
+        "sleep_airway",
+        "sleep_component_burdens",
+        "sleep_component_losses",
+        "sleep_component_utility_lineage",
+        "sleep_component_utility_weight_ids",
+        "sleep_duration_uncertainty",
+        "sleep_study"
+      ]
+    },
+    "baseline.derived.sleep_airway": {
+      "result": [
+        "mucus_probability",
+        "nasal_inflammation_probability",
+        "upper_airway_probability"
+      ]
+    },
+    "baseline.derived.sleep_component_burdens": {
+      "result": [
+        "<sleep part>"
+      ]
+    },
+    "baseline.derived.sleep_component_losses": {
+      "result": [
+        "<sleep part>"
+      ]
+    },
+    "baseline.derived.sleep_component_utility_lineage": {
+      "group": [
+        "<sleep part>"
+      ]
+    },
+    "baseline.derived.sleep_component_utility_lineage.<sleep part> | items[].qaly_lineage.components.sleep_qol.utility_lineage.<sleep part>": {
+      "result": [
+        "component_annual_loss",
+        "component_burden"
+      ],
+      "catalog": [
+        "citation",
+        "instrument",
+        "label",
+        "reference_case_status",
+        "source_url",
+        "utility_decrement",
+        "utility_weight_id"
+      ]
+    },
+    "baseline.derived.sleep_component_utility_weight_ids": {
+      "catalog": [
+        "<sleep part>"
+      ]
+    },
+    "baseline.derived.sleep_duration_uncertainty": {
+      "result": [
+        "calibrated_self_report_sd_h",
+        "construct_sd_h",
+        "device_sd_h",
+        "measured_sd_h",
+        "sampling_sd_h",
+        "self_report_offset_h",
+        "self_report_offset_sd_h",
+        "threshold_sd_h",
+        "total_sd_h"
+      ],
+      "measurement": [
+        "devices"
+      ]
+    },
+    "baseline.derived.sleep_study": {
+      "measurement": [
+        "central_apneas",
+        "date",
+        "dates",
+        "hypopneas",
+        "mean_spo2",
+        "mixed_apneas",
+        "n_nights",
+        "nadir_spo2",
+        "obstructive_apneas",
+        "pooled",
+        "rei",
+        "supine_fraction",
+        "supine_rei",
+        "total_sleep_hours",
+        "type"
+      ],
+      "group": [
+        "nights"
+      ]
+    },
+    "baseline.derived.sleep_study.nights[]": {
+      "measurement": [
+        "date",
+        "hypopneas",
+        "mean_spo2",
+        "nadir_spo2",
+        "obstructive_apneas",
+        "rei",
+        "supine_fraction",
+        "supine_rei",
+        "total_sleep_hours",
+        "type"
+      ]
+    },
+    "baseline.exercise_90d": {
+      "unanswered": [
+        "known",
+        "reason",
+        "volume_known"
+      ],
+      "group": [
+        "population_prior"
+      ]
+    },
+    "baseline.exercise_90d.population_prior": {
+      "catalog": [
+        "share_meeting_aerobic_guideline",
+        "source"
+      ]
+    },
+    "baseline.exercise_doses": {
+      "catalog": [
+        "declared_input_env"
+      ],
+      "unanswered": [
+        "needs_input"
+      ],
+      "group": [
+        "intervals",
+        "strength"
+      ]
+    },
+    "baseline.exercise_doses.intervals": {
+      "unanswered": [
+        "habit",
+        "reason",
+        "status"
+      ]
+    },
+    "baseline.exercise_doses.strength": {
+      "unanswered": [
+        "habit",
+        "reason",
+        "status"
+      ]
+    },
+    "baseline.labs": {
+      "measurement": [
+        "Creatinine",
+        "Glucose",
+        "HDL",
+        "HbA1c",
+        "LDL",
+        "TSH",
+        "Triglycerides",
+        "Vitamin D",
+        "eGFR"
+      ]
+    },
+    "baseline.profile_inputs": {
+      "group": [
+        "alcohol",
+        "hypertension"
+      ]
+    },
+    "baseline.profile_inputs.alcohol": {
+      "catalog": [
+        "declared_input_env"
+      ],
+      "unanswered": [
+        "needs_input",
+        "source",
+        "status"
+      ]
+    },
+    "baseline.profile_inputs.hypertension": {
+      "unanswered": [
+        "needs_input",
+        "probability",
+        "status"
+      ],
+      "group": [
+        "prior",
+        "readings"
+      ]
+    },
+    "baseline.profile_inputs.hypertension.prior": {
+      "result": [
+        "probability"
+      ],
+      "catalog": [
+        "conditioned_on",
+        "definition",
+        "source"
+      ],
+      "person": [
+        "age_band",
+        "sex"
+      ]
+    },
+    "baseline.profile_inputs.hypertension.readings": {
+      "unanswered": [
+        "source"
+      ]
+    },
+    "baseline.sleep_3_months": {
+      "measurement": [
+        "eight_latency",
+        "eight_quality",
+        "eight_routine",
+        "eight_score",
+        "eight_sleep_h",
+        "eight_snore_pct",
+        "eight_social_jetlag",
+        "eight_waso",
+        "whoop_recovery",
+        "whoop_sleep_h",
+        "whoop_spo2"
+      ]
+    },
+    "baseline.supplying_products": {
+      "choice": [
+        "<item>"
+      ]
+    },
+    "baseline.training_6_months": {
+      "measurement": [
+        "avg_hrv",
+        "avg_rhr",
+        "avg_strain",
+        "high_strain_share",
+        "very_high_strain_share"
+      ]
+    },
+    "cost_perspective": {
+      "catalog": [
+        "insurance_context",
+        "note",
+        "perspective"
+      ]
+    },
+    "current_stack_drop_table[] | state_marginal_decisions[]": {
+      "result": [
+        "continue_in_stack_qaly",
+        "continue_total_qaly",
+        "cost_label",
+        "cost_per_qaly",
+        "delta_ci80",
+        "delta_days",
+        "delta_qaly",
+        "delta_sd",
+        "drop_days",
+        "drop_qaly",
+        "in_stack_cost_label",
+        "in_stack_cost_per_qaly",
+        "independent_delta_sd",
+        "p_drop_benefit",
+        "p_positive",
+        "paired_state_correlation",
+        "qaly_lineage_issues",
+        "standalone_cost_label",
+        "standalone_cost_per_qaly",
+        "standalone_total_qaly",
+        "state_interaction_delta_qaly",
+        "state_total_qaly_after"
+      ],
+      "catalog": [
+        "display_category",
+        "id",
+        "name",
+        "reference_case_status"
+      ],
+      "price": [
+        "continue_in_stack_cost",
+        "delta_cost",
+        "patient_annual_cost",
+        "price_is_estimate",
+        "standalone_total_cost",
+        "sticker_annual_cost"
+      ],
+      "choice": [
+        "action",
+        "co_packaged_with",
+        "replaces",
+        "separably_droppable",
+        "status",
+        "supplying_product"
+      ],
+      "group": [
+        "shared_product"
+      ]
+    },
+    "current_stack_drop_table[].shared_product | items[].shared_product | rankings.actionable_by_cost_per_qaly[].shared_product | rankings.actionable_by_total_qaly[].shared_product | rankings.free_positive_actions[].shared_product | rankings.negative_actionable[].shared_product | rankings.supplement_candidates_by_cost_per_qaly[].shared_product | sleep_stack.universe[].shared_product | state_marginal_decisions[].shared_product": {
+      "catalog": [
+        "name"
+      ],
+      "price": [
+        "annual_cost",
+        "modeled_total_cost",
+        "sticker_annual_cost"
+      ]
+    },
+    "current_state | protocol_optimizers.net_benefit.initial_state | protocol_optimizers.net_benefit.recommended_state | protocol_optimizers.qaly.initial_state | protocol_optimizers.qaly.recommended_state": {
+      "result": [
+        "additive_qaly",
+        "p_positive",
+        "stack_interaction_qaly",
+        "total_days",
+        "total_qaly"
+      ],
+      "catalog": [
+        "draw_model"
+      ],
+      "price": [
+        "modeled_total_cost"
+      ],
+      "choice": [
+        "item_ids",
+        "n_items"
+      ],
+      "setting": [
+        "overlap_mode"
+      ],
+      "group": [
+        "interaction_details",
+        "shared_product_costs"
+      ]
+    },
+    "current_state.interaction_details[] | protocol_optimizers.net_benefit.initial_state.interaction_details[] | protocol_optimizers.net_benefit.recommended_state.interaction_details[] | protocol_optimizers.qaly.initial_state.interaction_details[] | protocol_optimizers.qaly.recommended_state.interaction_details[]": {
+      "result": [
+        "active_years",
+        "matched_tag_count",
+        "penalty_qaly",
+        "retained_fractions",
+        "sleep_mortality_interaction_qaly",
+        "sleep_qol_interaction_qaly",
+        "state_sleep_mortality_qaly",
+        "state_sleep_qol_qaly"
+      ],
+      "catalog": [
+        "description",
+        "id",
+        "mortality_method",
+        "requires_tags",
+        "time_aware"
+      ],
+      "choice": [
+        "item_ids"
+      ]
+    },
+    "current_state.shared_product_costs | protocol_optimizers.net_benefit.initial_state.shared_product_costs | protocol_optimizers.net_benefit.recommended_state.shared_product_costs | protocol_optimizers.qaly.initial_state.shared_product_costs | protocol_optimizers.qaly.recommended_state.shared_product_costs": {
+      "price": [
+        "<product>"
+      ]
+    },
+    "items[]": {
+      "result": [
+        "cost_per_qaly",
+        "days",
+        "direct_harm_qaly",
+        "general_qol_loss_qaly",
+        "general_qol_qaly",
+        "legacy_benefit_qaly",
+        "mortality_qaly",
+        "non_sleep_benefit_qaly",
+        "p_benefit",
+        "p_harm",
+        "qol_qaly",
+        "range_high_qaly",
+        "sleep_qol_qaly",
+        "total_qaly",
+        "within_range"
+      ],
+      "catalog": [
+        "category",
+        "display_category",
+        "id",
+        "insurance_context",
+        "name",
+        "range_low_qaly",
+        "reference_case_status",
+        "sources"
+      ],
+      "price": [
+        "annual_cost",
+        "modeled_total_cost",
+        "patient_annual_cost",
+        "price_is_estimate",
+        "sticker_annual_cost"
+      ],
+      "measurement": [
+        "personalization",
+        "rationale"
+      ],
+      "choice": [
+        "status",
+        "time_of_day"
+      ],
+      "group": [
+        "assumptions",
+        "harm_evidence",
+        "qaly_lineage",
+        "qol_evidence",
+        "shared_product",
+        "sleep_overlap"
+      ]
+    },
+    "items[].assumptions": {
+      "result": [
+        "cost_years",
+        "effective_observed_hr",
+        "observed_hr",
+        "profile_effect_multiplier",
+        "qol_annual",
+        "qol_penalty_annual",
+        "qol_years",
+        "sleep_baseline_hazard_multiplier",
+        "sleep_mortality_hr_multiplier",
+        "sleep_qol_annual"
+      ],
+      "catalog": [
+        "apply_profile_effect_rules",
+        "log_sd",
+        "qol_uncertainty_relative_sd"
+      ],
+      "setting": [
+        "residual_mode"
+      ],
+      "group": [
+        "airway_target_weights",
+        "confounding_prior",
+        "model_details",
+        "sleep_component_relief"
+      ]
+    },
+    "items[].assumptions.airway_target_weights": {
+      "catalog": [
+        "mucus",
+        "nasal_inflammation",
+        "upper_airway"
+      ]
+    },
+    "items[].assumptions.confounding_prior": {
+      "result": [
+        "alpha",
+        "beta"
+      ]
+    },
+    "items[].assumptions.model_details": {
+      "result": [
+        "annual_glycemic_qol_gain",
+        "annual_lean_mass_penalty",
+        "annual_off_label_penalty",
+        "annual_weight_qol_gain",
+        "bmi_midpoint",
+        "cardio_need",
+        "cardiometabolic_signal",
+        "cv_transport",
+        "diabetes_signal",
+        "durable_weight_loss_fraction",
+        "excess_bmi_reversal_fraction",
+        "net_qol_annual",
+        "observed_hr",
+        "prediabetes_signal"
+      ],
+      "catalog": [
+        "all_cause_proxy_hr_source"
+      ],
+      "person": [
+        "bmi_category"
+      ],
+      "measurement": [
+        "a1c",
+        "glucose"
+      ],
+      "group": [
+        "sleep_component_relief"
+      ]
+    },
+    "items[].assumptions.model_details.sleep_component_relief": {
+      "result": [
+        "<sleep part>"
+      ]
+    },
+    "items[].assumptions.sleep_component_relief": {
+      "result": [
+        "<sleep part>"
+      ]
+    },
+    "items[].harm_evidence[]": {
+      "catalog": [
+        "basis",
+        "classification",
+        "id",
+        "kind",
+        "multiplier",
+        "note",
+        "sources"
+      ]
+    },
+    "items[].qaly_lineage": {
+      "result": [
+        "issues",
+        "overall_reference_case_status"
+      ],
+      "group": [
+        "components"
+      ]
+    },
+    "items[].qaly_lineage.components": {
+      "group": [
+        "direct_harm",
+        "general_qol",
+        "mortality",
+        "sleep_qol"
+      ]
+    },
+    "items[].qaly_lineage.components.direct_harm": {
+      "result": [
+        "qaly"
+      ],
+      "catalog": [
+        "method",
+        "reference_case_status"
+      ],
+      "group": [
+        "utility_lineage"
+      ]
+    },
+    "items[].qaly_lineage.components.direct_harm.utility_lineage": {
+      "group": [
+        "<harm>"
+      ]
+    },
+    "items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>": {
+      "catalog": [
+        "baseline_incidence_source",
+        "description",
+        "id",
+        "max_events",
+        "source"
+      ],
+      "group": [
+        "annual_qaly_loss",
+        "chronic_annual_qaly_loss",
+        "event_probability",
+        "event_qaly_loss",
+        "relative_risk",
+        "utility_lineage"
+      ]
+    },
+    "items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.annual_qaly_loss | items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.chronic_annual_qaly_loss | items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.event_probability | items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.event_qaly_loss | items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.relative_risk": {
+      "catalog": [
+        "type"
+      ],
+      "group": [
+        "params"
+      ]
+    },
+    "items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.annual_qaly_loss.params | items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.chronic_annual_qaly_loss.params | items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.event_probability.params | items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.event_qaly_loss.params | items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.relative_risk.params": {
+      "catalog": [
+        "alpha",
+        "beta",
+        "high",
+        "hr",
+        "log_mean",
+        "log_sd",
+        "low",
+        "mean",
+        "sd",
+        "value"
+      ]
+    },
+    "items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.utility_lineage": {
+      "group": [
+        "<weight>"
+      ]
+    },
+    "items[].qaly_lineage.components.direct_harm.utility_lineage.<harm>.utility_lineage.<weight>": {
+      "catalog": [
+        "citation",
+        "id",
+        "instrument",
+        "label",
+        "lineage_note",
+        "lower",
+        "notes",
+        "population",
+        "reference_case_status",
+        "source_url",
+        "upper",
+        "utility_decrement",
+        "value",
+        "value_type"
+      ]
+    },
+    "items[].qaly_lineage.components.general_qol": {
+      "result": [
+        "annual_utility",
+        "annual_utility_penalty",
+        "qaly"
+      ],
+      "catalog": [
+        "method",
+        "reference_case_status"
+      ],
+      "group": [
+        "utility_lineage"
+      ]
+    },
+    "items[].qaly_lineage.components.general_qol.utility_lineage": {
+      "group": [
+        "<weight>"
+      ]
+    },
+    "items[].qaly_lineage.components.general_qol.utility_lineage.<weight>": {
+      "result": [
+        "annual_utility_overlay",
+        "overlay_fraction_of_utility_decrement"
+      ],
+      "catalog": [
+        "citation",
+        "id",
+        "instrument",
+        "label",
+        "lineage_note",
+        "lower",
+        "notes",
+        "population",
+        "reference_case_status",
+        "source_url",
+        "upper",
+        "utility_decrement",
+        "value",
+        "value_type"
+      ]
+    },
+    "items[].qaly_lineage.components.mortality": {
+      "result": [
+        "qaly"
+      ],
+      "catalog": [
+        "method",
+        "reference_case_status"
+      ]
+    },
+    "items[].qaly_lineage.components.sleep_qol": {
+      "result": [
+        "qaly"
+      ],
+      "catalog": [
+        "method",
+        "reference_case_status"
+      ],
+      "group": [
+        "utility_lineage"
+      ]
+    },
+    "items[].qaly_lineage.components.sleep_qol.utility_lineage": {
+      "group": [
+        "<sleep part>"
+      ]
+    },
+    "items[].qol_evidence": {
+      "result": [
+        "general_qol_claimed_qaly",
+        "sleep_qol_claimed_qaly"
+      ],
+      "group": [
+        "general_qol",
+        "sleep_relief"
+      ]
+    },
+    "items[].qol_evidence.general_qol | items[].qol_evidence.sleep_relief": {
+      "result": [
+        "after_shrinkage_annual_qaly",
+        "claimed_annual_qaly",
+        "effective_annual_qaly",
+        "multiplier_mean"
+      ],
+      "catalog": [
+        "anchor",
+        "category",
+        "note",
+        "shrinkage",
+        "sources",
+        "study_quality"
+      ],
+      "group": [
+        "transport_prior"
+      ]
+    },
+    "items[].qol_evidence.general_qol.transport_prior | items[].qol_evidence.sleep_relief.transport_prior": {
+      "catalog": [
+        "alpha",
+        "beta",
+        "ci95",
+        "mean"
+      ]
+    },
+    "items[].sleep_overlap": {
+      "result": [
+        "mortality_year_weights",
+        "qol_years",
+        "sleep_mortality_qaly"
+      ],
+      "group": [
+        "annual_losses",
+        "component_qol_qaly",
+        "mortality_weights",
+        "relief"
+      ]
+    },
+    "items[].sleep_overlap.annual_losses": {
+      "result": [
+        "<sleep part>"
+      ]
+    },
+    "items[].sleep_overlap.component_qol_qaly": {
+      "result": [
+        "<sleep part>"
+      ]
+    },
+    "items[].sleep_overlap.mortality_weights": {
+      "result": [
+        "<sleep part>"
+      ]
+    },
+    "items[].sleep_overlap.relief": {
+      "result": [
+        "<sleep part>"
+      ]
+    },
+    "profile": {
+      "person": [
+        "activity_level",
+        "age",
+        "bmi_category",
+        "has_diabetes",
+        "sex",
+        "smoking_status"
+      ],
+      "unanswered": [
+        "hypertension_probability"
+      ]
+    },
+    "protocol_optimizers": {
+      "group": [
+        "net_benefit",
+        "qaly"
+      ]
+    },
+    "protocol_optimizers.net_benefit | protocol_optimizers.qaly": {
+      "result": [
+        "cost_per_qaly",
+        "delta_ci80",
+        "delta_days",
+        "delta_net_benefit",
+        "delta_qaly",
+        "evaluated_state_count",
+        "p_positive_delta",
+        "steps_taken"
+      ],
+      "catalog": [
+        "objective",
+        "search_strategy"
+      ],
+      "price": [
+        "delta_cost",
+        "price_is_estimate"
+      ],
+      "choice": [
+        "add_names",
+        "drop_names",
+        "search_starts_without"
+      ],
+      "setting": [
+        "wtp"
+      ],
+      "group": [
+        "actions_from_current",
+        "exclusive_groups",
+        "initial_state",
+        "path",
+        "recommended_state"
+      ]
+    },
+    "protocol_optimizers.net_benefit.actions_from_current | protocol_optimizers.net_benefit.path[].actions | protocol_optimizers.qaly.actions_from_current | protocol_optimizers.qaly.path[].actions | sleep_stack.net_benefit.<number>.delta_vs_current.actions | sleep_stack.qaly.delta_vs_current.actions": {
+      "choice": [
+        "add",
+        "drop",
+        "swap"
+      ]
+    },
+    "protocol_optimizers.net_benefit.exclusive_groups": {
+      "catalog": [
+        "<item>"
+      ]
+    },
+    "protocol_optimizers.net_benefit.path[] | protocol_optimizers.qaly.path[]": {
+      "result": [
+        "cost_per_qaly",
+        "delta_ci80",
+        "delta_days",
+        "delta_net_benefit",
+        "delta_objective_value",
+        "delta_qaly",
+        "p_positive",
+        "paired_state_correlation",
+        "state_objective_value",
+        "state_total_days",
+        "state_total_qaly",
+        "step"
+      ],
+      "catalog": [
+        "objective"
+      ],
+      "price": [
+        "delta_cost",
+        "state_total_cost"
+      ],
+      "choice": [
+        "add_names",
+        "drop_names"
+      ],
+      "group": [
+        "actions"
+      ]
+    },
+    "protocol_optimizers.qaly.exclusive_groups": {
+      "catalog": [
+        "<item>"
+      ]
+    },
+    "rankings": {
+      "group": [
+        "actionable_by_cost_per_qaly",
+        "actionable_by_total_qaly",
+        "free_positive_actions",
+        "negative_actionable",
+        "supplement_candidates_by_cost_per_qaly"
+      ]
+    },
+    "rankings.actionable_by_cost_per_qaly[] | rankings.actionable_by_total_qaly[] | rankings.free_positive_actions[] | rankings.negative_actionable[] | rankings.supplement_candidates_by_cost_per_qaly[]": {
+      "result": [
+        "cost_per_qaly",
+        "days",
+        "p_benefit",
+        "p_harm",
+        "total_qaly"
+      ],
+      "catalog": [
+        "category",
+        "display_category",
+        "id",
+        "name"
+      ],
+      "price": [
+        "annual_cost",
+        "modeled_total_cost",
+        "patient_annual_cost",
+        "price_is_estimate",
+        "sticker_annual_cost"
+      ],
+      "choice": [
+        "status"
+      ],
+      "group": [
+        "shared_product"
+      ]
+    },
+    "reference_case": {
+      "catalog": [
+        "discount_sensitivity_rates"
+      ],
+      "group": [
+        "base",
+        "current_protocol_model",
+        "utility_source_priority"
+      ]
+    },
+    "reference_case.base": {
+      "catalog": [
+        "cost_discount_rate",
+        "health_discount_rate",
+        "id",
+        "name",
+        "notes",
+        "perspective",
+        "reporting_standard",
+        "source_urls",
+        "utility_preference_order"
+      ]
+    },
+    "reference_case.current_protocol_model": {
+      "catalog": [
+        "cost_discount_rate",
+        "discounting_matches_reference_case",
+        "gap",
+        "health_discount_rate",
+        "is_formal_reference_case",
+        "reference_case_alignment"
+      ]
+    },
+    "reference_case.utility_source_priority[]": {
+      "catalog": [
+        "instrument",
+        "status"
+      ]
+    },
+    "sleep_stack": {
+      "result": [
+        "expected_state_count",
+        "held_fixed_item_count",
+        "n_ungrouped",
+        "perspective",
+        "state_count"
+      ],
+      "catalog": [
+        "method"
+      ],
+      "setting": [
+        "runtime_seconds",
+        "wtps"
+      ],
+      "group": [
+        "current_state",
+        "excluded",
+        "exclusive_groups",
+        "net_benefit",
+        "qaly",
+        "universe"
+      ]
+    },
+    "sleep_stack.current_state": {
+      "result": [
+        "feasible",
+        "state_qaly"
+      ],
+      "catalog": [
+        "names"
+      ],
+      "price": [
+        "state_cost"
+      ],
+      "choice": [
+        "item_ids"
+      ]
+    },
+    "sleep_stack.excluded[]": {
+      "catalog": [
+        "id",
+        "name"
+      ],
+      "choice": [
+        "reason",
+        "sleep_domain_reasons",
+        "status"
+      ]
+    },
+    "sleep_stack.exclusive_groups": {
+      "catalog": [
+        "<group>"
+      ]
+    },
+    "sleep_stack.net_benefit": {
+      "group": [
+        "<number>"
+      ]
+    },
+    "sleep_stack.net_benefit.<number>": {
+      "result": [
+        "current_rank",
+        "states_beating_current"
+      ],
+      "group": [
+        "delta_vs_current",
+        "optimum",
+        "p_best",
+        "single_flip_neighbours",
+        "top"
+      ]
+    },
+    "sleep_stack.net_benefit.<number>.delta_vs_current": {
+      "result": [
+        "delta_ci80",
+        "delta_ci80_days",
+        "delta_days",
+        "delta_net_benefit",
+        "delta_qaly",
+        "p_delta_positive"
+      ],
+      "price": [
+        "delta_cost",
+        "price_is_estimate"
+      ],
+      "choice": [
+        "add_names",
+        "drop_names"
+      ],
+      "group": [
+        "actions"
+      ]
+    },
+    "sleep_stack.net_benefit.<number>.optimum": {
+      "result": [
+        "delta_days",
+        "delta_net_benefit",
+        "delta_qaly",
+        "objective_value",
+        "p_delta_positive",
+        "rank",
+        "state_qaly"
+      ],
+      "catalog": [
+        "names"
+      ],
+      "price": [
+        "delta_cost",
+        "price_is_estimate",
+        "state_cost"
+      ],
+      "choice": [
+        "item_ids",
+        "n_items"
+      ]
+    },
+    "sleep_stack.net_benefit.<number>.p_best": {
+      "result": [
+        "optimum_p_best"
+      ],
+      "setting": [
+        "top_k"
+      ],
+      "group": [
+        "states"
+      ]
+    },
+    "sleep_stack.net_benefit.<number>.p_best.states[]": {
+      "result": [
+        "p_best",
+        "rank"
+      ],
+      "choice": [
+        "item_ids"
+      ]
+    },
+    "sleep_stack.net_benefit.<number>.single_flip_neighbours[]": {
+      "result": [
+        "in_optimum",
+        "marginal_ci80",
+        "marginal_days",
+        "marginal_net_benefit",
+        "marginal_qaly",
+        "neighbour_action",
+        "p_marginal_positive"
+      ],
+      "catalog": [
+        "id",
+        "name"
+      ],
+      "price": [
+        "marginal_cost",
+        "price_is_estimate"
+      ],
+      "choice": [
+        "swap_out"
+      ]
+    },
+    "sleep_stack.net_benefit.<number>.top[]": {
+      "result": [
+        "delta_days",
+        "delta_net_benefit",
+        "delta_qaly",
+        "objective_value",
+        "p_delta_positive",
+        "rank",
+        "state_qaly"
+      ],
+      "catalog": [
+        "names"
+      ],
+      "price": [
+        "delta_cost",
+        "price_is_estimate",
+        "state_cost"
+      ],
+      "choice": [
+        "item_ids",
+        "n_items"
+      ]
+    },
+    "sleep_stack.qaly": {
+      "result": [
+        "current_rank",
+        "states_beating_current"
+      ],
+      "group": [
+        "delta_vs_current",
+        "optimum",
+        "p_best",
+        "single_flip_neighbours",
+        "top"
+      ]
+    },
+    "sleep_stack.qaly.delta_vs_current": {
+      "result": [
+        "delta_ci80",
+        "delta_ci80_days",
+        "delta_days",
+        "delta_qaly",
+        "p_delta_positive"
+      ],
+      "price": [
+        "delta_cost",
+        "price_is_estimate"
+      ],
+      "choice": [
+        "add_names",
+        "drop_names"
+      ],
+      "group": [
+        "actions"
+      ]
+    },
+    "sleep_stack.qaly.optimum": {
+      "result": [
+        "delta_days",
+        "delta_qaly",
+        "p_delta_positive",
+        "rank",
+        "state_qaly"
+      ],
+      "catalog": [
+        "names"
+      ],
+      "price": [
+        "delta_cost",
+        "price_is_estimate",
+        "state_cost"
+      ],
+      "choice": [
+        "item_ids",
+        "n_items"
+      ]
+    },
+    "sleep_stack.qaly.p_best": {
+      "result": [
+        "optimum_p_best"
+      ],
+      "setting": [
+        "top_k"
+      ],
+      "group": [
+        "states"
+      ]
+    },
+    "sleep_stack.qaly.p_best.states[]": {
+      "result": [
+        "p_best",
+        "rank"
+      ],
+      "choice": [
+        "item_ids"
+      ]
+    },
+    "sleep_stack.qaly.single_flip_neighbours[]": {
+      "result": [
+        "in_optimum",
+        "marginal_ci80",
+        "marginal_days",
+        "marginal_qaly",
+        "neighbour_action",
+        "p_marginal_positive"
+      ],
+      "catalog": [
+        "id",
+        "name"
+      ],
+      "price": [
+        "marginal_cost",
+        "price_is_estimate"
+      ],
+      "choice": [
+        "swap_out"
+      ]
+    },
+    "sleep_stack.qaly.top[]": {
+      "result": [
+        "delta_days",
+        "delta_qaly",
+        "p_delta_positive",
+        "rank",
+        "state_qaly"
+      ],
+      "catalog": [
+        "names"
+      ],
+      "price": [
+        "delta_cost",
+        "price_is_estimate",
+        "state_cost"
+      ],
+      "choice": [
+        "item_ids",
+        "n_items"
+      ]
+    },
+    "sleep_stack.universe[]": {
+      "result": [
+        "standalone_total_qaly"
+      ],
+      "catalog": [
+        "exclusive_group",
+        "id",
+        "name"
+      ],
+      "price": [
+        "modeled_total_cost",
+        "shared_product"
+      ],
+      "choice": [
+        "current",
+        "sleep_domain_reasons",
+        "status",
+        "time_of_day"
+      ]
+    },
+    "summary": {
+      "result": [
+        "items_needing_utility_lineage",
+        "items_outside_range",
+        "items_using_fallback_utility_lineage",
+        "items_within_range",
+        "needs_input",
+        "standalone_additive_qaly",
+        "state_stack_interaction_qaly",
+        "total_stack_days",
+        "total_stack_qaly"
+      ],
+      "catalog": [
+        "private_inputs_note"
+      ],
+      "choice": [
+        "n_items"
+      ],
+      "group": [
+        "predeclared_range_drift",
+        "qol_evidence_guard",
+        "unsourced_harms"
+      ]
+    },
+    "summary.predeclared_range_drift": {
+      "result": [
+        "items_added_after_freeze",
+        "items_missing_from_freeze",
+        "items_outside_frozen_range",
+        "ranges_edited_since_freeze"
+      ],
+      "catalog": [
+        "frozen_at",
+        "frozen_from"
+      ]
+    },
+    "summary.qol_evidence_guard": {
+      "result": [
+        "general_qol_claimed_qaly",
+        "general_qol_effective_qaly",
+        "n_general_claims_guarded",
+        "n_sleep_claims_guarded",
+        "sleep_qol_claimed_qaly",
+        "sleep_qol_effective_qaly"
+      ]
+    },
+    "summary.unsourced_harms[]": {
+      "result": [
+        "item_id"
+      ],
+      "catalog": [
+        "basis",
+        "classification",
+        "harm_id",
+        "kind",
+        "multiplier"
+      ]
+    }
+  },
+  "never_published_reasons": {
+    "answer": "The person's own answer to a private question, or what follows from one.",
+    "log": "Counted from a private log, or in its words.",
+    "own price": "Someone's own prices."
+  },
+  "never_published": {
+    "answer": [
+      "baseline.derived.sleep_study.nights[].used_nasal_steroid",
+      "baseline.derived.sleep_study.nights[].used_nasal_strips",
+      "baseline.derived.sleep_study.used_nasal_steroid",
+      "baseline.derived.sleep_study.used_nasal_strips",
+      "baseline.exercise_doses.intervals.declared",
+      "baseline.exercise_doses.intervals.minutes_per_session",
+      "baseline.exercise_doses.intervals.minutes_per_session_is_default",
+      "baseline.exercise_doses.intervals.minutes_per_week",
+      "baseline.exercise_doses.intervals.sessions_per_week",
+      "baseline.exercise_doses.intervals.source",
+      "baseline.exercise_doses.strength.declared",
+      "baseline.exercise_doses.strength.minutes_per_session",
+      "baseline.exercise_doses.strength.minutes_per_session_is_default",
+      "baseline.exercise_doses.strength.minutes_per_week",
+      "baseline.exercise_doses.strength.sessions_per_week",
+      "baseline.exercise_doses.strength.source",
+      "baseline.profile_inputs.alcohol.drinks_per_week",
+      "baseline.profile_inputs.hypertension.answers",
+      "baseline.profile_inputs.hypertension.has_hypertension",
+      "baseline.profile_inputs.hypertension.taking_bp_medication",
+      "baseline.profile_inputs.hypertension.taking_bp_medication_source",
+      "baseline.self_reported_routine",
+      "items[].assumptions.genetic_rule_matches",
+      "profile.alcohol_drinks_per_week",
+      "profile.genetic_profile",
+      "profile.has_hypertension",
+      "profile.taking_bp_medication"
+    ],
+    "log": [
+      "baseline.exercise_90d.aerobic_moderate_equivalent_minutes_per_week_range",
+      "baseline.exercise_90d.anchor_date",
+      "baseline.exercise_90d.lifting_sessions",
+      "baseline.exercise_90d.running_minutes_per_week",
+      "baseline.exercise_90d.running_sessions",
+      "baseline.exercise_90d.total_sessions",
+      "baseline.exercise_90d.unlogged_lifting_minutes_per_week",
+      "baseline.exercise_90d.unmapped_labels",
+      "baseline.exercise_90d.window_days",
+      "baseline.exercise_doses.intervals.logged_workout_sessions_per_week",
+      "baseline.exercise_doses.strength.logged_workout_sessions_per_week",
+      "baseline.profile_inputs.alcohol.logged_drinks_per_week",
+      "baseline.profile_inputs.alcohol.logged_n_days",
+      "baseline.profile_inputs.alcohol.logged_n_unusable",
+      "baseline.profile_inputs.alcohol.logged_source",
+      "baseline.profile_inputs.hypertension.readings.first_date",
+      "baseline.profile_inputs.hypertension.readings.last_date",
+      "baseline.profile_inputs.hypertension.readings.mean_diastolic",
+      "baseline.profile_inputs.hypertension.readings.mean_systolic",
+      "baseline.profile_inputs.hypertension.readings.n_days",
+      "baseline.profile_inputs.hypertension.readings.n_diastolic_days",
+      "baseline.profile_inputs.hypertension.readings.n_systolic_days",
+      "baseline.profile_inputs.hypertension.readings.n_unusable",
+      "baseline.profile_inputs.hypertension.readings.published",
+      "baseline.profile_inputs.hypertension.readings.window_days"
+    ],
+    "own price": [
+      "sleep_stack.cost_overrides"
+    ]
+  }
+}
