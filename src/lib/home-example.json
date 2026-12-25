@@ -1,19 +1,35 @@
 {
   "taken_from": "https://optiqal.ai/api/frontier on 2026-12-24",
+  "request": {
+    "profile": {
+      "age": 60,
+      "sex": "male",
+      "weight_kg": 92,
+      "height_cm": 176,
+      "smoker": false,
+      "has_diabetes": false,
+      "has_hypertension": true,
+      "activity_level": "sedentary",
+      "sleep_hours_per_night": 7
+    },
+    "sleep_metrics": {
+      "duration_hours": 7
+    }
+  },
   "person": "A 60-year-old man with high blood pressure who is mostly sedentary",
   "rows": [
     {
       "name": "HIIT 2x/week",
       "category": "exercise",
       "days": 6.9,
-      "p_benefit": 1,
+      "p_benefit": null,
       "annual_cost": 0
     },
     {
       "name": "Strength maintenance",
       "category": "exercise",
       "days": 0.9,
-      "p_benefit": 1,
+      "p_benefit": null,
       "annual_cost": 0
     },
     {

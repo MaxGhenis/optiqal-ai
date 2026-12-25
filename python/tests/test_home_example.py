@@ -17,6 +17,7 @@ def test_the_home_page_shows_the_models_own_numbers():
     if "taken_from" in shown:
         # The live calculator still runs an older model, so only the form is the same.
         assert shown["taken_from"].startswith(f"{builder.LIVE} on 20")
+        assert shown["request"] == builder.REQUEST
         assert all(row.keys() == now["rows"][0].keys() for row in shown["rows"])
         return
     for row, model in zip(shown["rows"], now["rows"]):
@@ -35,10 +36,22 @@ def test_the_live_example_is_the_calculators_answer_to_the_same_request(monkeypa
         sent.append((request.full_url, json.loads(request.data)))
         return io.BytesIO(json.dumps(answer).encode())
 
-    row = {"display_category": "exercise", "p_benefit": 0.77, "annual_cost": 0}
-    steps = [("a", "Walks", 3.0), ("b", "Runs", 2.0), ("c", "Swims", 1.0)]
+    def item(item_id, category, chance, cost, days):
+        return {
+            "id": item_id,
+            "display_category": category,
+            "p_benefit": chance,
+            "annual_cost": cost,
+            "net_days_ci": days,
+        }
+
+    steps = [("b", "Runs", 2.0), ("a", "Walks", 3.0), ("c", "Pills", 1.0), ("d", "", 0)]
     answer = {
-        "items": [{"id": item_id, **row} for item_id, _, _ in steps],
+        "items": [
+            item("a", "exercise", 1, 5, [3.0, 3.0]),
+            item("b", "exercise", 0.77, 10, [-1.0, 4.0]),
+            item("c", "rx", 0.91, 120, [0.5, 1.5]),
+        ],
         "frontier": [
             {"added_intervention": item_id, "added_name": name, "marginal_days": days}
             for item_id, name, days in steps
@@ -47,6 +60,15 @@ def test_the_live_example_is_the_calculators_answer_to_the_same_request(monkeypa
     monkeypatch.setattr(builder.urllib.request, "urlopen", urlopen)
     example = builder.live_example()
     assert sent == [(builder.LIVE, builder.REQUEST)]
-    assert example.pop("taken_from").startswith(f"{builder.LIVE} on ")
-    assert example == builder.example_from(answer)
-    assert [row["name"] for row in example["rows"]] == ["Walks", "Runs", "Swims"]
+    assert example["taken_from"].startswith(f"{builder.LIVE} on ")
+    assert example["request"] == builder.REQUEST
+    fields = ("name", "category", "days", "p_benefit", "annual_cost")
+    assert example["rows"] == [
+        dict(zip(fields, row, strict=True))
+        for row in (
+            ("Runs", "exercise", 2.0, 0.77, 10),
+            # No range around its days, so no chance of a benefit.
+            ("Walks", "exercise", 3.0, None, 5),
+            ("Pills", "rx", 1.0, 0.91, 120),
+        )
+    ]

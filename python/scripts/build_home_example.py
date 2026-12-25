@@ -7,15 +7,16 @@ The page shows ``src/lib/home-example.json``. Run this from ``python/``:
 
 A merge to ``main`` publishes the page, but the site's calculator keeps the model that
 was deployed last. While that is an older one than this repository's, use ``--live``:
-the example is then the calculator's own answer, so a visitor sees the same numbers in
-both places. Right after a model deploy, run it without ``--live``. From then on
-``tests/test_home_example.py`` fails when the model no longer gives these numbers.
+the example is then the calculator's own answer. Before the next model deploy, run it
+without ``--live``; ``scripts/deploy-vercel.mjs production`` refuses to start until
+then. From then on ``tests/test_home_example.py`` fails when the model no longer gives
+these numbers.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import sys
 import urllib.request
 from datetime import date
 from pathlib import Path
@@ -60,7 +61,8 @@ def live_example() -> dict[str, Any]:
     )
     with urllib.request.urlopen(request, timeout=120) as answer:
         example = example_from(json.load(answer))
-    return {"taken_from": f"{LIVE} on {date.today().isoformat()}", **example}
+    taken_from = f"{LIVE} on {date.today().isoformat()}"
+    return {"taken_from": taken_from, "request": REQUEST, **example}
 
 
 def example_from(response: dict[str, Any]) -> dict[str, Any]:
@@ -69,12 +71,15 @@ def example_from(response: dict[str, Any]) -> dict[str, Any]:
     rows = []
     for step in response["frontier"][:STEPS]:
         item = items[step["added_intervention"]]
+        low, high = item["net_days_ci"]
         rows.append(
             {
                 "name": step["added_name"],
                 "category": item["display_category"],
                 "days": step["marginal_days"],
-                "p_benefit": item["p_benefit"],
+                # Without a range, every simulation gave the same number, and a chance
+                # of 100% would say more than the model knows.
+                "p_benefit": None if low == high else item["p_benefit"],
                 "annual_cost": item["annual_cost"],
             }
         )
@@ -82,5 +87,7 @@ def example_from(response: dict[str, Any]) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    example = live_example() if sys.argv[1:] == ["--live"] else home_example()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--live", action="store_true", help="ask the live calculator")
+    example = live_example() if parser.parse_args().live else home_example()
     OUT.write_text(json.dumps(example, indent=2) + "\n")
