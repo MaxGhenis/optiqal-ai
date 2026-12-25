@@ -424,6 +424,9 @@ LEAKS = {
     "a field of the profile that nobody knows": lambda p: p["profile"].update(
         insurance_cost_share=0.321
     ),
+    "a declared routine": lambda p: p["baseline"].update(
+        self_reported_routine={"strength": {"sessions_per_week": 0.321}}
+    ),
     "a part of the baseline that nobody knows": lambda p: p["baseline"].update(
         plan=0.321
     ),
@@ -523,7 +526,69 @@ def test_the_check_covers_every_question(nothing_and_its_check):
     _, (text, _), sources = nothing_and_its_check
     asked = {field.name for field in fields(Profile)}
     assert asked == {*pub.UNANSWERED, *pub.PUBLIC_PROFILE_FIELDS}
-    assert asked == sources["profile"].keys() == json.loads(text)["profile"].keys()
+    # A file has what the model assumes in place of an answer, and no other slot.
+    published = {*pub.PUBLIC_PROFILE_FIELDS, "hypertension_probability"}
+    assert published == sources["profile"].keys() == json.loads(text)["profile"].keys()
+
+
+# Fields that answer a private question, count a private log or repeat its words, or
+# hold someone's own prices.
+NEVER_LISTED = {
+    "alcohol_drinks_per_week",
+    "answers",
+    "cost_overrides",
+    "cost_share",
+    "declared",
+    "denial_rate",
+    "drinks_per_week",
+    "genetic_profile",
+    "genetic_rule_matches",
+    "has_hypertension",
+    "logged_drinks_per_week",
+    "logged_workout_sessions_per_week",
+    "mean_diastolic",
+    "mean_systolic",
+    "minutes_per_session",
+    "minutes_per_week",
+    "self_reported_routine",
+    "sessions_per_week",
+    "taking_bp_medication",
+    "total_sessions",
+    "unmapped_labels",
+}
+
+
+def test_no_private_answer_has_a_place_in_a_published_file():
+    names = {path.rsplit(".", 1)[-1] for path in pub.published_fields()}
+    assert not names & NEVER_LISTED
+
+
+def test_every_listed_field_has_one_reason():
+    table = json.loads(pub.PUBLISHED_FIELDS_PATH.read_text())
+    assert all(table["reasons"].values())
+    paths = [
+        (place, name)
+        for places, reasons in table["fields"].items()
+        for place in places.split(" | ")
+        for reason, names in reasons.items()
+        for name in names
+        if table["reasons"][reason]
+    ]
+    assert len(paths) == len(set(paths)) == len(pub.published_fields())
+
+
+def test_a_run_says_which_fields_it_left_out(nothing, tmp_path, monkeypatch):
+    """By name, without a value, also where the name is one."""
+    known = pgu.reference_case_payload()
+    new = {"invented_rate": 0.321, "rates": {"0.321": {"nr_300": 0.321}}}
+    monkeypatch.setattr(pgu, "reference_case_payload", lambda: {**known, **new})
+    json_file, markdown, printed = _written(_context(_answers()), tmp_path / "out")
+    assert (json_file, markdown) == nothing[:2]
+    (line,) = [row for row in printed.decode().splitlines() if "Left out" in row]
+    assert line.endswith(
+        ": reference_case.invented_rate, reference_case.rates, "
+        "reference_case.rates.<other>, reference_case.rates.<other>.<item>"
+    )
 
 
 def _changed_run(kind, tmp_path):

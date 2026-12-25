@@ -7019,9 +7019,9 @@ def main(context: ProtocolContext | None = None) -> None:
         payload = only_listed_fields(json.loads(text), published_fields(), left_out)
         text = json.dumps(payload, indent=2) + "\n"
         if left_out:
-            # Without their names, which the list doesn't know.
             print(
-                f"Left out {len(left_out)} fields that aren't in published_fields.json"
+                "Left out, because published_fields.json doesn't have them: "
+                + ", ".join(sorted(left_out))
             )
     # From here on, everything comes from the text that is checked.
     payload = json.loads(text)

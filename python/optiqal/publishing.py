@@ -20,7 +20,9 @@ the products that the health database lists are free text, so a name that isn't 
 ``bundles.BUNDLES`` becomes "Other product 1" and so on.
 
 The files are put together only from the fields in ``data/published_fields.json``
-(:func:`only_listed_fields`). A field that isn't on that list is left out.
+(:func:`only_listed_fields`), each of which is there under a reason why it is public. A
+field that isn't on that list is left out, and the run says so. No private answer has a
+place on it, not even an empty one.
 
 Right before the files are written, :func:`check_published` compares what goes into
 them with public sources that a new process has read afresh, and refuses if anything
@@ -40,6 +42,8 @@ from typing import TYPE_CHECKING, Any
 from .bundles import BUNDLES, purchase_cost
 from .catalog import CATALOG, cash_price_plan
 from .profile import Profile
+from .reference_case import PUBLIC_HEALTH_UTILITY_WEIGHTS
+from .sleep import SLEEP_COMPONENT_UTILITY_WEIGHT_IDS
 
 if TYPE_CHECKING:
     from .protocol_ground_up import ProtocolContext
@@ -85,10 +89,9 @@ PUBLIC_CONTEXT_FIELDS = (
     "residual_mode",
 )
 
-# The parts of ``load_baseline``'s result that private inputs, or free text in the
-# health database, can change.
+# The published parts of ``load_baseline``'s result that private inputs, or free text
+# in the health database, can change.
 CHECKED_BASELINE_PARTS = (
-    "self_reported_routine",
     "exercise_90d",
     "exercise_doses",
     "profile_inputs",
@@ -117,33 +120,59 @@ def without_private_inputs(context: ProtocolContext) -> ProtocolContext:
     )
 
 
-# The path of every field that a published file may have. ``[]`` stands for the
-# entries of a list, and ``<item>``, ``<product>`` and ``<number>`` for names that
-# depend on the run.
+# Every field that a published file may have, each under the reason why it is public.
+# A key of ``fields`` is where the fields are, or several such places joined by " | ".
+# ``[]`` stands for the entries of a list, and a name like ``<item>`` for any name of
+# that kind (``_KINDS_OF_NAMES``).
 PUBLISHED_FIELDS_PATH = Path(__file__).with_name("data") / "published_fields.json"
 
 OTHER_PRODUCT = "Other product "
-_PRODUCT_NAMES = {bundle.name for bundle in BUNDLES.values()}
+_KINDS_OF_NAMES: dict[str, str] = {
+    **dict.fromkeys(CATALOG, "<item>"),
+    **{bundle.name: "<product>" for bundle in BUNDLES.values()},
+    **{
+        entry.exclusive_group: "<group>"
+        for entry in CATALOG.values()
+        if entry.exclusive_group
+    },
+    **{
+        harm.id: "<harm>"
+        for entry in CATALOG.values()
+        for harm in [*entry.harm_effects, *entry.interaction_rules]
+    },
+    **dict.fromkeys(PUBLIC_HEALTH_UTILITY_WEIGHTS, "<weight>"),
+    **dict.fromkeys(SLEEP_COMPONENT_UTILITY_WEIGHT_IDS, "<sleep part>"),
+}
 
 
 def published_fields() -> frozenset[str]:
-    return frozenset(json.loads(PUBLISHED_FIELDS_PATH.read_text()))
+    """The paths of the listed fields."""
+    table = json.loads(PUBLISHED_FIELDS_PATH.read_text())["fields"]
+    return frozenset(
+        f"{place}.{name}" if place else name
+        for places, reasons in table.items()
+        for place in places.split(" | ")
+        for names in reasons.values()
+        for name in names
+    )
 
 
 def _listed_name(name: str) -> str:
-    if name in CATALOG:
-        return "<item>"
     if name.isdigit():
         return "<number>"
-    if name in _PRODUCT_NAMES or name.removeprefix(OTHER_PRODUCT).isdigit():
+    if name.startswith(OTHER_PRODUCT) and name.removeprefix(OTHER_PRODUCT).isdigit():
         return "<product>"
-    return name
+    return _KINDS_OF_NAMES.get(name, name)
 
 
 def only_listed_fields(
     value: Any, fields: Collection[str], left_out: set[str], where: str = ""
 ) -> Any:
-    """A JSON value put together from the listed fields; ``left_out`` gets the others."""
+    """A JSON value put together from the listed fields.
+
+    ``left_out`` gets the paths of the others, without a value. A name that isn't a
+    plain field name could be one, so it becomes ``<other>`` there.
+    """
     if isinstance(value, list):
         return [
             only_listed_fields(inner, fields, left_out, f"{where}[]") for inner in value
@@ -152,12 +181,15 @@ def only_listed_fields(
         return value
     listed = {}
     for name, inner in value.items():
-        path = f"{where}.{_listed_name(name)}" if where else _listed_name(name)
-        part = only_listed_fields(inner, fields, left_out, path)
+        kind = _listed_name(name)
+        path = f"{where}.{kind}" if where else kind
         if path in fields:
-            listed[name] = part
-        else:
-            left_out.add(path)
+            listed[name] = only_listed_fields(inner, fields, left_out, path)
+            continue
+        if kind == name and not name.isidentifier():
+            path = path.removesuffix(name) + "<other>"
+        left_out.add(path)
+        only_listed_fields(inner, fields, left_out, path)
     return listed
 
 
@@ -184,7 +216,7 @@ def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> Non
 
     ``text`` is the JSON file, and ``markdown`` is made from it. ``sources``
     (``public_sources.read_public_sources``) has the words about insurance and the price
-    fields of each item for a run without any plan, the whole profile of a person who
+    fields of each item for a run without any plan, the published profile of a person who
     answered nothing, and the ``CHECKED_BASELINE_PARTS``. The error names the field and
     never its value.
     """
