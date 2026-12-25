@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Literal, Mapping
 
+from .lifecycle import CONDITION_DECREMENTS
+
 UtilityInstrument = Literal[
     "eq_5d",
     "sf_6d",
@@ -417,6 +419,37 @@ PUBLIC_HEALTH_UTILITY_WEIGHTS: dict[str, UtilityWeight] = {
             "(SE 0.0035) for a representative 50-year-old woman."
         ),
     ),
+    **{
+        weight_id: UtilityWeight(
+            id=weight_id,
+            label=label,
+            value=CONDITION_DECREMENTS[condition],
+            value_type="disutility",
+            instrument="mapping",
+            source_url="https://meps.ahrq.gov/mepsweb/data_stats/download_data_files.jsp",
+            citation=(
+                "AHRQ Medical Expenditure Panel Survey 2019-2022 (HC-209, HC-216, "
+                "HC-224, HC-233), SF-12 mapped to EQ-5D with Franks et al. 2004"
+            ),
+            population="US adults with the condition, against those without it",
+            notes=(
+                "The plain difference in averages, not adjusted for age or other "
+                "conditions. From optiqal/data/snapshots/meps_quality_weights.json."
+            ),
+        )
+        for weight_id, label, condition in (
+            (
+                "heart_disease_sf12_mapped_us_meps_2019_2022",
+                "Heart disease, SF-12 mapped to EQ-5D",
+                "heart_disease",
+            ),
+            (
+                "diabetes_sf12_mapped_us_meps_2019_2022",
+                "Diabetes, SF-12 mapped to EQ-5D",
+                "diabetes",
+            ),
+        )
+    },
 }
 
 

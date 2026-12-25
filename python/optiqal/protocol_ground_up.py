@@ -6,14 +6,13 @@ should call into this module rather than owning parallel model logic.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import os
 import sqlite3
 import time
 from collections.abc import Collection, Iterable, Mapping
-from copy import copy
+from copy import copy, deepcopy
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -23,6 +22,24 @@ import numpy as np
 
 from . import exercise as ex
 from .bundles import BUNDLES, Bundle, purchase_cost, shared_product_costs
+from .cardiometabolic import (
+    DIABETES_HARM_ID,
+    DIABETES_HBA1C,
+    PREDIABETES_HBA1C,
+    RISK_FACTOR_EFFECTS,
+    RISK_FACTOR_SEED,
+    RiskFactorPerson,
+    RiskFactorPlan,
+    RiskSetting,
+    central_falls,
+    estimate_payload,
+    from_estimate_payload,
+    has_diabetes,
+    ldl_fall_counts,
+    ldl_without_items,
+    risk_draws,
+    statin_harms,
+)
 from .catalog import (
     CATALOG,
     FINASTERIDE_NOTE,
@@ -44,13 +61,19 @@ from .harm_annotations import (
 )
 from .intervention import (
     Distribution,
+    HarmEffect,
     InteractionRule,
     Intervention,
     MortalityEffect,
     item_interaction_rules,
 )
 from .priors import load_priors
-from .profile import BP_STATUSES_HYPERTENSIVE, BP_STATUSES_KNOWN, Profile
+from .profile import (
+    BP_STATUSES_HYPERTENSIVE,
+    BP_STATUSES_KNOWN,
+    Profile,
+    get_baseline_mortality_multiplier,
+)
 from .protocol_overlap import OverlapMode, ProtocolInteractionEvaluator
 from .provisional_params import (
     EIGHT_SLEEP_POD6_SANITY_RANGE,
@@ -84,7 +107,7 @@ from .self_report import (
     self_reported_routine_from_env,
     self_reported_routine_from_payload,
 )
-from .simulate import simulate_qaly_profile_vectorized
+from .simulate import simulate_qaly_profile_vectorized, stable_random_seed
 from .sleep import (
     DURATION_THRESHOLD_SD_H,
     AirwayContributorEstimate,
@@ -198,7 +221,9 @@ HARM_UTILITY_WEIGHT_IDS: dict[str, tuple[str, ...]] = {
     "gray_market_peptide_quality_risk": ACUTE_MILD_QOL,
     "gray_market_tb500_quality_risk": ACUTE_MILD_QOL,
     "atrial_fibrillation": ("atrial_fibrillation_eq5d_us_base_hvidberg_2023",),
+    DIABETES_HARM_ID: ("diabetes_sf12_mapped_us_meps_2019_2022",),
 }
+HEART_ATTACK_UTILITY_WEIGHT_ID = "heart_disease_sf12_mapped_us_meps_2019_2022"
 QOL_UNCERTAINTY_RELATIVE_SD_BY_EVIDENCE = {
     "high": 0.35,
     "moderate": 0.60,
@@ -442,6 +467,12 @@ class StackSpec:
     # None keeps the catalog entry's flag; True lets a personalized overlay
     # carry a mortality leg the generic entry lacks (still null at HR 1.0).
     has_direct_mortality_effect: bool | None = None
+    # What the item does to LDL cholesterol and blood pressure. Its deaths and heart
+    # attacks then come from that alone, and ``observed_hr`` stays 1.
+    risk_factors: RiskFactorPlan | None = None
+    # Harms of the item on this path, beside the catalog's. They count as given,
+    # without the guard for unsourced harms.
+    harm_effects: tuple[HarmEffect, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -466,6 +497,8 @@ class ResolvedStackSpec:
     model_details: dict[str, Any] | None = None
     qol_penalty_annual: float = 0.0
     has_direct_mortality_effect: bool | None = None
+    risk_factors: RiskFactorPlan | None = None
+    harm_effects: tuple[HarmEffect, ...] = ()
 
 
 def _protocol_confounding_prior_values(prior_key: str) -> tuple[float, float]:
@@ -557,6 +590,8 @@ def make_spec(
     model_details: dict[str, Any] | None = None,
     qol_penalty_annual: float = 0.0,
     has_direct_mortality_effect: bool | None = None,
+    risk_factors: RiskFactorPlan | None = None,
+    harm_effects: tuple[HarmEffect, ...] = (),
 ) -> StackSpec:
     if not qol_penalty_annual >= 0.0:
         raise ValueError(
@@ -591,6 +626,8 @@ def make_spec(
         model_details=None if model_details is None else dict(model_details),
         qol_penalty_annual=float(qol_penalty_annual),
         has_direct_mortality_effect=has_direct_mortality_effect,
+        risk_factors=risk_factors,
+        harm_effects=tuple(harm_effects),
     )
 
 
@@ -627,6 +664,11 @@ def resolve_stack_spec(
     base_entry = base_entry or CATALOG.get(spec.item_id)
     fallback_notes = base_entry.notes if base_entry is not None else ""
     fallback_sources = tuple(base_entry.sources) if base_entry is not None else ()
+    if spec.risk_factors is not None and spec.observed_hr != 1.0:
+        raise ValueError(
+            f"StackSpec {spec.item_id} is valued by its risk factors, so it can't "
+            "have a hazard ratio of its own as well"
+        )
 
     return ResolvedStackSpec(
         item_id=spec.item_id,
@@ -705,6 +747,8 @@ def resolve_stack_spec(
         model_details=None if spec.model_details is None else dict(spec.model_details),
         qol_penalty_annual=spec.qol_penalty_annual,
         has_direct_mortality_effect=spec.has_direct_mortality_effect,
+        risk_factors=spec.risk_factors,
+        harm_effects=spec.harm_effects,
     )
 
 
@@ -718,8 +762,16 @@ def apply_spec_to_catalog_entry(
 
     With ``annual_cost`` the item is bought on its own at that price. Without it
     the entry keeps its price or its share of a product.
+
+    A catalog entry has room for one all-cause hazard ratio. So this refuses an item
+    that is valued by its risk factors: without them it would look worthless.
     """
     resolved = resolve_stack_spec(spec, base_entry)
+    if resolved.risk_factors is not None or resolved.harm_effects:
+        raise ValueError(
+            f"{spec.item_id} is valued by its effect on cholesterol and blood pressure, "
+            "which a catalog entry can't hold: use estimate_item"
+        )
     if annual_cost is not None:
         base_entry = replace(base_entry, bundle_id=None, bundle_cost_share=0.0)
     return replace(
@@ -1441,6 +1493,9 @@ def harm_utility_lineage_payload(
             "This weight anchors the size of the loss; the catalog sets that size "
             "and any event probability."
             if getattr(harm, "relative_risk", None) is None
+            else "This weight is the most that a year with the condition loses. The loss "
+            "is drawn from zero up to it: a registered judgment."
+            if harm.chronic_annual_qaly_loss.type == "uniform"
             else "This weight is the yearly loss with the condition; the catalog "
             "sets the extra risk and the baseline incidence."
         )
@@ -1467,10 +1522,14 @@ def harm_utility_lineage_payload(
 def item_harm_utility_lineage(
     item_id: str,
     active_interaction_tags: tuple[str, ...] = (),
+    own_harms: Iterable[HarmEffect] = (),
 ) -> dict[str, dict[str, Any]]:
-    """Return direct plus triggered interaction harm lineage for an item."""
+    """Return direct plus triggered interaction harm lineage for an item.
+
+    ``own_harms`` are the harms that only its spec has.
+    """
     catalog_entry = CATALOG[item_id]
-    harms = list(catalog_entry.harm_effects)
+    harms: list[Any] = [*catalog_entry.harm_effects, *own_harms]
     harms.extend(triggered_interaction_rules(item_id, active_interaction_tags))
     return harm_utility_lineage_payload(harms)
 
@@ -1513,6 +1572,7 @@ def qaly_lineage_payload(
     direct_harm_qaly: float,
     general_qol_qaly: float,
     sleep_qol_qaly: float,
+    heart_attack_qaly: float = 0.0,
     direct_harm_lineage: dict[str, dict[str, Any]] | None = None,
     sleep_lineage: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -1525,9 +1585,17 @@ def qaly_lineage_payload(
     )
     direct_lineage = direct_harm_lineage or {}
     direct_weight_lineage = flatten_direct_harm_utility_lineage(direct_lineage)
-    direct_status = utility_lineage_component_status(
-        direct_weight_lineage,
-        empty_status="needs_utility_lineage",
+    # One harm's source doesn't make up for another harm that has none.
+    harm_without_source = any(
+        not harm.get("utility_lineage") for harm in direct_lineage.values()
+    )
+    direct_status = (
+        "needs_utility_lineage"
+        if harm_without_source
+        else utility_lineage_component_status(
+            direct_weight_lineage,
+            empty_status="needs_utility_lineage",
+        )
     )
     if abs(general_qol_qaly) > 1e-12:
         if not general_lineage:
@@ -1550,7 +1618,7 @@ def qaly_lineage_payload(
         elif sleep_status == "non_reference_case":
             issues.append("sleep_qol_uses_non_reference_case_utility")
     if abs(direct_harm_qaly) > 1e-12:
-        if not direct_lineage or not direct_weight_lineage:
+        if not direct_lineage or harm_without_source:
             issues.append("direct_harm_needs_event_probability_and_utility_lineage")
         elif direct_status in {
             "needs_utility_lineage",
@@ -1582,6 +1650,17 @@ def qaly_lineage_payload(
                 "qaly": round(mortality_qaly, 6),
                 "method": "life_table_simulation",
                 "reference_case_status": "reference_case_ready",
+            },
+            "heart_attacks": {
+                "qaly": round(heart_attack_qaly, 6),
+                "method": "non_fatal_heart_attacks_from_ldl_and_blood_pressure",
+                "reference_case_status": (
+                    "not_applicable"
+                    if abs(heart_attack_qaly) <= 1e-12
+                    else get_public_health_utility_weight(
+                        HEART_ATTACK_UTILITY_WEIGHT_ID
+                    ).reference_case_status
+                ),
             },
             "direct_harm": {
                 "qaly": round(direct_harm_qaly, 6),
@@ -1658,12 +1737,6 @@ def current_stack_interaction_tags(
             continue
         tags.extend(catalog_entry.interaction_tags)
     return tuple(tags)
-
-
-def stable_random_seed(*parts: str) -> int:
-    """Return a deterministic seed for item/component-level Monte Carlo draws."""
-    digest = hashlib.blake2b("|".join(parts).encode("utf-8"), digest_size=8).digest()
-    return int.from_bytes(digest, "big") % (2**32)
 
 
 def qol_uncertainty_relative_sd(evidence_quality: str | None) -> float:
@@ -1829,6 +1902,34 @@ def rank_preserving_latent_draws(
     return reordered
 
 
+def _latent_order(
+    item_id: str,
+    estimate: Mapping[str, Any],
+    draws: np.ndarray,
+    legacy_entry: CatalogEntry | None,
+) -> np.ndarray:
+    """The item's draws in the order that pairs them with the other items'.
+
+    What it gains through LDL or blood pressure stays in the order of its simulations.
+    There the items share the slopes, and a stack takes the item's own draws off its
+    combined value simulation by simulation. The item's score orders the rest of it, as
+    it orders all of any other item. The draws themselves stay the same ones.
+    """
+    score = latent_protocol_item_score(item_id, entry=legacy_entry)
+    if estimate.get("risk_factors"):
+        member, setting = from_estimate_payload(item_id, estimate["risk_factors"])
+        own = risk_draws([member], setting)
+        score = own + rank_preserving_latent_draws(draws - own, score)
+    return rank_preserving_latent_draws(draws, score)
+
+
+def _read_only(draws: np.ndarray) -> np.ndarray:
+    """A view that nobody can write through, for draws that are used again."""
+    view = draws.view()
+    view.setflags(write=False)
+    return view
+
+
 def latent_protocol_item_draws(
     item_id: str,
     estimate: dict[str, Any],
@@ -1839,45 +1940,41 @@ def latent_protocol_item_draws(
     """Pair draws, keeping the restored legacy tag ordering in its own cache.
 
     ``covered_shares`` is what the rest of the stack covers of the item's dose-band
-    charges. The item is then paired by the draws that are left.
+    charges. The item is then paired by the draws that are left. Kept draws are
+    read-only, and are used again only for the draws and the order they were made from.
     """
     if covered_shares:
-        return rank_preserving_latent_draws(
-            estimate["_qaly_draws"].net(covered_shares),
-            latent_protocol_item_score(item_id, entry=legacy_entry),
+        return _latent_order(
+            item_id, estimate, estimate["_qaly_draws"].net(covered_shares), legacy_entry
         )
+    # Synthetic callers may supply already-paired arrays without standalone
+    # draws. Preserve their existing contract in either overlap mode.
+    if "_total_draws" not in estimate and "_latent_total_draws" in estimate:
+        return estimate["_latent_total_draws"]
     cache_key = (
         "_legacy_latent_total_draws"
         if legacy_entry is not None
         else "_latent_total_draws"
     )
-    legacy_signature = (
-        (
+    # A later sensitivity may restore legacy sedation tags after an earlier
+    # legacy-overlap evaluation; it needs a new latent ordering.
+    order = (
+        estimate.get("risk_factors"),
+        legacy_entry
+        and (
             public_display_category(legacy_entry),
             tuple(sorted(set(legacy_entry.benefit_tags))),
             tuple(sorted(set(legacy_entry.interaction_tags))),
-        )
-        if legacy_entry is not None
-        else None
+        ),
     )
-    cached = estimate.get(cache_key)
-    if cached is not None and (
-        legacy_entry is None
-        or estimate.get("_legacy_latent_tag_signature") == legacy_signature
-    ):
-        return cached
-    # Synthetic callers may supply already-paired arrays without standalone
-    # draws. Preserve their existing contract in either overlap mode.
-    if "_total_draws" not in estimate and "_latent_total_draws" in estimate:
-        return estimate["_latent_total_draws"]
-    score = latent_protocol_item_score(item_id, entry=legacy_entry)
-    draws = rank_preserving_latent_draws(estimate["_total_draws"], score)
-    estimate[cache_key] = draws
-    if legacy_entry is not None:
-        # A later sensitivity may restore legacy sedation tags after an
-        # earlier legacy-overlap evaluation; it needs a new latent ordering.
-        estimate["_legacy_latent_tag_signature"] = legacy_signature
-    return draws
+    source = estimate["_total_draws"]
+    kept_source, kept_order = estimate.get(f"{cache_key}_made_from", (None, None))
+    if kept_source is not source or kept_order != order:
+        estimate[cache_key] = _read_only(
+            _latent_order(item_id, estimate, source, legacy_entry)
+        )
+        estimate[f"{cache_key}_made_from"] = (source, deepcopy(order))
+    return estimate[cache_key]
 
 
 def _listed_protocol_entries(path: Path) -> dict[str, dict[str, Any]]:
@@ -2896,9 +2993,9 @@ def sleep_duration_uncertainty_payload(
 
 
 def lab_number(marker: str, value: Any) -> float | None:
-    """A lab as a number. It is published, so text in its place is an error.
+    """A lab as a number from zero up. It is published, so anything else is an error.
 
-    The error doesn't repeat the text, because errors get logged.
+    The error doesn't repeat what stands there, because errors get logged.
     """
     if value is None:
         return None
@@ -2908,6 +3005,8 @@ def lab_number(marker: str, value: Any) -> float | None:
         number = math.nan
     if not math.isfinite(number):
         raise ValueError(f"the latest {marker} in the health database is no number")
+    if number < 0:
+        raise ValueError(f"the latest {marker} in the health database is below zero")
     return number
 
 
@@ -3236,13 +3335,154 @@ BP_STATUS_TEXT = {
 }
 
 
-def garlic_personalization(hypertension_status: str, labs: Mapping[str, Any]) -> str:
-    """Garlic's personalization text, from the hypertension status and the labs."""
-    return (
-        f"Scaled by {lipid_need_text(labs)} (LDL/TG) only. Garlic's BP signal is clearest "
-        "in hypertensive adults, but BP is not a term in this estimate; your BP "
-        f"status: {BP_STATUS_TEXT[hypertension_status]}."
+def risk_factor_person(
+    baseline: Mapping[str, Any], context: ProtocolContext
+) -> RiskFactorPerson:
+    """What the cholesterol and blood-pressure items need to know about the person.
+
+    An item in use (``CURRENT_STACK_STATUSES``) already lowered a measured LDL, so its
+    effect is divided out. The US average that stands in for a missing LDL belongs to
+    nobody's items, so it stays as it is.
+    """
+    labs = baseline["labs"]
+    measured = _float_or_none(labs.get("LDL"))
+    in_use = tuple(
+        item["id"]
+        for item in load_protocol_items(context)
+        if item["id"] in RISK_FACTOR_EFFECTS
+        and item["status"] in CURRENT_STACK_STATUSES
     )
+    hypertension = hypertension_input_for(dict(baseline), context)
+    known = hypertension["has_hypertension"]
+    return RiskFactorPerson(
+        ldl=(
+            REFERENCE_LABS["LDL"]
+            if measured is None
+            else ldl_without_items(measured, [RISK_FACTOR_EFFECTS[i] for i in in_use])
+        ),
+        hypertension=float(hypertension["probability"] if known is None else known),
+        ldl_measured=measured,
+        items_in_use=in_use,
+        hba1c=_float_or_none(labs.get("HbA1c")),
+        has_diabetes=context.profile.has_diabetes,
+    )
+
+
+def risk_factor_spec(
+    item_id: str, person: RiskFactorPerson, **fields: Any
+) -> StackSpec:
+    """The spec of an item that is valued by its LDL and blood-pressure effects alone."""
+    return make_spec(
+        item_id,
+        observed_hr=1.0,
+        log_sd=0.0,
+        apply_profile_effect_rules=False,
+        risk_factors=RiskFactorPlan(RISK_FACTOR_EFFECTS[item_id], person),
+        **fields,
+    )
+
+
+def ldl_text(person: RiskFactorPerson) -> str:
+    """The LDL level that the model starts from, and where it has it from."""
+    if person.ldl_measured is None:
+        return (
+            f"Your LDL cholesterol is not measured, so the model takes {person.ldl:.0f} "
+            "mg/dL, the average of US adults."
+        )
+    text = f"Your LDL cholesterol was measured as {person.ldl_measured:g} mg/dL"
+    effects = [RISK_FACTOR_EFFECTS[item_id] for item_id in person.items_in_use]
+    lowered_by = [
+        CATALOG[item_id].name
+        for item_id, effect, counts in zip(
+            person.items_in_use, effects, ldl_fall_counts(person.ldl, effects)
+        )
+        if effect.lowers_ldl and counts
+    ]
+    if not lowered_by:
+        return f"{text}."
+    return (
+        f"{text} with {' and '.join(lowered_by)} in use. Without that it would be about "
+        f"{person.ldl:.0f} mg/dL, where the model starts."
+    )
+
+
+def pressure_text(person: RiskFactorPerson, hypertension_status: str) -> str:
+    """Which of an item's two pressure effects counts, and why."""
+    known = {
+        1.0: "So what trials found in people with hypertension counts.",
+        0.0: "So what trials found in people without hypertension counts.",
+    }
+    return (
+        "How far the pressure falls depends on your BP status: "
+        f"{BP_STATUS_TEXT[hypertension_status]}. "
+        + known.get(
+            person.hypertension,
+            f"The model takes a {person.hypertension:.0%} chance of hypertension, and the "
+            "range covers both cases.",
+        )
+    )
+
+
+def risk_factor_fall_text(item_id: str, person: RiskFactorPerson) -> str:
+    """The middle of what the item does by itself.
+
+    Beside other items it does less: a fall in LDL is a share of what they leave.
+    """
+    effect = RISK_FACTOR_EFFECTS[item_id]
+    ldl_fall, sbp_fall = central_falls(person.ldl, person.hypertension, [effect])
+    falls = []
+    if round(ldl_fall):
+        falls.append(f"LDL by {ldl_fall:.0f} mg/dL")
+    if round(sbp_fall, 1):
+        falls.append(f"systolic pressure by {sbp_fall:.1f} mm Hg")
+    if not falls:
+        return "By itself the item then lowers nothing on average."
+    text = f"By itself the item then lowers {' and '.join(falls)} on average."
+    if not round(ldl_fall):
+        return text
+    return (
+        f"{text} That is from the LDL without any of these items. Beside another one "
+        "that lowers LDL it takes off less."
+    )
+
+
+def new_diabetes_text(person: RiskFactorPerson) -> str:
+    """How the statin's added diabetes depends on the person."""
+    if person.has_diabetes:
+        return "You have diabetes on record, so no new diabetes is charged."
+    if person.hba1c is None:
+        return (
+            "Your HbA1c is not measured, so the model takes the average US rate of new "
+            "diabetes."
+        )
+    text = f"Your HbA1c was measured as {person.hba1c:g}%"
+    if has_diabetes(person):
+        return (
+            f"{text}. The model counts a reading from {DIABETES_HBA1C:g}% up as diabetes, "
+            "so it charges no new diabetes."
+        )
+    if person.hba1c >= PREDIABETES_HBA1C:
+        return (
+            f"{text}. From {PREDIABETES_HBA1C:g}% up the model takes about 2.5 times the "
+            "average US rate of new diabetes."
+        )
+    return (
+        f"{text}. Below {PREDIABETES_HBA1C:g}% the model takes about half the average US "
+        "rate of new diabetes."
+    )
+
+
+# What the two slopes rest on, and what every such item leaves out.
+RISK_SLOPE_SOURCES = (
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC3437972/",
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8102467/",
+)
+SURROGATE_NOTE = (
+    "The estimate turns such a fall into fewer vascular deaths and heart attacks at the "
+    "rate that statin and blood-pressure trials found. It leaves out non-fatal strokes "
+    "and stent or bypass operations, which makes it too low. It counts a fall in full "
+    "from the first day, which makes it too high."
+)
 
 
 def build_specs(
@@ -3265,6 +3505,10 @@ def build_specs(
     kidney_safe_multiplier = 1.0 - 0.25 * kidney_caution
     age = context.profile.age
     activity_level = context.profile.activity_level
+    person = risk_factor_person(baseline, context)
+    pressure = pressure_text(
+        person, hypertension_input_for(baseline, context)["status"]
+    )
 
     return _apply_protocol_confounding_priors(
         {
@@ -3322,10 +3566,9 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/28396101/",
                 ),
             ),
-            "magnesium_200": StackSpec(
-                item_id="magnesium_200",
-                observed_hr=math.exp(math.log(0.96) * cardio_multiplier),
-                log_sd=0.08,
+            "magnesium_200": risk_factor_spec(
+                "magnesium_200",
+                person,
                 qol_annual=0.0018 * sleep_multiplier,
                 qol_years=12,
                 general_qol_utility_weight_ids=SLEEP_RESIDUAL_QOL,
@@ -3342,16 +3585,22 @@ def build_specs(
                 high_qaly=0.05,
                 personalization=(
                     f"Your three-month duration construct is {_nightly_hours(baseline['derived']['combined_sleep_h'])}; "
-                    "small BP benefit remains because magnesium RCTs are stronger than most supplements."
+                    f"the sleep effects follow from that. {pressure} "
+                    + risk_factor_fall_text("magnesium_200", person)
                 ),
                 rationale=(
-                    "At your baseline, magnesium looks more like a sleep-support and small BP intervention "
-                    "than a major longevity lever."
+                    "Magnesium counts as a sleep aid and a small blood-pressure item. In "
+                    "trials with a median dose of 365 mg a day systolic pressure fell by 3.0 "
+                    "mm Hg in people with hypertension. In those on blood-pressure drugs it "
+                    "was 7.7, and in the others 0.9, which was not significant. With normal "
+                    "pressure it was 0.6, which was not significant either. "
+                    f"{SURROGATE_NOTE}"
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/33865376/",
-                    "https://pubmed.ncbi.nlm.nih.gov/41000008/",
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC12529988/",
                     "https://pubmed.ncbi.nlm.nih.gov/27402922/",
+                    *RISK_SLOPE_SOURCES,
                 ),
             ),
             "trazodone_50mg": StackSpec(
@@ -3521,22 +3770,35 @@ def build_specs(
                 ),
                 sources=("https://pubmed.ncbi.nlm.nih.gov/39347559/",),
             ),
-            "cocoa_flavanols_500": StackSpec(
-                item_id="cocoa_flavanols_500",
-                observed_hr=math.exp(math.log(0.95) * cardio_multiplier),
-                log_sd=0.09,
+            "cocoa_flavanols_500": risk_factor_spec(
+                "cocoa_flavanols_500",
+                person,
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=0.0,
                 high_qaly=0.03,
                 personalization=(
-                    f"Scaled by {lipid_need_text(baseline['labs'])}, and trimmed at any age. "
-                    "COSMOS enrolled only men from 60 and women from 65."
+                    f"{ldl_text(person)} {pressure} "
+                    + risk_factor_fall_text("cocoa_flavanols_500", person)
                 ),
                 rationale=(
-                    "Some plausible cardiometabolic value, with less headroom when lipids are already low."
+                    "In trials cocoa lowered systolic pressure by 4 mm Hg in people with "
+                    "hypertension and by 0.65 mm Hg, which was not significant, in people "
+                    "with normal pressure. It lowered LDL cholesterol by 5.9 mg/dL within 2 "
+                    "to 12 weeks. "
+                    f"{SURROGATE_NOTE} COSMOS, the outcome trial of a cocoa extract in men "
+                    "from 60 and women from 65, counted 0.90 times as many cardiovascular "
+                    "events (0.78 to 1.02). That was its primary outcome and not "
+                    "significant. Cardiovascular deaths, a secondary outcome, were 0.73 "
+                    "times as many (0.54 to 0.98). The model uses neither, because it "
+                    "values every cholesterol and blood-pressure item in the same way."
                 ),
-                sources=("https://pubmed.ncbi.nlm.nih.gov/35294962/",),
+                sources=(
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC6478304/",
+                    "https://pubmed.ncbi.nlm.nih.gov/21559039/",
+                    "https://pubmed.ncbi.nlm.nih.gov/35294962/",
+                    *RISK_SLOPE_SOURCES,
+                ),
             ),
             "creatine_5g": StackSpec(
                 item_id="creatine_5g",
@@ -3586,24 +3848,33 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/34612056/",
                 ),
             ),
-            "garlic_1200": StackSpec(
-                item_id="garlic_1200",
-                observed_hr=math.exp(math.log(0.95) * cardio_multiplier),
-                log_sd=0.08,
+            "garlic_1200": risk_factor_spec(
+                "garlic_1200",
+                person,
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=0.0,
                 high_qaly=0.03,
-                personalization=garlic_personalization(
-                    hypertension_input_for(baseline, context)["status"],
-                    baseline["labs"],
+                personalization=(
+                    f"{ldl_text(person)} {pressure} "
+                    + risk_factor_fall_text("garlic_1200", person)
                 ),
                 rationale=(
-                    "Garlic is a plausible small cardiometabolic adjunct, not a major longevity mover for you."
+                    "In trials garlic lowered systolic pressure by 8.7 mm Hg in people with "
+                    "hypertension. With normal pressure the evidence is thin: 2.3 mm Hg in "
+                    "six small trials with 282 people, which was not significant, and "
+                    "another review found no fall. LDL cholesterol fell by 9 mg/dL in people "
+                    "with high total cholesterol. The estimate counts that when LDL without "
+                    "any of these items is 130 mg/dL or more. Those trials measured "
+                    "pressure and cholesterol, and not heart attacks or deaths. "
+                    f"{SURROGATE_NOTE}"
                 ),
                 sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/40735665/",
                     "https://pubmed.ncbi.nlm.nih.gov/26764326/",
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC2442048/",
+                    "https://pubmed.ncbi.nlm.nih.gov/19017826/",
+                    "https://pubmed.ncbi.nlm.nih.gov/23590705/",
+                    *RISK_SLOPE_SOURCES,
                 ),
             ),
             "prebiotics": StackSpec(
@@ -4299,22 +4570,41 @@ def build_additional_specs(
     stress_multiplier = 0.45 + 0.55 * sleep_need
     metabolic_multiplier = 0.10 + 0.35 * cardio_need
     semaglutide_spec = build_semaglutide_spec(baseline, context.profile)
+    person = risk_factor_person(baseline, context)
+    pressure = pressure_text(
+        person, hypertension_input_for(baseline, context)["status"]
+    )
     return _apply_protocol_confounding_priors(
         {
-            "statin_5mg": make_spec(
+            "statin_5mg": risk_factor_spec(
                 "statin_5mg",
-                observed_hr=math.exp(math.log(0.95) * (0.15 + 0.55 * cardio_need)),
-                log_sd=0.08,
+                person,
+                harm_effects=statin_harms(person),
                 qol_annual=0.0,
                 qol_years=20,
                 low_qaly=-0.01,
                 high_qaly=0.05,
                 personalization=(
-                    f"Strong causal class, scaled by {lipid_need_text(baseline['labs'])}. "
-                    "Trial effects shrink on transport to people without vascular disease."
+                    f"{ldl_text(person)} {risk_factor_fall_text('statin_5mg', person)} "
+                    + new_diabetes_text(person)
                 ),
-                rationale="Statins are one of the more credible preventive drug classes, but the marginal benefit for a healthy adult with good lipids is much smaller than headline meta-analytic averages.",
-                sources=("https://pubmed.ncbi.nlm.nih.gov/22607822/",),
+                rationale=(
+                    "Rosuvastatin 5 mg lowers LDL cholesterol by 38%. In 27 statin trials "
+                    "together each mmol/L (39 mg/dL) less meant 15% fewer vascular deaths in "
+                    "people without vascular disease, and fewer heart attacks. The estimate "
+                    "takes that rate, and not the result of any one trial. It charges the "
+                    "new diabetes that statins cause and, once for a person who starts, "
+                    "their muscle symptoms. It leaves out non-fatal strokes and stent or "
+                    "bypass operations, which makes it too low. It counts the fall in full "
+                    "from the first day, which makes it too high."
+                ),
+                sources=(
+                    "https://pubmed.ncbi.nlm.nih.gov/22607822/",
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC162260/",
+                    "https://pubmed.ncbi.nlm.nih.gov/38554713/",
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC6557467/",
+                    "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=325a5d0e-9a72-4015-9fcd-1655fb504cee",
+                ),
             ),
             "metformin_500mg": make_spec(
                 "metformin_500mg",
@@ -4559,16 +4849,26 @@ def build_additional_specs(
                 personalization="Near zero because this is still a resveratrol-family hypothesis, not a robust human outcome intervention.",
                 rationale="Little reason to assign a meaningful QALY effect.",
             ),
-            "egcg_400": make_spec(
+            "egcg_400": risk_factor_spec(
                 "egcg_400",
-                observed_hr=1.0,
-                log_sd=0.06,
+                person,
                 qol_annual=0.0,
                 qol_years=10,
                 low_qaly=-0.01,
                 high_qaly=0.01,
-                personalization="Near zero or slightly negative because liver-risk transport is clearer than mortality benefit transport in a supplement user.",
-                rationale="Green-tea epidemiology should not become a large EGCG-capsule claim.",
+                personalization=(
+                    f"{ldl_text(person)} {risk_factor_fall_text('egcg_400', person)}"
+                ),
+                rationale=(
+                    "Green tea lowered LDL cholesterol by 4.6 mg/dL in trials. "
+                    f"{SURROGATE_NOTE} The risk of liver injury from high-dose extracts "
+                    "counts against it. Studies of people who drink green tea don't count, "
+                    "because those people differ in other ways too."
+                ),
+                sources=(
+                    "https://pubmed.ncbi.nlm.nih.gov/32434539/",
+                    *RISK_SLOPE_SOURCES,
+                ),
             ),
             "berberine_500": make_spec(
                 "berberine_500",
@@ -5011,12 +5311,13 @@ def build_additional_specs(
             ),
             # Blueprint Longevity Mix actives added to the catalog in 4bf5a610.
             # These are sparse specs: they declare only the QALY sanity range and, for
-            # five of them, the years, and inherit every evidence field (HR, log_sd, confounding prior, QoL,
+            # four of them, the years, and inherit every evidence field (HR, log_sd, confounding prior, QoL,
             # sources, rationale) from the cited CatalogEntry via resolve_stack_spec,
-            # so nothing is fabricated here. Five are modeled-null (catalog HR=1.0),
+            # so nothing is fabricated here. Four are modeled-null (catalog HR=1.0),
             # so their years only set how long the mix is bought: ten, as for the
             # other ingredients sold only in the mix, and not the catalog's default of 40.
-            # L-theanine carries a small cited QoL term but no mortality signal.
+            # L-theanine carries a small cited QoL term but no mortality signal. Magnesium
+            # citrate is no such spec: it is valued by its blood-pressure effect.
             "caakg_2000": make_spec(
                 "caakg_2000", qol_years=10, low_qaly=-0.01, high_qaly=0.01
             ),
@@ -5032,8 +5333,27 @@ def build_additional_specs(
             "l_theanine_200": make_spec(
                 "l_theanine_200", low_qaly=-0.01, high_qaly=0.05
             ),
-            "magnesium_citrate_150": make_spec(
-                "magnesium_citrate_150", qol_years=10, low_qaly=-0.01, high_qaly=0.01
+            "magnesium_citrate_150": risk_factor_spec(
+                "magnesium_citrate_150",
+                person,
+                qol_annual=0.0,
+                qol_years=10,
+                low_qaly=-0.01,
+                high_qaly=0.01,
+                personalization=(
+                    f"{pressure} {risk_factor_fall_text('magnesium_citrate_150', person)}"
+                ),
+                rationale=(
+                    "A small blood-pressure item. In trials with a median dose of 365 mg a "
+                    "day systolic pressure fell by 3.0 mm Hg in people with hypertension "
+                    "and by 0.6, which was not significant, in people with normal pressure. "
+                    "The 150 mg in the mix get their part of that by dose. Together with "
+                    f"other magnesium they get the whole fall at most. {SURROGATE_NOTE}"
+                ),
+                sources=(
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC12529988/",
+                    *RISK_SLOPE_SOURCES,
+                ),
             ),
             # Standalone bedtime L-theanine (added 2026-09-23). A sparse spec:
             # every model field, including the provisional sleep relief, comes
@@ -5220,16 +5540,29 @@ def simulate_structured_qaly(
                 "log_sd": resolved.log_sd,
             },
         )
+    plan = resolved.risk_factors
     intervention = Intervention(
         id=resolved.item_id,
         name=resolved.item_id,
         category="medical",
-        mortality=MortalityEffect(hazard_ratio=hazard_ratio),
-        harm_model=guarded_harm_effects(item_id, catalog_entry.harm_effects),
+        mortality=(
+            MortalityEffect(hazard_ratio=hazard_ratio)
+            if plan is None
+            else plan.mortality(N_SIMULATIONS)
+        ),
+        heart_attacks=None if plan is None else plan.heart_attacks(N_SIMULATIONS),
+        harm_model=[
+            *guarded_harm_effects(item_id, catalog_entry.harm_effects),
+            *resolved.harm_effects,
+        ],
         interaction_tags=list(catalog_entry.interaction_tags),
         interaction_rules=guarded_interaction_rules(catalog_entry.interaction_rules),
-        confounding_prior=ConfoundingPrior(
-            alpha=resolved.conf_alpha, beta=resolved.conf_beta
+        # Randomized trials measured the slopes and the changes, so there is no
+        # confounding to take off.
+        confounding_prior=(
+            ConfoundingPrior(alpha=resolved.conf_alpha, beta=resolved.conf_beta)
+            if plan is None
+            else None
         ),
     )
     # Evidence-guard the relief fractions BEFORE they reach the mortality
@@ -5257,15 +5590,21 @@ def simulate_structured_qaly(
         ),
         active_interaction_tags=active_interaction_tags,
         active_years=resolved.qol_years,
-        random_state=stable_random_seed(item_id, "structured_qaly"),
+        random_state=(
+            stable_random_seed(item_id, "structured_qaly")
+            if plan is None
+            else RISK_FACTOR_SEED
+        ),
         return_qaly_gains=True,
     )
     direct_harm_qaly = float(
         result.expected_harm_qalys + result.expected_interaction_harm_qalys
     )
-    mortality_qaly = float(result.mean - direct_harm_qaly)
+    heart_attack_qaly = 0.0 if plan is None else result.expected_heart_attack_qalys
+    mortality_qaly = float(result.mean - direct_harm_qaly - heart_attack_qaly)
     return {
         "mortality_qaly": mortality_qaly,
+        "heart_attack_qaly": heart_attack_qaly,
         "direct_harm_qaly": direct_harm_qaly,
         "simulated_qaly": float(result.mean),
         "p_benefit": float(result.prob_positive),
@@ -5383,7 +5722,7 @@ def _unsourced_harm_marks(item: dict[str, Any]) -> tuple[str, str]:
     unsourced = [
         harm
         for harm in item.get("harm_evidence") or []
-        if harm["classification"] != "sourced"
+        if harm["classification"] not in ("sourced", "registered")
     ]
     harm_mark = "†" if any(h["kind"] != "negative_qol" for h in unsourced) else ""
     qol_mark = "†" if any(h["kind"] == "negative_qol" for h in unsourced) else ""
@@ -5472,7 +5811,9 @@ def estimate_item(
         active_interaction_tags=active_interaction_tags,
     )
     mortality_qaly = simulated["mortality_qaly"]
+    heart_attack_qaly = simulated.get("heart_attack_qaly", 0.0)
     direct_harm_qaly = simulated["direct_harm_qaly"]
+    plan = resolved.risk_factors
 
     # General-QoL evidence guard: gains take the benefit guard and losses the
     # harm guard (harm_annotations). An item with both is guarded part by part.
@@ -5601,10 +5942,11 @@ def estimate_item(
         evidence=sleep_evidence if sleep_qol_qaly > 0 else None,
     )
     qol_qaly = float(np.mean(general_qol_draws + sleep_qol_draws))
+    # What an item gains through LDL or blood pressure composes by itself
+    # (``cardiometabolic.shared_risk_qaly``), so the overlap pools don't see it.
+    pooled_mortality_qaly = max(direct_mortality_qaly, 0.0) if plan is None else 0.0
     # Deaths that better sleep prevents must not hide the ones the item causes.
-    mortality_gain_qaly = max(direct_mortality_qaly, 0.0) + max(
-        sleep_mortality_qaly, 0.0
-    )
+    mortality_gain_qaly = pooled_mortality_qaly + max(sleep_mortality_qaly, 0.0)
     benefit_qaly = mortality_gain_qaly + max(qol_qaly - general_loss_qaly, 0.0)
     qaly_draws = simulated["qaly_draws"].plus(general_qol_draws).plus(sleep_qol_draws)
     total_draws = qaly_draws.net()
@@ -5641,15 +5983,16 @@ def estimate_item(
         direct_harm_qaly=direct_harm_qaly,
         general_qol_qaly=general_qol_qaly,
         sleep_qol_qaly=sleep_qol_qaly,
+        heart_attack_qaly=heart_attack_qaly,
         direct_harm_lineage=item_harm_utility_lineage(
-            item["id"], active_interaction_tags
+            item["id"], active_interaction_tags, resolved.harm_effects
         ),
         sleep_lineage=sleep_utility_lineage(sleep_estimate, scaled_sleep_relief),
     )
 
     harm_evidence = item_harm_evidence_payload(
         item["id"],
-        CATALOG[item["id"]].harm_effects,
+        [*CATALOG[item["id"]].harm_effects, *resolved.harm_effects],
         triggered_interaction_rules(item["id"], active_interaction_tags),
         negative_qol_claimed=claimed_loss_qaly < 0,
     )
@@ -5681,6 +6024,7 @@ def estimate_item(
         ),
         "time_of_day": item.get("time_of_day"),
         "mortality_qaly": round(mortality_qaly, 4),
+        "heart_attack_qaly": round(heart_attack_qaly, 4),
         "direct_harm_qaly": round(direct_harm_qaly, 4),
         # The part of it that only a person who starts the item is charged.
         "starting_harm_qaly": round(
@@ -5693,7 +6037,8 @@ def estimate_item(
         "general_qol_loss_qaly": round(general_loss_qaly, 4),
         "sleep_qol_qaly": round(sleep_qol_qaly, 4),
         "sleep_overlap": sleep_overlap,
-        "non_sleep_benefit_qaly": general_gain_qaly + max(direct_mortality_qaly, 0.0),
+        # For the overlap pools: without the gain through LDL or blood pressure.
+        "non_sleep_benefit_qaly": general_gain_qaly + pooled_mortality_qaly,
         "legacy_benefit_qaly": benefit_qaly,
         "qol_qaly": round(qol_qaly, 4),
         "total_qaly": round(total_qaly, 4),
@@ -5725,21 +6070,25 @@ def estimate_item(
         },
         "harm_evidence": harm_evidence,
         "assumptions": {
-            "observed_hr": resolved.observed_hr,
+            # An item valued by its risk factors has no all-cause ratio.
+            "observed_hr": resolved.observed_hr if plan is None else None,
             "profile_effect_multiplier": round(
                 simulated["profile_effect_multiplier"], 6
             ),
             "apply_profile_effect_rules": resolved.apply_profile_effect_rules,
-            "effective_observed_hr": round(simulated["effective_observed_hr"], 6),
+            "effective_observed_hr": (
+                round(simulated["effective_observed_hr"], 6) if plan is None else None
+            ),
             "genetic_rule_matches": matching_genetic_rule_rationales(
                 CATALOG[item["id"]],
                 context.profile,
             ),
-            "log_sd": resolved.log_sd,
-            "confounding_prior": {
-                "alpha": resolved.conf_alpha,
-                "beta": resolved.conf_beta,
-            },
+            "log_sd": resolved.log_sd if plan is None else None,
+            "confounding_prior": (
+                {"alpha": resolved.conf_alpha, "beta": resolved.conf_beta}
+                if plan is None
+                else None
+            ),
             "qol_annual": round(resolved.qol_annual, 6),
             "qol_penalty_annual": round(resolved.qol_penalty_annual, 6),
             "residual_mode": context.residual_mode,
@@ -5767,8 +6116,24 @@ def estimate_item(
     }
     if resolved.model_details is not None:
         estimate["assumptions"]["model_details"] = resolved.model_details
+    if plan is not None:
+        estimate["risk_factors"] = estimate_payload(
+            plan,
+            RiskSetting(
+                ldl=plan.person.ldl,
+                hypertension=plan.person.hypertension,
+                age=context.profile.age,
+                sex=context.profile.sex,
+                mortality_multiplier=get_baseline_mortality_multiplier(context.profile),
+                hazard_multiplier=sleep_baseline_hazard_multiplier,
+                discount_rate=QALY_DISCOUNT_RATE,
+                n_draws=N_SIMULATIONS,
+            ),
+            years=resolved.qol_years,
+        )
     if include_draws:
-        estimate["_total_draws"] = total_draws
+        # Paired draws are made from them and kept, so nobody can write to them.
+        estimate["_total_draws"] = _read_only(total_draws)
         estimate["_qaly_draws"] = qaly_draws
         estimate["_sleep_overlap"] = sleep_overlap
         estimate["_non_sleep_benefit_overlap_qaly"] = estimate["non_sleep_benefit_qaly"]
@@ -7060,9 +7425,11 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("")
     lines.append(
         "| Item | Status | Type | Total QALY | Days | Cost | $/QALY | "
-        "Mortality QALY | Direct Harm | QOL QALY |"
+        "Mortality QALY | Heart Attacks | Direct Harm | QOL QALY |"
     )
-    lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    lines.append(
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+    )
     for item in payload["items"]:
         cpq = "—"
         if item["cost_per_qaly"] is not None:
@@ -7072,7 +7439,8 @@ def render_markdown(payload: dict[str, Any]) -> str:
             f"| {item['name']} | {item['status']} | {item['display_category']} | "
             f"{item['total_qaly']:.4f} | {item['days']:.1f} | "
             f"{format_item_cost(item)} | {cpq} | "
-            f"{item['mortality_qaly']:.4f} | {item['direct_harm_qaly']:.4f}{harm_mark} | "
+            f"{item['mortality_qaly']:.4f} | {item['heart_attack_qaly']:.4f} | "
+            f"{item['direct_harm_qaly']:.4f}{harm_mark} | "
             f"{item['qol_qaly']:.4f}{qol_mark} |"
         )
     lines.append("")
@@ -7080,7 +7448,8 @@ def render_markdown(payload: dict[str, Any]) -> str:
         "† includes a harm with no primary source for its size, which counts at "
         f"{UNSOURCED_HARM_GUARD.multiplier_mean:.1%} of the authored loss on average. "
         "That is a guess: in each draw it lies between nothing and twice as much. See "
-        "Notes By Item."
+        "Notes By Item. Heart Attacks are the non-fatal ones that a fall in cholesterol "
+        "or blood pressure prevents."
     )
     lines.extend(estimated_price_lines(payload["items"]))
     lines.append("")
@@ -7105,7 +7474,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         ]
         if unsourced:
             lines.append(
-                "- Unsourced harms: "
+                "- Harms whose size has no primary source: "
                 + ", ".join(
                     f"{harm['id']} x{harm['multiplier']:.3f} ({harm['basis']})"
                     for harm in unsourced

@@ -182,6 +182,36 @@ class Distribution:
             return (self.params["min"] + self.params["max"]) / 2
 
 
+@dataclass(frozen=True, eq=False)
+class PairedDraws:
+    """A quantity given by its draws, which stay paired with others of the same inputs.
+
+    It stands in for a ``Distribution``. A sample is the draws as they are, so it needs
+    as many simulations as there are draws. It keeps a copy that nobody can write to.
+    """
+
+    draws: np.ndarray
+    type: Literal["paired"] = "paired"
+
+    def __post_init__(self) -> None:
+        draws = np.array(self.draws, dtype=float)
+        draws.setflags(write=False)
+        object.__setattr__(self, "draws", draws)
+
+    def sample(
+        self,
+        n: int = 1,
+        random_state: Optional[Union[int, np.random.Generator]] = None,
+    ) -> np.ndarray:
+        if n != len(self.draws):
+            raise ValueError(f"{len(self.draws)} paired draws can't give {n} samples")
+        return self.draws
+
+    @property
+    def mean(self) -> float:
+        return float(np.mean(self.draws))
+
+
 @dataclass
 class MechanismEffect:
     """Effect on a biological mechanism."""
@@ -206,14 +236,24 @@ class MortalityEffect:
     over each model year (see ``simulate.mortality_effect_fraction``). All three
     default to 0, i.e. the full effect from the first day, so only declared
     timing changes results.
+
+    ``applies_to`` says which deaths the ratio is for. ``"all_cause"`` multiplies the
+    whole death rate. ``"vascular"`` multiplies the part of it that heart disease and
+    stroke cause (``lifecycle.get_vascular_share``) and leaves the rest as it is. Code
+    that knows only all-cause ratios calls ``Intervention.require_all_cause`` first.
     """
 
-    hazard_ratio: Distribution
+    hazard_ratio: Union[Distribution, PairedDraws]
     onset_delay: float = 0
     ramp_up: float = 0
     decay_rate: float = 0
+    applies_to: Literal["all_cause", "vascular"] = "all_cause"
 
     def __post_init__(self) -> None:
+        if self.applies_to not in ("all_cause", "vascular"):
+            raise ValueError(
+                f"applies_to must be all_cause or vascular, got {self.applies_to!r}"
+            )
         for name in ("onset_delay", "ramp_up", "decay_rate"):
             setattr(self, name, validate_effect_timing(name, getattr(self, name)))
 
@@ -227,6 +267,24 @@ def validate_effect_timing(name: str, value: Any) -> float:
     if not np.isfinite(number) or number < 0:
         raise ValueError(f"{name} must be finite and nonnegative, got {value!r}")
     return number
+
+
+@dataclass
+class HeartAttackEffect:
+    """Fewer or more non-fatal heart attacks while an intervention is active.
+
+    A ratio below 1 is a gain. The yearly rate without the intervention follows the
+    person's rate of vascular death (``lifecycle.nonfatal_heart_attack_rate``).
+    ``low_risk_ratio`` counts in years when that death rate is at most
+    ``lifecycle.LOW_VASCULAR_DEATH_RATE``, and ``higher_risk_ratio`` in the others. From
+    the heart attack on, every year of life loses ``annual_qaly_loss``. The effect is
+    there as long as the intervention is active, whatever timing its mortality effect
+    declares.
+    """
+
+    low_risk_ratio: Union[Distribution, PairedDraws]
+    higher_risk_ratio: Union[Distribution, PairedDraws]
+    annual_qaly_loss: Distribution
 
 
 @dataclass(frozen=True)
@@ -284,6 +342,9 @@ class HarmEffect:
     is taken. A person who already takes the item isn't charged for it. That assumes
     that they have taken it for a while and don't have the harm. For one who started
     lately, or has the harm now, the item's value is too high.
+
+    ``incidence_multiplier`` is the uncertainty of the baseline incidence: one draw
+    multiplies it at every age.
     """
 
     id: str
@@ -305,6 +366,7 @@ class HarmEffect:
     # numbers. Then only the mean of each loss counts, and
     # ``harm_annotations.guess_multipliers`` gives the spread.
     guess: Optional[str] = None
+    incidence_multiplier: Optional[Distribution] = None
 
     def __post_init__(self) -> None:
         incident_fields = (
@@ -318,6 +380,10 @@ class HarmEffect:
             raise ValueError(
                 f"Harm {self.id}: baseline_incidence, relative_risk and "
                 "chronic_annual_qaly_loss must be set together"
+            )
+        if self.incidence_multiplier is not None and self.relative_risk is None:
+            raise ValueError(
+                f"Harm {self.id}: incidence_multiplier needs an incident-condition harm"
             )
         if self.dose_band_group is not None and self.relative_risk is None:
             raise ValueError(
@@ -471,10 +537,27 @@ class Intervention:
     # Provenance
     lineage: Optional[InterventionLineage] = None
 
+    # Fewer or more non-fatal heart attacks, beside the effect on deaths.
+    heart_attacks: Optional[HeartAttackEffect] = None
+
     def __post_init__(self) -> None:
         groups = [harm.dose_band_group for harm in self.harm_model]
         if any(group and groups.count(group) > 1 for group in groups):
             raise ValueError(f"{self.id}: one item holds one dose of an exposure")
+
+    def require_all_cause(self, reader: str) -> None:
+        """Stop ``reader``, which takes a hazard ratio for every death, if this isn't one.
+
+        It would read a ratio for vascular deaths as one for all deaths, and leave out
+        non-fatal heart attacks.
+        """
+        if self.heart_attacks is not None or (
+            self.mortality is not None and self.mortality.applies_to != "all_cause"
+        ):
+            raise ValueError(
+                f"{self.id}: {reader} knows only effects on all-cause mortality, and "
+                "this one is on vascular deaths or heart attacks"
+            )
 
     @classmethod
     def from_yaml(cls, path: Union[str, Path]) -> "Intervention":
@@ -529,6 +612,7 @@ class Intervention:
                 onset_delay=mort.get("onset_delay", 0),
                 ramp_up=mort.get("ramp_up", 0),
                 decay_rate=mort.get("decay_rate", 0),
+                applies_to=mort.get("applies_to", "all_cause"),
             )
 
         harm_model = []
@@ -674,6 +758,7 @@ class Intervention:
         Returns:
             Dict with cvd, cancer, other HRs
         """
+        self.require_all_cause("to_pathway_hrs")
         if self.mortality is None:
             return {"cvd": 1.0, "cancer": 1.0, "other": 1.0}
 

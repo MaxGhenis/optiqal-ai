@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from optiqal.cardiometabolic import RISK_FACTOR_EFFECTS
 from optiqal.catalog import EVIDENCE_EFFECT_MULTIPLIERS, EXERCISE_ITEM_IDS
 from optiqal.confounding import (
     CATEGORY_PRIORS,
@@ -89,6 +90,11 @@ POST_FREEZE_INTERVENTION_PRIORS = frozenset(
 # Rows deleted after the freeze, from both item tables: exercise items take the
 # exercise category's prior.
 DELETED_SINCE_FREEZE = EXERCISE_ITEM_IDS
+# From the protocol table only: these items are valued by what trials found they do to
+# cholesterol and blood pressure, so on that path there is no hazard ratio to shrink.
+PROTOCOL_ROWS_DELETED_SINCE_FREEZE = frozenset(RISK_FACTOR_EFFECTS) - {
+    "magnesium_citrate_150"  # It never had a row.
+}
 
 
 def _frozen_priors() -> dict:
@@ -97,6 +103,8 @@ def _frozen_priors() -> dict:
     for section in ("interventions", "protocol_interventions"):
         for key in DELETED_SINCE_FREEZE:
             del priors["confounding"][section][key]
+    for key in PROTOCOL_ROWS_DELETED_SINCE_FREEZE:
+        del priors["confounding"]["protocol_interventions"][key]
     return priors
 
 

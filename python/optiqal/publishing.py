@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any
 
 from .bundles import BUNDLES, purchase_cost
 from .catalog import CATALOG, cash_price_plan
+from .harm_annotations import SPEC_HARM_EVIDENCE
 from .profile import Profile
 from .reference_case import PUBLIC_HEALTH_UTILITY_WEIGHTS
 from .sleep import SLEEP_COMPONENT_UTILITY_WEIGHT_IDS
@@ -145,6 +146,7 @@ _KINDS_OF_NAMES: dict[str, str] = {
         for entry in CATALOG.values()
         for harm in [*entry.harm_effects, *entry.interaction_rules]
     },
+    **{harm_id: "<harm>" for _, harm_id in SPEC_HARM_EVIDENCE},
     **dict.fromkeys(PUBLIC_HEALTH_UTILITY_WEIGHTS, "<weight>"),
     **dict.fromkeys(SLEEP_COMPONENT_UTILITY_WEIGHT_IDS, "<sleep part>"),
 }
@@ -265,6 +267,8 @@ def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> Non
             check(where, value == "cash_price")
         if name in ("genetic_rule_matches", "cost_overrides"):
             check(where, not value)
+        if name == "hypertension_probability":
+            check(where, value == sources["profile"][name])
         if not isinstance(value, dict):
             continue
         # What is paid is the sticker price, and that price is there to compare with.

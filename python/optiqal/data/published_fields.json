@@ -474,6 +474,7 @@
         "direct_harm_qaly",
         "general_qol_loss_qaly",
         "general_qol_qaly",
+        "heart_attack_qaly",
         "legacy_benefit_qaly",
         "mortality_qaly",
         "non_sleep_benefit_qaly",
@@ -516,6 +517,7 @@
         "harm_evidence",
         "qaly_lineage",
         "qol_evidence",
+        "risk_factors",
         "shared_product",
         "sleep_overlap"
       ]
@@ -626,6 +628,7 @@
       "group": [
         "direct_harm",
         "general_qol",
+        "heart_attacks",
         "mortality",
         "sleep_qol"
       ]
@@ -752,6 +755,15 @@
         "value_type"
       ]
     },
+    "items[].qaly_lineage.components.heart_attacks": {
+      "result": [
+        "qaly",
+        "reference_case_status"
+      ],
+      "catalog": [
+        "method"
+      ]
+    },
     "items[].qaly_lineage.components.mortality": {
       "result": [
         "qaly"
@@ -813,6 +825,55 @@
         "beta",
         "ci95",
         "mean"
+      ]
+    },
+    "items[].risk_factors": {
+      "result": [
+        "active_years",
+        "hazard_multiplier",
+        "ldl_assumed",
+        "ldl_fall_mg_dl",
+        "ldl_without_items",
+        "mortality_multiplier",
+        "sbp_fall_mm_hg",
+        "vascular_death_ratio"
+      ],
+      "person": [
+        "age",
+        "sex"
+      ],
+      "unanswered": [
+        "hypertension_probability"
+      ],
+      "choice": [
+        "items_in_use"
+      ],
+      "setting": [
+        "discount_rate",
+        "n_draws"
+      ],
+      "group": [
+        "effect"
+      ]
+    },
+    "items[].risk_factors.effect": {
+      "catalog": [
+        "dose_mg",
+        "evidence",
+        "full_dose_mg",
+        "ldl_from"
+      ],
+      "group": [
+        "ldl_mg_dl",
+        "ldl_share",
+        "sbp_with_hypertension",
+        "sbp_without_hypertension"
+      ]
+    },
+    "items[].risk_factors.effect.ldl_mg_dl | items[].risk_factors.effect.ldl_share | items[].risk_factors.effect.sbp_with_hypertension | items[].risk_factors.effect.sbp_without_hypertension": {
+      "catalog": [
+        "centre",
+        "sd"
       ]
     },
     "items[].sleep_overlap": {

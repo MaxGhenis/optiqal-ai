@@ -197,6 +197,7 @@ def _decision_intervention(
     intervention = entry.to_intervention(
         config.pub_bias_shrinkage, profile=config.profile
     )
+    intervention.require_all_cause("a decision")
     if decision.override_hr is None or not _decision_has_mortality_arm(entry, decision):
         return intervention
     hazard_ratio = Distribution(
