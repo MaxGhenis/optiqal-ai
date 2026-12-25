@@ -181,6 +181,7 @@ def test_an_item_with_cohorts_alone_may_claim_less_and_never_more(claimed, fails
     entry = replace(
         CATALOG[item_id],
         hr_observed=claimed,
+        has_direct_mortality_effect=True,
         study_ids=["li2020_glucosamine_mortality"],
     )
     assert bool(wrong_ratios({item_id: entry})) is fails
@@ -504,15 +505,40 @@ def test_a_persons_need_scales_the_catalogs_ratio(item_id, monkeypatch):
     context = replace(pg.resolve_protocol_context(None), profile=_man(40))
     baseline = pg.load_baseline(context)
 
-    def ratio_of_the_spec():
+    def spec_deaths():
         specs = dict(pg.build_specs(baseline, context))
         specs.update(pg.build_additional_specs(baseline, context))
-        return math.log(specs[item_id].observed_hr)
+        return math.log(specs[item_id].observed_hr), specs[item_id].log_sd
 
-    before = ratio_of_the_spec()
-    entry = replace(CATALOG[item_id], hr_observed=CATALOG[item_id].hr_observed ** 2)
+    before, spread = spec_deaths()
+    entry = replace(
+        CATALOG[item_id],
+        hr_observed=CATALOG[item_id].hr_observed ** 2,
+        log_sd=3 * CATALOG[item_id].log_sd,
+    )
     monkeypatch.setitem(CATALOG, item_id, entry)
-    assert ratio_of_the_spec() == pytest.approx(2 * before) != 0.0
+    after = spec_deaths()
+    assert after == (pytest.approx(2 * before), pytest.approx(3 * spread))
+    assert before != 0.0 != spread
+
+
+def test_both_omega3_products_take_one_scale(personal):
+    """Else the second one would add, or take away, a rest of the deaths."""
+    first, second = (personal[2][i] for i in ("omega3_clo", "omega3_epa_2g"))
+    for field in ("observed_hr", "log_sd", "conf_alpha", "conf_beta", "qol_years"):
+        assert getattr(first, field) == getattr(second, field) is not None, field
+
+
+def test_what_finasteride_is_made_of_at_60(personal):
+    """Its text says that the deaths take back about two thirds of the hair's value."""
+    context, baseline, specs = personal
+    spec = specs[FINASTERIDE]
+    assert "of 60 they take back about two thirds" in spec.personalization
+    at_60 = replace(context, profile=_man(60))
+    item = {"id": FINASTERIDE, "name": "x"}
+    estimate = pg.estimate_item(item, spec, baseline, at_60)
+    share = -estimate["mortality_qaly"] / estimate["general_qol_qaly"]
+    assert share == pytest.approx(2 / 3, abs=0.05)
 
 
 def test_finasteride_is_worth_about_the_same_on_both_paths(personal):

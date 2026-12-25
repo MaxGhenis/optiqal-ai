@@ -351,7 +351,8 @@ a stack rule has the same ones whichever item carries it.
 
 Overlap between items and the cap on a stack's gains shrink gains only. A harm
 that several items share is charged once for the stack, not once for each item.
-Several doses of one exposure count at the highest dose. How much of a lower dose's
+Several doses of one exposure count at the highest dose, and a lower one again once the higher
+one has stopped. How much of a lower dose's
 harm the higher one covers is worked out at the mean relative risks.
 
 Per-item annotations of gains, with study quality, category, and rationale, live
@@ -530,6 +531,16 @@ where $O_{1...i-1,i} \in [0,1]$ is the cumulative overlap factor. It covers the 
 For pairs not in the matrix, the default overlap factor is 1.0 (fully additive).
 
 The combined hazard ratio is capped at HR = 0.10 (maximum 90% mortality reduction).
+
+Each member's effect on deaths and each of its harms last for the years in which that member
+is taken. So finasteride, taken for 15 years, has the same effect next to an item for life as
+it has alone. A harm that several members set off together lasts while they're all taken.
+
+Two members that are products of one thing, such as the two omega-3 items, have one effect on
+deaths, and the combination counts it once. It lasts as long as the one that's taken longest.
+Where the model adds up items' own values instead, it takes the second one's deaths off again.
+The order of the members changes nothing: a share for other people or another dose is drawn by
+the item's name, and not by its place.
 
 ## Evidence Quality and Sources
 

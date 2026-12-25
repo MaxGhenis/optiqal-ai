@@ -243,10 +243,6 @@ WHY_IT_DIFFERS: Dict[Tuple[str, str], str] = {
     ),
     ("omega3_clo", "manson2019_vital_cvd"): _VITAL_HEART_EVENTS,
     ("omega3_clo", "manson2019_vital_omega3_mortality"): _VITAL_OMEGA3_DEATHS,
-    ("omega3_clo", "aung2018_omega3_vascular"): (
-        "This is a ratio for heart attacks, strokes and heart procedures and not for "
-        "deaths."
-    ),
     ("omega3_epa_2g", "manson2019_vital_cvd"): _VITAL_HEART_EVENTS,
     ("omega3_epa_2g", "manson2019_vital_omega3_mortality"): _VITAL_OMEGA3_DEATHS,
     ("omega3_epa_2g", "bhatt2019_reduceit_primary"): (

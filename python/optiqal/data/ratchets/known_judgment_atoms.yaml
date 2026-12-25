@@ -21,19 +21,29 @@
   reason: per-item (conf_alpha, conf_beta) (2.5, 5) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:aspirin_81mg:typed_value_differs
-  reason: the item's ratio of deaths (0.98) isn't that of 1 cited study
+  reason: the item's ratio of deaths (0.97) isn't that of 2 cited studies
   since: '2026-09-04'
   differences:
   - study: mcneil2018_aspree_mortality
     endpoint: all_cause_mortality
     carries_the_value: false
-    model: 0.98
+    model: 0.97
     estimate: 1.14
     ci_low: 1.01
     ci_high: 1.29
     how: in the other direction
     reason: One of the trials inside the pool, in people of about 70 and older. Its authors didn't expect
       the result and ask for caution. Over a longer follow-up the ratio was 1.06 (0.99 to 1.14).
+  - study: mahmoud2019_aspirin_primary_mortality
+    endpoint: all_cause_mortality
+    carries_the_value: false
+    model: 0.97
+    estimate: 0.98
+    ci_low: 0.93
+    ci_high: 1.02
+    how: inside the interval
+    reason: An older pool, of 11 trials. The model takes the newest one that looked for all trials and
+      holds the large ones, with 14 trials.
 - id: catalog:astaxanthin_12:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1, 5) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
@@ -250,58 +260,40 @@
     4.8)
   since: '2026-09-04'
 - id: catalog:omega3_clo:typed_value_differs
-  reason: the item's ratio of deaths (0.98) isn't that of 4 cited studies
+  reason: the item's ratio of deaths (0.97) isn't that of 2 cited studies
   since: '2026-09-04'
   differences:
   - study: manson2019_vital_cvd
     endpoint: major_cardiovascular_event
     carries_the_value: false
-    model: 0.98
+    model: 0.97
     estimate: 0.92
     ci_low: 0.8
     ci_high: 1.06
     how: inside the interval
     reason: This is VITAL's ratio for heart attacks, strokes and deaths from them. For deaths from any
       cause it found 1.02, and it's inside the pool that the model takes.
-  - study: aung2018_omega3_vascular
-    endpoint: major_vascular_event
-    carries_the_value: false
-    model: 0.98
-    estimate: 0.97
-    ci_low: 0.93
-    ci_high: 1.01
-    how: inside the interval
-    reason: This is a ratio for heart attacks, strokes and heart procedures and not for deaths.
-  - study: abdelhamid2020_omega3_mortality
-    endpoint: all_cause_mortality
-    carries_the_value: true
-    model: 0.98
-    estimate: 0.97
-    ci_low: 0.93
-    ci_high: 1.01
-    how: inside the interval
-    reason: This pool carries the value. It ends before STRENGTH, a trial of 13,078 people at 4 g a day,
-      which found 1.13 (0.97 to 1.31). Added by its precision, that makes 0.98.
   - study: manson2019_vital_omega3_mortality
     endpoint: all_cause_mortality
     carries_the_value: false
-    model: 0.98
+    model: 0.97
     estimate: 1.02
     ci_low: 0.9
     ci_high: 1.15
     how: in the other direction
     reason: One of the trials inside the pool, in adults at usual risk.
 - id: catalog:omega3_epa_2g:confounding_prior
-  reason: per-item (conf_alpha, conf_beta) (2.5, 3) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
+  reason: per-item (conf_alpha, conf_beta) (2.5, 3.5) differs from the CATEGORY_PRIORS fallback (1.2,
+    4.8)
   since: '2026-09-04'
 - id: catalog:omega3_epa_2g:typed_value_differs
-  reason: the item's ratio of deaths (0.98) isn't that of 4 cited studies
+  reason: the item's ratio of deaths (0.97) isn't that of 3 cited studies
   since: '2026-09-04'
   differences:
   - study: manson2019_vital_cvd
     endpoint: major_cardiovascular_event
     carries_the_value: false
-    model: 0.98
+    model: 0.97
     estimate: 0.92
     ci_low: 0.8
     ci_high: 1.06
@@ -311,27 +303,17 @@
   - study: bhatt2019_reduceit_primary
     endpoint: primary_cardiovascular_composite
     carries_the_value: false
-    model: 0.98
+    model: 0.97
     estimate: 0.75
     ci_low: 0.68
     ci_high: 0.83
     how: outside the interval
     reason: This is a ratio for heart events and not for deaths, at twice the dose, in people with high
       triglycerides and heart disease or diabetes.
-  - study: abdelhamid2020_omega3_mortality
-    endpoint: all_cause_mortality
-    carries_the_value: true
-    model: 0.98
-    estimate: 0.97
-    ci_low: 0.93
-    ci_high: 1.01
-    how: inside the interval
-    reason: This pool carries the value. It ends before STRENGTH, a trial of 13,078 people at 4 g a day,
-      which found 1.13 (0.97 to 1.31). Added by its precision, that makes 0.98.
   - study: manson2019_vital_omega3_mortality
     endpoint: all_cause_mortality
     carries_the_value: false
-    model: 0.98
+    model: 0.97
     estimate: 1.02
     ci_low: 0.9
     ci_high: 1.15
@@ -393,9 +375,9 @@
     ci_low: 0.85
     ci_high: 0.97
     how: inside the interval
-    reason: This pool carries the value. Its ratio is for each 1 mmol/L less LDL. Rosuvastatin 5 mg lowers
-      LDL by about 41% (Cochrane 2014), which is 1.36 mmol/L from a level of 3.3, and 0.91 to the power
-      of 1.36 is 0.88.
+    reason: This pool carries the value. Its ratio is for each 1 mmol/L less LDL. HOPE-3, a later trial,
+      is added by its precision, and the ratio stays 0.91. Rosuvastatin 5 mg takes off about 1.36 mmol/L,
+      and 0.91 to the power of 1.36 is 0.88.
 - id: catalog:sulforaphane_20_extra:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1.5, 4.5) differs from the CATEGORY_PRIORS fallback (1.2,
     4.8)
@@ -419,8 +401,9 @@
     ci_low: 0.36
     ci_high: 0.8
     how: outside the interval
-    reason: Weaker than the cohort. Its men had type 2 diabetes, those who were prescribed a drug for
-      erections may well have been the healthier ones, and no trial backs the figure.
+    reason: Weaker than the cohort, and a guess. Its men had type 2 diabetes and took a drug of this class
+      on demand, not a low dose every day. Those who were prescribed one may well have been the healthier
+      ones, and no trial backs the figure.
 - id: catalog:taurine_500_topup:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1.2, 6) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
@@ -470,8 +453,9 @@
   reason: per-item (conf_alpha, conf_beta) (3, 4) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:vitamin_d_2000:study_of_others
-  reason: 'only a share of 0 to 1 of ruizgarcia2023_vitamin_d_mortality counts: The trials'' people had
-    a mean age of 66 and 69% were women. The model means any adult whose level nobody has measured.'
+  reason: 'only a share of 0 to 1 of ruizgarcia2023_vitamin_d_mortality counts: The effect may depend
+    on a person''s blood level of vitamin D. The pool didn''t compare its trials by it, and the model
+    means an adult whose level nobody has measured.'
   since: '2026-12-25'
 - id: catalog:vitamin_d_2000:typed_value_differs
   reason: the item's ratio of deaths (0.95) isn't that of 3 cited studies
@@ -509,19 +493,19 @@
   reason: per-item (conf_alpha, conf_beta) (1.5, 4) differs from the CATEGORY_PRIORS fallback (1.2, 4.8)
   since: '2026-09-04'
 - id: catalog:vitamin_k2:typed_value_differs
-  reason: the item's ratio of deaths (0.92) isn't that of 1 cited study
+  reason: the item's ratio of deaths (1) isn't that of 1 cited study
   since: '2026-09-04'
   differences:
   - study: geleijnse2004_k2_mortality
     endpoint: all_cause_mortality
     carries_the_value: false
-    model: 0.92
+    model: 1.0
     estimate: 0.91
     ci_low: 0.75
     ci_high: 1.09
     how: inside the interval
-    reason: A hundredth weaker than the middle third of this cohort, and well short of its top third (0.74).
-      The study is of K2 in food and the model means a capsule.
+    reason: The model has no effect. The study is of K2 in food, which comes with other parts of the diet,
+      and the model means a capsule.
 - id: catalog:zinc_carnosine_75:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1.5, 4.5) differs from the CATEGORY_PRIORS fallback (1.2,
     4.8)

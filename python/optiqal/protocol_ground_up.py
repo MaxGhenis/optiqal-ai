@@ -3348,8 +3348,9 @@ def build_specs(
                 personalization=(
                     "It has three parts: the value of keeping hair, the risk of sexual side "
                     "effects, and the ratio of deaths of the largest trial, 1.02 (0.97 to 1.08), "
-                    "of which only a share counts. The deaths weigh more with age: at 60 they take "
-                    f"back about two thirds of what the hair is worth. {FINASTERIDE_NOTE}"
+                    "of which only a share counts. The deaths weigh more with age: for a man of 60 "
+                    "they take back about two thirds of what the hair is worth. "
+                    f"{FINASTERIDE_NOTE}"
                 ),
                 rationale=(
                     "Hair-loss treatment has meaningful psychosocial value for some men. No trial "
