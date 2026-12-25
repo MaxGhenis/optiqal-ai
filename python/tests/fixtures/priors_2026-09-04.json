@@ -113,7 +113,7 @@
       "aspirin_81mg": {
         "alpha": 2.5,
         "beta": 5.0,
-        "source": "Aspirin at age 39 with no CVD risk factors. ASPREE (>70y) and ARRIVE (moderate-risk) showed null/harm in healthy primary prevention. The default conf_alpha=4.0, conf_beta=2.0 implies a 67% causal fraction too generous for a healthy 39-year-old. Shrink causal prior and raise bleeding event probability to reflect primary-prevention harm. Final mean causal fraction ~0.33."
+        "source": "Aspirin in a younger adult with no CVD risk factors. ASPREE (>70y) and ARRIVE (moderate-risk) showed null/harm in healthy primary prevention. The default conf_alpha=4.0, conf_beta=2.0 implies a 67% causal fraction too generous for a healthy younger adult. Shrink causal prior and raise bleeding event probability to reflect primary-prevention harm. Final mean causal fraction ~0.33."
       },
       "astaxanthin_12": {
         "alpha": 1.0,
