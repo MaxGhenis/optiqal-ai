@@ -121,6 +121,8 @@ class Distribution:
 
         dist_type = match.group(1).lower()
         args = [float(x.strip()) for x in match.group(2).split(",")]
+        if len(args) != (1 if dist_type == "point" else 2):
+            raise ValueError(f"Wrong number of values in distribution shorthand: {s}")
 
         if dist_type == "normal":
             return cls(type="normal", params={"mean": args[0], "sd": args[1]})

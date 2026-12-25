@@ -38,6 +38,7 @@ from optiqal.intervention import (
     InteractionRule,
     Intervention,
     MortalityEffect,
+    allocate_interaction_rule,
     item_interaction_rules,
 )
 from optiqal.lifecycle import get_mortality_rate, get_quality_weight
@@ -1390,6 +1391,24 @@ def test_a_beta_in_a_file_has_no_scale():
     """It would be read without it, and the loss would come out too large."""
     with pytest.raises(ValueError, match="has no scale"):
         Distribution.from_dict({"type": "beta", "alpha": 1, "beta": 9, "scale": 0.5})
+
+
+@pytest.mark.parametrize("text", ["Beta(1, 9, 0.5)", "Normal(1)", "Point(1, 2)"])
+def test_shorthand_with_too_many_or_too_few_values_is_refused(text):
+    with pytest.raises(ValueError, match="Wrong number of values"):
+        Distribution.from_dict(text)
+
+
+def test_an_items_share_of_a_rule_must_be_named():
+    """A number of matches in its place would be taken for a share, and be too large."""
+    rule = InteractionRule(
+        "shared_rule",
+        requires_tags=["sedating"],
+        allocation="split_across_matches",
+        annual_qaly_loss=point(0.01),
+    )
+    with pytest.raises(TypeError):
+        allocate_interaction_rule(rule, 2)
 
 
 def _catalog_entry_with_rule(item_id, rule):
