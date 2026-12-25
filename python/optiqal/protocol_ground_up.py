@@ -250,7 +250,8 @@ class ProtocolContext:
     # optiqal/publishing.py.
     publish_personal_inputs: bool = False
     # Off: ``load_baseline`` leaves the workout, blood-pressure and alcohol logs
-    # closed. ``publishing.without_private_inputs`` turns it off.
+    # closed, and gives products that aren't in ``BUNDLES`` a neutral name.
+    # ``publishing.without_private_inputs`` turns it off.
     read_private_logs: bool = True
     # The person's declared routine and inputs (strength, intervals, alcohol,
     # BP medication, chance of hypertension; source "self_report"). One precedence
@@ -2809,13 +2810,15 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             str(row["catalog_id"]): str(row["product_name"])
             for row in conn.execute(
                 "SELECT catalog_id, product_name FROM catalog_product_mappings "
-                "ORDER BY catalog_id, product_name"
+                "WHERE product_name IS NOT NULL ORDER BY catalog_id, product_name"
             )
             if str(row["catalog_id"]) in CATALOG
         }
         if has_product_mappings
         else {}
     )
+    if not context.read_private_logs:
+        supplying_products = public_product_names(supplying_products)
     if context.read_private_logs:
         exercise_baseline = ex.load_exercise_baseline(
             conn, anchor_date, context.self_reported_routine
@@ -4869,7 +4872,8 @@ def estimated_price_lines(items: Iterable[Mapping[str, Any]]) -> list[str]:
         "",
         "These items come in a product with no known price, so their prices are "
         "estimates, and so is the cost of a stack that holds one: "
-        f"{', '.join(names)}.",
+        f"{', '.join(names)}. The optimizer weighs each of them on its own, also where "
+        "several come in one product.",
     ]
 
 
@@ -5703,6 +5707,21 @@ def named_products(baseline: Mapping[str, Any]) -> dict[str, str]:
     }
     return {
         item_id: BUNDLES[name].name if name in BUNDLES else name
+        for item_id, name in names.items()
+    }
+
+
+def public_product_names(supplying_products: Mapping[str, str]) -> dict[str, str]:
+    """The list with a neutral name for each product that ``BUNDLES`` doesn't have.
+
+    The names are free text from the health database, and the list is published.
+    Items in the same product still share a name.
+    """
+    names = named_products({"supplying_products": supplying_products})
+    known = {bundle.name for bundle in BUNDLES.values()}
+    others = list(dict.fromkeys(name for name in names.values() if name not in known))
+    return {
+        item_id: name if name in known else f"Other product {others.index(name) + 1}"
         for item_id, name in names.items()
     }
 

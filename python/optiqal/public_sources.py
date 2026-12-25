@@ -20,18 +20,13 @@ from typing import Any
 
 from . import protocol_ground_up as pgu
 from .profile import Profile
-from .publishing import UnsourcedOutputError, without_private_inputs
-from .self_report import SELF_REPORT_ENV
-
-# The fields of a profile that a published file shows as they are.
-PUBLIC_PROFILE_FIELDS = (
-    "age",
-    "sex",
-    "bmi_category",
-    "smoking_status",
-    "has_diabetes",
-    "activity_level",
+from .publishing import (
+    CHECKED_BASELINE_PARTS,
+    UnsourcedOutputError,
+    public_profile_answers,
+    without_private_inputs,
 )
+from .self_report import SELF_REPORT_ENV
 
 
 def read_public_sources(context: pgu.ProtocolContext) -> dict[str, Any]:
@@ -39,9 +34,7 @@ def read_public_sources(context: pgu.ProtocolContext) -> dict[str, Any]:
     request = {
         "protocol_json": str(context.protocol_json),
         "health_db": str(context.health_db),
-        "profile": {
-            name: getattr(context.profile, name) for name in PUBLIC_PROFILE_FIELDS
-        },
+        "profile": public_profile_answers(context.profile),
     }
     package = str(Path(__file__).resolve().parents[1])
     path = os.pathsep.join(filter(None, [package, os.environ.get("PYTHONPATH")]))
@@ -65,7 +58,7 @@ def read_public_sources(context: pgu.ProtocolContext) -> dict[str, Any]:
 
 
 def public_sources(request: dict[str, Any]) -> dict[str, Any]:
-    """The words about insurance, each item's price fields, and an unanswered profile."""
+    """The words about insurance, the prices, an unanswered profile and its baseline."""
     context = without_private_inputs(
         replace(
             pgu.DEFAULT_PROTOCOL_CONTEXT,
@@ -107,13 +100,16 @@ def public_sources(request: dict[str, Any]) -> dict[str, Any]:
     return {
         "cost_perspective": pgu.cost_perspective_payload(context.insurance),
         "prices": prices,
-        "answers": {
+        "profile": {
+            **public_profile_answers(context.profile),
             "genetic_profile": None,
             "has_hypertension": None,
             "hypertension_probability": prior["probability"],
             "taking_bp_medication": None,
             "alcohol_drinks_per_week": None,
         },
+        "baseline_parts": list(baseline),
+        "baseline": {name: baseline[name] for name in CHECKED_BASELINE_PARTS},
     }
 
 

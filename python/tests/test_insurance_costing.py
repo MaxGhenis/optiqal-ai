@@ -129,6 +129,13 @@ def test_a_share_outside_0_to_1_is_refused(bad):
         InsuranceContext(name="wild", cost_share=0.2, denial_rate={"likely": bad})
 
 
+@pytest.mark.parametrize("rates", [{0.321: "likely"}, {"Likely 0.321": 0.5}])
+def test_a_rate_for_no_known_outlook_is_refused_without_repeating_it(rates):
+    with pytest.raises(ValueError, match="no coverage outlook") as refused:
+        InsuranceContext(name="wild", cost_share=0.2, denial_rate=rates)
+    assert "0.321" not in str(refused.value)
+
+
 _INVENTED = {"likely": 0.123, "mixed": 0.432}
 
 # Every way to change a dict, a list or an object, inherited methods included.

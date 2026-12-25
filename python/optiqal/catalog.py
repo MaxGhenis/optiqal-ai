@@ -174,6 +174,9 @@ class InsuranceContext:
 
     def __post_init__(self) -> None:
         rates = dict(self.denial_rate)
+        if not rates.keys() <= {"likely", "mixed", "unlikely", "na"}:
+            # The plan is private, so the error doesn't repeat what was given.
+            raise ValueError("denial_rate has a name that is no coverage outlook")
         object.__setattr__(self, "denial_rate", tuple(sorted(rates.items())))
         shares = {"cost_share": self.cost_share}
         shares.update({f"denial_rate[{key!r}]": rate for key, rate in rates.items()})

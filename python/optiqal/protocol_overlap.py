@@ -26,8 +26,8 @@ class ProtocolInteractionEvaluator:
     """Interactions of any set of these items, for one person.
 
     It keeps answers. So the person, the discount rate and the years stay as given,
-    ``catalog`` is a read-only copy, and its dose-band harms are the ones there were
-    when the evaluator was made.
+    and so do the catalog's entries and dose-band harms, as they were when the
+    evaluator was made.
     """
 
     def __init__(

@@ -14,7 +14,7 @@ import json
 import shutil
 import sqlite3
 import subprocess
-from dataclasses import fields, replace
+from dataclasses import dataclass, fields, replace
 from datetime import date, timedelta
 from itertools import cycle
 
@@ -421,6 +421,18 @@ LEAKS = {
     "a price in a table": lambda p: p["current_stack_drop_table"][0].update(
         patient_annual_cost=0.321
     ),
+    "a field of the profile that nobody knows": lambda p: p["profile"].update(
+        insurance_cost_share=0.321
+    ),
+    "a part of the baseline that nobody knows": lambda p: p["baseline"].update(
+        plan=0.321
+    ),
+    **{
+        f"the baseline's {part}": lambda p, part=part: p["baseline"].update(
+            {part: {"strength": {"sessions_per_week": 0.321}}}
+        )
+        for part in pub.CHECKED_BASELINE_PARTS
+    },
     **{
         f"the answer to {name}": lambda p, name=name: p["profile"].update({name: 0.321})
         for name in pub.UNANSWERED
@@ -508,8 +520,74 @@ def test_sources_that_cannot_be_read_stop_the_run(tmp_path):
 
 
 def test_the_check_covers_every_question(nothing_and_its_check):
-    _, _, sources = nothing_and_its_check
-    assert sources["answers"].keys() == pub.UNANSWERED.keys()
+    _, (text, _), sources = nothing_and_its_check
+    asked = {field.name for field in fields(Profile)}
+    assert asked == {*pub.UNANSWERED, *pub.PUBLIC_PROFILE_FIELDS}
+    assert asked == sources["profile"].keys() == json.loads(text)["profile"].keys()
+
+
+MADE_UP_ROUTINE = SelfReportedRoutine(strength=DeclaredDose(sessions_per_week=0.321))
+
+
+@dataclass(frozen=True)
+class PersonalProfile(Profile):
+    """What a caller may well write: a profile with private fields of their own."""
+
+    insurance_cost_share: float = 0.321
+
+
+@dataclass(frozen=True)
+class PersonalContext(pgu.ProtocolContext):
+    """Puts the private inputs back wherever it is copied, and lets nobody see it."""
+
+    my_plan: InsuranceContext = INVENTED
+
+    def __post_init__(self):
+        for name, value in (
+            ("insurance", INVENTED),
+            ("self_reported_routine", MADE_UP_ROUTINE),
+            ("read_private_logs", True),
+        ):
+            object.__setattr__(self, name, value)
+
+
+def test_a_callers_own_classes_bring_nothing_into_a_published_run(nothing, tmp_path):
+    plain = _context(_answers())
+    values = {field.name: getattr(plain, field.name) for field in fields(plain)}
+    values["profile"] = PersonalProfile(**vars(plain.profile))
+    context = PersonalContext(**values)
+    assert context.read_private_logs and context.insurance is INVENTED
+    cleared = pub.without_private_inputs(context)
+    assert type(cleared) is pgu.ProtocolContext and type(cleared.profile) is Profile
+    assert _written(context, tmp_path / "out") == nothing
+
+
+def test_a_published_run_names_only_products_from_the_public_list(tmp_path):
+    database = tmp_path / "health.db"
+    context = _context(_answers(), health_db=database)
+    shutil.copy(pgu.resolve_protocol_context(None).health_db, database)
+    names = {
+        "nr_300": "blueprint_essential_capsules",
+        "trazodone_50mg": "Invented plan, 32.1% copay",
+        "melatonin_300mcg": " Invented plan, 32.1% copay ",
+        "creatine_5g": "Another made-up name",
+    }
+    with sqlite3.connect(database) as conn:
+        conn.execute("DELETE FROM catalog_product_mappings")
+        conn.executemany(
+            "INSERT INTO catalog_product_mappings (catalog_id, product_name) "
+            "VALUES (?, ?)",
+            names.items(),
+        )
+    conn.close()
+    assert pgu.load_baseline(context)["supplying_products"] == names
+    published = pgu.load_baseline(pub.without_private_inputs(context))
+    assert published["supplying_products"] == {
+        "creatine_5g": "Other product 1",
+        "melatonin_300mcg": "Other product 2",
+        "nr_300": "Blueprint Essential Capsules",
+        "trazodone_50mg": "Other product 2",
+    }
 
 
 def test_a_published_run_says_what_it_leaves_out(nothing):
@@ -634,6 +712,11 @@ def test_a_new_context_field_is_sorted_into_private_or_not():
         "publish_personal_inputs",
     }
     assert {f.name for f in fields(pgu.ProtocolContext)} == private | not_private
+    assert not_private == {
+        *pub.PUBLIC_CONTEXT_FIELDS,
+        "publish_bp_readings",
+        "publish_personal_inputs",
+    }
 
 
 @pytest.fixture

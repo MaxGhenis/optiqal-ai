@@ -15,7 +15,9 @@ same whatever the answers are, and whether or not there are any.
 
 The protocol file is not private. It is the public list of what the person
 takes, and its items, statuses and times of day are published. The reader takes
-only those, from fixed lists, so other text in that file goes nowhere.
+only those, from fixed lists, so other text in that file goes nowhere. The names of
+the products that the health database lists are free text, so a name that isn't in
+``bundles.BUNDLES`` becomes "Other product 1" and so on.
 
 Right before the files are written, :func:`check_published` compares what goes into
 them with public sources that a new process has read afresh, and refuses if anything
@@ -29,11 +31,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator, Mapping
-from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from .bundles import purchase_cost
 from .catalog import cash_price_plan
+from .profile import Profile
 
 if TYPE_CHECKING:
     from .protocol_ground_up import ProtocolContext
@@ -55,13 +57,57 @@ UNANSWERED: dict[str, bool | float | None] = {
 }
 
 
+# The other fields of the profile, which a published file shows as they are.
+PUBLIC_PROFILE_FIELDS = (
+    "age",
+    "sex",
+    "bmi_category",
+    "smoking_status",
+    "has_diabetes",
+    "activity_level",
+)
+
+# What a published run takes from the caller's context, beside those.
+PUBLIC_CONTEXT_FIELDS = (
+    "root",
+    "protocol_json",
+    "health_db",
+    "output_json",
+    "output_md",
+    "home_sleep_study",
+    "duration_construct",
+    "breathing_mortality_gate_override",
+    "overlap_mode",
+    "residual_mode",
+)
+
+# The parts of ``load_baseline``'s result that private inputs, or free text in the
+# health database, can change.
+CHECKED_BASELINE_PARTS = (
+    "self_reported_routine",
+    "exercise_90d",
+    "exercise_doses",
+    "profile_inputs",
+    "supplying_products",
+)
+
+
+def public_profile_answers(profile: Profile) -> dict[str, Any]:
+    """The fields of a profile that may be published, by name."""
+    return {name: getattr(profile, name) for name in PUBLIC_PROFILE_FIELDS}
+
+
 def without_private_inputs(context: ProtocolContext) -> ProtocolContext:
-    """``context`` with no private answer in it and its private logs closed."""
-    return replace(
-        context,
-        profile=replace(context.profile, **UNANSWERED),
-        profile_resolution=None,
-        self_reported_routine=None,
+    """A new context from the public fields of this one, with the private logs closed.
+
+    It is a plain ``ProtocolContext`` with a plain ``Profile``. So a field that a class
+    of the caller's own adds stays behind, and so does what such a class does.
+    """
+    from .protocol_ground_up import ProtocolContext as PlainContext
+
+    return PlainContext(
+        **{name: getattr(context, name) for name in PUBLIC_CONTEXT_FIELDS},
+        profile=Profile(**public_profile_answers(context.profile), **UNANSWERED),
         insurance=cash_price_plan(),
         read_private_logs=False,
     )
@@ -90,8 +136,9 @@ def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> Non
 
     ``text`` is the JSON file, and ``markdown`` is made from it. ``sources``
     (``public_sources.read_public_sources``) has the words about insurance and the price
-    fields of each item for a run without any plan, and the profile of a person who
-    answered nothing. The error names the field and never its value.
+    fields of each item for a run without any plan, the whole profile of a person who
+    answered nothing, and the ``CHECKED_BASELINE_PARTS``. The error names the field and
+    never its value.
     """
 
     def check(where: str, public: bool) -> None:
@@ -139,5 +186,14 @@ def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> Non
     for item in payload["items"]:
         for name, price in prices[item["id"]].items():
             check(f"items.{item['id']}.{name}", item[name] == price)
-    for name, answer in sources["answers"].items():
-        check(f"profile.{name}", payload["profile"][name] == answer)
+    for name in sources["profile"] | payload["profile"]:
+        check(
+            f"profile.{name}" if name in sources["profile"] else "an unknown field",
+            name in payload["profile"]
+            and name in sources["profile"]
+            and payload["profile"][name] == sources["profile"][name],
+        )
+    baseline = payload["baseline"]
+    check("the list of parts in baseline", list(baseline) == sources["baseline_parts"])
+    for name, part in sources["baseline"].items():
+        check(f"baseline.{name}", baseline[name] == part)
