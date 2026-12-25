@@ -62,6 +62,7 @@ from .publishing import (
     check_published,
     only_listed_fields,
     published_fields,
+    unknown_fields,
     without_private_inputs,
 )
 from .qol_annotations import (
@@ -6558,8 +6559,11 @@ def render_profile_input_lines(inputs: dict[str, Any] | None) -> list[str]:
     lines = []
     htn = inputs["hypertension"]
     readings = htn["readings"]
+    # A published file doesn't have the counts, because its run doesn't open the log.
     counts = (
-        f"{readings['n_systolic_days']} days of systolic and "
+        ""
+        if readings["source"] == NOT_READ
+        else f"{readings['n_systolic_days']} days of systolic and "
         f"{readings['n_diastolic_days']} of diastolic readings"
         + _left_out(readings["n_unusable"])
     )
@@ -7013,22 +7017,24 @@ def main(context: ProtocolContext | None = None) -> None:
         "items": estimates,
     }
 
-    text = json.dumps(payload, indent=2) + "\n"
+    text = everything = json.dumps(payload, indent=2) + "\n"
     if not personal:
         left_out: set[str] = set()
-        payload = only_listed_fields(json.loads(text), published_fields(), left_out)
+        payload = only_listed_fields(
+            json.loads(everything), published_fields(), left_out
+        )
         text = json.dumps(payload, indent=2) + "\n"
-        if left_out:
+        if unknown := unknown_fields(left_out):
             print(
-                "Left out, because published_fields.json doesn't have them: "
-                + ", ".join(sorted(left_out))
+                "Left out, because published_fields.json doesn't know them: "
+                + ", ".join(unknown)
             )
-    # From here on, everything comes from the text that is checked.
+    # From here on, everything comes from the text of the file.
     payload = json.loads(text)
     estimates, sleep_stack = payload["items"], payload["sleep_stack"]
     markdown = render_markdown(payload) + "\n"
     if not personal:
-        check_published(text, markdown, read_public_sources(context))
+        check_published(everything, markdown, read_public_sources(context))
     context.output_json.write_text(text)
     context.output_md.write_text(markdown)
 

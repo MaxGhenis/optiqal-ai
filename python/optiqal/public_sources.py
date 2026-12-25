@@ -23,9 +23,7 @@ from .profile import Profile
 from .publishing import (
     CHECKED_BASELINE_PARTS,
     UnsourcedOutputError,
-    only_listed_fields,
     public_profile_answers,
-    published_fields,
     without_private_inputs,
 )
 from .self_report import SELF_REPORT_ENV
@@ -99,18 +97,19 @@ def public_sources(request: dict[str, Any]) -> dict[str, Any]:
             },
         }
     prior = pgu.hypertension_prevalence_prior(context.profile.age, context.profile.sex)
-    published = only_listed_fields(
-        {"baseline": baseline}, published_fields(), left_out=set()
-    )["baseline"]
     return {
         "cost_perspective": pgu.cost_perspective_payload(context.insurance),
         "prices": prices,
         "profile": {
             **public_profile_answers(context.profile),
+            "genetic_profile": None,
+            "has_hypertension": None,
             "hypertension_probability": prior["probability"],
+            "taking_bp_medication": None,
+            "alcohol_drinks_per_week": None,
         },
-        "baseline_parts": list(published),
-        "baseline": {name: published[name] for name in CHECKED_BASELINE_PARTS},
+        "baseline_parts": list(baseline),
+        "baseline": {name: baseline[name] for name in CHECKED_BASELINE_PARTS},
     }
 
 

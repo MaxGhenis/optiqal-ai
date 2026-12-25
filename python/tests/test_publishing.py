@@ -348,9 +348,15 @@ def nothing_and_its_check(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pgu, "check_published", check)
         written = _written(_context(_answers()), folder)
-    ((files, sources),) = checks
-    assert tuple(text.encode() for text in files) == written[:2]
-    return written, files, sources
+    ((checked, sources),) = checks
+    # The check sees all that the model gave, and the file has the listed part of it.
+    everything, markdown = checked
+    listed = pub.only_listed_fields(
+        json.loads(everything), pub.published_fields(), left_out=set()
+    )
+    assert json.loads(written[0]) == listed != json.loads(everything)
+    assert markdown.encode() == written[1]
+    return written, checked, sources
 
 
 @pytest.fixture(scope="module")
@@ -424,8 +430,11 @@ LEAKS = {
     "a field of the profile that nobody knows": lambda p: p["profile"].update(
         insurance_cost_share=0.321
     ),
-    "a declared routine": lambda p: p["baseline"].update(
-        self_reported_routine={"strength": {"sessions_per_week": 0.321}}
+    "a match with a genetic rule": lambda p: _item(p)["assumptions"].update(
+        genetic_rule_matches=["invented"]
+    ),
+    "someone's own price": lambda p: p["sleep_stack"].update(
+        cost_overrides={"trazodone_50mg": 0.321}
     ),
     "a part of the baseline that nobody knows": lambda p: p["baseline"].update(
         plan=0.321
@@ -523,12 +532,13 @@ def test_sources_that_cannot_be_read_stop_the_run(tmp_path):
 
 
 def test_the_check_covers_every_question(nothing_and_its_check):
-    _, (text, _), sources = nothing_and_its_check
+    written, _, sources = nothing_and_its_check
     asked = {field.name for field in fields(Profile)}
     assert asked == {*pub.UNANSWERED, *pub.PUBLIC_PROFILE_FIELDS}
-    # A file has what the model assumes in place of an answer, and no other slot.
+    assert asked == sources["profile"].keys()
+    # The file has what the model assumes in place of an answer, and no other slot.
     published = {*pub.PUBLIC_PROFILE_FIELDS, "hypertension_probability"}
-    assert published == sources["profile"].keys() == json.loads(text)["profile"].keys()
+    assert published == json.loads(written[0])["profile"].keys()
 
 
 # Fields that answer a private question, count a private log or repeat its words, or
@@ -548,6 +558,9 @@ NEVER_LISTED = {
     "logged_workout_sessions_per_week",
     "mean_diastolic",
     "mean_systolic",
+    "n_diastolic_days",
+    "n_systolic_days",
+    "n_unusable",
     "minutes_per_session",
     "minutes_per_week",
     "self_reported_routine",
@@ -561,6 +574,13 @@ NEVER_LISTED = {
 def test_no_private_answer_has_a_place_in_a_published_file():
     names = {path.rsplit(".", 1)[-1] for path in pub.published_fields()}
     assert not names & NEVER_LISTED
+    table = json.loads(pub.PUBLISHED_FIELDS_PATH.read_text())
+    never = table["never_published"]
+    assert never.keys() == table["never_published_reasons"].keys()
+    paths = [path for reason in never.values() for path in reason]
+    assert len(paths) == len(set(paths))
+    assert not set(paths) & pub.published_fields()
+    assert pub.unknown_fields([*paths, "items[].more"]) == ["items[].more"]
 
 
 def test_every_listed_field_has_one_reason():
@@ -579,16 +599,29 @@ def test_every_listed_field_has_one_reason():
 
 def test_a_run_says_which_fields_it_left_out(nothing, tmp_path, monkeypatch):
     """By name, without a value, also where the name is one."""
+    assert "Left out" not in nothing[2].decode()
     known = pgu.reference_case_payload()
-    new = {"invented_rate": 0.321, "rates": {"0.321": {"nr_300": 0.321}}}
+    new = {"invented_rate": 0.321, "rates": {"MyPlan": 0.321}, "0.321": 1}
     monkeypatch.setattr(pgu, "reference_case_payload", lambda: {**known, **new})
     json_file, markdown, printed = _written(_context(_answers()), tmp_path / "out")
     assert (json_file, markdown) == nothing[:2]
     (line,) = [row for row in printed.decode().splitlines() if "Left out" in row]
     assert line.endswith(
-        ": reference_case.invented_rate, reference_case.rates, "
-        "reference_case.rates.<other>, reference_case.rates.<other>.<item>"
+        ": reference_case.<other>, reference_case.invented_rate, reference_case.rates"
     )
+
+
+def test_a_genetic_profile_that_is_not_cleared_writes_nothing(tmp_path, monkeypatch):
+    """The file has no place for it, but the results would rest on it."""
+    genes = GeneticProfile(phenotypes={"CYP2D6": "ultrarapid_metabolizer"})
+    monkeypatch.setitem(pub.UNANSWERED, "genetic_profile", genes)
+    monkeypatch.setattr(pgu, "N_SIMULATIONS", 64)
+    files = [tmp_path / "out.json", tmp_path / "out.md"]
+    context = replace(_context(_answers()), output_json=files[0], output_md=files[1])
+    with pytest.raises(pub.UnsourcedOutputError, match="genetic") as refused:
+        pgu.main(context)
+    assert "ultrarapid" not in str(refused.value)
+    assert not any(path.exists() for path in files)
 
 
 def _changed_run(kind, tmp_path):
@@ -621,8 +654,8 @@ def test_every_field_that_a_run_writes_is_on_the_list(kind, tmp_path, monkeypatc
 
     def listed(value, fields, left_out):
         value = pub.only_listed_fields(value, fields, left_out)
-        if left_out:
-            pytest.fail("not in published_fields.json:\n" + "\n".join(sorted(left_out)))
+        if unknown := pub.unknown_fields(left_out):
+            pytest.fail("not in published_fields.json:\n" + "\n".join(unknown))
         return value
 
     monkeypatch.setattr(pgu, "only_listed_fields", listed)
@@ -635,7 +668,9 @@ def test_a_field_that_is_not_listed_is_left_out():
         "items": [{"id": "nr_300", "invented_rate": 0.321}, {"costs": {"7": 1}}],
         "by_item": {"nr_300": {"cost": 1, "invented_rate": 0.321}},
         "invented_rates": {"likely": 0.321},
+        "own words": 1,
     }
+    value["by_item"]["MyPlan"] = 1
     fields = {"items", "items[].id", "items[].costs", "items[].costs.<number>"}
     fields |= {"by_item", "by_item.<item>", "by_item.<item>.cost"}
     assert pub.only_listed_fields(value, fields, left_out) == {
@@ -645,8 +680,9 @@ def test_a_field_that_is_not_listed_is_left_out():
     assert left_out == {
         "items[].invented_rate",
         "by_item.<item>.invented_rate",
+        "by_item.<other>",
         "invented_rates",
-        "invented_rates.likely",
+        "<other>",
     }
 
 

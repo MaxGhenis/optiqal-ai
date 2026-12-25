@@ -5,7 +5,7 @@
     "price": "A shop's price, or what the model makes of it. Prices are compared with the price list right before the file is written.",
     "person": "One of the few profile fields that may be published (publishing.PUBLIC_PROFILE_FIELDS).",
     "unanswered": "Says that a question has no answer here, and what the model assumes instead. It is compared with a run without answers right before the file is written.",
-    "measurement": "A measurement of the person that the page shows: averages, latest labs or the home sleep test.",
+    "measurement": "A measurement of the person that the page shows (averages, latest labs or the home sleep test), or a text that repeats some of them.",
     "choice": "The person's list of items and products by their public names, which is what the page is about, or the model's changes to it.",
     "setting": "A setting of the run, its date or its running time.",
     "group": "Only holds the fields that are listed under its own name."
@@ -85,14 +85,11 @@
       "result": [
         "airway_response_signal",
         "calibrated_self_report_duration_burden",
-        "calibrated_self_report_sleep_h",
         "cardio_need",
-        "combined_sleep_h",
         "fitness_signal",
         "hiit_headroom",
         "kidney_caution",
         "measured_duration_burden",
-        "measured_sleep_h",
         "recovery_gap",
         "sleep_breathing_mortality_gate",
         "sleep_burden_annual_qaly",
@@ -106,6 +103,11 @@
       "catalog": [
         "airway_response_note",
         "duration_construct"
+      ],
+      "measurement": [
+        "calibrated_self_report_sleep_h",
+        "combined_sleep_h",
+        "measured_sleep_h"
       ],
       "group": [
         "sleep_airway",
@@ -171,7 +173,7 @@
         "threshold_sd_h",
         "total_sd_h"
       ],
-      "catalog": [
+      "measurement": [
         "devices"
       ]
     },
@@ -299,19 +301,18 @@
     },
     "baseline.profile_inputs.hypertension.prior": {
       "catalog": [
-        "age_band",
         "conditioned_on",
         "definition",
         "probability",
-        "sex",
         "source"
+      ],
+      "person": [
+        "age_band",
+        "sex"
       ]
     },
     "baseline.profile_inputs.hypertension.readings": {
       "unanswered": [
-        "n_diastolic_days",
-        "n_systolic_days",
-        "n_unusable",
         "source"
       ]
     },
@@ -377,13 +378,10 @@
         "state_total_qaly_after"
       ],
       "catalog": [
-        "co_packaged_with",
         "display_category",
         "id",
         "name",
-        "reference_case_status",
-        "replaces",
-        "supplying_product"
+        "reference_case_status"
       ],
       "price": [
         "continue_in_stack_cost",
@@ -395,8 +393,11 @@
       ],
       "choice": [
         "action",
+        "co_packaged_with",
+        "replaces",
         "separably_droppable",
-        "status"
+        "status",
+        "supplying_product"
       ],
       "group": [
         "shared_product"
@@ -486,13 +487,11 @@
         "id",
         "insurance_context",
         "name",
-        "personalization",
         "range_high_qaly",
         "range_low_qaly",
         "rationale",
         "reference_case_status",
-        "sources",
-        "time_of_day"
+        "sources"
       ],
       "price": [
         "annual_cost",
@@ -501,8 +500,12 @@
         "price_is_estimate",
         "sticker_annual_cost"
       ],
+      "measurement": [
+        "personalization"
+      ],
       "choice": [
-        "status"
+        "status",
+        "time_of_day"
       ],
       "group": [
         "assumptions",
@@ -668,6 +671,7 @@
         "alpha",
         "beta",
         "high",
+        "hr",
         "log_mean",
         "log_sd",
         "low",
@@ -1055,11 +1059,11 @@
     "sleep_stack.excluded[]": {
       "catalog": [
         "id",
-        "name",
-        "reason",
-        "sleep_domain_reasons"
+        "name"
       ],
       "choice": [
+        "reason",
+        "sleep_domain_reasons",
         "status"
       ]
     },
@@ -1318,9 +1322,7 @@
       "catalog": [
         "exclusive_group",
         "id",
-        "name",
-        "sleep_domain_reasons",
-        "time_of_day"
+        "name"
       ],
       "price": [
         "modeled_total_cost",
@@ -1328,7 +1330,9 @@
       ],
       "choice": [
         "current",
-        "status"
+        "sleep_domain_reasons",
+        "status",
+        "time_of_day"
       ]
     },
     "summary": {
@@ -1391,5 +1395,67 @@
         "multiplier"
       ]
     }
+  },
+  "never_published_reasons": {
+    "answer": "The person's own answer to a private question, or what follows from one.",
+    "log": "Counted from a private log, or in its words.",
+    "own price": "Someone's own prices."
+  },
+  "never_published": {
+    "answer": [
+      "baseline.exercise_doses.intervals.declared",
+      "baseline.exercise_doses.intervals.minutes_per_session",
+      "baseline.exercise_doses.intervals.minutes_per_session_is_default",
+      "baseline.exercise_doses.intervals.minutes_per_week",
+      "baseline.exercise_doses.intervals.sessions_per_week",
+      "baseline.exercise_doses.intervals.source",
+      "baseline.exercise_doses.strength.declared",
+      "baseline.exercise_doses.strength.minutes_per_session",
+      "baseline.exercise_doses.strength.minutes_per_session_is_default",
+      "baseline.exercise_doses.strength.minutes_per_week",
+      "baseline.exercise_doses.strength.sessions_per_week",
+      "baseline.exercise_doses.strength.source",
+      "baseline.profile_inputs.alcohol.drinks_per_week",
+      "baseline.profile_inputs.hypertension.answers",
+      "baseline.profile_inputs.hypertension.has_hypertension",
+      "baseline.profile_inputs.hypertension.taking_bp_medication",
+      "baseline.profile_inputs.hypertension.taking_bp_medication_source",
+      "baseline.self_reported_routine",
+      "items[].assumptions.genetic_rule_matches",
+      "profile.alcohol_drinks_per_week",
+      "profile.genetic_profile",
+      "profile.has_hypertension",
+      "profile.taking_bp_medication"
+    ],
+    "log": [
+      "baseline.exercise_90d.aerobic_moderate_equivalent_minutes_per_week_range",
+      "baseline.exercise_90d.anchor_date",
+      "baseline.exercise_90d.lifting_sessions",
+      "baseline.exercise_90d.running_minutes_per_week",
+      "baseline.exercise_90d.running_sessions",
+      "baseline.exercise_90d.total_sessions",
+      "baseline.exercise_90d.unlogged_lifting_minutes_per_week",
+      "baseline.exercise_90d.unmapped_labels",
+      "baseline.exercise_90d.window_days",
+      "baseline.exercise_doses.intervals.logged_workout_sessions_per_week",
+      "baseline.exercise_doses.strength.logged_workout_sessions_per_week",
+      "baseline.profile_inputs.alcohol.logged_drinks_per_week",
+      "baseline.profile_inputs.alcohol.logged_n_days",
+      "baseline.profile_inputs.alcohol.logged_n_unusable",
+      "baseline.profile_inputs.alcohol.logged_source",
+      "baseline.profile_inputs.hypertension.readings.first_date",
+      "baseline.profile_inputs.hypertension.readings.last_date",
+      "baseline.profile_inputs.hypertension.readings.mean_diastolic",
+      "baseline.profile_inputs.hypertension.readings.mean_systolic",
+      "baseline.profile_inputs.hypertension.readings.n_days",
+      "baseline.profile_inputs.hypertension.readings.n_diastolic_days",
+      "baseline.profile_inputs.hypertension.readings.n_systolic_days",
+      "baseline.profile_inputs.hypertension.readings.n_unusable",
+      "baseline.profile_inputs.hypertension.readings.published",
+      "baseline.profile_inputs.hypertension.readings.window_days"
+    ],
+    "own price": [
+      "sleep_stack.cost_overrides"
+    ]
   }
 }
