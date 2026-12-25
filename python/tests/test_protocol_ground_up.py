@@ -1568,6 +1568,17 @@ def test_main_runs_to_temp_dir_and_writes_valid_outputs(tmp_path, monkeypatch):
     assert "Marginal Decisions has the difference" in report
     assert "takes out every item that the new one can't be combined with" in report
 
+    # What the stack isn't charged again is a line of its own, if there is any.
+    state = payload["current_state"]
+    parts = ("additive_qaly", "uncharged_start_qaly", "stack_interaction_qaly")
+    total = sum(state[part] for part in parts)
+    assert total == pytest.approx(state["total_qaly"], abs=5e-4)
+    line = "- Side effects of starting that this stack isn't charged again: "
+    for uncharged, shown in ((0.0, []), (0.0006, [f"{line}0.0006 QALY"])):
+        state["uncharged_start_qaly"] = uncharged
+        lines = protocol_ground_up.render_markdown(payload).splitlines()
+        assert [row for row in lines if row.startswith(line)] == shown
+
     # The report names an item at an estimated price. None is in this run.
     line = "These items come in a product with no known price"
     assert line not in protocol_ground_up.render_markdown(payload)

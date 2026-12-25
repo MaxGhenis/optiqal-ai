@@ -243,6 +243,15 @@ study-quality shrinkage, times the 75% mean of the authored_shaded prior). The
 share is the same for every item and applies to direct harms, stack rules and
 quality-of-life losses alike.
 
+A harm without a source is a guess, and its draws show it. In each draw the loss
+lies between nothing and twice the share that counts, any size as likely as any
+other, whatever spread its author gave it. So the mean is 67.5% of what the author
+wrote, while the harm may hardly exist or may cost up to 1.35 times as much. That
+spread is a judgment too. Event probabilities keep their own values. One draw covers
+one harm: a direct harm, a stack rule, or all of an item's quality-of-life losses
+together. Its random numbers go by the harm's name, so they move no other draw, and
+a stack rule has the same ones whichever item carries it.
+
 Overlap between items and the cap on a stack's gains shrink gains only. A harm
 that several items share is charged once for the stack, not once for each item.
 Several doses of one exposure count at the highest dose. How much of a lower dose's
@@ -521,7 +530,16 @@ $$
 L \sum_t d_t \, S_t \, q_t \prod_{u<t} (1 - q_u),
 $$
 
-because a first event can only happen in a year that is still event-free. When the first $k$ events count, the product becomes the probability that fewer than $k$ events occurred in earlier years. Each Monte Carlo draw carries this expected loss given its sampled $p$, $L$ and survival curve. Stack-level interaction penalties use the same formula, evaluated once at each rule's mean $p$ and $L$ on the profile's baseline survival curve.
+because a first event can only happen in a year that is still event-free. When the first $k$ events count, the product becomes the probability that fewer than $k$ events occurred in earlier years. Each Monte Carlo draw carries this expected loss given its sampled $p$, $L$ and survival curve. Stack-level interaction penalties use the same formula, evaluated once at each rule's mean $p$ and $L$ on the profile's baseline survival curve. In the draws of a stack, a rule that is a guess is spread around that value like any other guess (see [Quality-of-Life Evidence Guarding](#quality-of-life-evidence-guarding)).
+
+A harm can also come with the start alone. Its event has one chance, in the first year, however long the item is taken, so the expected loss is $p \, L$. A person who already takes the item isn't charged for it. That is an assumption: that they have taken it for a while and don't have the harm. For one who started lately, or has the harm now, the value is too high. A stack that holds the item from the beginning therefore leaves it out. Dropping the item doesn't give it back, and starting again later costs it again. So for such an item a drop isn't the exact opposite of a later add. An item's value on its own is always that of a person who starts it. So is its part of the sum of the items' own values, and the report shows what a stack isn't charged as a line of its own.
+
+Finasteride is the only item with such a harm. Its [US label](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=6f904709-65aa-44ce-b144-b4c8a0416e36) reports a sexual side effect in the first year in 3.8% of men, against 2.1% on placebo. The model charges two losses, both at 0.11 a year, the gain that [Stolk 2000](https://pmc.ncbi.nlm.nih.gov/articles/PMC27357/) found from treating erectile dysfunction:
+
+- **Side effects that go away**: a chance of 1.7% for a person who starts, lasting between 0 and 1 year. The label says that they went away in the men who stopped and in most of those who went on, but not when. The length is a judgment. The label's figure counts all sexual side effects of the first year, also those that will last. The model charges the lasting ones on top, so a few cases count twice in that year, for about 0.02 days.
+- **Side effects that last**: a chance between 0 and 0.3%, for the years the drug is taken. That range is a chosen scenario, unsure in both directions. The label puts new cases of each of three side effects at 0.3% or less by the fifth year, among the men who were still in the study, and only 23 men on placebo entered that year. It doesn't say how many men have a side effect that goes on. It lists sexual dysfunction that went on after stopping, and depression, without a rate. With 0 to 0.9% instead, the item is worth about a day less over 15 years for a man of 40, and about two days less for life.
+
+Neither harm has a source for every part of its size, so both count at 67.5%: on average 0.00063 QALYs once and 0.00011 QALYs a year. Nothing is charged for mood, or for side effects that go on after a person stops. The label is for 1 mg, and the item is 1.25 mg.
 
 A harm can also be a lasting condition the intervention makes more likely, such as atrial fibrillation with omega-3. In each exposed year the relative risk multiplies the yearly onset rate for that age and sex, among people still free of the condition. Only the cases beyond the baseline rate are charged, and each costs a yearly QALY loss for the rest of life. Onset doesn't change survival. When a stack holds several items that are dose bands of one exposure, it is charged for the highest band it is in, not for their sum.
 

@@ -12,7 +12,7 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Mapping, Optional
+from typing import Any, Collection, Dict, List, Literal, Mapping, Optional
 
 import numpy as np
 
@@ -57,6 +57,7 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_QOL_YEARS,
     L_THEANINE_BEDTIME_SLEEP_COMPONENT_RELIEF,
 )
+from .reference_case import get_public_health_utility_weight
 from .simulate import QalyDraws, SimulationResult
 from .sleep import (
     SLEEP_COMPONENT_BENEFIT_TAGS,
@@ -1008,6 +1009,42 @@ def _add(entry: CatalogEntry) -> None:
 # ---------------------------------------------------------------------------
 # Prescriptions — current
 # ---------------------------------------------------------------------------
+
+# Side effects on the US label of finasteride 1 mg, section 6 (read on DailyMed,
+# 2026-12-25; Propecia's text and a generic's give the same figures).
+#
+# "Drug-Related Adverse Experiences ... in Year 1": 36 of 945 men (3.8%) had one or
+# more sexual side effects, against 20 of 934 (2.1%) on placebo. That counts the ones
+# that will last too, and those are charged apart, below. So in the first year a few
+# cases count twice (0.00006 QALYs).
+FINASTERIDE_LABEL_URL = (
+    "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm"
+    "?setid=6f904709-65aa-44ce-b144-b4c8a0416e36"
+)
+FINASTERIDE_FIRST_YEAR_CHANCE = round(0.038 - 0.021, 3)
+# Judgment. The label says that they went away in the men who stopped and in most of
+# those who went on, not after how long.
+FINASTERIDE_FIRST_YEAR_MAX_YEARS = 1.0
+# Judgment: a chosen scenario, unsure in both directions. The label puts new cases of
+# each of three side effects at 0.3% or less by the fifth year, among the men who were
+# still in the study. It doesn't say how many men had one that went on, or how many on
+# placebo did. It lists sexual dysfunction that went on after stopping, and depression,
+# among the reports since the drug came on the market, without a rate.
+FINASTERIDE_PERSISTENT_MAX_CHANCE = 0.003
+# Judgment: any of these side effects costs what erectile dysfunction does.
+SEXUAL_SIDE_EFFECT_YEARLY_LOSS = get_public_health_utility_weight(
+    "erectile_dysfunction_tto_utility_gain_stolk_2000"
+).utility_decrement
+FINASTERIDE_NOTE = (
+    "The value counts the sexual side effects that some men have in the first year "
+    "and get over. A stack that has finasteride already isn't charged for those: the "
+    "model assumes that you have taken it for a while without side effects. So "
+    "dropping it doesn't give them back, and starting it again later costs them "
+    "again. If you have sexual or mood side effects now, this value is too high. It is "
+    "also too high if you started lately. It counts nothing for mood, because the "
+    "label gives no rate, and it takes the label's rates for 1 mg."
+)
+
 _add(
     _catalog_entry(
         "finasteride_1.25mg",
@@ -1019,14 +1056,47 @@ _add(
         qol_annual=0.015,
         harm_effects=[
             HarmEffect(
-                id="sexual_or_mood_side_effects",
-                description="Persistent sexual or mood side effects in a minority of users.",
-                annual_qaly_loss=Distribution(
-                    type="normal", params={"mean": 0.0015, "sd": 0.0007}
+                id="first_year_sexual_side_effects",
+                description=(
+                    "Lower libido, erectile dysfunction or an ejaculation disorder "
+                    "that starts in the first year and goes away within a year."
                 ),
+                event_probability=Distribution(
+                    type="point", params={"value": FINASTERIDE_FIRST_YEAR_CHANCE}
+                ),
+                event_qaly_loss=Distribution(
+                    type="uniform",
+                    params={
+                        "min": 0.0,
+                        "max": FINASTERIDE_FIRST_YEAR_MAX_YEARS
+                        * SEXUAL_SIDE_EFFECT_YEARLY_LOSS,
+                    },
+                ),
+                only_when_starting=True,
+                source=FINASTERIDE_LABEL_URL,
+            ),
+            HarmEffect(
+                id="persistent_sexual_side_effects",
+                description=(
+                    "Sexual side effects that last for as long as the drug is taken, "
+                    "in an assumed 0 to 3 of 1,000 men."
+                ),
+                annual_qaly_loss=Distribution(
+                    type="uniform",
+                    params={
+                        "min": 0.0,
+                        "max": FINASTERIDE_PERSISTENT_MAX_CHANCE
+                        * SEXUAL_SIDE_EFFECT_YEARLY_LOSS,
+                    },
+                ),
+                source=FINASTERIDE_LABEL_URL,
             ),
         ],
-        notes="PCPT RCT n=18882. Hair preservation.",
+        notes=(
+            "Hair preservation. The value also starts from a hazard ratio for death of "
+            "0.93, which is an assumption. The trial that the item cites (PCPT, 18,880 "
+            f"men) found 1.02 (0.97 to 1.08). {FINASTERIDE_NOTE}"
+        ),
     )
 )
 _add(
@@ -4545,7 +4615,12 @@ def _simulate_qol_effect_draws(
     Returns the raw draws, the guarded draws, the guarded mean of the gains
     alone, and the component summaries.
     """
-    from .harm_annotations import harm_guard, negative_qol_evidence
+    from .harm_annotations import (
+        guess_multipliers,
+        harm_guard,
+        negative_qol_evidence,
+        negative_qol_guess,
+    )
     from .qol_annotations import general_qol_evidence_for
     from .qol_evidence import stable_seed
 
@@ -4555,8 +4630,9 @@ def _simulate_qol_effect_draws(
 
     # Calibrated per-claim guard replaces the flat evidence multiplier for
     # annotated positive claims (replacement, never stacked). Negative
-    # (harm-side) components take the harm guard if unsourced and count in full
-    # if sourced; the evidence multiplier never touches them.
+    # (harm-side) components are drawn as one guess per item, around their share,
+    # if unsourced, and count in full if sourced; the evidence multiplier never
+    # touches them.
     residual = apply_sleep_residual_rule(
         entry.id,
         entry.qol_annual,
@@ -4571,9 +4647,25 @@ def _simulate_qol_effect_draws(
 
     loss_evidence = harm_guard(negative_qol_evidence(entry.id))
 
-    def _guard(raw_component: np.ndarray, component_name: str) -> np.ndarray:
+    def _guard(
+        raw_component: np.ndarray, component_name: str, claimed: float
+    ) -> np.ndarray:
+        """The guarded draws of a claim whose authored value for life is ``claimed``.
+
+        A claimed loss is one whatever the mean of its draws, which for a claim near
+        zero can be a gain. A claimed gain goes by the mean of its draws.
+        """
+        if claimed < 0:
+            if loss_evidence is None:
+                return raw_component
+            return (
+                claimed
+                * loss_evidence.multiplier_mean
+                * guess_multipliers(negative_qol_guess(entry.id), n_simulations)
+            )
         mean_component = float(np.mean(raw_component))
         if mean_component < 0:
+            # A gain so near zero that these few draws average a loss.
             if loss_evidence is None:
                 return raw_component
             theta = loss_evidence.transport_prior.sample(
@@ -4597,7 +4689,7 @@ def _simulate_qol_effect_draws(
         if annual == 0:
             continue
         raw_component = np.full(n_simulations, annual * qol_factor)
-        component = _guard(raw_component, name)
+        component = _guard(raw_component, name, annual * qol_factor)
         raw_qol_draws += raw_component
         qol_draws += component
         gain_qaly += max(float(np.mean(component)), 0.0)
@@ -4609,7 +4701,9 @@ def _simulate_qol_effect_draws(
             rng,
         )
         raw_component = annual_draws * qol_factor
-        component = _guard(raw_component, effect.id)
+        component = _guard(
+            raw_component, effect.id, effect.annual_qaly.mean * qol_factor
+        )
         raw_qol_draws += raw_component
         qol_draws += component
         gain_qaly += max(float(np.mean(component)), 0.0)
@@ -4714,6 +4808,7 @@ def simulate_catalog_entry(
     annual_qol_override: Optional[float] = None,
     annual_cost_override: Optional[float] = None,
     residual_mode: ResidualMode = "evidence_rule",
+    already_taken: bool = False,
 ) -> tuple[Dict[str, Any], QalyDraws]:
     """Simulate one catalog entry: its row and its QALY draws.
 
@@ -4741,6 +4836,11 @@ def simulate_catalog_entry(
 
     ``residual_mode`` selects the sleep-residual rule for the entry's scalar QoL
     component, as in ``simulate_catalog``.
+
+    An item's value is that of a person who starts it. ``already_taken`` gives that of
+    one who takes it now, without the harms that only a start brings
+    (``HarmEffect.only_when_starting``). ``starting_harm_qaly`` is what those add on
+    average: zero or less, and part of ``harm_qaly``.
     """
     from .harm_annotations import item_harm_evidence_payload
     from .simulate import (
@@ -4777,6 +4877,7 @@ def simulate_catalog_entry(
             global_intervention_hr_multiplier=hr_multiplier,
             random_state=random_state,
             return_qaly_gains=True,
+            already_taken=already_taken,
         )
 
     r, draws = _simulate(sleep_mortality_hr_multiplier)
@@ -4916,6 +5017,11 @@ def simulate_catalog_entry(
         "harm_qaly": harm_qaly,
         "direct_harm_qaly": r.expected_harm_qalys,
         "interaction_harm_qaly": r.expected_interaction_harm_qalys,
+        "starting_harm_qaly": (
+            0.0
+            if draws.starting_charge is None
+            else float(np.mean(draws.starting_charge))
+        ),
         "dose_band_harm_qaly": {
             group: float(np.mean(charge))
             for group, charge in draws.dose_band_charges.items()
@@ -4925,7 +5031,11 @@ def simulate_catalog_entry(
         "residual_mode": residual_mode,
         "harm_evidence": item_harm_evidence_payload(
             entry.id,
-            entry.harm_effects,
+            [
+                harm
+                for harm in entry.harm_effects
+                if not (already_taken and harm.only_when_starting)
+            ],
             item_interaction_rules(
                 intervention.interaction_rules,
                 intervention.interaction_tags,
@@ -4980,6 +5090,17 @@ def simulate_catalog_entry(
         "gross_value": total_qaly * wtp - total_cost,
     }
     return row, draws
+
+
+def qaly_in_stack(row: Mapping[str, Any], current_ids: Collection[str]) -> float:
+    """An item's ``total_qaly`` in the stacks of a person who takes ``current_ids``.
+
+    A row is for a person who starts the item. One who takes it already isn't charged
+    what only a start brings.
+    """
+    if row["id"] in current_ids:
+        return row["total_qaly"] - row["starting_harm_qaly"]
+    return row["total_qaly"]
 
 
 def simulate_catalog(

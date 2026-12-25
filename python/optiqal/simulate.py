@@ -19,7 +19,9 @@ from .defaults import (
     DEFAULT_QALY_DISCOUNT_RATE,
     validate_qaly_discount_rate,
 )
+from .harm_annotations import guess_multipliers
 from .intervention import (
+    Distribution,
     HarmEffect,
     InteractionRule,
     Intervention,
@@ -41,23 +43,37 @@ from .profile import (
 
 @dataclass(frozen=True)
 class QalyDraws:
-    """An item's QALY draws, with what each dose band charges kept apart.
+    """An item's QALY draws, with the charges that a stack may leave out kept apart.
 
-    A stack pays for one exposure once, so part of a charge can be covered by
-    another item. That part is left out here. Adding it and giving it back would
-    leave rounding errors, and those would count as chances of benefit and harm.
+    A stack pays for one exposure once, so part of a dose band's charge can be covered
+    by another item. And it isn't charged what only a start brings
+    (``HarmEffect.only_when_starting``) for an item that the person already takes. Such
+    a part is left out here. Adding it and giving it back would leave rounding errors,
+    and those would count as chances of benefit and harm.
     """
 
     rest: np.ndarray
     # By ``dose_band_group``: zero or less.
     dose_band_charges: Mapping[str, np.ndarray] = field(default_factory=dict)
+    # Zero or less. None if a start brings no harm of its own.
+    starting_charge: Optional[np.ndarray] = None
 
     def plus(self, qaly: Union[float, np.ndarray]) -> "QalyDraws":
         return replace(self, rest=self.rest + qaly)
 
+    def once_started(self) -> "QalyDraws":
+        """The draws of a person who already takes the item."""
+        return replace(self, starting_charge=None)
+
+    def without_dose_bands(self) -> np.ndarray:
+        """The draws without any dose band's charge."""
+        if self.starting_charge is None:
+            return self.rest
+        return self.rest + self.starting_charge
+
     def net(self, covered_shares: Optional[Mapping[str, float]] = None) -> np.ndarray:
-        """The draws, charged the uncovered share (default: all) of each charge."""
-        draws = self.rest
+        """The draws, charged the uncovered share (default: all) of each dose band."""
+        draws = self.without_dose_bands()
         for group, charge in self.dose_band_charges.items():
             draws = draws + (1.0 - (covered_shares or {}).get(group, 0.0)) * charge
         return draws
@@ -693,6 +709,7 @@ class _SampledHarm:
     event_probability: Optional[np.ndarray]
     event_qaly_loss: Optional[np.ndarray]
     max_events: Optional[int]
+    only_when_starting: bool = False
     # Incident-condition harms: per-draw relative risk and post-onset annual
     # loss, and the baseline incidence at each model year's age.
     relative_risk: Optional[np.ndarray] = None
@@ -714,16 +731,25 @@ def _sample_harm_parameters(
     keep their draws; later harms and interaction rules shift unless their
     distributions consume no randomness (point values). They need the
     model-year ``ages`` and the profile ``sex``.
+
+    The losses of a guess (``harm.guess``) are drawn from numbers of their own. The
+    authored loss is still drawn first, and thrown away, so that no other harm here
+    gets other numbers than it would beside a sourced one.
     """
+
+    def _losses(
+        harm: Union[HarmEffect, InteractionRule], authored: Distribution
+    ) -> np.ndarray:
+        draws = _sample_distribution(authored, n_simulations, rng)
+        if harm.guess is not None:
+            draws = authored.mean * guess_multipliers(harm.guess, n_simulations)
+        return np.clip(draws, 0, None)
+
     sampled = []
     for harm in harm_sources:
         annual_qaly_loss = None
         if getattr(harm, "annual_qaly_loss", None) is not None:
-            annual_qaly_loss = np.clip(
-                _sample_distribution(harm.annual_qaly_loss, n_simulations, rng),
-                0,
-                None,
-            )
+            annual_qaly_loss = _losses(harm, harm.annual_qaly_loss)
         event_probability = event_qaly_loss = None
         if (
             getattr(harm, "event_probability", None) is not None
@@ -734,11 +760,7 @@ def _sample_harm_parameters(
                 0,
                 1,
             )
-            event_qaly_loss = np.clip(
-                _sample_distribution(harm.event_qaly_loss, n_simulations, rng),
-                0,
-                None,
-            )
+            event_qaly_loss = _losses(harm, harm.event_qaly_loss)
         relative_risk = chronic_loss = incidence = None
         if getattr(harm, "baseline_incidence", None) is not None:
             if ages is None or sex is None:
@@ -751,11 +773,7 @@ def _sample_harm_parameters(
                 0,
                 None,
             )
-            chronic_loss = np.clip(
-                _sample_distribution(harm.chronic_annual_qaly_loss, n_simulations, rng),
-                0,
-                None,
-            )
+            chronic_loss = _losses(harm, harm.chronic_annual_qaly_loss)
             incidence = harm.baseline_incidence.rates(ages, sex)
         sampled.append(
             _SampledHarm(
@@ -763,6 +781,7 @@ def _sample_harm_parameters(
                 event_probability=event_probability,
                 event_qaly_loss=event_qaly_loss,
                 max_events=getattr(harm, "max_events", 1),
+                only_when_starting=getattr(harm, "only_when_starting", False),
                 relative_risk=relative_risk,
                 chronic_annual_qaly_loss=chronic_loss,
                 baseline_incidence=incidence,
@@ -822,6 +841,13 @@ def expected_incident_condition_loss(
     return loss * np.sum(discount * survival * excess_prevalence, axis=1)
 
 
+def _first_year_curve(exposure_curve: np.ndarray) -> np.ndarray:
+    """The whole first year if the item is taken in any part of it, and no more."""
+    curve = np.zeros_like(exposure_curve)
+    curve[0] = float(exposure_curve[0] > 0)
+    return curve
+
+
 def _harm_draws_for_policy(
     sampled_harms: list[_SampledHarm],
     policy_survival: np.ndarray,
@@ -853,7 +879,11 @@ def _harm_draws_for_policy(
         if harm.event_probability is not None:
             harm_draws -= expected_event_loss(
                 policy_survival,
-                exposure_curve,
+                (
+                    _first_year_curve(exposure_curve)
+                    if harm.only_when_starting
+                    else exposure_curve
+                ),
                 qaly_discount,
                 harm.event_probability,
                 harm.event_qaly_loss,
@@ -904,6 +934,7 @@ def simulate_qaly_profile_vectorized(
     random_state: Optional[int] = None,
     return_qaly_gains: bool = False,
     apply_intervention_modifier: bool = True,
+    already_taken: bool = False,
 ) -> Union[SimulationResult, tuple[SimulationResult, QalyDraws]]:
     """
     Vectorized Monte Carlo simulation - ~100x faster than loop version.
@@ -920,12 +951,15 @@ def simulate_qaly_profile_vectorized(
         active_years: Optional hard active-duration window for the primary policy.
             When provided, benefits, harms, and costs are only applied over this
             many years, with a prorated final year. A condition that starts in
-            that time goes on costing QALYs after it.
+            that time goes on costing QALYs after it, and a harm that only a start
+            brings is charged in full.
         apply_intervention_modifier: Whether to apply the profile's intervention
             effect modifier to the sampled HR. Callers that have already baked
             the modifier into the HR (e.g. the combined-intervention path) pass
             False to avoid double-counting it.
         return_qaly_gains: When true, also return the simulated QALY draws.
+        already_taken: Whether the person takes the item now. Then the harms that
+            only a start brings (``HarmEffect.only_when_starting``) aren't charged.
 
     The declared mortality timing (``onset_delay``, ``ramp_up``,
     ``decay_rate``) scales the hazard-ratio effect year by year in the primary,
@@ -1121,6 +1155,13 @@ def simulate_qaly_profile_vectorized(
         profile.sex,
     )
 
+    own_harms = [
+        (source, harm)
+        for source, harm in zip(intervention.harm_model, direct_harms)
+        if not (already_taken and source.only_when_starting)
+    ]
+    direct_harms = [harm for _, harm in own_harms]
+
     def _view_harms(
         survival: np.ndarray, curve: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
@@ -1134,20 +1175,26 @@ def simulate_qaly_profile_vectorized(
         )
 
     direct_harm_draws, interaction_harm_draws = _view_harms(full_survival, full_curve)
-    unbanded_harms: list[_SampledHarm] = []
+
+    def _charge(harms: list[_SampledHarm]) -> np.ndarray:
+        return _harm_draws_for_policy(
+            harms, full_survival, full_curve, discount, n_simulations
+        )
+
+    other_harms: list[_SampledHarm] = []
+    starting_harms: list[_SampledHarm] = []
     dose_band_charges: dict[str, np.ndarray] = {}
-    for source, harm in zip(intervention.harm_model, direct_harms):
-        if source.dose_band_group is None:
-            unbanded_harms.append(harm)
+    for source, harm in own_harms:
+        if source.dose_band_group is not None:
+            dose_band_charges[source.dose_band_group] = _charge([harm])
+        elif source.only_when_starting:
+            starting_harms.append(harm)
         else:
-            dose_band_charges[source.dose_band_group] = _harm_draws_for_policy(
-                [harm], full_survival, full_curve, discount, n_simulations
-            )
-    unbanded_harm_draws = _harm_draws_for_policy(
-        unbanded_harms, full_survival, full_curve, discount, n_simulations
-    )
+            other_harms.append(harm)
     qaly_draws = QalyDraws(
-        qaly_gains + unbanded_harm_draws + interaction_harm_draws, dose_band_charges
+        qaly_gains + _charge(other_harms) + interaction_harm_draws,
+        dose_band_charges,
+        _charge(starting_harms) if starting_harms else None,
     )
     qaly_gains = qaly_draws.net()
 

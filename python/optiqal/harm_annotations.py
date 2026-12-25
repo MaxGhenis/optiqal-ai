@@ -25,18 +25,29 @@ evidence that it is safe.
 
 The guard scales losses only (``annual_qaly_loss``, ``event_qaly_loss``,
 ``chronic_annual_qaly_loss``), never an event probability, so ``max_events``
-keeps its meaning and the expected loss scales exactly. It draws no random
-numbers for harms and rules: their simulated losses are the unguarded ones times
-the share.
+keeps its meaning and the expected loss scales exactly.
+
+An unsourced harm is a guess, so its draws are spread evenly from no loss to twice
+the share that counts (``guess_multipliers``), whatever spread its author gave it.
+Their mean is 67.5% of the mean that the author wrote.
+Judgment: shrinking that spread with the mean made a guess look precise. A harm has
+one such draw for all of its losses: a direct harm, a stack rule, or all of an
+item's negative quality-of-life claims together. The draw has random numbers of its
+own, which go by the harm's name alone. So it moves no other draw, and a stack
+rule has the same one whichever item carries it. The draws of a sourced harm are the
+author's.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
+import numpy as np
+
 from .intervention import HarmEffect, InteractionRule, scale_distribution
-from .qol_evidence import QolEvidence
+from .qol_evidence import QolEvidence, stable_seed
 
 HarmBasis = Literal[
     "primary_source_figure",
@@ -107,6 +118,12 @@ _OMEGA3_AF_SOURCES = (
     "https://pubmed.ncbi.nlm.nih.gov/37330973/",
 )
 
+_FINASTERIDE_LABEL = (
+    "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm"
+    "?setid=6f904709-65aa-44ce-b144-b4c8a0416e36"
+)
+_SEXUAL_FUNCTION_WEIGHT_SOURCE = "https://pmc.ncbi.nlm.nih.gov/articles/PMC27357/"
+
 _NEXT_DAY_SOMNOLENCE_NOTE = (
     "Authored annual loss for next-day somnolence; no cited source gives the "
     "modeled magnitude. Utility lineage anchors it to a fallback function weight."
@@ -117,10 +134,22 @@ _NEXT_DAY_SOMNOLENCE_NOTE = (
 # appear here (tests/test_harm_guard.py checks completeness).
 # --------------------------------------------------------------------------
 DIRECT_HARM_EVIDENCE: Dict[Tuple[str, str], HarmEvidence] = {
-    ("finasteride_1.25mg", "sexual_or_mood_side_effects"): _authored(
-        "Authored annual loss charged every active year; no source gives the "
-        "modeled magnitude. Utility lineage maps it to fallback sexual-function "
-        "and stress weights."
+    ("finasteride_1.25mg", "first_year_sexual_side_effects"): _cited(
+        "The label gives the chance (3.8% of men in the first year, 2.1% on placebo) "
+        "and Stolk 2000 the weight (0.11 a year). Neither says how long the side "
+        "effects last. Judgment: up to a year, any length as likely. The label's chance "
+        "counts those that will last too, so a few cases count twice in that year.",
+        _FINASTERIDE_LABEL,
+        _SEXUAL_FUNCTION_WEIGHT_SOURCE,
+    ),
+    ("finasteride_1.25mg", "persistent_sexual_side_effects"): _cited(
+        "The label puts new cases of each sexual side effect at 0.3% or less by the "
+        "fifth year and lists lasting ones without a rate. It doesn't say how many men "
+        "have one that lasts. Judgment: a chance of 0 to 0.3%, any as likely, which can "
+        "be too high or too low, at the weight of Stolk 2000 (0.11 a year), for as long "
+        "as the drug is taken.",
+        _FINASTERIDE_LABEL,
+        _SEXUAL_FUNCTION_WEIGHT_SOURCE,
     ),
     ("tadalafil_2.5mg", "headache_or_hypotension"): _authored(
         "Authored event probability and per-event loss; no cited source."
@@ -309,10 +338,35 @@ def harm_multiplier(evidence: Optional[HarmEvidence]) -> float:
     return 1.0 if guard is None else guard.multiplier_mean
 
 
-def _scale_losses(harm: Any, multiplier: float) -> Any:
-    if multiplier == 1.0:
+@lru_cache(maxsize=32)
+def _guess_bytes(name: str, n_draws: int) -> bytes:
+    rng = np.random.default_rng(stable_seed("guessed loss", name))
+    return ((2.0 * rng.permutation(n_draws) + 1.0) / max(n_draws, 1)).tobytes()
+
+
+def guess_multipliers(name: str, n_draws: int) -> np.ndarray:
+    """What each draw of the guess called ``name`` multiplies its mean loss by.
+
+    The numbers are the middles of ``n_draws`` equal slices of 0 to 2, in random
+    order. So they average 1, whatever ``n_draws`` is, and no draw is a gain. The
+    order goes by the name and not by a run's ``random_state``, as the draws of the
+    quality-of-life transport priors do. The array can't be written to.
+    """
+    return np.frombuffer(_guess_bytes(name, n_draws), dtype=float)
+
+
+def negative_qol_guess(item_id: str) -> str:
+    """The name of the guess behind an item's negative quality-of-life claims."""
+    return f"negative_qol:{item_id}"
+
+
+def _guard_losses(harm: Any, evidence: Optional[HarmEvidence], name: str) -> Any:
+    """``harm`` with its losses shrunk and marked as a guess, if it is one."""
+    if harm_guard(evidence) is None:
         return harm
-    changes = {
+    multiplier = harm_multiplier(evidence)
+    changes: Dict[str, Any] = {
+        "guess": name,
         "annual_qaly_loss": scale_distribution(harm.annual_qaly_loss, multiplier),
         "event_qaly_loss": scale_distribution(harm.event_qaly_loss, multiplier),
     }
@@ -324,13 +378,14 @@ def _scale_losses(harm: Any, multiplier: float) -> Any:
 
 
 def guard_harm_effect(item_id: str, harm: HarmEffect) -> HarmEffect:
-    """``harm`` with its losses shrunk if unsourced, else the same object."""
-    return _scale_losses(harm, harm_multiplier(direct_harm_evidence(item_id, harm.id)))
+    """``harm`` shrunk and drawn as a guess if unsourced, else the same object."""
+    evidence = direct_harm_evidence(item_id, harm.id)
+    return _guard_losses(harm, evidence, f"harm:{item_id}:{harm.id}")
 
 
 def guard_interaction_rule(rule: InteractionRule) -> InteractionRule:
-    """``rule`` with its losses shrunk if unsourced, else the same object."""
-    return _scale_losses(rule, harm_multiplier(interaction_rule_evidence(rule.id)))
+    """``rule`` shrunk and drawn as a guess if unsourced, else the same object."""
+    return _guard_losses(rule, interaction_rule_evidence(rule.id), f"rule:{rule.id}")
 
 
 def guarded_harm_effects(item_id: str, harms: Iterable[HarmEffect]) -> List[HarmEffect]:

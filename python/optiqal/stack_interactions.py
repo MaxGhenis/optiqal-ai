@@ -11,7 +11,11 @@ import numpy as np
 
 from .catalog import CatalogEntry
 from .defaults import DEFAULT_QALY_DISCOUNT_RATE, validate_qaly_discount_rate
-from .harm_annotations import guard_harm_effect, guard_interaction_rule
+from .harm_annotations import (
+    guard_harm_effect,
+    guard_interaction_rule,
+    guess_multipliers,
+)
 from .intervention import HarmEffect, InteractionRule
 from .lifecycle import get_mortality_rate
 from .profile import Profile, get_baseline_mortality_multiplier
@@ -493,6 +497,33 @@ def stack_exposure(
     return survival, (1 / (1 + rate)) ** np.arange(len(survival))
 
 
+@dataclass(frozen=True)
+class _RuleCharge:
+    """What a stack is charged for one rule: zero or less."""
+
+    rule: InteractionRule
+    expected: float
+    active_years: Optional[float]
+    matched_tag_count: int
+
+    def draws(self, n_draws: int) -> HarmQaly:
+        """The charge in each draw, or its expected value for a sourced rule."""
+        if self.rule.guess is None:
+            return self.expected
+        return self.expected * guess_multipliers(self.rule.guess, n_draws)
+
+    @property
+    def details(self) -> dict:
+        return {
+            "id": self.rule.id,
+            "description": self.rule.description,
+            "requires_tags": list(self.rule.requires_tags),
+            "matched_tag_count": self.matched_tag_count,
+            "active_years": self.active_years,
+            "penalty_qaly": self.expected,
+        }
+
+
 def _stack_rules(
     item_ids: List[str],
     catalog_entries: Dict[str, CatalogEntry],
@@ -501,14 +532,13 @@ def _stack_rules(
     active_years: Optional[float],
     item_active_years: Optional[Dict[str, float]],
     extra_tags: Optional[Iterable[str]],
-) -> Tuple[float, List[dict]]:
-    """The rules the stack sets off, each charged once at its expected loss."""
+) -> List[_RuleCharge]:
+    """The rules the stack sets off, each charged once."""
     outside = Counter(extra_tags or [])
     tag_counts, triggered_rules = _get_triggered_rules(
         item_ids, catalog_entries, outside
     )
-    total = 0.0
-    details: List[dict] = []
+    charges: List[_RuleCharge] = []
     for rule in map(guard_interaction_rule, triggered_rules):
         rule_years = _rule_active_years(
             rule, item_ids, catalog_entries, item_active_years, active_years, outside
@@ -533,19 +563,38 @@ def _stack_rules(
                 )[0]
             )
 
-        total += penalty
-        details.append(
-            {
-                "id": rule.id,
-                "description": rule.description,
-                "requires_tags": list(rule.requires_tags),
-                "matched_tag_count": rule.matches(tag_counts),
-                "active_years": rule_years,
-                "penalty_qaly": penalty,
-            }
-        )
+        charges.append(_RuleCharge(rule, penalty, rule_years, rule.matches(tag_counts)))
 
-    return total, details
+    return charges
+
+
+def guessed_rule_spread(
+    item_ids: List[str],
+    catalog_entries: Dict[str, CatalogEntry],
+    profile: Profile,
+    n_draws: int,
+    qaly_discount_rate: float = DEFAULT_QALY_DISCOUNT_RATE,
+    active_years: Optional[float] = None,
+    item_active_years: Optional[Dict[str, float]] = None,
+    extra_tags: Optional[Iterable[str]] = None,
+) -> HarmQaly:
+    """By how much each draw of the stack's rules differs from their expected loss.
+
+    It averages zero. A rule that is a guess has the same draws here as on an item
+    simulated with its share of the rule. The other arguments are
+    ``expected_stack_interaction_qaly``'s.
+    """
+    spread: HarmQaly = 0.0
+    for charge in _stack_rules(
+        item_ids,
+        catalog_entries,
+        *stack_exposure(profile, qaly_discount_rate),
+        active_years,
+        item_active_years,
+        extra_tags,
+    ):
+        spread = spread + (charge.draws(n_draws) - charge.expected)
+    return spread
 
 
 def covered_dose_shares(
@@ -583,18 +632,21 @@ def stack_harm_qaly(
     extra_tags: Optional[Iterable[str]] = None,
     *,
     item_dose_band_harms: Mapping[str, Mapping[str, HarmQaly]],
+    n_rule_draws: Optional[int] = None,
 ) -> HarmQaly:
     """The harms that belong to the stack and not to one item: zero or less.
 
-    The rules the items set off together, each charged once at its expected loss,
-    and each dose-band exposure, charged once at its highest dose.
-    ``item_dose_band_harms`` is what each item would be charged alone, by item and
-    group, as a mean or as draws. Draws give one value per draw. Every item needs
-    an entry, an empty one if it has no such charge, so that none is left out by
-    mistake. The other arguments are ``expected_stack_interaction_qaly``'s.
+    The rules the items set off together, each charged once, and each dose-band
+    exposure, charged once at its highest dose. ``item_dose_band_harms`` is what each
+    item would be charged alone, by item and group, as a mean or as draws. Every item
+    needs an entry, an empty one if it has no such charge, so that none is left out by
+    mistake. The rules count at their expected loss, or, with ``n_rule_draws``, a rule
+    that is a guess at the loss in each of that many draws. Draws give one value per
+    draw. The other arguments are ``expected_stack_interaction_qaly``'s.
     """
     survival, discount = stack_exposure(profile, qaly_discount_rate)
-    harm: HarmQaly = _stack_rules(
+    harm: HarmQaly = 0.0
+    for charge in _stack_rules(
         item_ids,
         catalog_entries,
         survival,
@@ -602,7 +654,10 @@ def stack_harm_qaly(
         active_years,
         item_active_years,
         extra_tags,
-    )[0]
+    ):
+        harm = harm + (
+            charge.expected if n_rule_draws is None else charge.draws(n_rule_draws)
+        )
     covered = covered_dose_shares(
         item_ids,
         catalog_entries,
@@ -647,7 +702,7 @@ def expected_stack_interaction_qaly(
     interaction tags from outside the stack.
     """
     survival, discount = stack_exposure(profile, qaly_discount_rate)
-    harm, details = _stack_rules(
+    rules = _stack_rules(
         item_ids,
         catalog_entries,
         survival,
@@ -656,6 +711,10 @@ def expected_stack_interaction_qaly(
         item_active_years,
         extra_tags,
     )
+    harm = 0.0
+    for charge in rules:
+        harm += charge.expected
+    details = [charge.details for charge in rules]
     if refund_dose_bands:
         refund, refund_details = dose_band_refund_qaly(
             item_ids,
