@@ -215,7 +215,7 @@ def test_a_personal_quality_of_life_loss_is_drawn_evenly(
         # A loss of less than a billionth of a year is the rounding of sums.
         counted = np.mean(loss > 1e-9)
         assert with_loss["p_harm"] == pytest.approx(counted, abs=1e-4)
-        assert (counted == 1.0) is (mean_per_year == 0.004)
+        assert (counted == 1.0) == (mean_per_year == 0.004)
     else:
         assert np.mean(loss) == pytest.approx(mean)
         assert loss.min() > -1e-15
