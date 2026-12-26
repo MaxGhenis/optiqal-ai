@@ -99,7 +99,6 @@ def test_sleep_overlap_counts_sleep_but_interaction_penalties_do_not(seen):
     check_rates(sleep_rates, 45, "female", LIFESTYLE, SLEEP)
     assert np.array_equal(qx, sleep_rates.total)
 
-    stack_interactions._survival_curve.cache_clear()
     alive = stack_interactions._baseline_survival(PERSON)
     _, interaction_rates = seen
     check_rates(interaction_rates, 45, "female", LIFESTYLE)

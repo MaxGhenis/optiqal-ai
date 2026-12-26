@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from optiqal import lifecycle, population, profile, simulate
+from optiqal import lifecycle, population, profile, simulate, stack_interactions
 from optiqal.population import LIFESTYLE_GROUPS, lifestyle_shares
 from optiqal.profile import Profile, get_baseline_mortality_multiplier
 
@@ -76,6 +76,41 @@ def test_the_average_holds_where_rates_reach_their_limit(sex):
     np.testing.assert_allclose(average["total"], life_table(90, sex, 110), rtol=1e-9)
 
 
+def test_the_average_by_hand(monkeypatch):
+    """Three made-up groups of men, told apart by their names and not by their order.
+
+    Half never smoked (1), three in ten stopped (1.34) and two in ten smoke (2.80). The
+    average is 0.5 + 0.402 + 0.56 = 1.462. With a chance of dying of 10% in the table,
+    0.0684, 0.0917 and 0.1915 of them die, which leaves 0.4658, 0.2725 and 0.1617. Their
+    average is (0.4658 + 0.3652 + 0.4527) / 0.9 = 1.4263.
+    """
+    share = {"never": 0.5, "former": 0.3, "current": 0.2}
+    made_up = np.array(
+        [
+            share[smoking] if (weight, activity) == ("normal", "moderate") else 0.0
+            for weight, smoking, activity in LIFESTYLE_GROUPS
+        ]
+    )
+    monkeypatch.setattr(population, "lifestyle_shares", lambda age, sex: made_up)
+    average = population.average_ratio(
+        profile.lifestyle_ratios(), 40, "male", np.array([0.1, 0.1]), 0.99
+    )
+    assert average == pytest.approx([1.462, 1.4263], abs=5e-5)
+
+
+@pytest.mark.parametrize(
+    "sex, chance, heart, stroke, every",
+    [("male", 0.002855, 7958, 1218, 64093), ("female", 0.001512, 3649, 868, 33337)],
+)
+def test_the_vascular_chance_at_40_is_that_of_the_published_tables(
+    sex, chance, heart, stroke, every
+):
+    """Typed from NVSR 75-5, tables 2 and 3, and from NVSR 75-7, table 1 (35 to 44)."""
+    today = lifecycle.annual_death_rates(40, sex, last_age=40)
+    assert today.total[0] == chance
+    assert today.vascular[0] == pytest.approx(chance * (heart + stroke) / every)
+
+
 def test_the_average_follows_a_changed_ratio(monkeypatch):
     """The shares are the data. No average is written down anywhere."""
     before = rates(person(50, "male"))
@@ -84,6 +119,15 @@ def test_the_average_follows_a_changed_ratio(monkeypatch):
     assert after.average_ratio[0] > before.average_ratio[0] + 0.2
     assert after.total[0] < before.total[0]
     test_the_rates_of_all_groups_average_the_life_table("male")
+
+
+def test_a_stacks_exposure_follows_a_changed_ratio_too(monkeypatch):
+    """A kept curve belongs to its yearly chances. Those of a healthy man fall here."""
+    before = stack_interactions._baseline_survival(person(40, "male"))
+    monkeypatch.setitem(profile.SMOKING_MORTALITY_RR, "current", 4.0)
+    after = stack_interactions._baseline_survival(person(40, "male"))
+    assert 1 - before[1] == pytest.approx(0.00126622, abs=5e-9)
+    assert 1 - after[1] == pytest.approx(0.00106528, abs=5e-9)
 
 
 @pytest.mark.parametrize("sex", SEXES)

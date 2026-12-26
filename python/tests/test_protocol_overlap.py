@@ -203,7 +203,7 @@ def test_a_kept_answer_is_the_one_a_fresh_run_gives(monkeypatch):
     )
     assert value(states[0]) != apart[0]
     with pytest.raises(ValueError, match="read-only"):
-        _survival_curve(60, "male", 1.0)[0] = 0.5
+        _survival_curve((0.1, 0.2))[0] = 0.5
     # What a caller does with the curve it gets is its own affair.
     curve, _ = stack_exposure(MADE_UP, 0.03)
     before = curve.copy()
