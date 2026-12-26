@@ -672,8 +672,8 @@ the `cardiometabolic_support` overlap pool.
 semaglutide and omega-3 keep their ratios for all deaths, and nothing is taken off for risk
 that both kinds of item lower. That can count too much. A separate rough calculation, in
 which the other drug acts on vascular deaths alone, put it at about 0.3 days for aspirin
-beside a statin at age 40 and 0.8 at 60, at about as much for omega-3, and at up to about
-3.5 days for semaglutide in a man of 65 at high risk.
+beside a statin at age 40 and 0.8 at 60, at about two thirds of that for omega-3, and at up to
+about 3.5 days for semaglutide in a man of 65 at high risk.
 
 **Uncertainty.** Ratios are drawn on the log scale, and falls on their own scale, so an
 uncertain effect can go either way. Items on the same slope share its draw. So an item
@@ -776,9 +776,14 @@ model adds up items' own values instead, it takes the second one's part off agai
 is a gain or a loss.
 
 In a personal run, a part that several items share has the same value in a simulation whichever
-of them is taken. So cod liver oil changes no simulation beside the higher dose, unless it sets
-off a rule such as the one on bleeding. For this, both omega-3 items use the same random numbers.
-A simulation in which one has a high rhythm risk is then also one in which the other has it.
+of them is taken. So cod liver oil changes no simulation beside the higher dose by more than
+rounding, unless it sets off a rule such as the one on bleeding. For this, both omega-3 items use
+the same random numbers. A simulation in which one has a high rhythm risk is then also one in
+which the other has it.
+
+**A chance of benefit or harm** is the share of simulations with a gain or a loss of more than a
+billionth of a quality-adjusted year, which is 0.03 seconds. Less than that is the rounding of
+sums. Every chance in the model goes by this one rule (`chance_of_gain` in `optiqal/simulate.py`).
 
 The order of the members changes nothing: a share for other people or another dose is drawn by
 the item's name, and not by its place.
