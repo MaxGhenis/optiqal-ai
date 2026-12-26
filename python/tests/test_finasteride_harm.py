@@ -263,7 +263,7 @@ def _listed(items, taking):
 def test_a_personal_estimate_is_a_new_users(personal):
     context, _, specs, estimates = personal
     estimate = estimates[FINASTERIDE]
-    years = specs[FINASTERIDE].qol_years
+    years = pg.resolve_stack_spec(specs[FINASTERIDE]).qol_years
     assert years == 15
     assert estimate["starting_harm_qaly"] == pytest.approx(-STARTING, abs=1e-6)
     # Rounded to four places.

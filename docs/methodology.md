@@ -198,6 +198,139 @@ Note: the Beta parameters in this section are the live values in
 `python/optiqal/data/priors.yaml`. That file is canonical; if the two ever
 disagree, the registry wins and this document is stale.
 
+### From randomized trials to an item's ratio of deaths
+
+Where randomized trials have counted deaths, a catalog item takes its ratio from them by one
+rule, with no threshold for significance. What the rule leaves out is listed below.
+
+1. **The study's own ratio, with its interval.** The item takes the newest systematic review
+   of randomized trials of the item that isn't limited to people with a disease, to an age
+   group or to a product that the item isn't for, and that holds every trial of 10,000 people
+   or more that counted deaths and was known when it searched. The newest is the one with the
+   latest search, not the latest print. A review whose full text can't be read doesn't count,
+   because nobody can check it. A review's other limits (size, length, language, outcomes) don't
+   matter as long as it holds those trials, and the item's text names them. For the statin it must also give a ratio for each mmol/L less LDL. If the figure isn't
+   in the abstract, it's taken from the paper, with its place (`POOLS_FROM_PAPERS` in
+   `optiqal/study_differences.py`). An item without such a review takes its only large trial.
+   The ratio counts on either side of 1, and whether or not the result is significant.
+
+   **What counts as a systematic review:** one that searched more than one source and says how
+   it chose its trials, or one by a collaboration that collects the data of every large trial,
+   by methods agreed before the trials' results.
+2. **The usual discount.** The corrections above apply to the log ratio, the same for more
+   deaths as for fewer. The confounding prior stands for the study's own flaws. Aspirin's
+   also stands for younger, healthy people.
+3. **Other people or another dose.** Where the trials can't say whether their ratio holds for
+   the item's people or dose, the log ratio is also multiplied by a share drawn evenly from 0
+   to 1, one draw for each simulation. On average that's half. That's so if no large trial
+   had people like them or a dose within a factor of 2, or if the pool mixed people in whom
+   the effect should differ, by the way the item works, unless a comparison of them found no
+   difference. A higher average age isn't a reason by itself: the model multiplies the person's
+   own death rate, which goes by age and sex. The share is a judgment. It can't make an effect
+   larger or turn it around.
+4. **Only while it's taken.** The effect runs for the years in which the item is taken, like
+   the risk of its harms and its cost, alone and next to other items. In the catalog finasteride is
+   taken for 15 years, and the other items below for life. The 15 years are an assumption: the
+   trial gives the ratio and not how long people take the drug.
+5. **A single trial inside a pool changes no value.** The item's text gives its figures
+   where they matter.
+
+| Item | Study that carries the value | A share for other people or dose |
+| --- | --- | --- |
+| Finasteride 1.25 mg | The only large trial, PCPT: hazard ratio [1.02 (0.97 to 1.08)](https://pubmed.ncbi.nlm.nih.gov/23944298/) | Yes: the men were [55 or older and took 5 mg](https://pubmed.ncbi.nlm.nih.gov/12824459/) |
+| Aspirin 81 mg | 14 pooled trials: risk ratio [0.97 (0.93 to 1.01)](https://pmc.ncbi.nlm.nih.gov/articles/PMC10774080/), under "Other clinical events". Each trial had to report ischemic heart or vascular events, or major bleeding | No: the same dose in most trials, people without heart disease, and no difference by age, sex or diabetes was found |
+| Omega-3, two items | 14 pooled trials: risk ratio [0.98 (0.95 to 1.02)](https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/), in Figure 3A. Each had more than 1,000 people and had to count deaths, heart events, strokes or procedures to open arteries. Most of the people had heart disease or a high risk of it | No: the largest trial, VITAL, was in adults at usual risk, and [Cochrane](https://pmc.ncbi.nlm.nih.gov/articles/PMC7049091/) found no difference by heart disease or by dose |
+| Vitamin D 2,000 IU | 15 pooled trials: risk ratio [0.96 (0.92 to 1.00)](https://pmc.ncbi.nlm.nih.gov/articles/PMC11543226/), under "All-cause mortality". They ran for a year or more and looked at heart disease too. The largest, WHI, gave calcium as well | Yes: the effect may depend on the blood level, and the pool didn't compare by it. [Another review](https://pmc.ncbi.nlm.nih.gov/articles/PMC6689821/) found 0.95 (0.90 to 1.01) below 50 nmol/L and 1.04 (0.97 to 1.12) above |
+| Rosuvastatin 5 mg | 28 pooled trials (CTT 2019): rate ratio [0.91 (0.88 to 0.93)](https://pmc.ncbi.nlm.nih.gov/articles/PMC6429627/) for each mmol/L less LDL, after figure 4. Each had 1,000 people or more and was planned for two years or more. 5 mg takes off about 1.29 mmol/L, so 0.89 | No: the ratio was the same in people without vascular disease alone |
+
+These are hazard, risk and rate ratios, each as its paper has it. The model multiplies the
+yearly chance of dying by all of them alike. That's an approximation, most of all over many
+years. The catalog holds the ratios and spreads to four decimals: rosuvastatin's are 0.8854 and
+0.0182.
+
+**The statin's pool holds more than the item's people.** It has trials in heart patients, in
+heart failure and in dialysis. For people without vascular disease alone, the trialists' [pool of
+2012](https://pubmed.ncbi.nlm.nih.gov/22607822/) has the same ratio with a wider interval, 0.91
+(0.85 to 0.97). So the choice moves the spread and hardly the value: for a made-up man of 40 it's
+28.5 days with a standard deviation of 19.4, and with the older pool 29.0 with one of 38.9. The
+new pool tended to smaller reductions at higher ages, and less clearly so without the trials in
+heart failure and dialysis.
+
+**How far rosuvastatin 5 mg lowers LDL** has one figure for the public and the personal path:
+39.1% (37.1 to 41.1), from the 9 placebo-controlled trials of that dose in the
+[Cochrane review of 2014](https://pmc.ncbi.nlm.nih.gov/articles/PMC6463960/) (analysis 3.2, 762
+people). The review's headline figure for the dose is 41.3% (40.7 to 42.0), and the model
+doesn't use it: 16 of its 25 trials had no control group. An older review, [Law 2003](https://pmc.ncbi.nlm.nih.gov/articles/PMC162260/) (table 2),
+has 38%. From an LDL of 3.3 mmol/L, 39.1% is 1.29 mmol/L.
+
+**Two products, one effect.** Both omega-3 items have the one ratio of omega-3, and a
+higher dose hasn't been shown to prevent more deaths. So they have one ratio and one prior,
+and a stack with both counts the effect once.
+
+**Large trials that point the other way.** Three pools hold one. For aspirin it's
+[ASPREE](https://pubmed.ncbi.nlm.nih.gov/30221595/), in people of about 70 and older: 1.14
+(1.01 to 1.29). Its authors didn't expect that and ask for caution, and over a [longer
+follow-up](https://pubmed.ncbi.nlm.nih.gov/41043446/) it was 1.06 (0.99 to 1.14). For omega-3
+it's [VITAL](https://pubmed.ncbi.nlm.nih.gov/30415637/): 1.02 (0.90 to 1.15). For vitamin D
+it's [D-Health](https://pubmed.ncbi.nlm.nih.gov/35026158/), in Australians of 60 and older:
+1.04 (0.93 to 1.18).
+
+**Other recent reviews, and why the model doesn't take them:**
+
+- **Omega-3.** An [overview of 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10334139/), 0.98
+  (0.94 to 1.02), searched one database. One of
+  [2022](https://pubmed.ncbi.nlm.nih.gov/36103100/) we couldn't read in full. One of
+  [2023](https://pubmed.ncbi.nlm.nih.gov/39076869/) lacks VITAL, and one of
+  [2024](https://pubmed.ncbi.nlm.nih.gov/39639295/) is of prescription products alone. Another of
+  [2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9333496/), 0.97 (0.92 to 1.03), came out later
+  than the one the model takes, but searched only up to September 2020. One of
+  [2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/), 0.97 (0.93 to 1.02), searched up to
+  June 2021, and the model's up to October 2021. With that 0.97, a made-up man of 40 would get
+  14.5 days from cod liver oil instead of 10.9.
+- **Vitamin D.** Reviews of [2025](https://pubmed.ncbi.nlm.nih.gov/40685646/) and
+  [2026](https://pubmed.ncbi.nlm.nih.gov/41183312/) give no ratio for deaths from any cause in
+  their abstracts, and we couldn't read them in full.
+- **Statins.** The [review for the US task force](https://pubmed.ncbi.nlm.nih.gov/35997724/) of
+  2022, 0.92 (0.87 to 0.98), and [another](https://pmc.ncbi.nlm.nih.gov/articles/PMC8922205/) of
+  2022, 0.91 (0.86 to 0.95), have ratios for statins as given and none for each mmol/L less LDL.
+  So they can't say what 5 mg does. One of [2026](https://pubmed.ncbi.nlm.nih.gov/42068528/) we
+  couldn't read in full, and its abstract has no deaths from any cause.
+- **Aspirin.** A [Cochrane review of 2026](https://pubmed.ncbi.nlm.nih.gov/41919561/) is about
+  bowel cancer and doesn't list deaths from any cause among its outcomes.
+- **Finasteride.** [Two](https://pubmed.ncbi.nlm.nih.gov/32314009/)
+  [reviews](https://pubmed.ncbi.nlm.nih.gov/32745485/) mix it with dutasteride, and trials with
+  cohorts.
+
+**What the rule leaves out:**
+
+- **Three items** take a ratio of heart events as one of deaths: semaglutide, empagliflozin and
+  cocoa flavanols.
+- **53 items** claim an effect on deaths and cite no study of deaths (`NO_STUDY_OF_DEATHS`).
+- **Two items** rest on a cohort: tadalafil and strength training (`CLAIMS_FROM_COHORTS`). They
+  may claim less than it found, for example because the people who took the drug were
+  healthier, and never more, or the other way.
+- **Items with none of these** have no effect on deaths at all, whatever cohorts they cite. The
+  cohorts of vitamin K2 and magnesium citrate are of food, where the item is a capsule.
+- **Five exercise items** count their quality of life for 12 years, and their effect on deaths
+  and their cost for life. A sixth, easy cardio (zone 2), has no effect on deaths.
+
+Tests hold this. They fail if an item's ratio or spread isn't the one that its marked study
+gives, and no written reason changes that. They also fail if an item outside these lists claims
+an effect on deaths without a study of deaths from any cause. Every other ratio that an item
+cites needs a reason for the difference, in `optiqal/study_differences.py`. The list
+`optiqal/data/ratchets/known_judgment_atoms.yaml` shows both numbers with it. A reason that is
+missing, empty or left over fails too.
+
+The rule is for the catalog. A personal run scales the ratio of vitamin D to the person's
+measured blood level, and that of omega-3 to the blood fats. Without a measured level, vitamin D
+keeps the catalog's ratio and its share. A few other items have a personal ratio of their own.
+
+**The statin's deaths still differ between the two paths.** The public path takes its ratio for
+deaths from any cause, 0.89, with the usual discount. A personal run values its fall in LDL
+instead, by a ratio for vascular deaths and one for heart attacks
+([below](#cholesterol-and-blood-pressure-items)). The ratio for all deaths doesn't come on top of
+that.
+
 ## Quality-of-Life Evidence Guarding
 
 Mortality effects have always passed through the guard stack above, but most
@@ -259,8 +392,7 @@ a stack rule has the same ones whichever item carries it.
 
 Overlap between items and the cap on a stack's gains shrink gains only. A harm
 that several items share is charged once for the stack, not once for each item.
-Several doses of one exposure count at the highest dose. How much of a lower dose's
-harm the higher one covers is worked out at the mean relative risks.
+Several doses of one exposure count at the highest dose alone.
 
 Per-item annotations of gains, with study quality, category, and rationale, live
 in `optiqal/qol_annotations.py`. Tests fail if a catalog item or a ground-up
@@ -423,11 +555,11 @@ no confounding prior, because four things come from randomized trials: the effec
 LDL, on pressure, on vascular deaths and on heart attacks. How many people die, get
 diabetes or have a heart attack, and what a heart attack costs, come from death counts,
 surveys and the control groups of the trials. The public catalog still gives these
-items the hazard ratios it had.
+items a ratio for deaths from any cause.
 
 | Item | LDL cholesterol | Systolic pressure with hypertension | Without |
 | --- | --- | --- | --- |
-| Rosuvastatin 5 mg | −38% (SD 3 points) | | |
+| Rosuvastatin 5 mg | −39.1% (SD 3 points) | | |
 | Garlic, LDL above 130 mg/dL | −8.09 mg/dL (−14.29 to −1.88) | −8.7 mm Hg (−10.9 to −6.5) | −1.5 mm Hg (−3.4 to 0.4) |
 | Garlic, LDL of 130 mg/dL or less | +0.48 mg/dL (−7.83 to 8.79) | the same | the same |
 | Cocoa flavanols | −5.90 mg/dL (−10.47 to −1.32) | −4.00 mm Hg (−6.71 to −1.30) | −0.65 mm Hg (−2.13 to 0.84) |
@@ -480,8 +612,8 @@ isn't known.
 
 **Where the person starts.** A measured LDL already holds the effect of the items in use,
 so their middle effect is divided out first. That assumes that the person took them when
-it was measured. For a statin user measured at 70 mg/dL the model starts from 70 / 0.62 =
-113 mg/dL. A missing LDL takes the US average, 116 mg/dL, and the output says so. When it
+it was measured. For a statin user measured at 70 mg/dL the model starts from 70 / 0.609 =
+115 mg/dL. A missing LDL takes the US average, 116 mg/dL, and the output says so. When it
 isn't known whether the person has hypertension, each simulation draws it with the model's
 chance, once for all items.
 
@@ -537,11 +669,11 @@ different times, each year takes those that are in use then. These items take no
 the `cardiometabolic_support` overlap pool.
 
 **Beside other heart drugs** they add up in full. Aspirin, metformin, empagliflozin,
-semaglutide and omega-3 keep their hazard ratios, and nothing is taken off for risk that
-both kinds of item lower. That can count too much. A separate rough calculation, in which
-the other drug acts on vascular deaths alone, put it at under 0.1 day for aspirin beside
-a statin at age 40, and at up to about 3.5 days for semaglutide in a man of 65 at high
-risk.
+semaglutide and omega-3 keep their ratios for all deaths, and nothing is taken off for risk
+that both kinds of item lower. That can count too much. A separate rough calculation, in
+which the other drug acts on vascular deaths alone, put it at about 0.3 days for aspirin
+beside a statin at age 40 and 0.8 at 60, at about two thirds of that for omega-3, and at up to
+about 3.5 days for semaglutide in a man of 65 at high risk.
 
 **Uncertainty.** Ratios are drawn on the log scale, and falls on their own scale, so an
 uncertain effect can go either way. Items on the same slope share its draw. So an item
@@ -577,7 +709,7 @@ How far the total is off for one person, and which way, isn't known.
 - The shares of deaths are those of both sexes together.
 
 **Judgments.** These are ours and not from a source: the spread of the statin's LDL share
-(1.1 points come from the interval of the trials, the rest stands for differences between
+(1.0 points come from the interval of the trials, the rest stands for differences between
 people), the correction of the two garlic groups in a published table, the use of their
 limit of 130 mg/dL for a person, the lower of two levels when a measured LDL on garlic
 fits both (125 can be 124.5 or 133 without it), the magnesium dose rule (the trials showed
@@ -588,7 +720,7 @@ Sources: LDL slopes and rates of heart attacks,
 [CTT 2012](https://pmc.ncbi.nlm.nih.gov/articles/PMC3437972/) and its appendix
 (webfigures 3 and 8); pressure slopes,
 [BPLTTC 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8102467/), figure 3; statin,
-[Law 2003](https://pmc.ncbi.nlm.nih.gov/articles/PMC162260/), table 2,
+[Cochrane 2014](https://pmc.ncbi.nlm.nih.gov/articles/PMC6463960/), analysis 3.2,
 [CTT 2024](https://pubmed.ncbi.nlm.nih.gov/38554713/),
 [Benoit 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6557467/) and the
 [US label](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=325a5d0e-9a72-4015-9fcd-1655fb504cee);
@@ -608,13 +740,13 @@ vascular deaths, [CDC](https://data.cdc.gov/resource/ezfr-g6hf).
 
 ### Overlap Matrix
 
-When combining multiple interventions, some pairs share mechanisms and exhibit less-than-additive effects. The overlap factor represents the fraction of the second intervention's effect retained when the first is already applied:
+When combining multiple interventions, some pairs share mechanisms and exhibit less-than-additive effects. The overlap factor represents the fraction of the weaker intervention's effect retained when the stronger one is already applied:
 
 $$
 \log(\text{HR}_{\text{combined}}) = \log(\text{HR}_1) + \sum_{i=2}^{n} O_{1...i-1,i} \times \log(\text{HR}_i)
 $$
 
-where $O_{1...i-1,i} \in [0,1]$ is the cumulative overlap factor. It covers the earlier interventions that lower mortality. An intervention that raises mortality keeps its whole effect ($O = 1$).
+where $O_{1...i-1,i} \in [0,1]$ is the cumulative overlap factor. The interventions are taken from the strongest to the weakest, whatever order they are given in, and the factor covers the stronger ones that lower mortality. An intervention that raises mortality keeps its whole effect ($O = 1$).
 
 **Key overlap relationships**:
 
@@ -630,6 +762,33 @@ where $O_{1...i-1,i} \in [0,1]$ is the cumulative overlap factor. It covers the 
 For pairs not in the matrix, the default overlap factor is 1.0 (fully additive).
 
 The combined hazard ratio is capped at HR = 0.10 (maximum 90% mortality reduction).
+
+Each member's effect on deaths and each risk of a harm last for the years in which that member
+is taken. So finasteride's last for its 15 years, next to an item for life too. A lasting illness
+that began in those years, such as atrial fibrillation, goes on costing health after them. Once a
+member stops, overlap and the cap are those of the members who are left. A harm that several
+members set off together lasts while they're all taken.
+
+Two members that are products of one thing, such as the two omega-3 items, have one effect on
+deaths, and a stack counts it once. It also counts one of their doses, the higher one. Both have
+to be taken for the same years, and the model stops with an error if they aren't. Where the
+model adds up items' own values instead, it takes the second one's part off again, whether it
+is a gain or a loss.
+
+In a personal run, a part that several items share has the same value in a simulation whichever
+of them is taken. So cod liver oil changes no simulation beside the higher dose by more than
+rounding, unless it sets off a rule such as the one on bleeding. For this, both omega-3 items use
+the same random numbers. A simulation in which one has a high rhythm risk is then also one in
+which the other has it.
+
+**A chance of benefit or harm** is the share of simulations with a gain or a loss of more than a
+billionth of a quality-adjusted year, which is 0.03 seconds. Less than that counts as no change,
+be it the rounding of sums or an effect too small to matter. Every chance in the model goes by
+this one rule (`chance_of_gain` in `optiqal/simulate.py`). So does the search for the best bedtime
+stack: of two stacks that are worth the same by it, the cheaper one is better.
+
+The order of the members changes nothing: a share for other people or another dose is drawn by
+the item's name, and not by its place.
 
 ## Evidence Quality and Sources
 

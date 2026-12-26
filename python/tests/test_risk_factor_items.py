@@ -29,6 +29,8 @@ ITEMS = sorted(RISK_FACTOR_EFFECTS)
 STATIN, GARLIC, COCOA = "statin_5mg", "garlic_1200", "cocoa_flavanols_500"
 MAGNESIUM, CITRATE = "magnesium_200", "magnesium_citrate_150"
 DAYS = 365.25
+# What rosuvastatin 5 mg leaves of LDL: it takes off 39.12%.
+LEFT = 0.6088
 
 
 @pytest.fixture(autouse=True)
@@ -94,12 +96,12 @@ def risk_part(estimate):
 
 def test_a_statin_user_gets_the_same_value_as_a_non_user_with_the_ldl_behind_it(person):
     user = estimates_of(*person(taking=[STATIN], LDL=70.0), [STATIN, COCOA])
-    other = estimates_of(*person(LDL=70.0 / 0.62), [STATIN, COCOA])
+    other = estimates_of(*person(LDL=70.0 / LEFT), [STATIN, COCOA])
     for item_id in (STATIN, COCOA):
         np.testing.assert_allclose(
             user[item_id]["_total_draws"], other[item_id]["_total_draws"], atol=1e-13
         )
-    assert user[STATIN]["risk_factors"]["ldl_without_items"] == pytest.approx(70 / 0.62)
+    assert user[STATIN]["risk_factors"]["ldl_without_items"] == pytest.approx(70 / LEFT)
     assert user[STATIN]["risk_factors"]["items_in_use"] == [STATIN]
     # An item that isn't taken leaves the level as it is.
     at_70 = estimates_of(*person(LDL=70.0), [STATIN])[STATIN]
@@ -130,8 +132,8 @@ def test_the_texts_follow_the_profile_and_the_labs(person):
         specs = specs_of(context, baseline)
         return {i: specs[i].personalization for i in ITEMS}
 
-    now = texts(taking=[STATIN, GARLIC], LDL=62.0)
-    assert "was measured as 62 mg/dL. The model assumes that you took" in now[COCOA]
+    now = texts(taking=[STATIN, GARLIC], LDL=61.0)
+    assert "was measured as 61 mg/dL. The model assumes that you took" in now[COCOA]
     assert f"{CATALOG[GARLIC].name} and {CATALOG[STATIN].name} then" in now[COCOA] or (
         f"{CATALOG[STATIN].name} and {CATALOG[GARLIC].name} then" in now[COCOA]
     )
@@ -139,9 +141,7 @@ def test_the_texts_follow_the_profile_and_the_labs(person):
     # Magnesium does nothing to LDL.
     assert "The model assumes" not in texts(taking=[MAGNESIUM])[COCOA]
     alone = "By itself the item then lowers LDL by {} mg/dL"
-    assert (
-        f"{alone.format(37.8)} on average. That is from the LDL without" in now[STATIN]
-    )
+    assert f"{alone.format(39)} on average. That is from the LDL without" in now[STATIN]
     assert (
         "By itself the item then raises LDL by 0.5 mg/dL and lowers systolic pressure "
         "by 1.5 mm Hg on average. That is from the LDL without" in now[GARLIC]
@@ -329,6 +329,32 @@ def test_a_value_adds_up_from_its_parts(person):
         ), item_id
         lineage = estimate["qaly_lineage"]["components"]["heart_attacks"]
         assert lineage["qaly"] == pytest.approx(estimate["heart_attack_qaly"], abs=1e-4)
+
+
+def test_a_statin_users_ldl_can_cross_garlics_step(person):
+    """Garlic lowers an LDL above 130 mg/dL, and up to there it raises it a little.
+
+    80 on the statin is 131.4 without it, and 79 is 129.8. By hand, garlic is worth 3.95
+    days alone and 2.13 beside the statin above the step, and 0.96 and 0.81 below it.
+    """
+    for measured, untreated, alone, beside in (
+        (80.0, 131.4, 3.95, 2.13),
+        (79.0, 129.8, 0.96, 0.81),
+    ):
+        context, baseline = person(taking=[STATIN], LDL=measured)
+        specs = specs_of(context, baseline)
+        estimates = estimates_of(context, baseline, [STATIN, GARLIC])
+        known = estimates[GARLIC]["risk_factors"]
+        assert known["ldl_without_items"] == pytest.approx(untreated, abs=0.05)
+        both, statin, garlic = (
+            pgu.evaluate_protocol_state(ids, estimates, specs, context)[
+                "_total_qaly_raw"
+            ]
+            * DAYS
+            for ids in ([STATIN, GARLIC], [STATIN], [GARLIC])
+        )
+        assert garlic == pytest.approx(alone, rel=0.1)
+        assert both - statin == pytest.approx(beside, rel=0.1)
 
 
 # ---------------------------------------------------------------------------
@@ -650,12 +676,15 @@ def test_a_guessed_rule_keeps_its_spread_beside_the_shared_slopes(person):
     value, rows = evaluator.evaluate(ids)
     (rule,) = [row for row in rows if row["id"] == "bleeding_stack"]
     guess = guess_multipliers("rule:bleeding_stack", pgu.N_SIMULATIONS)
-    # All that has a spread: the two items' combined change, the statin's harms, the
-    # other two items in the order of their scores, and the rule.
+    # All that has a spread: the two items' combined change, the statin's harms, aspirin
+    # in the order of its score, EPA, and the rule.
     uncertain = (
         by_hand([STATIN, GARLIC], (context, specs, estimates), 130.0, 0.0)
         + in_order(statin_harm_draws(estimates)[0], STATIN)
-        + sum(in_order(estimates[i]["_total_draws"], i) for i in ids[2:])
+        + in_order(estimates[ids[2]]["_total_draws"], ids[2])
+        # The deaths and the rhythm risk that omega-3 products share have an order of
+        # their own, and nothing else in EPA has a spread.
+        + estimates[ids[3]]["_total_draws"]
         + rule["penalty_qaly"] * guess
     )
     state = pgu.evaluate_protocol_state(ids, estimates, specs, context)["_draws"]
@@ -668,6 +697,81 @@ def test_a_guessed_rule_keeps_its_spread_beside_the_shared_slopes(person):
     # that counts 67.5% because it has no source. A few in 100 die in that time.
     whole = 0.0008 * 0.05 * 0.675 * sum(1.03**-year for year in range(12))
     assert 0.96 * whole < -rule["penalty_qaly"] < whole
+
+
+def test_each_shared_part_counts_once_in_one_stack(person):
+    """Both omega-3 products, the statin and garlic, simulation by simulation.
+
+    Four things are shared: the change in LDL, which the statin and garlic make; the
+    deaths that either omega-3 product prevents; the rhythm risk of the lower dose, which
+    the higher one brings; and the bleeding rule.
+    """
+    low, high = "omega3_clo", "omega3_epa_2g"
+    ids = [STATIN, GARLIC, low, high]
+    context, baseline = person(LDL=150.0, considering=[*ITEMS, low, high])
+    specs = specs_of(context, baseline)
+    estimates = estimates_of(context, baseline, ids)
+    parts = {item_id: estimates[item_id]["_qaly_draws"] for item_id in ids}
+    for item_id in ids:
+        has_ldl_part = parts[item_id].risk_factor_gain is not None
+        assert has_ldl_part is (item_id in (STATIN, GARLIC))
+        assert bool(parts[item_id].shared_deaths) is not has_ldl_part
+    (deaths,) = parts[high].shared_deaths.values()
+    np.testing.assert_array_equal(deaths, *parts[low].shared_deaths.values())
+    (rhythm,) = parts[high].dose_band_charges.values()
+    assert deaths.mean() > 0 > rhythm.mean()
+
+    evaluator = _evaluator(ids, estimates, specs, context)
+    _, rows = evaluator.evaluate(ids)
+    rows = {row["id"]: row["penalty_qaly"] for row in rows}
+    guess = guess_multipliers("rule:bleeding_stack", pgu.N_SIMULATIONS)
+    expected = (
+        by_hand([STATIN, GARLIC], (context, specs, estimates), 150.0, 0.0)
+        + in_order(statin_harm_draws(estimates)[0], STATIN)
+        + deaths
+        + rhythm
+        + parts[low].rest
+        + parts[high].rest
+        + rows["bleeding_stack"] * guess
+    )
+    for order in (ids, ids[::-1]):
+        state = pgu.evaluate_protocol_state(order, estimates, specs, context)
+        draws = state["_draws"]
+        np.testing.assert_allclose(
+            draws - draws.mean(), expected - expected.mean(), rtol=0, atol=1e-13
+        )
+        # The overlap pools have the two omega-3 products alone, and what they bring
+        # besides those deaths.
+        _, pair = evaluator.evaluate([low, high])
+        pools = sum(
+            row["penalty_qaly"] for row in pair if not row["id"].startswith("shared:")
+        )
+        means = expected.mean() + rows["bleeding_stack"] * (1.0 - guess.mean())
+        assert draws.mean() == pytest.approx(means + pools, abs=1e-12)
+        assert state["_total_qaly_raw"] == pytest.approx(draws.mean(), abs=1e-12)
+        # The sleep plan adds up what each item has for itself, and then what they share.
+        by_parts = sum(np.mean(parts[i].own().net()) for i in order)
+        assert by_parts + evaluator.charged_qaly(order) == pytest.approx(
+            draws.mean(), abs=1e-12
+        )
+
+
+def test_the_statins_ratio_for_all_deaths_is_not_on_top(person, monkeypatch):
+    """The public catalog has one, and this path values its fall in LDL instead."""
+    context, baseline = person()
+
+    def draws():
+        return estimates_of(context, baseline, [STATIN])[STATIN]["_total_draws"]
+
+    before = draws()
+    assert CATALOG[STATIN].hr_observed < 1.0 and CATALOG[STATIN].deaths_study
+    other = replace(
+        CATALOG[STATIN], hr_observed=0.5, log_sd=0.4, study_of_others="Made up."
+    )
+    monkeypatch.setitem(CATALOG, STATIN, other)
+    np.testing.assert_array_equal(draws(), before)
+    # Nor could an item with an effect on deaths that it shares be one of these.
+    assert not [i for i in ITEMS if CATALOG[i].deaths_group]
 
 
 def test_kept_draws_can_not_be_changed_from_outside(stack):
@@ -689,22 +793,25 @@ def test_kept_draws_can_not_be_changed_from_outside(stack):
             parts = estimate["_qaly_draws"]
             in_parts = [parts.rest, parts.starting_charge, parts.risk_factor_gain]
             in_parts += parts.dose_band_charges.values()
+            in_parts += parts.shared_deaths.values()
             there = [draws for draws in in_parts if draws is not None]
             # What isn't LDL or pressure, and that part or a dose band. The start of the
-            # statin comes on top.
-            assert len(there) == (3 if estimate is estimates[STATIN] else 2)
+            # statin comes on top, and so do the deaths that EPA shares.
+            more = estimate is estimates[STATIN] or item_id == "omega3_epa_2g"
+            assert len(there) == (3 if more else 2)
             for draws in (kept, estimate["_total_draws"], *there):
                 with pytest.raises(ValueError, match="read-only"):
                     draws[0] = 0.0
                 with pytest.raises(ValueError, match="WRITEABLE"):
                     draws.setflags(write=True)
     # Another set of draws in the same estimate gets an order of its own.
-    other = estimates["omega3_epa_2g"]
-    pgu.latent_protocol_item_draws(other["id"], other)
-    changed = {**other, "_total_draws": 2 * other["_total_draws"]}
+    draws = np.random.default_rng(1).normal(size=pgu.N_SIMULATIONS)
+    other = {"_total_draws": draws}
+    pgu.latent_protocol_item_draws("aspirin_81mg", other)
+    changed = {**other, "_total_draws": 2 * draws}
     np.testing.assert_allclose(
-        pgu.latent_protocol_item_draws(other["id"], changed),
-        in_order(changed["_total_draws"], other["id"]),
+        pgu.latent_protocol_item_draws("aspirin_81mg", changed),
+        in_order(2 * draws, "aspirin_81mg"),
     )
 
 

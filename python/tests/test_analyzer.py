@@ -473,13 +473,15 @@ class TestAnalyze:
         assert alone["harm_qaly"] == rows[clo]["direct_harm_qaly"] < 0.0
         added, _ = decide("add", clo, [epa])
         assert added["harm_qaly"] == pytest.approx(0.0, abs=1e-12)
+        # Its effect on deaths is there already too, so only its quality of life is new.
+        assert added["mort_qaly"] == pytest.approx(0.0, abs=1e-12) != alone["mort_qaly"]
         assert added["total_qaly"] == pytest.approx(
-            alone["total_qaly"] - alone["harm_qaly"], abs=1e-12
+            alone["total_qaly"] - alone["harm_qaly"] - alone["mort_qaly"], abs=1e-12
         )
         assert added["net_value"] == pytest.approx(
             added["total_qaly"] * config.wtp - added["total_cost"]
         )
-        # Nor does one with a mortality effect of its own, which changes the charge.
+        # Nor does one with another effect on deaths, which counts and changes the charge.
         longer = Decision(type="add", item_id=clo, label=clo, override_hr=0.9)
         (row,) = analyze(
             config, current_stack=[epa], decisions=[longer], catalog_entries=entries
@@ -559,10 +561,10 @@ class TestAnalyze:
         for field in ("total_qaly", "p_benefit", "p_harm", "ci_low", "ci_high"):
             assert in_the_stack[field] == pytest.approx(alone[field], abs=1e-12), field
 
-    @pytest.mark.parametrize("effect", [0.0, 1e-25, -1e-25])
+    @pytest.mark.parametrize("effect", [0.0, 1e-25, -1e-25, 1e-6, -1e-6])
     @pytest.mark.parametrize("kind", ["add", "drop"])
     def test_the_sign_of_an_effect_beside_a_covered_harm(self, config, kind, effect):
-        """No effect is no chance of any, and the smallest effect counts in full.
+        """The smallest effect counts in full, but isn't a chance of benefit or harm.
 
         The stack also sets off a rule that the item has no part in. Its loss is far
         larger than the effect, so adding it and taking it off would hide the sign.
@@ -578,7 +580,9 @@ class TestAnalyze:
         )
         (row,) = result.decisions
         change = -effect if kind == "drop" else effect
-        assert (row["p_benefit"], row["p_harm"]) == (change > 0, change < 0)
+        counts = abs(change) > 1e-9
+        assert row["p_benefit"] == (counts and change > 0)
+        assert row["p_harm"] == (counts and change < 0)
         assert np.sign(row["total_qaly"]) == np.sign(change)
 
     def test_a_higher_dose_adds_its_draws_less_the_lower_ones(self, config):

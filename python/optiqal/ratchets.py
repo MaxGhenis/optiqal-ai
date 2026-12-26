@@ -14,7 +14,7 @@ import json
 import math
 import re
 import unicodedata
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -32,7 +32,6 @@ from .confounding import CATEGORY_PRIORS, STUDY_QUALITY_SHRINKAGE
 from .evidence import (
     DEFAULT_FIXTURE_PATH,
     DEFAULT_STUDIES_PATH,
-    RATIO_ESTIMATE_TYPES,
     SUPPORTING_ROLES,
     EvidenceValidationError,
     StudyRow,
@@ -41,6 +40,7 @@ from .evidence import (
     normalize_pmid,
 )
 from .intervention import INTERVENTIONS_DIR
+from .study_differences import differing_studies, study_differences
 
 RATCHET_FILENAMES = (
     "known_unsourced_claims.yaml",
@@ -104,11 +104,24 @@ DEFAULT_REFERENCES_PATH = REPOSITORY_ROOT / "docs" / "references.bib"
 
 @dataclass(frozen=True, order=True)
 class RatchetEntry:
-    """One stable item of visible evidence or judgment debt."""
+    """One stable item of visible evidence or judgment debt.
+
+    ``differences`` is for an item whose ratio of deaths isn't that of a study it cites:
+    both numbers and the reason, for each such study (``study_differences``).
+    """
 
     id: str
     reason: str
     since: str
+    differences: tuple[Mapping[str, Any], ...] = field(default=(), compare=False)
+
+    def payload(self) -> dict[str, Any]:
+        """The entry as the snapshot has it, without an empty ``differences``."""
+        row = asdict(self)
+        row["differences"] = [dict(difference) for difference in self.differences]
+        return (
+            row if self.differences else {k: row[k] for k in ("id", "reason", "since")}
+        )
 
     def __post_init__(self) -> None:
         if not self.id.strip():
@@ -217,7 +230,7 @@ def write_unsourced_harm_ratchet(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         yaml.safe_dump(
-            [asdict(entry) for entry in written],
+            [entry.payload() for entry in written],
             allow_unicode=True,
             sort_keys=False,
             width=100,
@@ -990,32 +1003,20 @@ def find_typed_value_mismatches(
     catalog: Mapping[str, CatalogEntry] | None = None,
     studies: Iterable[StudyRow] | None = None,
 ) -> dict[str, tuple[StudyRow, ...]]:
-    """Return linked ratio estimates differing from the typed HR by over 1%.
+    """Return linked ratio estimates that differ from the typed HR at two decimals.
 
     A role or endpoint mismatch does not erase the judgment: if a catalog claim
-    links a ratio row, PR G must explicitly adjudicate why its typed HR differs.
-    Non-ratio estimates remain incomparable to a hazard ratio and are skipped.
+    links a ratio row, ``study_differences.WHY_IT_DIFFERS`` must say why its typed
+    HR differs. Non-ratio estimates remain incomparable to a hazard ratio and are
+    skipped.
     """
     live_catalog = CATALOG if catalog is None else catalog
     studies_by_id = {row.id: row for row in _verified_studies(studies)}
-    mismatches: dict[str, tuple[StudyRow, ...]] = {}
-    for item_id, entry in live_catalog.items():
-        differing: list[StudyRow] = []
-        for study_id in entry.study_ids:
-            row = studies_by_id.get(study_id)
-            if row is None or row.estimate.type not in RATIO_ESTIMATE_TYPES:
-                continue
-            typed = entry.hr_observed
-            difference = (
-                abs(row.estimate.value - typed)
-                if typed == 0
-                else abs(row.estimate.value / typed - 1.0)
-            )
-            if difference > 0.01:
-                differing.append(row)
-        if differing:
-            mismatches[item_id] = tuple(differing)
-    return mismatches
+    return {
+        item_id: tuple(differing)
+        for item_id, entry in live_catalog.items()
+        if (differing := differing_studies(entry, studies_by_id))
+    }
 
 
 def generate_known_judgment_atoms(
@@ -1026,9 +1027,15 @@ def generate_known_judgment_atoms(
     overlap_matrix: Mapping[tuple[str, str], float] | None = None,
     study_quality_shrinkage: Mapping[str, float] | None = None,
     evidence_effect_multipliers: Mapping[str, float] | None = None,
+    difference_reasons: Mapping[tuple[str, str], str] | None = None,
     since: str | date | datetime | None = None,
 ) -> list[RatchetEntry]:
-    """List every live hand-set prior, overlap, retention, and multiplier."""
+    """List every live hand-set prior, overlap, retention, and multiplier.
+
+    And every item whose ratio of deaths isn't that of a study it cites, with the
+    reason. Without one, or with a claim that no reason excuses, there is no list
+    (``study_differences.study_differences``).
+    """
     live_catalog = CATALOG if catalog is None else catalog
     priors = CATEGORY_PRIORS if category_priors is None else category_priors
     overlaps = OVERLAP_MATRIX if overlap_matrix is None else overlap_matrix
@@ -1067,12 +1074,30 @@ def generate_known_judgment_atoms(
         reasons[f"evidence_effect_multiplier:{quality}"] = (
             f"EVIDENCE_EFFECT_MULTIPLIERS value is hand-set to {value:g}"
         )
-    for item_id in find_typed_value_mismatches(live_catalog, studies):
-        reasons[f"catalog:{item_id}:typed_value_differs"] = (
-            "typed value differs from study row"
+    differences = {
+        f"catalog:{item_id}:typed_value_differs": rows
+        for item_id, rows in study_differences(
+            live_catalog, _verified_studies(studies), difference_reasons
+        ).items()
+    }
+    for item_id, entry in live_catalog.items():
+        if others := getattr(entry, "study_of_others", None):
+            reasons[f"catalog:{item_id}:study_of_others"] = (
+                f"only a share of 0 to 1 of {entry.deaths_study} counts: {others}"
+            )
+    for entry_id, rows in differences.items():
+        reasons[entry_id] = (
+            f"the item's ratio of deaths ({rows[0].model:g}) isn't that of "
+            f"{len(rows)} cited {'study' if len(rows) == 1 else 'studies'}"
         )
 
-    return _entries(reasons, since)
+    return [
+        replace(
+            entry,
+            differences=tuple(row.payload() for row in differences.get(entry.id, ())),
+        )
+        for entry in _entries(reasons, since)
+    ]
 
 
 def generate_ratchets(
@@ -1107,7 +1132,7 @@ def read_ratchet(path: str | Path) -> list[RatchetEntry]:
             raise ValueError(
                 f"{path}: ratchet row {index} is missing fields {sorted(missing)}"
             )
-        extra = set(raw) - {"id", "reason", "since"}
+        extra = set(raw) - {"id", "reason", "since", "differences"}
         if extra:
             raise ValueError(
                 f"{path}: ratchet row {index} has unknown fields {sorted(extra)}"
@@ -1117,7 +1142,15 @@ def read_ratchet(path: str | Path) -> list[RatchetEntry]:
         if not isinstance(entry_id, str) or not isinstance(reason, str):
             raise ValueError(f"{path}: ratchet row {index} needs string id and reason")
         since = _iso_date(raw.get("since"))
-        entry = RatchetEntry(id=entry_id, reason=reason, since=since)
+        differences = raw.get("differences") or []
+        if not isinstance(differences, list) or not all(
+            isinstance(row, Mapping) and str(row.get("reason") or "").strip()
+            for row in differences
+        ):
+            raise ValueError(f"{path}: every difference of {entry_id!r} needs a reason")
+        entry = RatchetEntry(
+            id=entry_id, reason=reason, since=since, differences=tuple(differences)
+        )
         if entry.id in seen:
             raise ValueError(f"{path}: duplicate ratchet id {entry.id!r}")
         seen.add(entry.id)
@@ -1145,7 +1178,7 @@ def write_ratchets(
         ]
         entries.sort()
         payload = yaml.safe_dump(
-            [asdict(entry) for entry in entries],
+            [entry.payload() for entry in entries],
             allow_unicode=True,
             sort_keys=False,
             width=100,

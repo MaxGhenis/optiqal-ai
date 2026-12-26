@@ -61,6 +61,9 @@
 - id: catalog:apap_nightly:pmid:30736887
   reason: 'catalog citation has no abstract-supported study row: 30736887'
   since: '2026-09-04'
+- id: catalog:aspirin_81mg:pmid:41043446
+  reason: 'catalog citation has no abstract-supported study row: 41043446'
+  since: '2026-12-25'
 - id: catalog:bpc157_cycle:pmid:40756949
   reason: 'catalog citation has no abstract-supported study row: 40756949'
   since: '2026-09-04'

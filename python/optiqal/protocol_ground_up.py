@@ -47,7 +47,7 @@ from .catalog import (
     InsuranceContext,
     public_display_category,
 )
-from .confounding import CATEGORY_PRIORS, ConfoundingPrior
+from .confounding import CATEGORY_PRIORS, SAME_EFFECT_AS, ConfoundingPrior
 from .harm_annotations import (
     UNSOURCED_HARM_GUARD,
     guarded_harm_effects,
@@ -109,6 +109,8 @@ from .self_report import (
 )
 from .simulate import (
     QalyDraws,
+    chance_of_gain,
+    chance_of_loss,
     simulate_qaly_profile_vectorized,
     stable_random_seed,
 )
@@ -516,7 +518,7 @@ def _apply_protocol_confounding_priors(
     """Fill shipped protocol priors without overriding explicit caller values."""
     resolved: dict[str, StackSpec] = {}
     for item_id, spec in specs.items():
-        prior = PROTOCOL_CONFOUNDING_PRIORS.get(item_id)
+        prior = PROTOCOL_CONFOUNDING_PRIORS.get(SAME_EFFECT_AS.get(item_id, item_id))
         if prior is None:
             resolved[item_id] = spec
             continue
@@ -667,7 +669,13 @@ def resolve_stack_spec(
     """Resolve a sparse StackSpec against the canonical catalog when available."""
     base_entry = base_entry or CATALOG.get(spec.item_id)
     fallback_notes = base_entry.notes if base_entry is not None else ""
-    fallback_sources = tuple(base_entry.sources) if base_entry is not None else ()
+    sources = tuple(base_entry.sources) if base_entry is not None else ()
+    if spec.sources is not None:
+        # The study behind a ratio of deaths is among the catalog's sources, so they stay.
+        # An item valued by its risk factors has no such ratio.
+        carried = base_entry is not None and base_entry.deaths_study is not None
+        kept = sources if carried and spec.risk_factors is None else ()
+        sources = tuple(dict.fromkeys((*kept, *spec.sources)))
     if spec.risk_factors is not None and spec.observed_hr != 1.0:
         raise ValueError(
             f"StackSpec {spec.item_id} is valued by its risk factors, so it can't "
@@ -726,7 +734,7 @@ def resolve_stack_spec(
         if spec.personalization is None
         else spec.personalization,
         rationale=fallback_notes if spec.rationale is None else spec.rationale,
-        sources=fallback_sources if spec.sources is None else tuple(spec.sources),
+        sources=sources,
         general_qol_utility_weight_ids=(
             ()
             if spec.general_qol_utility_weight_ids is None
@@ -791,6 +799,9 @@ def apply_spec_to_catalog_entry(
         qol_years=resolved.qol_years,
         qol_penalty_annual=resolved.qol_penalty_annual,
         at_own_dose=True,
+        study_of_others=(
+            base_entry.study_of_others if spec.observed_hr is None else None
+        ),
         exclusive_group=exclusive_group(base_entry),
         has_direct_mortality_effect=(
             (
@@ -804,6 +815,24 @@ def apply_spec_to_catalog_entry(
         notes=resolved.rationale or base_entry.notes,
         sources=list(resolved.sources or base_entry.sources),
     )
+
+
+def omega3_deaths_scale(cardio_need: float) -> float:
+    """How far the omega-3 trials' ratio of deaths holds at this need, for any product."""
+    return 0.20 + 0.80 * cardio_need
+
+
+def scaled_deaths(item_id: str, scale: float) -> dict[str, float]:
+    """The catalog's ratio of deaths and its spread, for a person's own need.
+
+    The scale is the personal run's answer to how far the trials hold for this person,
+    so ``CatalogEntry.study_of_others`` doesn't count again.
+    """
+    entry = CATALOG[item_id]
+    return {
+        "observed_hr": math.exp(math.log(entry.hr_observed) * scale),
+        "log_sd": entry.log_sd * scale,
+    }
 
 
 def clamp(value: float, lo: float, hi: float) -> float:
@@ -824,22 +853,29 @@ def _float_or_none(value: Any) -> float | None:
 
 # Stands in for a lab nobody measured. LDL is the mean and triglycerides the
 # geometric mean of US adults, 2007-2010 (Carroll et al. 2012, JAMA, PMID
-# 23073951). Judgment: the
-# others take the level from which the model sees nothing to correct. Vitamin D
-# is then replete, which leaves the item 5% of its effect.
+# 23073951). Judgment: the others take the level from which the model sees nothing to
+# correct. Nothing stands in for a level of vitamin D (``vitamin_d_need``).
 REFERENCE_LABS: dict[str, float] = {
     "LDL": 116.0,
     "Triglycerides": 110.0,
-    "Vitamin D": 30.0,
     "eGFR": 80.0,
     "Creatinine": 1.1,
 }
+# In ng/mL. Judgment: from here up, the item keeps 5% of its effect.
+REPLETE_VITAMIN_D = 30.0
 
 
 def lab_or_reference(labs: Mapping[str, Any], name: str) -> float:
     """The measured lab, or ``REFERENCE_LABS`` when it is missing."""
     value = labs.get(name)
     return REFERENCE_LABS[name] if value is None else float(value)
+
+
+def lipid_need(labs: Mapping[str, Any]) -> float:
+    """How far LDL and triglycerides are above the levels with nothing to correct, 0 to 1."""
+    ldl = clamp((lab_or_reference(labs, "LDL") - 50.0) / 70.0, 0.0, 1.0)
+    fats = clamp((lab_or_reference(labs, "Triglycerides") - 100.0) / 150.0, 0.0, 1.0)
+    return clamp(0.6 * ldl + 0.4 * fats, 0.0, 1.0)
 
 
 def render_lab_line(baseline: Mapping[str, Any]) -> str:
@@ -876,14 +912,38 @@ def lipid_need_text(labs: Mapping[str, Any]) -> str:
     return "your lipid need"
 
 
+def vitamin_d_need(labs: Mapping[str, Any]) -> float | None:
+    """How far a measured level is below replete, from 0 to 1. None without a level.
+
+    A level that nobody measured isn't a level without a need.
+    """
+    level = labs.get("Vitamin D")
+    if level is None:
+        return None
+    return clamp((REPLETE_VITAMIN_D - float(level)) / 20.0, 0.0, 1.0)
+
+
+def vitamin_d_deaths(need: float | None) -> dict[str, float]:
+    """The ratio of deaths by the person's need, or the catalog's own without a level.
+
+    The catalog's counts in part, because the trials' people had all kinds of levels
+    (``CatalogEntry.study_of_others``).
+    """
+    if need is None:
+        return {}
+    return scaled_deaths("vitamin_d_2000", 0.05 + 0.95 * need)
+
+
 def vitamin_d_personalization(labs: Mapping[str, Any]) -> str:
     level = labs.get("Vitamin D")
     if level is None:
         return (
-            "Almost fully downweighted because no 25(OH)D level is on record, so "
-            "nothing shows a deficiency to correct."
+            "No 25(OH)D level is on record. So the item keeps the ratio of deaths of 15 "
+            "pooled trials, 0.96 (0.92 to 1.00), and only a share of it counts, drawn evenly "
+            "from 0 to 1, because the effect may depend on the level. With a measured "
+            "level, the estimate goes by that."
         )
-    if float(level) >= REFERENCE_LABS["Vitamin D"]:
+    if float(level) >= REPLETE_VITAMIN_D:
         return (
             f"Almost fully downweighted because your latest 25(OH)D is {level} "
             "ng/mL, already in a replete range."
@@ -1906,23 +1966,28 @@ def rank_preserving_latent_draws(
     return reordered
 
 
-def in_latent_order_beside_risk_factors(item_id: str, draws: QalyDraws) -> QalyDraws:
-    """The draws of a cholesterol or blood-pressure item, paired with the other items'.
+def in_latent_order_beside_shared_parts(item_id: str, draws: QalyDraws) -> QalyDraws:
+    """The draws of an item that shares parts with others, paired with the other items'.
 
-    What it gains through LDL or pressure stays in the order of its simulations, because
-    the items share the slopes there. The item's score orders the rest, as it orders all
-    of any other item. One order moves every other part, so a harm stays the size it was
-    drawn with. The estimate itself is made of these draws, and nothing orders them again.
+    A shared part keeps the order of its simulations, whoever takes the item and whatever
+    is taken with it: what a gain through LDL or pressure, an effect on deaths or a dose
+    band is in a simulation goes by its own random numbers, and not by the item. The
+    item's score orders the rest, as it orders all of any other item. One order moves
+    everything in the rest, so a harm stays the size it was drawn with. The estimate
+    itself is made of these draws, and nothing orders them again.
     """
-    others = draws.without_risk_factors()
-    simulation = np.empty(len(others.rest), dtype=int)
+    own = draws.own()
+    simulation = np.empty(len(own.rest), dtype=int)
     simulation[np.argsort(latent_protocol_item_score(item_id), kind="mergesort")] = (
-        np.argsort(others.net(), kind="mergesort")
+        np.argsort(own.net(), kind="mergesort")
     )
-    return replace(
-        others.each(lambda part: part[simulation]),
-        risk_factor_gain=draws.risk_factor_gain,
-    )
+    own = own.each(lambda part: part[simulation])
+    return replace(draws, rest=own.rest, starting_charge=own.starting_charge)
+
+
+def _is_in_order(estimate: Mapping[str, Any]) -> bool:
+    """Whether the estimate's draws were paired when it was made. No mode changes that."""
+    return "_qaly_draws" in estimate and estimate["_qaly_draws"].has_shared_parts
 
 
 def latent_protocol_item_draws(
@@ -1930,26 +1995,16 @@ def latent_protocol_item_draws(
     estimate: dict[str, Any],
     *,
     legacy_entry: CatalogEntry | None = None,
-    covered_shares: Mapping[str, float] | None = None,
 ) -> np.ndarray:
     """Pair draws, keeping the restored legacy tag ordering in its own cache.
 
-    ``covered_shares`` is what the rest of the stack covers of the item's dose-band
-    charges. The item is then paired by the draws that are left. Kept draws can't be
-    changed, and are used again only for the draws and the order they were made from.
-
-    An item with ``risk_factors`` was put in its order when it was estimated
-    (``in_latent_order_beside_risk_factors``). That one order holds in either mode.
+    Kept draws can't be changed, and are used again only for the draws and the order they
+    were made from. An item that shares parts with others was put in its order when it was
+    estimated (``in_latent_order_beside_shared_parts``). That one order holds in either
+    mode.
     """
-    if estimate.get("risk_factors"):
-        if covered_shares:
-            return estimate["_qaly_draws"].net(covered_shares)
+    if _is_in_order(estimate):
         return estimate["_total_draws"].view()
-    if covered_shares:
-        return rank_preserving_latent_draws(
-            estimate["_qaly_draws"].net(covered_shares),
-            latent_protocol_item_score(item_id, entry=legacy_entry),
-        )
     # Synthetic callers may supply already-paired arrays without standalone
     # draws. Preserve their existing contract in either overlap mode.
     if "_total_draws" not in estimate and "_latent_total_draws" in estimate:
@@ -1982,18 +2037,15 @@ def item_draws_in_state(
     estimate: dict[str, Any],
     *,
     legacy_entry: CatalogEntry | None = None,
-    covered_shares: Mapping[str, float] | None = None,
 ) -> np.ndarray:
     """What an item brings to a state by itself.
 
-    Its part through LDL or blood pressure isn't in that. A state counts that part once
-    for all its items (``ProtocolInteractionEvaluator.shared_draws``).
+    The parts that it shares with others aren't in that. A state counts those once for all
+    its items (``ProtocolInteractionEvaluator.shared_draws``).
     """
-    if estimate.get("risk_factors"):
-        return estimate["_qaly_draws"].without_risk_factors().net(covered_shares)
-    return latent_protocol_item_draws(
-        item_id, estimate, legacy_entry=legacy_entry, covered_shares=covered_shares
-    )
+    if _is_in_order(estimate):
+        return estimate["_qaly_draws"].own().net()
+    return latent_protocol_item_draws(item_id, estimate, legacy_entry=legacy_entry)
 
 
 def _listed_protocol_entries(path: Path) -> dict[str, dict[str, Any]]:
@@ -3194,13 +3246,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     sleep_quality_gap = sleep_estimate.component_burdens["quality"]
     waso_gap = sleep_estimate.component_burdens["continuity"]
     sleep_burden_annual_qaly = sleep_estimate.annual_qaly_loss
-    cardio_need = clamp(
-        0.6 * clamp((lab_or_reference(labs, "LDL") - 50.0) / 70.0, 0.0, 1.0)
-        + 0.4
-        * clamp((lab_or_reference(labs, "Triglycerides") - 100.0) / 150.0, 0.0, 1.0),
-        0.0,
-        1.0,
-    )
+    cardio_need = lipid_need(labs)
     high_strain_share = float(training["high_strain_share"] or 0.0)
     very_high_strain_share = float(training["very_high_strain_share"] or 0.0)
     avg_rhr, avg_hrv = training["avg_rhr"], training["avg_hrv"]
@@ -3227,9 +3273,6 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     )
     interval_dose = ex.resolve_interval_dose(
         context.self_reported_routine, exercise_baseline
-    )
-    vitamin_d_need = clamp(
-        (30.0 - lab_or_reference(labs, "Vitamin D")) / 20.0, 0.0, 1.0
     )
     kidney_caution = clamp(
         max(
@@ -3335,7 +3378,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "structured_intensity_headroom": round(structured_intensity_headroom, 3),
             "fitness_signal": round(fitness_signal, 3),
             "hiit_headroom": round(hiit_headroom, 3),
-            "vitamin_d_need": round(vitamin_d_need, 3),
+            "vitamin_d_need": _round_or_none(vitamin_d_need(labs), 3),
             "kidney_caution": round(kidney_caution, 3),
         },
     }
@@ -3511,12 +3554,10 @@ def build_specs(
     context = resolve_protocol_context(context)
     sleep_need = baseline["derived"]["sleep_need"]
     cardio_need = baseline["derived"]["cardio_need"]
-    vitamin_d_need = baseline["derived"]["vitamin_d_need"]
     kidney_caution = baseline["derived"]["kidney_caution"]
 
     sleep_multiplier = 0.75 + 0.5 * sleep_need
     cardio_multiplier = 0.20 + 0.80 * cardio_need
-    vitamin_d_multiplier = 0.05 + 0.95 * vitamin_d_need
     eye_multiplier = 0.20
     joint_multiplier = 0.30
     fatigue_multiplier = 0.45
@@ -3558,12 +3599,9 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/34775577/",
                 ),
             ),
+            # What the hair is worth, the years and the ratio of deaths are the catalog's.
             "finasteride_1.25mg": StackSpec(
                 item_id="finasteride_1.25mg",
-                observed_hr=1.0,
-                log_sd=0.03,
-                qol_annual=0.0024,
-                qol_years=15,
                 general_qol_utility_weight_ids=HAIR_QOL,
                 general_qol_lineage_note=(
                     "Hair-preservation utility is mapped from mild alopecia health-state utilities; "
@@ -3572,12 +3610,15 @@ def build_specs(
                 low_qaly=-0.01,
                 high_qaly=0.06,
                 personalization=(
-                    "Modeled almost entirely as quality of life: the value of keeping hair, less the "
-                    f"risk of sexual side effects. {FINASTERIDE_NOTE}"
+                    "It has three parts: the value of keeping hair, the risk of sexual side "
+                    "effects, and the ratio of deaths of the largest trial, 1.02 (0.97 to 1.08), "
+                    "of which only a share counts. The deaths weigh more with age: for a man of 60 "
+                    "they take back about two thirds of what the hair is worth. "
+                    f"{FINASTERIDE_NOTE}"
                 ),
                 rationale=(
-                    "Hair-loss treatment has meaningful psychosocial value for some men, but very little "
-                    "credible mortality effect."
+                    "Hair-loss treatment has meaningful psychosocial value for some men. No trial "
+                    "shows that it prevents deaths."
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/21806672/",
@@ -3847,15 +3888,15 @@ def build_specs(
             ),
             "omega3_clo": StackSpec(
                 item_id="omega3_clo",
-                observed_hr=math.exp(math.log(0.97) * cardio_multiplier),
-                log_sd=0.08,
+                **scaled_deaths("omega3_clo", omega3_deaths_scale(cardio_need)),
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=0.0,
                 high_qaly=0.015,
                 personalization=(
-                    "Strongly downweighted because this is a low dose, and scaled by "
-                    f"{lipid_need_text(baseline['labs'])}."
+                    "The ratio of deaths of 14 pooled trials, 0.98 (0.95 to 1.02), scaled down by "
+                    f"{lipid_need_text(baseline['labs'])}. Another omega-3 product has the same "
+                    "effect, and the two count once together."
                 ),
                 rationale=(
                     "The marginal benefit of low-dose cod liver oil looks small at your baseline risk."
@@ -3929,8 +3970,7 @@ def build_specs(
             ),
             "vitamin_d_2000": StackSpec(
                 item_id="vitamin_d_2000",
-                observed_hr=math.exp(math.log(0.94) * vitamin_d_multiplier),
-                log_sd=0.08,
+                **vitamin_d_deaths(baseline["derived"]["vitamin_d_need"]),
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=-0.02,
@@ -4616,7 +4656,7 @@ def build_additional_specs(
                     + new_diabetes_text(person)
                 ),
                 rationale=(
-                    "Rosuvastatin 5 mg lowers LDL cholesterol by 38%. In 27 statin trials "
+                    "Rosuvastatin 5 mg lowers LDL cholesterol by 39%. In 27 statin trials "
                     "together each mmol/L (39 mg/dL) less meant 15% fewer vascular deaths in "
                     "people without vascular disease, and fewer heart attacks. The estimate "
                     "takes that rate, and not the result of any one trial. It charges the "
@@ -4627,6 +4667,8 @@ def build_additional_specs(
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/22607822/",
+                    # The fall in LDL: Cochrane 2014, and Law 2003 as a check.
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC6463960/",
                     "https://pmc.ncbi.nlm.nih.gov/articles/PMC162260/",
                     "https://pubmed.ncbi.nlm.nih.gov/38554713/",
                     "https://pmc.ncbi.nlm.nih.gov/articles/PMC6557467/",
@@ -4667,15 +4709,16 @@ def build_additional_specs(
             ),
             "aspirin_81mg": make_spec(
                 "aspirin_81mg",
-                observed_hr=math.exp(math.log(0.985) * (0.20 + 0.40 * cardio_need)),
-                log_sd=0.08,
+                # The ratio of deaths is the catalog's.
                 qol_annual=0.0,
                 qol_years=12,
                 low_qaly=-0.03,
                 high_qaly=0.01,
-                personalization="The bleeding downside transports to low-risk adults better than the net-prevention upside does.",
                 rationale="Low-dose aspirin is now mostly a narrow-risk tool, not a generic prevention default.",
-                sources=("https://pubmed.ncbi.nlm.nih.gov/30221597/",),
+                sources=(
+                    # The bleeds.
+                    "https://pubmed.ncbi.nlm.nih.gov/30221597/",
+                ),
             ),
             "semaglutide": semaglutide_spec,
             "rapamycin_5mg_wk": make_spec(
@@ -4774,15 +4817,15 @@ def build_additional_specs(
             ),
             "omega3_epa_2g": make_spec(
                 "omega3_epa_2g",
-                observed_hr=math.exp(math.log(0.97) * (0.25 + 0.60 * cardio_need)),
-                log_sd=0.09,
+                **scaled_deaths("omega3_epa_2g", omega3_deaths_scale(cardio_need)),
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=-0.002,
                 high_qaly=0.02,
                 personalization=(
-                    f"Scaled by {lipid_need_text(baseline['labs'])}, and sharply trimmed because "
-                    "the trials of high doses disagree."
+                    "The same effect on deaths as cod liver oil, because a higher dose hasn't been "
+                    "shown to prevent more: 0.98 (0.95 to 1.02) in 14 pooled trials, scaled down by "
+                    f"{lipid_need_text(baseline['labs'])}. Next to cod liver oil it adds none."
                 ),
                 rationale="Some cardiometabolic plausibility remains, but the incremental value for a healthy adult is modest.",
                 # Trials behind the claim: REDUCE-IT (4 g pure EPA vs mineral
@@ -4790,12 +4833,8 @@ def build_additional_specs(
                 # VITAL (1 g, HR 0.92), Cochrane 2020 (all-cause RR 0.97), and
                 # Gencer 2021 (AF HR 1.49 above 1 g/d).
                 sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/30415628/",
                     "https://pubmed.ncbi.nlm.nih.gov/33190147/",
-                    "https://pubmed.ncbi.nlm.nih.gov/30415637/",
-                    "https://pubmed.ncbi.nlm.nih.gov/32114706/",
                     "https://pubmed.ncbi.nlm.nih.gov/34612056/",
-                    "https://www.amazon.com/dp/B07DX89ZHN",
                 ),
             ),
             "taurine_500_topup": make_spec(
@@ -5573,8 +5612,16 @@ def simulate_structured_qaly(
         name=resolved.item_id,
         category="medical",
         mortality=(
-            MortalityEffect(hazard_ratio=hazard_ratio)
+            MortalityEffect(
+                hazard_ratio=hazard_ratio,
+                # It goes with the catalog's own ratio.
+                carry_over=(
+                    catalog_entry.carry_over() if spec.observed_hr is None else None
+                ),
+                group=catalog_entry.deaths_group,
+            )
             if plan is None
+            # In place of the catalog's ratio of all deaths, and not beside it.
             else plan.mortality(N_SIMULATIONS)
         ),
         heart_attacks=None if plan is None else plan.heart_attacks(N_SIMULATIONS),
@@ -5618,7 +5665,9 @@ def simulate_structured_qaly(
         active_interaction_tags=active_interaction_tags,
         active_years=resolved.qol_years,
         random_state=(
-            stable_random_seed(item_id, "structured_qaly")
+            # Items that share one effect on deaths have the same draws of it. Their dose
+            # bands go by the same random numbers too: a high risk in one is one in all.
+            stable_random_seed(catalog_entry.deaths_group or item_id, "structured_qaly")
             if plan is None
             else RISK_FACTOR_SEED
         ),
@@ -5998,14 +6047,13 @@ def estimate_item(
             )
         # As a stack works it out, so that it is the same number in both.
         member = Member(item["id"], plan.effect, resolved.qol_years)
-        qaly_draws = in_latent_order_beside_risk_factors(
-            item["id"],
-            replace(qaly_draws, risk_factor_gain=risk_draws([member], setting)),
-        )
+        qaly_draws = replace(qaly_draws, risk_factor_gain=risk_draws([member], setting))
+    if qaly_draws.has_shared_parts:
+        qaly_draws = in_latent_order_beside_shared_parts(item["id"], qaly_draws)
     total_draws = qaly_draws.net()
     total_qaly = float(np.mean(total_draws))
-    p_benefit = float(np.mean(total_draws > 0))
-    p_harm = float(np.mean(total_draws < 0))
+    p_benefit = chance_of_gain(total_draws)
+    p_harm = chance_of_loss(total_draws)
     sticker_input, shared_product, price_is_estimate = item_price(
         item["id"], item.get("annual_cost"), baseline
     )
@@ -6311,7 +6359,6 @@ def evaluate_protocol_state(
         QALY_DISCOUNT_RATE,
         context.overlap_mode,
     )
-    covered_shares = interactions.covered_dose_shares(sorted_ids)
     draws = np.zeros(N_SIMULATIONS)
     additive_qaly = 0.0
     uncharged_start_qaly = 0.0
@@ -6321,7 +6368,6 @@ def evaluate_protocol_state(
             item_id,
             estimate,
             legacy_entry=interactions.legacy_entry(item_id),
-            covered_shares=covered_shares.get(item_id),
         )
         additive_qaly += float(
             estimate.get("_standalone_total_qaly", estimate["total_qaly"])
@@ -6348,7 +6394,7 @@ def evaluate_protocol_state(
         "shared_product_costs": {
             name: round(cost, 2) for name, cost in sorted(product_costs.items())
         },
-        "p_positive": round(float(np.mean(state_draws > 0)), 4),
+        "p_positive": round(chance_of_gain(state_draws), 4),
         "interaction_details": interaction_details,
         "draw_model": "paired_latent_rank_copula",
         "overlap_mode": context.overlap_mode,
@@ -6580,7 +6626,7 @@ def build_state_marginal_decision_table(
                 round(float(np.percentile(delta_draws, 10)), 4),
                 round(float(np.percentile(delta_draws, 90)), 4),
             ],
-            "p_positive": round(float(np.mean(delta_draws > 0)), 4),
+            "p_positive": round(chance_of_gain(delta_draws), 4),
             "delta_cost": round(delta_cost, 2),
             "price_is_estimate": any(
                 estimates_by_id[changed].get("price_is_estimate", False)
@@ -6845,7 +6891,7 @@ def build_optimizer_step(
         "drop_names": [estimates_by_id[item_id]["name"] for item_id in actions["drop"]],
         "delta_qaly": round(delta_qaly, 4),
         "delta_days": round(delta_qaly * 365.25, 1),
-        "p_positive": round(float(np.mean(delta_draws > 0)), 4),
+        "p_positive": round(chance_of_gain(delta_draws), 4),
         "delta_cost": round(delta_cost, 2),
         "cost_per_qaly": marginal_cost_per_qaly(delta_cost, delta_qaly),
         "delta_net_benefit": round(delta_qaly * wtp - delta_cost, 2),
@@ -6996,7 +7042,7 @@ def optimize_protocol_state(
         "recommended_state": public_state_payload(current_state),
         "delta_qaly": round(delta_qaly, 4),
         "delta_days": round(delta_qaly * 365.25, 1),
-        "p_positive_delta": round(float(np.mean(delta_draws > 0)), 4),
+        "p_positive_delta": round(chance_of_gain(delta_draws), 4),
         "delta_cost": round(delta_cost, 2),
         "cost_per_qaly": marginal_cost_per_qaly(delta_cost, delta_qaly),
         "delta_net_benefit": round(
@@ -7623,9 +7669,11 @@ def main(context: ProtocolContext | None = None) -> None:
                     "Each Monte Carlo row is treated as one latent personal world. Item draws keep "
                     "their original marginal distributions but are rank-paired through shared global, "
                     "mechanism, and category factors before full-state values and marginal deltas are "
-                    "computed. Items that change LDL cholesterol or blood pressure are an exception: "
-                    "what that change brings keeps its row and is calculated once for all of them "
-                    "together, and only the rest of their draws is rank-paired."
+                    "computed. What several items can share is an exception: what a change in LDL "
+                    "cholesterol or blood pressure brings, an effect on deaths that two products "
+                    "have in common, and the harm of a dose. Each of these keeps its row and counts "
+                    "once for all of the items together, and only the rest of their draws is "
+                    "rank-paired."
                 ),
                 "global_score_weight": LATENT_GLOBAL_SCORE_WEIGHT,
                 "mechanism_score_weight": LATENT_MECHANISM_SCORE_WEIGHT,

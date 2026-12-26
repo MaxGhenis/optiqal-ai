@@ -1052,6 +1052,8 @@ def test_protocol_optimizer_drops_negative_current_item():
     baseline = load_baseline()
     specs = build_specs(baseline)
     specs.update(build_additional_specs(baseline))
+    # A made-up ratio of deaths, so that it loses whatever the catalog says.
+    specs["aspirin_81mg"] = replace(specs["aspirin_81mg"], observed_hr=1.2)
     context = protocol_ground_up.resolve_protocol_context(None)
     loaded_items = {item["id"]: item for item in load_protocol_items()}
     estimates_by_id = {

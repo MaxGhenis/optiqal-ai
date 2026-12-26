@@ -36,6 +36,7 @@ from . import protocol_ground_up as pgu
 from .bundles import shared_product_costs
 from .catalog import CATALOG
 from .protocol_overlap import ProtocolInteractionEvaluator
+from .simulate import ROUNDING_QALY, chance_of_gain
 
 SLEEP_DOMAIN_EXCLUSIVE_GROUPS = frozenset({"insomnia_rx", "osa_primary_therapy"})
 SLEEP_DOMAIN_TIMES_OF_DAY = frozenset({"before_bed", "bedtime"})
@@ -47,6 +48,20 @@ SLEEP_STACK_CI_PERCENTILES = (10.0, 90.0)
 # catalog's sleep items alone stay under it.
 SLEEP_STACK_MAX_STATES = 1_000_000
 DAYS_PER_YEAR = 365.25
+
+
+def steps_below_the_best(values: np.ndarray, tolerance: float) -> np.ndarray:
+    """How many steps below the best each value is. A gap within the tolerance is none."""
+    order = np.argsort(-values, kind="stable")
+    gaps = -np.diff(values[order])
+    steps = np.empty(len(values), dtype=int)
+    steps[order] = np.concatenate([[0], np.cumsum(gaps > tolerance)])
+    return steps
+
+
+def winners_by_draw(values: np.ndarray, tolerance: float) -> np.ndarray:
+    """In each column, the first row that is within the tolerance of the best."""
+    return np.argmax(values >= values.max(axis=0) - tolerance, axis=0)
 
 
 def _exclusive_group(item_id: str) -> str | None:
@@ -236,7 +251,7 @@ class SleepStackEvaluator:
             context.overlap_mode,
         )
         self.estimates_by_id = dict(estimates_by_id)
-        # Without the part through LDL and blood pressure, which counts once per state.
+        # Without the parts that items share, which a state counts once.
         self.draws = {item_id: self._item_draws(item_id) for item_id in all_ids}
         self.cost = {
             item_id: float(
@@ -246,10 +261,9 @@ class SleepStackEvaluator:
             )
             for item_id in all_ids
         }
-        # Averages without the dose-band charges, which depend on the state.
-        self.base_mean = sum(self._rest_mean(item_id) for item_id in self.base_ids)
+        self.base_mean = sum(self._own_mean(item_id) for item_id in self.base_ids)
         self.base_cost = sum(self.cost[item_id] for item_id in self.base_ids)
-        self.universe_mean = {i: self._rest_mean(i) for i in self.universe_ids}
+        self.universe_mean = {i: self._own_mean(i) for i in self.universe_ids}
         # An overridden cost is the whole cost, so its product is not added.
         priced = {i: estimates_by_id[i] for i in all_ids if i not in overrides}
         self.base_products = shared_product_costs(
@@ -262,25 +276,15 @@ class SleepStackEvaluator:
             for i in self.universe_ids
         }
 
-    def _item_draws(
-        self, item_id: str, covered_shares: Mapping[str, float] | None = None
-    ) -> np.ndarray:
+    def _item_draws(self, item_id: str) -> np.ndarray:
         return pgu.item_draws_in_state(
             item_id,
             self.estimates_by_id[item_id],
             legacy_entry=self.interactions.legacy_entry(item_id),
-            covered_shares=covered_shares,
         )
 
-    def _rest_mean(self, item_id: str) -> float:
-        qaly_draws = self.estimates_by_id[item_id].get("_qaly_draws")
-        return float(
-            np.mean(
-                self.draws[item_id]
-                if qaly_draws is None
-                else qaly_draws.without_risk_factors().without_dose_bands()
-            )
-        )
+    def _own_mean(self, item_id: str) -> float:
+        return float(np.mean(self.draws[item_id]))
 
     def _searched_ids(self, subset: Sequence[int]) -> list[str]:
         return list(dict.fromkeys(self.universe_ids[index] for index in subset))
@@ -309,14 +313,9 @@ class SleepStackEvaluator:
 
     def state_draws(self, subset: Sequence[int]) -> np.ndarray:
         ids = self.state_ids(subset)
-        covered_shares = self.interactions.covered_dose_shares(ids)
         draws = np.zeros(pgu.N_SIMULATIONS)
         for item_id in ids:
-            draws += (
-                self._item_draws(item_id, covered_shares[item_id])
-                if item_id in covered_shares
-                else self.draws[item_id]
-            )
+            draws += self.draws[item_id]
         return draws + self.interactions.shared_draws(ids, pgu.N_SIMULATIONS)
 
 
@@ -494,10 +493,16 @@ def optimize_sleep_stack(
         ids = {universe[index] for index in changed} - set(cost_overrides or {})
         return any(estimates_by_id[i].get("price_is_estimate", False) for i in ids)
 
-    def rank_order(objective: np.ndarray) -> list[int]:
+    def tolerance(wtp: float | None) -> float:
+        """What counts as rounding in an objective: QALYs, or dollars at this price."""
+        return ROUNDING_QALY * (1.0 if wtp is None else wtp)
+
+    def rank_order(objective: np.ndarray, wtp: float | None) -> list[int]:
+        """The best first. Among stacks worth the same, the cheaper and smaller one."""
+        steps = steps_below_the_best(objective, tolerance(wtp))
         return sorted(
             range(len(subsets)),
-            key=lambda s: (-objective[s], cost[s], len(subsets[s]), ids_of(subsets[s])),
+            key=lambda s: (steps[s], cost[s], len(subsets[s]), ids_of(subsets[s])),
         )
 
     def state_row(position: int, rank: int, wtp: float | None) -> dict[str, Any]:
@@ -516,7 +521,7 @@ def optimize_sleep_stack(
             "delta_days": _round(delta_qaly * DAYS_PER_YEAR, 2),
             "delta_cost": _round(delta_cost, 2),
             "price_is_estimate": estimated(set(subset) ^ set(current_subset)),
-            "p_delta_positive": _round(np.mean(delta_draws > 0), 4),
+            "p_delta_positive": _round(chance_of_gain(delta_draws), 4),
         }
         if wtp is not None:
             row["objective_value"] = _round(qaly[position] * wtp - cost[position], 2)
@@ -536,7 +541,7 @@ def optimize_sleep_stack(
             "delta_ci80_days": [
                 _round(value * DAYS_PER_YEAR, 2) for value in _ci80(delta_draws)
             ],
-            "p_delta_positive": _round(np.mean(delta_draws > 0), 4),
+            "p_delta_positive": _round(chance_of_gain(delta_draws), 4),
             "delta_cost": _round(delta_cost, 2),
             "price_is_estimate": estimated(set(subset) ^ set(current_subset)),
             "actions": actions,
@@ -577,7 +582,7 @@ def optimize_sleep_stack(
                 "marginal_days": _round(marginal_qaly * DAYS_PER_YEAR, 2),
                 "marginal_cost": _round(marginal_cost, 2),
                 "price_is_estimate": estimated(set(neighbour) ^ set(subset)),
-                "p_marginal_positive": _round(np.mean(marginal_draws > 0), 4),
+                "p_marginal_positive": _round(chance_of_gain(marginal_draws), 4),
                 "marginal_ci80": _ci80(marginal_draws),
             }
             if wtp is not None:
@@ -592,7 +597,7 @@ def optimize_sleep_stack(
         stacked = np.vstack([draws_for(subsets[position]) for position in top])
         if wtp is not None:
             stacked = stacked * wtp - cost[top][:, None]
-        winners = np.argmax(stacked, axis=0)
+        winners = winners_by_draw(stacked, tolerance(wtp))
         shares = np.bincount(winners, minlength=len(top)) / stacked.shape[1]
         rows = [
             {
@@ -613,7 +618,7 @@ def optimize_sleep_stack(
     position_of = {subset: position for position, subset in enumerate(subsets)}
 
     def objective_result(objective: np.ndarray, wtp: float | None) -> dict[str, Any]:
-        order = rank_order(objective)
+        order = rank_order(objective, wtp)
         best = order[0]
         current_position = position_of.get(current_subset)
         current_objective = (
@@ -626,7 +631,7 @@ def optimize_sleep_stack(
                 None if current_position is None else 1 + order.index(current_position)
             ),
             "states_beating_current": int(
-                np.sum(objective > current_objective + 1e-12)
+                np.sum(objective > current_objective + tolerance(wtp))
             ),
             "top": [
                 state_row(position, rank + 1, wtp)
@@ -654,11 +659,12 @@ def optimize_sleep_stack(
         "method": (
             "Exhaustive search: every feasible subset of the sleep-domain universe "
             "(at most one item per exclusive group) is valued as a full protocol "
-            "state with every other current item held fixed. State value = paired "
-            "latent draws of all items, less any harm that another item already "
-            "bears and with one value for their combined change in cholesterol and "
-            "blood pressure, + expected_stack_interaction_qaly on the full id list, "
-            "identical to evaluate_protocol_state."
+            "state with every other current item held fixed. State value = the "
+            "draws of all items, + expected_stack_interaction_qaly on the full id "
+            "list, identical to evaluate_protocol_state. What several items share "
+            "counts once and keeps its simulations: their combined change in "
+            "cholesterol and blood pressure, an effect on deaths and the harm of a "
+            "dose. Only the rest of each item's draws is rank-paired with the others'."
         ),
         "perspective": perspective or _default_perspective(context, cost_overrides),
         "cost_overrides": {

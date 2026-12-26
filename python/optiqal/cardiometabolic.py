@@ -259,12 +259,19 @@ GARLIC_LDL_SPLIT = 130.0
 GARLIC_LDL_UP_TO_SPLIT = Fall(-0.48, _sd(-8.79, 7.83))
 GARLIC_LDL_ABOVE_SPLIT = Fall(8.09, _sd(1.88, 14.29))
 
+# How much LDL rosuvastatin 5 mg takes off, for this path and for the public catalog's
+# ratio (``study_differences.STEPS``). Cochrane 2014 (PMC6463960), analysis 3.2: 39.12%
+# (37.12 to 41.11) in the 9 placebo-controlled trials, with 762 people. The review's
+# headline figure, 41.3%, isn't used, because 16 of its 25 trials had no control group.
+# Law 2003 (PMC162260), table 2, has 38%. Second reader: Claude (Optiqal coordinating
+# session), 2026-12-25, checked against the printed total.
+ROSUVASTATIN_5MG_LDL_SHARE = 0.3912
+
 RISK_FACTOR_EFFECTS: dict[str, RiskFactorEffect] = {
-    # Law 2003 (PMC162260), table 2: 1.84 mmol/L (1.74 to 1.94) off 4.8. The interval is
-    # 1.1 points of the spread. Registered judgment: the rest, for differences between
-    # people.
+    # The interval above is 1.0 point of the spread. Registered judgment: the rest, for
+    # differences between people.
     "statin_5mg": RiskFactorEffect(
-        evidence="rosuvastatin_5mg", ldl_share=Fall(0.38, 0.03)
+        evidence="rosuvastatin_5mg", ldl_share=Fall(ROSUVASTATIN_5MG_LDL_SHARE, 0.03)
     ),
     # LDL: see above. Registered judgments: the group of Gardner 2007, and that a limit
     # between trials holds for a person. Pressure: Ried 2016 (PMID 26764326), table 3,

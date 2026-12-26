@@ -84,7 +84,7 @@ def test_the_sleep_apnea_texts_follow_the_study(rei, finding, appliance):
 
 
 def test_vitamin_d_text_follows_the_level():
-    assert "no 25(OH)D level" in pg.vitamin_d_personalization({})
+    assert "No 25(OH)D level" in pg.vitamin_d_personalization({})
     assert "replete" in pg.vitamin_d_personalization({"Vitamin D": 45.0})
     low = pg.vitamin_d_personalization({"Vitamin D": 14.0})
     assert "14.0 ng/mL" in low and "replete" not in low
@@ -106,10 +106,39 @@ def test_missing_labs_take_the_reference_level():
     assert pg.lab_or_reference({}, "LDL") == 116.0
     assert pg.lab_or_reference({"LDL": None}, "LDL") == 116.0
     assert pg.lab_or_reference({"LDL": 90}, "LDL") == 90.0
-    # Unmeasured kidney function and vitamin D change nothing.
+    # Unmeasured kidney function changes nothing.
     assert pg.REFERENCE_LABS["eGFR"] == 80.0
     assert pg.REFERENCE_LABS["Creatinine"] == 1.1
-    assert pg.REFERENCE_LABS["Vitamin D"] == 30.0
+
+
+@pytest.mark.parametrize(
+    "level, need", [(45.0, 0.0), (30.0, 0.0), (20.0, 0.5), (10.0, 1.0), (4.0, 1.0)]
+)
+def test_the_need_for_vitamin_d_follows_a_measured_level(level, need):
+    assert pg.vitamin_d_need({"Vitamin D": level}) == need
+
+
+def test_a_level_of_vitamin_d_that_nobody_measured_is_not_a_replete_one(tmp_path):
+    """Without one, the item is the catalog's own: its ratio, with its share."""
+    delete = "DELETE FROM bloodwork WHERE marker = 'Vitamin D'"
+    update = "UPDATE bloodwork SET value = 30 WHERE marker = 'Vitamin D'"
+
+    def deaths(statement):
+        context = _on_a_copy(tmp_path, statement)
+        baseline = pg.load_baseline(context)
+        spec = pg.build_specs(baseline, context)["vitamin_d_2000"]
+        simulated = pg.simulate_structured_qaly(
+            spec, "vitamin_d_2000", profile=context.profile
+        )
+        return baseline["derived"]["vitamin_d_need"], spec, simulated["mortality_qaly"]
+
+    need, spec, missing = deaths(delete)
+    assert need is None and spec.observed_hr is None and spec.log_sd is None
+    need, spec, replete = deaths(update)
+    entry = CATALOG["vitamin_d_2000"]
+    assert need == 0.0 and spec.log_sd == pytest.approx(0.05 * entry.log_sd)
+    # Half of the effect on average, against 5% of it.
+    assert missing == pytest.approx(10 * replete, rel=0.15)
 
 
 def _on_a_copy(tmp_path, statement, *values):
