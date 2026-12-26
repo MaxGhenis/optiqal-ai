@@ -34,10 +34,10 @@ from .lifecycle import (
     LOW_VASCULAR_DEATH_RATE,
     MAX_ANNUAL_MORTALITY,
     QUALITY_WEIGHT_STD,
+    DeathRates,
+    annual_death_rates,
     get_cause_fraction,
-    get_mortality_rate,
     get_quality_weight,
-    get_vascular_share,
     nonfatal_heart_attack_rate,
 )
 from .profile import (
@@ -51,10 +51,6 @@ def stable_random_seed(*parts: str) -> int:
     """Return a deterministic seed for item/component-level Monte Carlo draws."""
     digest = hashlib.blake2b("|".join(parts).encode("utf-8"), digest_size=8).digest()
     return int.from_bytes(digest, "big") % (2**32)
-
-
-# The model follows nobody beyond this age.
-MAX_MODELED_AGE = 100
 
 
 @dataclass(frozen=True)
@@ -421,19 +417,19 @@ def mortality_qaly_for_combined_hr(
     if n_years <= 0:
         return 0.0
 
-    baseline_mortality_multiplier = get_baseline_mortality_multiplier(profile)
-    ages = profile.age + np.arange(n_years)
-    base_qx = np.minimum(
-        np.array([get_mortality_rate(int(a), profile.sex) for a in ages])
-        * baseline_mortality_multiplier
-        * float(max(baseline_hazard_multiplier, 0.0)),
-        0.99,
+    # Match the item simulation's lifestyle and sleep risks over the chosen years.
+    rates = annual_death_rates(
+        profile.age,
+        profile.sex,
+        get_baseline_mortality_multiplier(profile),
+        baseline_hazard_multiplier,
+        last_age=max_age - 1,
     )
-    quality = np.array([get_quality_weight(int(a)) for a in ages])
+    quality = np.array([get_quality_weight(int(a)) for a in rates.ages])
     discount = (1.0 / (1.0 + discount_rate)) ** np.arange(n_years)
 
     def _qaly(multiplier: float) -> float:
-        policy_qx = np.minimum(base_qx * multiplier, 0.99)
+        policy_qx = np.minimum(rates.total * multiplier, MAX_ANNUAL_MORTALITY)
         survival = np.cumprod(1 - policy_qx)
         survival = np.concatenate([[1.0], survival[:-1]])
         return float(np.sum(survival * quality * discount))
@@ -666,29 +662,6 @@ def active_years_curve(n_years: int, active_years: Optional[float]) -> np.ndarra
     return curve
 
 
-def baseline_death_rates(
-    age: int,
-    sex: str,
-    mortality_multiplier: float = 1.0,
-    hazard_multiplier: float = 1.0,
-) -> tuple[np.ndarray, np.ndarray]:
-    """The ages of the modeled years, and the yearly death rate at each without items.
-
-    The multipliers are the profile's own and the one for poor sleep.
-    """
-    ages = age + np.arange(MAX_MODELED_AGE - age)
-    base_qx = np.array([get_mortality_rate(int(a), sex) for a in ages])
-    base_qx = np.minimum(
-        base_qx * mortality_multiplier * float(max(hazard_multiplier, 0.0)),
-        MAX_ANNUAL_MORTALITY,
-    )
-    return ages, base_qx
-
-
-def _vascular_shares(ages: np.ndarray) -> np.ndarray:
-    return np.array([get_vascular_share(int(a)) for a in ages])
-
-
 def _quality_draws(
     base_quality: np.ndarray,
     spread: float,
@@ -726,16 +699,14 @@ class VascularYears:
     quality_spread: float
 
 
-def vascular_years(ages: np.ndarray, base_qx: np.ndarray) -> VascularYears:
-    """For the ages and death rates of :func:`baseline_death_rates`."""
-    shares = _vascular_shares(ages)
-    vascular_rates = base_qx * shares
+def vascular_years(rates: DeathRates) -> VascularYears:
+    """Keep the same inputs for one item's effects and a stack's cached draws."""
     return VascularYears(
-        death_rates=tuple(base_qx.tolist()),
-        vascular_shares=tuple(shares.tolist()),
-        heart_attack_rates=tuple(nonfatal_heart_attack_rate(vascular_rates).tolist()),
-        low_risk=tuple((vascular_rates <= LOW_VASCULAR_DEATH_RATE).tolist()),
-        quality=tuple(get_quality_weight(int(a)) for a in ages),
+        death_rates=tuple(rates.total.tolist()),
+        vascular_shares=tuple(rates.vascular_share.tolist()),
+        heart_attack_rates=tuple(nonfatal_heart_attack_rate(rates.vascular).tolist()),
+        low_risk=tuple((rates.vascular <= LOW_VASCULAR_DEATH_RATE).tolist()),
+        quality=tuple(get_quality_weight(int(a)) for a in rates.ages),
         quality_spread=QUALITY_WEIGHT_STD,
     )
 
@@ -806,33 +777,32 @@ def vascular_qaly_by_year(
 
 def _vascular_split(
     survival: np.ndarray,
-    death_rates: np.ndarray,
+    rates: DeathRates,
     effect: np.ndarray,
-    shares: np.ndarray,
     ratio: float,
     all_deaths_ratio: float,
 ) -> tuple[float, float]:
     """How much of a change in deaths is vascular, and how much is any other cause.
 
-    ``survival`` and ``death_rates`` are those of each year without the item, and
+    ``survival`` and ``rates`` are those of each year without the item, and
     ``effect`` is the part of the item's effect that the year has. ``ratio`` changes the
-    vascular ``shares`` of deaths and ``all_deaths_ratio`` changes all of them, as in
+    vascular share of deaths and ``all_deaths_ratio`` changes all of them, as in
     survival. A rate that survival cuts off at its limit changes by less than the ratios
     ask for, and both parts of that year shrink alike. A rise and a fall count by their
     size, so the two parts lie between 0 and 1 and add up to 1. Without any change both
     are 0.
     """
-    vascular_change = shares * (all_deaths_ratio * ratio - 1.0)
-    other_change = (1.0 - shares) * (all_deaths_ratio - 1.0)
-    asked = death_rates * (1.0 + effect * (vascular_change + other_change))
+    vascular_change = rates.vascular_share * (all_deaths_ratio * ratio - 1.0)
+    other_change = (1.0 - rates.vascular_share) * (all_deaths_ratio - 1.0)
+    asked = rates.total * (1.0 + effect * (vascular_change + other_change))
     reached = _within_limits(asked)
     done = np.divide(
-        reached - death_rates,
-        asked - death_rates,
+        reached - rates.total,
+        asked - rates.total,
         out=np.ones_like(asked),
         where=reached != asked,
     )
-    deaths = survival * death_rates * effect * done
+    deaths = survival * rates.total * effect * done
     vascular = float(np.sum(deaths * np.abs(vascular_change)))
     other = float(np.sum(deaths * np.abs(other_change)))
     total = vascular + other
@@ -1327,8 +1297,14 @@ def simulate_qaly_profile_vectorized(
     )
     persistence = float(np.clip(annual_persistence, 0.0, 1.0))
 
-    # Profile adjustments
-    baseline_mortality_multiplier = get_baseline_mortality_multiplier(profile)
+    # Item baselines include lifestyle and any sleep risk. Only the web baseline
+    # adds a death risk for diabetes or high blood pressure.
+    rates = annual_death_rates(
+        profile.age,
+        profile.sex,
+        get_baseline_mortality_multiplier(profile),
+        baseline_hazard_multiplier,
+    )
     intervention_effect_modifier = (
         get_intervention_modifier(profile, intervention.category)
         if apply_intervention_modifier
@@ -1336,8 +1312,9 @@ def simulate_qaly_profile_vectorized(
     )
 
     # Pre-compute year arrays (static for all simulations)
-    n_years = MAX_MODELED_AGE - profile.age
-    if n_years <= 0:
+    ages, base_qx = rates.ages, rates.total
+    n_years = len(ages)
+    if n_years == 0:
         # Profile age is at or beyond the modeled horizon, so there are no
         # remaining life-years to simulate. Return a null result instead of
         # crashing on empty/negative-length arrays below.
@@ -1356,13 +1333,6 @@ def simulate_qaly_profile_vectorized(
         )
     years = np.arange(n_years)
 
-    # Base mortality rates, discounts, cause fractions
-    ages, base_qx = baseline_death_rates(
-        profile.age,
-        profile.sex,
-        baseline_mortality_multiplier,
-        baseline_hazard_multiplier,
-    )
     discount = (1 / (1 + discount_rate)) ** years
     cost_discount = (1 / (1 + cost_discount_rate)) ** years
 
@@ -1436,14 +1406,13 @@ def simulate_qaly_profile_vectorized(
     # What multiplies the death rate. A vascular ratio changes only the vascular part of
     # it, and the global multiplier still changes all of it.
     policy_hrs = adjusted_hrs
-    vascular_shares = _vascular_shares(ages)
     is_vascular = (
         intervention.mortality is not None
         and intervention.mortality.applies_to == "vascular"
     )
     if is_vascular:
         policy_hrs = max(global_intervention_hr_multiplier, 1e-6) * (
-            1.0 + vascular_shares[None, :] * (own_hrs[:, None] - 1.0)
+            1.0 + rates.vascular_share[None, :] * (own_hrs[:, None] - 1.0)
         )
 
     # Baseline survival (deterministic, same for all simulations)
@@ -1555,7 +1524,7 @@ def simulate_qaly_profile_vectorized(
 
     heart_attacks = intervention.heart_attacks
     if heart_attacks is not None:
-        life = vascular_years(ages, base_qx)
+        life = vascular_years(rates)
         attack_ratio = np.where(
             life.low_risk,
             heart_attacks.low_risk_ratio.sample(n_simulations, attack_rng)[:, None],
@@ -1645,9 +1614,8 @@ def simulate_qaly_profile_vectorized(
         cancer_contrib = 0.0
         cvd_contrib, other_contrib = _vascular_split(
             baseline_survival,
-            base_qx,
+            rates,
             full_curve * effect_fraction,
-            vascular_shares,
             float(np.median(own_hrs)),
             max(global_intervention_hr_multiplier, 1e-6),
         )

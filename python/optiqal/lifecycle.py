@@ -159,7 +159,7 @@ def interpolate_table(table: dict, age: float) -> float:
 
 
 def get_mortality_rate(age: float, sex: Literal["male", "female"]) -> float:
-    """Get annual mortality rate (qx) for given age and sex."""
+    """The life table's annual chance of death before personal adjustments."""
     return interpolate_table(CDC_LIFE_TABLE[sex], age)
 
 
@@ -196,6 +196,59 @@ def get_vascular_share(age: float) -> float:
         np.interp(
             age, list(VASCULAR_DEATH_SHARES), list(VASCULAR_DEATH_SHARES.values())
         )
+    )
+
+
+# Both baseline and treatment rates leave some chance of surviving the year.
+MAX_ANNUAL_MORTALITY = 0.99
+
+# Items and stacks count the year at age 99. The web baseline goes further.
+LAST_SIMULATION_AGE = 99
+
+
+@dataclass(frozen=True)
+class DeathRates:
+    """Yearly chances of dying without an intervention, by age."""
+
+    ages: np.ndarray
+    vascular: np.ndarray
+    other: np.ndarray
+    total: np.ndarray
+    vascular_share: np.ndarray
+
+
+def annual_death_rates(
+    age: int,
+    sex: Literal["male", "female"],
+    mortality_multiplier: float = 1.0,
+    hazard_multiplier: float = 1.0,
+    *,
+    last_age: int | None = None,
+) -> DeathRates:
+    """One person's death rates from age through last_age, inclusive.
+
+    Apply the person's multiplier and then any extra risk, such as poor sleep,
+    before capping the total. Keep the original total and share. Adding the
+    parts back or dividing to recover the share can change the last bit, and
+    the share also matters in years with a zero rate.
+    """
+    if last_age is None:
+        # Read here and not as the default, which Python would fix once and for all.
+        last_age = LAST_SIMULATION_AGE
+    ages = np.arange(age, last_age + 1)
+    table = np.array([get_mortality_rate(int(a), sex) for a in ages])
+    total = np.minimum(
+        table * mortality_multiplier * float(max(hazard_multiplier, 0.0)),
+        MAX_ANNUAL_MORTALITY,
+    )
+    share = np.array([get_vascular_share(int(a)) for a in ages])
+    vascular = total * share
+    return DeathRates(
+        ages=ages,
+        vascular=vascular,
+        other=total - vascular,
+        total=total,
+        vascular_share=share,
     )
 
 
@@ -319,11 +372,6 @@ class LifecycleResult:
     discount_rate: float
 
 
-# Annual death probability ceiling, applied to the adjusted baseline and to the
-# intervention rate alike (the vectorized simulator uses the same 0.99 cap), so
-# survival stays in (0, 1] however large the multiplier or hazard ratio.
-MAX_ANNUAL_MORTALITY = 0.99
-
 # The integration stops after the first year that leaves both the baseline and
 # the intervention survival below this level. Both series always cover the
 # same years.
@@ -418,14 +466,17 @@ class LifecycleModel:
         baseline_survival = 1.0
         intervention_survival = 1.0
 
-        for year in range(self.max_age - self.start_age):
+        # The caller supplies the whole multiplier and the first age to exclude.
+        # Stop only when both curves are below the cutoff, so they cover the same years.
+        rates = annual_death_rates(
+            self.start_age,
+            self.sex,
+            self.baseline_mortality_multiplier,
+            last_age=self.max_age - 1,
+        )
+        for year, base_qx in enumerate(rates.total):
             current_age = self.start_age + year
-            # Apply the caller's risk-factor multiplier to baseline mortality
-            base_qx = min(
-                get_mortality_rate(current_age, self.sex)
-                * self.baseline_mortality_multiplier,
-                MAX_ANNUAL_MORTALITY,
-            )
+            # These three pathways have their own weights for mixing treatment effects.
             cause_frac = get_cause_fraction(current_age)
             quality = get_quality_weight(current_age)
             discount = 1 / (1 + self.discount_rate) ** year

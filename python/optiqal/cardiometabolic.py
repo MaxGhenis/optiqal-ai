@@ -46,11 +46,10 @@ from .intervention import (
     MortalityEffect,
     PairedDraws,
 )
-from .lifecycle import CONDITION_DECREMENTS
+from .lifecycle import CONDITION_DECREMENTS, annual_death_rates
 from .simulate import (
     VascularYears,
     active_years_curve,
-    baseline_death_rates,
     stable_random_seed,
     vascular_qaly_by_year,
     vascular_years,
@@ -730,7 +729,9 @@ def risk_draws(members: Iterable[Member], setting: RiskSetting) -> np.ndarray:
     all items take the same slopes and quality of life, and an item the same fall. An item
     that adds nothing, because another one covers it, leaves every draw as it is.
     """
-    ages, base_qx = baseline_death_rates(
+    # Use the item's saved lifestyle and sleep risks. High blood pressure changes
+    # the item's effect here, without adding to the baseline death rate.
+    rates = annual_death_rates(
         setting.age,
         setting.sex,
         setting.mortality_multiplier,
@@ -739,7 +740,7 @@ def risk_draws(members: Iterable[Member], setting: RiskSetting) -> np.ndarray:
     kept = _risk_bytes(
         _each_item_once(members),
         setting,
-        vascular_years(ages, base_qx),
+        vascular_years(rates),
         RISK_FACTOR_SEED,
     )
     return np.frombuffer(kept, dtype=float)

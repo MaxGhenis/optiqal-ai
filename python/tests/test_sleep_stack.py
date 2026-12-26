@@ -229,6 +229,26 @@ def test_a_difference_within_rounding_is_no_difference():
     assert winners_by_draw(draws, 1e-9).tolist() == [0, 1, 0, 0]
 
 
+@pytest.mark.parametrize("price", [None, 0.0], ids=["at its price", "free"])
+def test_an_item_that_adds_less_than_rounding_is_never_best(synthetic_inputs, price):
+    """By QALYs it would cost money for nothing. In dollars even a free one stays out."""
+    items, estimates, specs, context = synthetic_inputs
+    idle = "nasacort_nightly"
+    changed = {
+        **estimates[idle],
+        "total_qaly": 0.0,
+        "_latent_total_draws": np.full(protocol_ground_up.N_SIMULATIONS, 1e-12),
+        "_benefit_overlap_qaly": 0.0,
+    }
+    result = _small_result(
+        (items, {**estimates, idle: changed}, specs, context),
+        cost_overrides=None if price is None else {idle: price},
+    )
+    for block in (result["qaly"], *result["net_benefit"].values()):
+        assert idle not in block["optimum"]["item_ids"]
+        assert all(idle not in row["item_ids"] for row in block["p_best"]["states"])
+
+
 def test_output_is_deterministic(synthetic_inputs):
     first = _small_result(synthetic_inputs)
     second = _small_result(synthetic_inputs)

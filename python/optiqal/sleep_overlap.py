@@ -19,7 +19,7 @@ import numpy as np
 from scipy.special import ndtr
 
 from .defaults import DEFAULT_QALY_DISCOUNT_RATE, validate_qaly_discount_rate
-from .lifecycle import QUALITY_WEIGHT_STD, get_mortality_rate, get_quality_weight
+from .lifecycle import QUALITY_WEIGHT_STD, annual_death_rates, get_quality_weight
 from .profile import Profile, get_baseline_mortality_multiplier
 
 
@@ -36,13 +36,15 @@ def _integral(weights: np.ndarray, years: float) -> float:
 def _mortality_arrays(
     profile: Profile, baseline_hazard_multiplier: float, discount_rate: float
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    ages = np.arange(profile.age, 100)
-    qx = np.minimum(
-        np.array([get_mortality_rate(int(age), profile.sex) for age in ages])
-        * get_baseline_mortality_multiplier(profile)
-        * max(0.0, baseline_hazard_multiplier),
-        0.99,
+    # Count poor sleep alongside lifestyle so relief starts from the same risk
+    # as in the item simulation.
+    rates = annual_death_rates(
+        profile.age,
+        profile.sex,
+        get_baseline_mortality_multiplier(profile),
+        baseline_hazard_multiplier,
     )
+    ages, qx = rates.ages, rates.total
     quality = np.array([get_quality_weight(int(age)) for age in ages])
     # Exact expectation of the simulator's clipped Normal quality weights.
     # Correlation of a person's offset across years does not affect the mean.
