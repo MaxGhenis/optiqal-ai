@@ -34,8 +34,9 @@ judgments (``data/ratchets/known_judgment_atoms.yaml``) shows both numbers with 
 
 This reads the catalog, as the public path does. A personal run scales three of the ratios
 to the person's own need (``protocol_ground_up.scaled_deaths``): vitamin D's by a measured
-level, and omega-3's by the blood fats. It has a ratio of its own for the statin and a few
-others.
+level, and omega-3's by the blood fats. It values the statin by its fall in LDL and a ratio
+for vascular deaths (``cardiometabolic``), and not by the ratio here. It has a ratio of its
+own for a few others.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from dataclasses import asdict, dataclass
 from statistics import NormalDist
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
+from .cardiometabolic import ROSUVASTATIN_5MG_LDL_SHARE
 from .catalog import CATALOG, CatalogEntry
 from .evidence import RATIO_ESTIMATE_TYPES, StudyRow, load_studies
 
@@ -132,9 +134,9 @@ LATER_TRIALS: Dict[str, Tuple[PaperFigure, ...]] = {
 # number than one.
 STEPS: Dict[str, Tuple[float, str]] = {
     "statin_5mg": (
-        1.36,
+        round(3.3 * ROSUVASTATIN_5MG_LDL_SHARE, 2),
         "The pool's ratio is for each 1 mmol/L less LDL. Rosuvastatin 5 mg lowers LDL by "
-        "about 41% (Cochrane 2014), which is 1.36 mmol/L from a level of 3.3.",
+        "39.1% against placebo (Cochrane 2014), which is 1.29 mmol/L from a level of 3.3.",
     ),
 }
 # These take a ratio of heart attacks, strokes and deaths from them as one of all deaths.
@@ -256,7 +258,7 @@ WHY_IT_DIFFERS: Dict[Tuple[str, str], str] = {
     ("statin_5mg", "ctt2012_ldl_low_risk_mortality"): (
         "This pool carries the value. Its ratio is for each 1 mmol/L less LDL. HOPE-3, a "
         "later trial, is added by its precision, and the ratio stays 0.91. Rosuvastatin 5 "
-        "mg takes off about 1.36 mmol/L, and 0.91 to the power of 1.36 is 0.88."
+        "mg takes off about 1.29 mmol/L, and 0.91 to the power of 1.29 is 0.89."
     ),
     ("traditional_sauna_4x_week", "laukkanen2015_sauna_scd"): (
         "The model has no effect. The study is one cohort of Finnish men, compared by how "

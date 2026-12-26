@@ -4662,7 +4662,7 @@ def build_additional_specs(
                     + new_diabetes_text(person)
                 ),
                 rationale=(
-                    "Rosuvastatin 5 mg lowers LDL cholesterol by 38%. In 27 statin trials "
+                    "Rosuvastatin 5 mg lowers LDL cholesterol by 39%. In 27 statin trials "
                     "together each mmol/L (39 mg/dL) less meant 15% fewer vascular deaths in "
                     "people without vascular disease, and fewer heart attacks. The estimate "
                     "takes that rate, and not the result of any one trial. It charges the "
@@ -4673,6 +4673,8 @@ def build_additional_specs(
                 ),
                 sources=(
                     "https://pubmed.ncbi.nlm.nih.gov/22607822/",
+                    # The fall in LDL: Cochrane 2014, and Law 2003 as a check.
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC6463960/",
                     "https://pmc.ncbi.nlm.nih.gov/articles/PMC162260/",
                     "https://pubmed.ncbi.nlm.nih.gov/38554713/",
                     "https://pmc.ncbi.nlm.nih.gov/articles/PMC6557467/",

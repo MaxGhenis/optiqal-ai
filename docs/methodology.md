@@ -233,7 +233,7 @@ rule, with no threshold for significance. What the rule leaves out is listed bel
 | Aspirin 81 mg | 14 pooled trials: risk ratio [0.97 (0.93 to 1.01)](https://pmc.ncbi.nlm.nih.gov/articles/PMC10774080/), under "Other clinical events" | No: the same dose in most trials, people without heart disease, and no change with age, sex or diabetes |
 | Omega-3, two items | 24 pooled trials: rate ratio [0.97 (0.93 to 1.02)](https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/), in the first paragraph of the results. The authors call the certainty low | No: people with and without heart disease, and [Cochrane](https://pmc.ncbi.nlm.nih.gov/articles/PMC7049091/) saw no effect of the dose |
 | Vitamin D 2,000 IU | 80 pooled trials: odds ratio [0.95 (0.91 to 0.99)](https://pubmed.ncbi.nlm.nih.gov/37111028/) | Yes: the effect may depend on the blood level, and the pool didn't compare by it. [Another review](https://pmc.ncbi.nlm.nih.gov/articles/PMC6689821/) found 0.95 (0.90 to 1.01) below 50 nmol/L and 1.04 (0.97 to 1.12) above |
-| Rosuvastatin 5 mg | Pooled trials in people without vascular disease: rate ratio [0.91 (0.85 to 0.97)](https://pubmed.ncbi.nlm.nih.gov/22607822/) for each mmol/L less LDL, and the later trial [HOPE-3](https://pubmed.ncbi.nlm.nih.gov/27040132/), 0.93 (0.81 to 1.08) for 0.90 mmol/L. 5 mg takes off about 1.36, so 0.88 | No |
+| Rosuvastatin 5 mg | Pooled trials in people without vascular disease: rate ratio [0.91 (0.85 to 0.97)](https://pubmed.ncbi.nlm.nih.gov/22607822/) for each mmol/L less LDL, and the later trial [HOPE-3](https://pubmed.ncbi.nlm.nih.gov/27040132/), 0.93 (0.81 to 1.08) for 0.90 mmol/L. 5 mg takes off about 1.29, so 0.89 | No |
 
 These are hazard, risk, rate and odds ratios, each as its paper has it. The model multiplies
 the yearly chance of dying by all of them alike. That's an approximation, most of all for an
@@ -241,6 +241,13 @@ odds ratio and over many years. HOPE-3's ratio is worked out from its [numbers o
 deaths](https://pmc.ncbi.nlm.nih.gov/articles/PMC7590109/) on rosuvastatin and on placebo, 334
 of 6,361 people and 357 of 6,344 (table A3). The paper doesn't print it. The LDL difference is
 from the [trial's own slides](https://www.phri.ca/wp-content/uploads/2020/04/HOPE3-results-2016MAR29.pdf).
+
+**How far rosuvastatin 5 mg lowers LDL** has one figure for the public and the personal path:
+39.1% (37.1 to 41.1), from the 9 placebo-controlled trials of that dose in the
+[Cochrane review of 2014](https://pmc.ncbi.nlm.nih.gov/articles/PMC6463960/) (analysis 3.2, 762
+people). The review also gives 41.3% (40.7 to 42.0) for those and 16 trials without a control
+group. An older review, [Law 2003](https://pmc.ncbi.nlm.nih.gov/articles/PMC162260/) (table 2),
+has 38%. From an LDL of 3.3 mmol/L, 39.1% is 1.29 mmol/L.
 
 **Two products, one effect.** Both omega-3 items have the ratio of omega-3 against none, and a
 higher dose hasn't been shown to prevent more deaths. So they have one ratio and one prior,
@@ -293,8 +300,13 @@ missing, empty or left over fails too.
 
 The rule is for the catalog. A personal run scales the ratio of vitamin D to the person's
 measured blood level, and that of omega-3 to the blood fats. Without a measured level, vitamin D
-keeps the catalog's ratio and its share. A personal run has a ratio of its own for the statin
-and a few others.
+keeps the catalog's ratio and its share. A few other items have a personal ratio of their own.
+
+**The statin's deaths still differ between the two paths.** The public path takes its ratio for
+deaths from any cause, 0.89, with the usual discount. A personal run values its fall in LDL
+instead, by a ratio for vascular deaths and one for heart attacks
+([below](#cholesterol-and-blood-pressure-items)). The ratio for all deaths doesn't come on top of
+that.
 
 ## Quality-of-Life Evidence Guarding
 
@@ -522,11 +534,11 @@ no confounding prior, because four things come from randomized trials: the effec
 LDL, on pressure, on vascular deaths and on heart attacks. How many people die, get
 diabetes or have a heart attack, and what a heart attack costs, come from death counts,
 surveys and the control groups of the trials. The public catalog still gives these
-items the hazard ratios it had.
+items a ratio for deaths from any cause.
 
 | Item | LDL cholesterol | Systolic pressure with hypertension | Without |
 | --- | --- | --- | --- |
-| Rosuvastatin 5 mg | −38% (SD 3 points) | | |
+| Rosuvastatin 5 mg | −39.1% (SD 3 points) | | |
 | Garlic, LDL above 130 mg/dL | −8.09 mg/dL (−14.29 to −1.88) | −8.7 mm Hg (−10.9 to −6.5) | −1.5 mm Hg (−3.4 to 0.4) |
 | Garlic, LDL of 130 mg/dL or less | +0.48 mg/dL (−7.83 to 8.79) | the same | the same |
 | Cocoa flavanols | −5.90 mg/dL (−10.47 to −1.32) | −4.00 mm Hg (−6.71 to −1.30) | −0.65 mm Hg (−2.13 to 0.84) |
@@ -573,8 +585,8 @@ isn't known.
 
 **Where the person starts.** A measured LDL already holds the effect of the items in use,
 so their middle effect is divided out first. That assumes that the person took them when
-it was measured. For a statin user measured at 70 mg/dL the model starts from 70 / 0.62 =
-113 mg/dL. A missing LDL takes the US average, 116 mg/dL, and the output says so. When it
+it was measured. For a statin user measured at 70 mg/dL the model starts from 70 / 0.609 =
+115 mg/dL. A missing LDL takes the US average, 116 mg/dL, and the output says so. When it
 isn't known whether the person has hypertension, each simulation draws it with the model's
 chance, once for all items.
 
@@ -668,7 +680,7 @@ How far the total is off for one person, and which way, isn't known.
 - The shares of deaths are those of both sexes together.
 
 **Judgments.** These are ours and not from a source: the spread of the statin's LDL share
-(1.1 points come from the interval of the trials, the rest stands for differences between
+(1.0 points come from the interval of the trials, the rest stands for differences between
 people), the correction of the two garlic groups in a published table, the use of their
 limit of 130 mg/dL for a person, the lower of two levels when a measured LDL on garlic
 fits both (125 can be 124.5 or 133 without it), the magnesium dose rule (the trials showed
@@ -679,7 +691,7 @@ Sources: LDL slopes and rates of heart attacks,
 [CTT 2012](https://pmc.ncbi.nlm.nih.gov/articles/PMC3437972/) and its appendix
 (webfigures 3 and 8); pressure slopes,
 [BPLTTC 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8102467/), figure 3; statin,
-[Law 2003](https://pmc.ncbi.nlm.nih.gov/articles/PMC162260/), table 2,
+[Cochrane 2014](https://pmc.ncbi.nlm.nih.gov/articles/PMC6463960/), analysis 3.2,
 [CTT 2024](https://pubmed.ncbi.nlm.nih.gov/38554713/),
 [Benoit 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6557467/) and the
 [US label](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=325a5d0e-9a72-4015-9fcd-1655fb504cee);

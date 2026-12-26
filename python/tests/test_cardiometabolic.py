@@ -63,16 +63,16 @@ def test_a_hand_calculated_example(monkeypatch):
 
     The model follows him for three years. Every number is the middle one.
     """
-    # 38% of 100 mg/dL is 38 mg/dL, and 38.67 mg/dL is 1 mmol/L.
-    steps = 0.38 * 100 / 38.67
-    assert steps == pytest.approx(0.982674, abs=1e-6)
+    # 39.12% of 100 mg/dL is 39.12 mg/dL, and 38.67 mg/dL is 1 mmol/L.
+    steps = 0.3912 * 100 / 38.67
+    assert steps == pytest.approx(1.011637, abs=1e-6)
     # Vascular deaths: 0.85 times as many for each mmol/L.
     death_ratio = 0.85**steps
-    assert death_ratio == pytest.approx(0.852397, abs=1e-6)
+    assert death_ratio == pytest.approx(0.848394, abs=1e-6)
     # Heart attacks: 0.60, because fewer than 0.3% of such men a year die of a
     # vascular cause.
     attack_ratio = 0.60**steps
-    assert attack_ratio == pytest.approx(0.605334, abs=1e-6)
+    assert attack_ratio == pytest.approx(0.596444, abs=1e-6)
 
     # The life table gives 0.00261 at 40 and 0.00369 at 45. Between them the logarithm
     # runs straight.
@@ -103,7 +103,7 @@ def test_a_hand_calculated_example(monkeypatch):
     deaths = sum(
         (alive_with[t] - alive_without[t]) * quality[t] * discount[t] for t in range(3)
     )
-    assert deaths == pytest.approx(1.5390916e-04, rel=1e-6)
+    assert deaths == pytest.approx(1.5808309e-04, rel=1e-6)
 
     # Heart attacks. Someone who had one loses 0.108 a year from then on.
     free_without = np.cumprod([1 - rate for rate in attack_rates])
@@ -117,7 +117,7 @@ def test_a_hand_calculated_example(monkeypatch):
         alive_with[t] * (free_with[t] - free_without[t]) * 0.108 * discount[t]
         for t in range(3)
     )
-    assert attacks == pytest.approx(7.5164385e-05, rel=1e-6)
+    assert attacks == pytest.approx(7.6857744e-05, rel=1e-6)
 
     # Harms, with an HbA1c of 5.3%. Below 5.7% the rate of new diabetes is 0.51 times 6
     # in 1,000 a year, and the statin makes it 1.10 times that. Each case loses half of
@@ -129,13 +129,13 @@ def test_a_hand_calculated_example(monkeypatch):
         alive_with[t] * (healthy_without[t] - healthy_with[t]) * 0.046 * discount[t]
         for t in range(3)
     )
-    assert diabetes == pytest.approx(6.7481218e-05, rel=1e-6)
+    assert diabetes == pytest.approx(6.7481346e-05, rel=1e-6)
     # Muscle symptoms: 1.8 in 100, once, for 0.005 QALYs.
     muscle = 0.018 * 0.005
-    # In days: 0.084 before harms, and 0.026 after them.
-    assert (deaths + attacks) * DAYS == pytest.approx(0.0837, abs=1e-4)
+    # In days: 0.086 before harms, and 0.028 after them.
+    assert (deaths + attacks) * DAYS == pytest.approx(0.0858, abs=1e-4)
     net = deaths + attacks - diabetes - muscle
-    assert net * DAYS == pytest.approx(0.0261, abs=1e-4)
+    assert net * DAYS == pytest.approx(0.0283, abs=1e-4)
 
     # The model, with no spread anywhere.
     monkeypatch.setattr(simulate, "MAX_MODELED_AGE", 43)
@@ -146,7 +146,7 @@ def test_a_hand_calculated_example(monkeypatch):
             for field in fields(cm.SLOPES)
         }
     )
-    statin = replace(EFFECTS["statin_5mg"], ldl_share=cm.Fall(0.38, 0.0))
+    statin = replace(EFFECTS["statin_5mg"], ldl_share=cm.Fall(0.3912, 0.0))
     setting = replace(MAN, slopes=exact, n_draws=1)
     stack = cm.risk_draws([cm.Member("statin_5mg", statin, 2.0)], setting)
     assert stack == pytest.approx([deaths + attacks], rel=1e-12)

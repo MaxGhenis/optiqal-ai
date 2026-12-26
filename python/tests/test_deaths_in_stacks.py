@@ -296,6 +296,14 @@ def test_a_shared_effect_lasts_as_long_as_the_longest_member():
         assert _mean(*members) == pytest.approx(longest, rel=1e-12)
 
 
+def test_an_item_can_not_share_a_vascular_effect():
+    """A stack counts that through cholesterol and blood pressure already."""
+    effect = MortalityEffect(_point(0.8), group="g", applies_to="vascular")
+    member = replace(_drug("a"), mortality=effect)
+    with pytest.raises(ValueError, match="and not both"):
+        simulate_qaly_profile_vectorized(member, _man(), n_simulations=10)
+
+
 def test_both_searches_count_a_shared_effect_once():
     ratios = {"a": 0.9, "b": 0.9, "c": 0.8}
     assert stack_mortality_hr("abc", ratios) == pytest.approx(0.9 * 0.9 * 0.8)

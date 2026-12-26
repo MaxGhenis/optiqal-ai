@@ -2126,9 +2126,10 @@ _add(
         "Statin (rosuvastatin 5mg)",
         "rx_candidate",
         # People without vascular disease, for each mmol/L less LDL: 0.91 (0.85 to 0.97) in
-        # pooled trials, with HOPE-3 added. 5 mg takes off 1.36 (``study_differences``).
-        hr_observed=0.88,
-        log_sd=0.042,
+        # pooled trials, with HOPE-3 added. 5 mg takes off 1.29 (``study_differences``).
+        # A personal run doesn't take this ratio (``cardiometabolic``).
+        hr_observed=0.89,
+        log_sd=0.040,
         deaths_study="ctt2012_ldl_low_risk_mortality",
         annual_cost=120,
         qol_annual=-0.002,
@@ -2137,7 +2138,7 @@ _add(
             "For people without vascular disease. Its rate ratio for death is 0.91 (0.86 to "
             "0.97) for each 1 mmol/L less LDL: 0.91 (0.85 to 0.97) in 27 pooled trials (CTT "
             "2012), with HOPE-3 added, a later trial of 12,705 people. 5 mg takes off about "
-            "1.36 mmol/L from a level of 3.3, which makes 0.88."
+            "1.29 mmol/L from a level of 3.3 (39.1%), which makes 0.89."
         ),
     )
 )

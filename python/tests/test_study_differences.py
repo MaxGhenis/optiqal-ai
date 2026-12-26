@@ -30,6 +30,7 @@ from optiqal.study_differences import (
     LATER_TRIALS,
     NO_STUDY_OF_DEATHS,
     POOLS_FROM_PAPERS,
+    STEPS,
     WHY_IT_DIFFERS,
     PaperFigure,
     differing_studies,
@@ -53,7 +54,7 @@ FROM_TRIALS = {
     "omega3_epa_2g": (0.97, 0.024, False),
     VITAMIN_D: (0.95, 0.021, True),
     # See ``test_a_later_trial_is_added_by_its_precision``.
-    "statin_5mg": (0.88, 0.042, False),
+    "statin_5mg": (0.89, 0.040, False),
 }
 
 
@@ -251,8 +252,10 @@ def test_a_later_trial_is_added_by_its_precision():
     (hope3,) = LATER_TRIALS["statin_5mg"]
     ratio, spread = ratio_from_studies(pool, later=[hope3])
     assert (ratio, spread) == pytest.approx((math.exp(-0.0923), 0.0311), abs=1e-4)
-    assert ratio_from_studies(pool, 1.36, [hope3]) == pytest.approx(
-        (0.882, 0.0424), abs=1e-4
+    # 5 mg takes 39.12% off an LDL of 3.3 mmol/L, which is 1.29.
+    assert STEPS["statin_5mg"][0] == 1.29
+    assert ratio_from_studies(pool, 1.29, [hope3]) == pytest.approx(
+        (0.8877, 0.0402), abs=1e-4
     )
     assert ratio_from_studies(pool)[0] == pytest.approx(0.91)
     # The paper's table gives the deaths, and the ratio is worked out from them.

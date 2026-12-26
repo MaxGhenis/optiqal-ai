@@ -670,6 +670,76 @@ def test_a_guessed_rule_keeps_its_spread_beside_the_shared_slopes(person):
     assert 0.96 * whole < -rule["penalty_qaly"] < whole
 
 
+def test_each_shared_part_counts_once_in_one_stack(person):
+    """Both omega-3 products, the statin and garlic, simulation by simulation.
+
+    Four things are shared: the change in LDL, which the statin and garlic make; the
+    deaths that either omega-3 product prevents; the rhythm risk of the lower dose, which
+    the higher one brings; and the bleeding rule.
+    """
+    low, high = "omega3_clo", "omega3_epa_2g"
+    ids = [STATIN, GARLIC, low, high]
+    context, baseline = person(LDL=150.0, considering=[*ITEMS, low, high])
+    specs = specs_of(context, baseline)
+    estimates = estimates_of(context, baseline, ids)
+    parts = {item_id: estimates[item_id]["_qaly_draws"] for item_id in ids}
+    for item_id in ids:
+        has_ldl_part = parts[item_id].risk_factor_gain is not None
+        assert has_ldl_part is (item_id in (STATIN, GARLIC))
+        assert bool(parts[item_id].shared_deaths) is not has_ldl_part
+    (deaths,) = parts[high].shared_deaths.values()
+    np.testing.assert_array_equal(deaths, *parts[low].shared_deaths.values())
+    (rhythm,) = parts[low].dose_band_charges.values()
+    assert deaths.mean() > 0 > rhythm.mean()
+
+    evaluator = _evaluator(ids, estimates, specs, context)
+    _, rows = evaluator.evaluate(ids)
+    rows = {row["id"]: row["penalty_qaly"] for row in rows}
+    guess = guess_multipliers("rule:bleeding_stack", pgu.N_SIMULATIONS)
+    expected = (
+        by_hand([STATIN, GARLIC], (context, specs, estimates), 150.0, 0.0)
+        + in_order(statin_harm_draws(estimates)[0], STATIN)
+        + in_order(estimates[low]["_total_draws"] - rhythm, low)
+        + in_order(estimates[high]["_total_draws"] - deaths, high)
+        + rows["bleeding_stack"] * guess
+    )
+    for order in (ids, ids[::-1]):
+        state = pgu.evaluate_protocol_state(order, estimates, specs, context)
+        draws = state["_draws"]
+        np.testing.assert_allclose(
+            draws - draws.mean(), expected - expected.mean(), rtol=0, atol=1e-13
+        )
+        # The overlap pools have the two omega-3 products alone, and what they bring
+        # besides those deaths.
+        _, pair = evaluator.evaluate([low, high])
+        pools = sum(
+            row["penalty_qaly"]
+            for row in pair
+            if not row["id"].startswith(("shared_deaths:", "dose_band:"))
+        )
+        means = expected.mean() + rows["bleeding_stack"] * (1.0 - guess.mean())
+        assert draws.mean() == pytest.approx(means + pools, abs=1e-12)
+        assert state["_total_qaly_raw"] == pytest.approx(draws.mean(), abs=1e-12)
+
+
+def test_the_statins_ratio_for_all_deaths_is_not_on_top(person, monkeypatch):
+    """The public catalog has one, and this path values its fall in LDL instead."""
+    context, baseline = person()
+
+    def draws():
+        return estimates_of(context, baseline, [STATIN])[STATIN]["_total_draws"]
+
+    before = draws()
+    assert CATALOG[STATIN].hr_observed < 1.0 and CATALOG[STATIN].deaths_study
+    other = replace(
+        CATALOG[STATIN], hr_observed=0.5, log_sd=0.4, study_of_others="Made up."
+    )
+    monkeypatch.setitem(CATALOG, STATIN, other)
+    np.testing.assert_array_equal(draws(), before)
+    # Nor could an item with an effect on deaths that it shares be one of these.
+    assert not [i for i in ITEMS if CATALOG[i].deaths_group]
+
+
 def test_kept_draws_can_not_be_changed_from_outside(stack):
     """Others are made from them and kept. So a change would show in some and not all."""
     estimates = stack[2]
@@ -689,10 +759,12 @@ def test_kept_draws_can_not_be_changed_from_outside(stack):
             parts = estimate["_qaly_draws"]
             in_parts = [parts.rest, parts.starting_charge, parts.risk_factor_gain]
             in_parts += parts.dose_band_charges.values()
+            in_parts += parts.shared_deaths.values()
             there = [draws for draws in in_parts if draws is not None]
             # What isn't LDL or pressure, and that part or a dose band. The start of the
-            # statin comes on top.
-            assert len(there) == (3 if estimate is estimates[STATIN] else 2)
+            # statin comes on top, and so do the deaths that EPA shares.
+            more = estimate is estimates[STATIN] or item_id == "omega3_epa_2g"
+            assert len(there) == (3 if more else 2)
             for draws in (kept, estimate["_total_draws"], *there):
                 with pytest.raises(ValueError, match="read-only"):
                     draws[0] = 0.0
