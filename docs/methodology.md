@@ -441,14 +441,16 @@ trials. The doses of several magnesium items add up, and together they get the w
 at most.
 
 **Garlic and pressure.** Of the reviews we found with a figure for each group the model takes
-the newest, Ried 2016 (tables 2 and 3): a fall of 8.7 ± 2.2 mm Hg with hypertension, and
-of 1.5 ± 1.9 without it, which isn't significant. The paper calls the ± a standard error.
-It is half of a 95% interval, and the paper's own P value shows that: P < 0.001 for 5.1 ± 2.2
-in all trials together, where a standard error of 2.2 would give 0.02. An earlier review
-by the same author prints the same ± with the interval beside it: 8.4 ± 2.8 is −11.13 to
-−5.62 in Ried 2008. For people without hypertension that review has a fall of 2.28 mm Hg
-(−4.61 to 0.05) from six small trials, and Reinhart 2008 found no significant fall in
-people without raised pressure.
+the newest, Ried 2016. Its table 3 prints a fall of 8.7 ± 2.2 mm Hg with hypertension (10
+comparisons, 440 people) and of 1.5 ± 1.9 without it (11 comparisons, 468 people), which
+isn't significant. The model takes the ± as half of a 95% interval, though the table's
+footnote calls it a standard error. For all trials the table has 5.1 ± 2.2, and figure 1
+prints the same result as 5.07 (2.85 to 7.30). For hypertension, figure 3 has 8.35 (6.11 to
+10.58), with one more trial arm. The paper prints no interval for people without
+hypertension, so that one, 1.5 (−0.4 to 3.4), is inferred. Pooling the trials that figure 1
+lists gives 1.45 (−0.40 to 3.30). The same table has Ried 2008 as 2.3 ± 2.3 for this group,
+and that review prints 2.28 (−0.05 to 4.61), from six small trials. Reinhart 2008 found no
+significant fall in people without raised pressure.
 
 **Garlic and LDL.** Ried 2013 (table 4A) splits its trials by the average LDL they started
 from. It prints −9.05 mg/dL (−15.19 to −2.91) above 130 mg/dL and +3.51 (−2.57 to 9.59) at
@@ -582,7 +584,7 @@ Sources: LDL slopes and rates of heart attacks,
 [CTT 2024](https://pubmed.ncbi.nlm.nih.gov/38554713/),
 [Benoit 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6557467/) and the
 [US label](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=325a5d0e-9a72-4015-9fcd-1655fb504cee);
-garlic, [Ried 2016](https://pubmed.ncbi.nlm.nih.gov/26764326/), tables 2 and 3,
+garlic, [Ried 2016](https://pubmed.ncbi.nlm.nih.gov/26764326/), table 3 and figures 1 and 3,
 [Ried 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2442048/), figure 3, and
 [Reinhart 2008](https://pubmed.ncbi.nlm.nih.gov/19017826/) for pressure, and
 [Ried 2013](https://pubmed.ncbi.nlm.nih.gov/23590705/), table 4A and figure 4, and

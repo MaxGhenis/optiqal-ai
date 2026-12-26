@@ -511,6 +511,8 @@ def test_paired_draws_are_not_resampled():
     # Nor does another shape or type of a sample.
     sample = draws.sample(2)
     sample.shape, sample.dtype = (1, 2), np.int64
+    draws.draws.dtype = np.int64
+    assert isinstance(draws.sample(2).base, bytes)
     np.testing.assert_array_equal(draws.sample(2), [0.7, 0.9], strict=True)
     assert draws.mean == pytest.approx(0.8)
     with pytest.raises(ValueError, match="2 paired draws can't give 3"):

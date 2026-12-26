@@ -3886,8 +3886,8 @@ def build_specs(
                     "wrong group. By that grouping LDL fell by 8.1 mg/dL in trials that "
                     "started above 130 mg/dL on average. In the others it rose by 0.5 "
                     "mg/dL, which may be chance. The review itself prints a fall of 9.1 and "
-                    "a rise of 3.5. The estimate takes the first figure when LDL without "
-                    "any of these items is above 130 mg/dL, and the second one otherwise. "
+                    "a rise of 3.5. The estimate takes the fall of 8.1 when LDL without any "
+                    "of these items is above 130 mg/dL, and the rise of 0.5 otherwise. "
                     "The trial that was moved is evidence against garlic. It took 192 "
                     "people whose LDL was between 130 and 190 mg/dL. Those on aged garlic "
                     "extract started at 136 mg/dL on average and those on placebo at 139. "
@@ -7623,7 +7623,9 @@ def main(context: ProtocolContext | None = None) -> None:
                     "Each Monte Carlo row is treated as one latent personal world. Item draws keep "
                     "their original marginal distributions but are rank-paired through shared global, "
                     "mechanism, and category factors before full-state values and marginal deltas are "
-                    "computed."
+                    "computed. Items that change LDL cholesterol or blood pressure are an exception: "
+                    "what that change brings keeps its row and is calculated once for all of them "
+                    "together, and only the rest of their draws is rank-paired."
                 ),
                 "global_score_weight": LATENT_GLOBAL_SCORE_WEIGHT,
                 "mechanism_score_weight": LATENT_MECHANISM_SCORE_WEIGHT,

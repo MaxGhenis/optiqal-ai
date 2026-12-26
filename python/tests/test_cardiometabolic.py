@@ -466,6 +466,7 @@ def test_garlic_lowers_ldl_above_130_only():
     st.lists(st.sampled_from(sorted(EFFECTS)), unique=True),
 )
 @example(0.3, ["garlic_1200"])
+@example(1e-7, ["garlic_1200"])
 @example(0.48, ["garlic_1200"])
 @example(0.49, ["garlic_1200"])
 @example(0.3, ["garlic_1200", "statin_5mg"])

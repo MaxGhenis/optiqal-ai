@@ -198,30 +198,32 @@ def immutable_draws(draws: np.ndarray) -> np.ndarray:
     return np.frombuffer(draws.tobytes(), dtype=draws.dtype)
 
 
-@dataclass(frozen=True, eq=False)
 class PairedDraws:
     """A quantity given by its draws, which stay paired with others of the same inputs.
 
     It stands in for a ``Distribution``. A sample is the draws as they are, so it needs
-    as many simulations as there are draws. It keeps a copy that nobody can write to.
+    as many simulations as there are draws. It keeps their bytes, and everybody gets an
+    array of his own over them. So nobody can change what the next one gets.
     """
 
-    draws: np.ndarray
     type: Literal["paired"] = "paired"
 
-    def __post_init__(self) -> None:
-        object.__setattr__(
-            self, "draws", immutable_draws(np.asarray(self.draws, dtype=float))
-        )
+    def __init__(self, draws: np.ndarray) -> None:
+        self._bytes = np.asarray(draws, dtype=float).tobytes()
+
+    @property
+    def draws(self) -> np.ndarray:
+        return np.frombuffer(self._bytes, dtype=float)
 
     def sample(
         self,
         n: int = 1,
         random_state: Optional[Union[int, np.random.Generator]] = None,
     ) -> np.ndarray:
-        if n != len(self.draws):
-            raise ValueError(f"{len(self.draws)} paired draws can't give {n} samples")
-        return self.draws.view()
+        draws = self.draws
+        if n != len(draws):
+            raise ValueError(f"{len(draws)} paired draws can't give {n} samples")
+        return draws
 
     @property
     def mean(self) -> float:

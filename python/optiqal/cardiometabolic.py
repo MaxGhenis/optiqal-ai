@@ -267,9 +267,9 @@ RISK_FACTOR_EFFECTS: dict[str, RiskFactorEffect] = {
         evidence="rosuvastatin_5mg", ldl_share=Fall(0.38, 0.03)
     ),
     # LDL: see above. Registered judgments: the group of Gardner 2007, and that a limit
-    # between trials holds for a person. Pressure: Ried 2016 (PMID 26764326), tables 2 and
-    # 3, the newest review with a figure for each group: 8.7 ± 2.2 and 1.5 ± 1.9. It calls
-    # the ± a standard error, but it is half of a 95% interval (docs/methodology.md).
+    # between trials holds for a person. Pressure: Ried 2016 (PMID 26764326), table 3,
+    # the newest review with a figure for each group: 8.7 ± 2.2 and 1.5 ± 1.9. The ± is
+    # taken as half of a 95% interval (docs/methodology.md).
     "garlic_1200": RiskFactorEffect(
         evidence="garlic",
         ldl_mg_dl=GARLIC_LDL_UP_TO_SPLIT,
@@ -365,7 +365,7 @@ def ldl_without_items(measured: float, in_use: Sequence[RiskFactorEffect]) -> fl
         if now == above:
             break
         above = now
-    if not math.isclose(ldl_with_items(ldl, in_use), measured, abs_tol=1e-6):
+    if not math.isclose(ldl_with_items(ldl, in_use), measured, rel_tol=1e-6):
         raise ValueError("no LDL level without the items in use fits the measured one")
     return ldl
 

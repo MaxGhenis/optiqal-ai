@@ -664,7 +664,10 @@ def test_a_guessed_rule_keeps_its_spread_beside_the_shared_slopes(person):
     )
     own = sum(float(np.mean(estimates[i]["_total_draws"])) for i in ids)
     assert state.mean() == pytest.approx(own + value, abs=1e-12)
-    assert rule["penalty_qaly"] < 0
+    # The rule by hand: once for all of them, 0.08% a year for 12 years, and a loss of 0.05
+    # that counts 67.5% because it has no source. A few in 100 die in that time.
+    whole = 0.0008 * 0.05 * 0.675 * sum(1.03**-year for year in range(12))
+    assert 0.96 * whole < -rule["penalty_qaly"] < whole
 
 
 def test_kept_draws_can_not_be_changed_from_outside(stack):
