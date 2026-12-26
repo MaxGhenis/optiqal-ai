@@ -35,6 +35,8 @@ from optiqal.lifecycle import get_mortality_rate
 from optiqal.profile import Profile
 from optiqal.simulate import (
     QalyDraws,
+    chance_of_gain,
+    chance_of_loss,
     population_average_profile,
     simulate_qaly_profile_vectorized,
 )
@@ -44,6 +46,7 @@ from optiqal.stack_interactions import expected_stack_interaction_qaly
 FINASTERIDE = "finasteride_1.25mg"
 VITAMIN_D = "vitamin_d_2000"
 STATIN = "statin_5mg"
+SEMAGLUTIDE = "semaglutide"
 OMEGA3 = ("omega3_clo", "omega3_epa_2g")
 WALKING, EXERCISE = "walking_30min_daily", "daily_exercise_moderate"
 N = 4_000
@@ -512,10 +515,10 @@ MODES = pytest.mark.parametrize("mode", ["component", "legacy_rank_retention"])
 BESIDE = pytest.mark.parametrize("others", [(), OTHERS], ids=["alone", "beside"])
 
 
-@pytest.fixture(scope="module")
-def personal():
-    context = replace(pg.resolve_protocol_context(None), profile=_man(50))
+def _personal(profile, others, **labs):
+    context = replace(pg.resolve_protocol_context(None), profile=profile)
     baseline = pg.load_baseline(context)
+    baseline = {**baseline, "labs": {**baseline["labs"], **labs}}
     specs = dict(pg.build_specs(baseline, context))
     specs.update(pg.build_additional_specs(baseline, context))
     items = {item["id"]: item for item in pg.load_protocol_items(context)}
@@ -527,9 +530,14 @@ def personal():
             context,
             include_draws=True,
         )
-        for item_id in (*OMEGA3, *OTHERS)
+        for item_id in (*OMEGA3, *others)
     }
     return context, specs, estimates
+
+
+@pytest.fixture(scope="module")
+def personal():
+    return _personal(_man(50), OTHERS)
 
 
 def _part(personal, item_id, name):
@@ -635,6 +643,45 @@ def test_the_sleep_search_gives_each_stack_the_same_simulations(others, mode, pe
             np.testing.assert_allclose(
                 search.state_draws(chosen), state["_draws"], atol=1e-15
             )
+
+
+@pytest.mark.parametrize("ldl", [116, 99])
+def test_rounding_is_no_chance_of_benefit(ldl):
+    """Semaglutide takes part of what omega-3 brings, whichever product holds that.
+
+    What it takes is worked out from a mean, which can differ in its last digit. So can
+    each of the draws, and none of them may count as a gain or a loss.
+    """
+    man = replace(_man(40), activity_level="moderate", has_diabetes=True)
+    context, specs, estimates = _personal(
+        man, [SEMAGLUTIDE], HbA1c=6.5, LDL=ldl, Triglycerides=100
+    )
+    beside = [SEMAGLUTIDE, HIGH]
+    for mode in ("component", "legacy_rank_retention"):
+        context = replace(context, overlap_mode=mode)
+        one = pg.evaluate_protocol_state(beside, estimates, specs, context)
+        pools = [row["id"] for row in one["interaction_details"]]
+        assert any("cardiometabolic_support" in pool for pool in pools), pools
+        two = pg.evaluate_protocol_state([*beside, LOW], estimates, specs, context)
+        change = two["_draws"] - one["_draws"]
+        assert abs(change).max() < 1e-12
+        assert chance_of_gain(change) == chance_of_loss(change) == 0.0
+        for status in ("taking", "considering"):
+            items = [{"id": item_id, "status": "taking"} for item_id in beside]
+            rows = pg.build_state_marginal_decision_table(
+                [*items, {"id": LOW, "status": status}], estimates, specs, context
+            )
+            (row,) = (row for row in rows if row["id"] == LOW)
+            assert row["p_positive"] == 0.0
+        search = SleepStackEvaluator(beside, [LOW], estimates, specs, context)
+        change = search.state_draws([0]) - search.state_draws([])
+        assert chance_of_gain(change) == chance_of_loss(change) == 0.0
+
+
+def test_a_draw_counts_beyond_a_billionth_of_a_year():
+    draws = np.array([-1.0, -2e-9, -1e-17, 0.0, 1e-17, 2e-9, 1.0, 1.0])
+    assert chance_of_gain(draws) == 3 / 8
+    assert chance_of_loss(draws) == 2 / 8
 
 
 def test_a_shared_loss_counts_once_in_a_personal_run_too(personal):

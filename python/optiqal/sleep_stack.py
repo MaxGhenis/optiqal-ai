@@ -36,6 +36,7 @@ from . import protocol_ground_up as pgu
 from .bundles import shared_product_costs
 from .catalog import CATALOG
 from .protocol_overlap import ProtocolInteractionEvaluator
+from .simulate import chance_of_gain
 
 SLEEP_DOMAIN_EXCLUSIVE_GROUPS = frozenset({"insomnia_rx", "osa_primary_therapy"})
 SLEEP_DOMAIN_TIMES_OF_DAY = frozenset({"before_bed", "bedtime"})
@@ -500,7 +501,7 @@ def optimize_sleep_stack(
             "delta_days": _round(delta_qaly * DAYS_PER_YEAR, 2),
             "delta_cost": _round(delta_cost, 2),
             "price_is_estimate": estimated(set(subset) ^ set(current_subset)),
-            "p_delta_positive": _round(np.mean(delta_draws > 0), 4),
+            "p_delta_positive": _round(chance_of_gain(delta_draws), 4),
         }
         if wtp is not None:
             row["objective_value"] = _round(qaly[position] * wtp - cost[position], 2)
@@ -520,7 +521,7 @@ def optimize_sleep_stack(
             "delta_ci80_days": [
                 _round(value * DAYS_PER_YEAR, 2) for value in _ci80(delta_draws)
             ],
-            "p_delta_positive": _round(np.mean(delta_draws > 0), 4),
+            "p_delta_positive": _round(chance_of_gain(delta_draws), 4),
             "delta_cost": _round(delta_cost, 2),
             "price_is_estimate": estimated(set(subset) ^ set(current_subset)),
             "actions": actions,
@@ -561,7 +562,7 @@ def optimize_sleep_stack(
                 "marginal_days": _round(marginal_qaly * DAYS_PER_YEAR, 2),
                 "marginal_cost": _round(marginal_cost, 2),
                 "price_is_estimate": estimated(set(neighbour) ^ set(subset)),
-                "p_marginal_positive": _round(np.mean(marginal_draws > 0), 4),
+                "p_marginal_positive": _round(chance_of_gain(marginal_draws), 4),
                 "marginal_ci80": _ci80(marginal_draws),
             }
             if wtp is not None:
@@ -638,11 +639,12 @@ def optimize_sleep_stack(
         "method": (
             "Exhaustive search: every feasible subset of the sleep-domain universe "
             "(at most one item per exclusive group) is valued as a full protocol "
-            "state with every other current item held fixed. State value = paired "
-            "latent draws of all items, less any harm that another item already "
-            "bears and with one value for their combined change in cholesterol and "
-            "blood pressure, + expected_stack_interaction_qaly on the full id list, "
-            "identical to evaluate_protocol_state."
+            "state with every other current item held fixed. State value = the "
+            "draws of all items, + expected_stack_interaction_qaly on the full id "
+            "list, identical to evaluate_protocol_state. What several items share "
+            "counts once and keeps its simulations: their combined change in "
+            "cholesterol and blood pressure, an effect on deaths and the harm of a "
+            "dose. Only the rest of each item's draws is rank-paired with the others'."
         ),
         "perspective": perspective or _default_perspective(context, cost_overrides),
         "cost_overrides": {

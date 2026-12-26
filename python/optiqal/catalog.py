@@ -60,7 +60,12 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_SLEEP_COMPONENT_RELIEF,
 )
 from .reference_case import get_public_health_utility_weight
-from .simulate import QalyDraws, SimulationResult
+from .simulate import (
+    QalyDraws,
+    SimulationResult,
+    chance_of_gain,
+    chance_of_loss,
+)
 from .sleep import (
     SLEEP_COMPONENT_BENEFIT_TAGS,
     SleepBurdenEstimate,
@@ -1147,6 +1152,7 @@ _add(
             "older and took 5 mg a day, so only a share of it counts, drawn evenly from 0 "
             f"to 1. {FINASTERIDE_NOTE}"
         ),
+        sources=["https://pubmed.ncbi.nlm.nih.gov/23944298/"],
     )
 )
 _add(
@@ -2029,9 +2035,10 @@ _add(
         benefit_tags=["cardiometabolic_support"],
         notes=(
             "For people without vascular disease. Its risk ratio for death is that of 14 "
-            "pooled trials with 167,587 people, 0.97 (0.93 to 1.01). No difference by age, "
-            "sex or diabetes was found. One of the trials, ASPREE, in 19,114 people of about 70 "
-            "and older, found 1.14 (1.01 to 1.29). Its authors didn't expect that and ask "
+            "pooled trials with 167,587 people, 0.97 (0.93 to 1.01). Each trial had to report "
+            "heart attacks or strokes, or major bleeding. No difference by age, sex or "
+            "diabetes was found. One of the trials, ASPREE, in 19,114 people of about 70 and "
+            "older, found 1.14 (1.01 to 1.29). Its authors didn't expect that and ask "
             "for caution, and over a longer follow-up it was 1.06 (0.99 to 1.14). The "
             "bleeding rate is ASPREE's, which may be too high for a younger person. Heart "
             "attacks and strokes count through deaths alone."
@@ -2213,26 +2220,26 @@ OMEGA3_AF_SOURCES = (
 )
 
 
-# Deaths with omega-3 capsules, against none or a lower dose: 0.97 (0.93 to 1.02) in 24
-# pooled trials, of people with and without heart disease (Khan 2021, PMID 34505026).
+# Deaths with omega-3 capsules, against placebo or none: 0.98 (0.95 to 1.02) in 14 pooled
+# trials, of people with and without heart disease (Shen 2022, PMID 35187035).
 # Cochrane found no difference by dose or heart disease (Abdelhamid 2020, PMID 32114706). So both
 # products have this one effect, with one prior (``confounding.SAME_EFFECT_AS``), and a
 # stack with both counts it once.
 OMEGA3_DEATHS: Dict[str, Any] = {
-    "hr_observed": 0.97,
-    "log_sd": 0.0236,
-    "deaths_study": "khan2021_omega3_mortality",
+    "hr_observed": 0.98,
+    "log_sd": 0.0181,
+    "deaths_study": "shen2022_omega3_mortality",
     "deaths_group": "omega3_deaths",
 }
 OMEGA3_DEATHS_NOTE = (
-    "Its rate ratio for death is that of 24 pooled trials with 140,983 people, 0.97 (0.93 "
-    "to 1.02), against no omega-3 or a lower dose. They ran for a year or more. The authors call the "
-    "certainty low. One of the trials, "
-    "VITAL, in adults at usual risk, found 1.02 (0.90 to 1.15) at 1 g a day. A higher dose "
-    "hasn't been shown to prevent more deaths."
+    "Its risk ratio for death is that of 14 pooled trials with 135,291 people, 0.98 (0.95 "
+    "to 1.02), against placebo or no omega-3. Each had more than 1,000 people and had to "
+    "count deaths or heart events. Most of the people had heart disease or a high risk of "
+    "it. The largest trial, VITAL, was in adults at usual risk and found 1.02 (0.90 to "
+    "1.15) at 1 g a day. A higher dose hasn't been shown to prevent more deaths."
 )
 OMEGA3_DEATHS_SOURCES = [
-    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/",
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/",
     "https://pubmed.ncbi.nlm.nih.gov/32114706/",
 ]
 
@@ -4724,7 +4731,7 @@ def _summarize_qaly_draws(draws: np.ndarray) -> Dict[str, float]:
         "mean_days": float(np.mean(draws) * 365.25),
         "ci95_days_low": float(np.percentile(draws, 2.5) * 365.25),
         "ci95_days_high": float(np.percentile(draws, 97.5) * 365.25),
-        "p_positive": float(np.mean(draws > 0)),
+        "p_positive": chance_of_gain(draws),
     }
 
 
@@ -4906,8 +4913,8 @@ def total_qaly_fields(total_qaly_draws: np.ndarray) -> Dict[str, Any]:
         ],
         "ci_low": ci95[0] * 365.25,
         "ci_high": ci95[1] * 365.25,
-        "p_benefit": float(np.mean(total_qaly_draws > 0)),
-        "p_harm": float(np.mean(total_qaly_draws < 0)),
+        "p_benefit": chance_of_gain(total_qaly_draws),
+        "p_harm": chance_of_loss(total_qaly_draws),
         "expected_upside_days": float(
             np.mean(np.clip(total_qaly_draws, 0, None)) * 365.25
         ),

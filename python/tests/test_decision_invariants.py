@@ -155,8 +155,8 @@ def _summaries_from_draws(draws) -> dict:
     return {
         "total_qaly": mean,
         "days": mean * DAYS_PER_QALY,
-        "p_benefit": sum(value > 0 for value in values) / n,
-        "p_harm": sum(value < 0 for value in values) / n,
+        "p_benefit": sum(value > 1e-9 for value in values) / n,
+        "p_harm": sum(value < -1e-9 for value in values) / n,
         "ci_low": _percentile(values, 2.5) * DAYS_PER_QALY,
         "ci_high": _percentile(values, 97.5) * DAYS_PER_QALY,
         "net_qaly_ci": [_percentile(values, 10), _percentile(values, 90)],
