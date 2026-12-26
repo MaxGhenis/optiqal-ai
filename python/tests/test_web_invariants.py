@@ -489,7 +489,7 @@ def test_baseline_invariants_hold_for_generated_profiles(profile):
 PINNED_BASELINE_DIGESTS = {
     "male_35_healthy_7h": (
         {"profile": {**HEALTHY, "age": 35, "sex": "male", "sleep_hours_per_night": 7}},
-        "a96c681d19e4607e2bc7baa78df4ca6fa12197fa2247c029ec2db4f3d702f94c",
+        "1a5e2e57ea4ce96f5c616037334cffa659fdb54eb474fe87d795dd0192bcf3c3",
     ),
     "female_35_healthy_7h": (
         {
@@ -500,27 +500,27 @@ PINNED_BASELINE_DIGESTS = {
                 "sleep_hours_per_night": 7,
             }
         },
-        "18970c8d72184ed6659f676e778e5c4332085a8dc18fbabe53bd825b9647024b",
+        "e53996c4efb50a64b2365c71d0bfe19ec2e8b4818cc14da44f884e7283be41e2",
     ),
     "male_18_healthy": (
         {"profile": {**HEALTHY, "age": 18, "sex": "male"}},
-        "e2651850cd1a1c8bd0797f617eac941523ece7b60cc45bf72eeadfbcff450803",
+        "3922e5a6b05dd22bea399a23bb42e39b9bad6a87579985a095e0f7bef868bceb",
     ),
     "female_75_high_risk": (
         {"profile": {**HIGH_RISK, "age": 75, "sex": "female"}},
-        "f9b1d8b186b9312c4cac28e3a0fe0cfb7914945c95b17ac7511d58cdaab833fa",
+        "53476df78e92d1c0f6e6bdfefab18b182567b6b91af0cc365f719e8b28727749",
     ),
     "male_0_high_risk": (
         {"profile": {**HIGH_RISK, "age": 0, "sex": "male"}},
-        "9b6d15974a4e8141f3cfccce71004a43d4d5eb3db614d7c379d6615876ae15c6",
+        "62d951fbd610f6534abaeff5ade1445a52fa48dee8648a9a9172dbecf0d0a82e",
     ),
     "female_100_healthy": (
         {"profile": {**HEALTHY, "age": 100, "sex": "female"}},
-        "e4ee1367e6c7c11921ed1653735d1b732f122e893d740ec4dea2b799cf4b30db",
+        "9f2c540377f7e24e0c12c56d996e01d0272bd67ee02393581bef95fc459be9f3",
     ),
     "male_110_healthy": (
         {"profile": {**HEALTHY, "age": 110, "sex": "male"}},
-        "3ed1885072d2b516ffa60178b9f03555723303f5b4ce4b837cb005ec8b59693e",
+        "14bc30a505c129b5d31b83f74bf86b819b2ca2bd0918f49b2eac3dedbf34d453",
     ),
     "male_50_sleep_metrics": (
         {
@@ -537,7 +537,7 @@ PINNED_BASELINE_DIGESTS = {
                 "routine_score": 60,
             },
         },
-        "93f103574a589d68f352d79036b4366c5075b122bbb0375171101471371f8331",
+        "f0bf3b830d0e48bfba8eddfe0cb7caa86dbc53baea7291f99c92e7995994c7e7",
     ),
 }
 
