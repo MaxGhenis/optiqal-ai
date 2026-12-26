@@ -161,7 +161,8 @@ BMI_MORTALITY_RR = {
 # ages is our own choice.
 SMOKING_MORTALITY_RR = {
     "never": 1.0,
-    # Gellert et al. 2012, Arch Intern Med: 1.34 (1.28-1.40) in people of 60 and older
+    # Its source isn't recorded. It matches Gellert et al. 2012, Arch Intern Med: 1.34
+    # (1.28-1.40) in people of 60 and older.
     "former": 1.34,
     # Jha et al. 2013, NEJM: 2.8 for men and 3.0 for women
     "current": 2.80,

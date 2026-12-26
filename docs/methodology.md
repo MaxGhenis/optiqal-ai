@@ -495,9 +495,10 @@ and counts them as normal. The source has two groups above 35: 1.92 (1.86-1.98) 
 
 ### Smoking Relative Risks
 
-**Source**: Jha et al. 2013 (NEJM) for smokers; Gellert et al. 2012 for people who stopped
+**Source**: Jha et al. 2013 (NEJM) for smokers. Where the model's ratio for people who stopped
+came from isn't recorded. It matches that of Gellert et al. 2012.
 
-| Smoking Status | Relative Risk | Source's value                                        |
+| Smoking Status | Relative Risk | Value in the study                                    |
 |----------------|---------------|-------------------------------------------------------|
 | Never          | 1.00          | Reference                                             |
 | Former         | 1.34          | 1.34 (1.28-1.40), people of 60 and older, 17 studies  |
