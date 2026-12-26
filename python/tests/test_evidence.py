@@ -506,7 +506,7 @@ def test_every_figure_from_a_paper_has_its_place_and_a_reader():
     reader = "Claude (Optiqal coordinating session), 2026-12-"
     assert {i: figure.read_by for i, figure in POOLS_FROM_PAPERS.items()} == {
         "laferriere2023_aspirin_mortality": f"{reader}25",
-        "khan2021_omega3_mortality": f"{reader}25",
+        "shen2022_omega3_mortality": "GPT-6 (Codex), 2026-12-26",
         "mirza2024_vitamin_d_mortality": f"{reader}26",
         "ctt2019_statin_mortality": f"{reader}26",
     }

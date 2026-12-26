@@ -46,13 +46,13 @@ STUDIES = {row.id: row for row in load_studies()}
 PCPT = "thompson2013_pcpt_survival"
 # item -> its ratio, the spread of its log, and whether only a share of it counts.
 # By hand: a 95% interval is 3.92 spreads wide. PCPT: (ln 1.08 - ln 0.97) / 3.92 = 0.0274.
-# Aspirin: (ln 1.01 - ln 0.93) / 3.92 = 0.0211. Omega-3: (ln 1.02 - ln 0.93) / 3.92 =
-# 0.0236. Vitamin D: (ln 1.00 - ln 0.92) / 3.92 = 0.0213.
+# Aspirin: (ln 1.01 - ln 0.93) / 3.92 = 0.0211. Omega-3: (ln 1.02 - ln 0.95) / 3.92 =
+# 0.0181. Vitamin D: (ln 1.00 - ln 0.92) / 3.92 = 0.0213.
 FROM_TRIALS = {
     FINASTERIDE: (1.02, 0.0274, True),
     ASPIRIN: (0.97, 0.0211, False),
-    "omega3_clo": (0.97, 0.0236, False),
-    "omega3_epa_2g": (0.97, 0.0236, False),
+    "omega3_clo": (0.98, 0.0181, False),
+    "omega3_epa_2g": (0.98, 0.0181, False),
     VITAMIN_D: (0.96, 0.0213, True),
     # See ``test_the_statins_ratio_by_hand``.
     "statin_5mg": (0.8854, 0.0182, False),

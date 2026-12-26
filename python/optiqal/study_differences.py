@@ -5,10 +5,11 @@ Where randomized trials have counted deaths, one rule holds:
 1. The item takes the ratio, with its interval, of the newest systematic review of
    randomized trials of the item that isn't limited to people with a disease, to an age
    group or to a product that the item isn't for, and that holds every trial of 10,000
-   people or more that counted deaths and was known when it searched. Its other limits
-   (size, length, language, outcomes) don't matter as long as it holds those trials, and
-   the item's text names them. For the statin it must also give a ratio for each mmol/L
-   less LDL.
+   people or more that counted deaths and was known when it searched. The newest is the
+   one with the latest search, not the latest print. A review whose full text can't be
+   read doesn't count, because nobody can check it. A review's other limits (size, length,
+   language, outcomes) don't matter as long as it holds those trials, and the item's text
+   names them. For the statin it must also give a ratio for each mmol/L less LDL.
 
    What counts as a systematic review: one that searched more than one source and says how
    it chose its trials, or one by a collaboration that collects the data of every large
@@ -102,18 +103,18 @@ POOLS_FROM_PAPERS: Dict[str, PaperFigure] = {
         where='Results, "Other clinical events"',
         read_by="Claude (Optiqal coordinating session), 2026-12-25",
     ),
-    "khan2021_omega3_mortality": PaperFigure(
+    "shen2022_omega3_mortality": PaperFigure(
         name=(
-            "Khan 2021: 24 trials that counted deaths, 140,983 people, searched up to "
-            "June 7, 2021"
+            "Shen 2022: 14 trials of more than 1,000 people each, 135,291 in all, searched "
+            "up to October 1, 2021"
         ),
-        measure="rate ratio",
-        value=0.97,
-        ci_low=0.93,
+        measure="risk ratio",
+        value=0.98,
+        ci_low=0.95,
         ci_high=1.02,
-        source="https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/",
-        where="Results, first paragraph on outcomes",
-        read_by="Claude (Optiqal coordinating session), 2026-12-25",
+        source="https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/",
+        where='Results, "Endpoints", and Figure 3A',
+        read_by="GPT-6 (Codex), 2026-12-26",
     ),
     "mirza2024_vitamin_d_mortality": PaperFigure(
         name=(
@@ -223,6 +224,10 @@ _VITAL_HEART_EVENTS = (
     "from any cause it found 1.02, and it's inside the pool that the model takes."
 )
 _VITAL_OMEGA3_DEATHS = "One of the trials inside the pool, in adults at usual risk."
+_COCHRANE_OMEGA3_DEATHS = (
+    "An older pool, of omega-3 from capsules and from food. The model takes the one with "
+    "the latest search."
+)
 
 # (item, study) -> why the item's ratio is another one, in a sentence or two that a
 # reader can check. "It was written so" isn't a reason.
@@ -253,6 +258,11 @@ WHY_IT_DIFFERS: Dict[Tuple[str, str], str] = {
     ("magnesium_citrate_150", "fang2016_magnesium_mortality"): (
         "The model has no effect. The studies are of magnesium in food, which comes with "
         "a healthier diet, and the model means a capsule on top of a normal intake."
+    ),
+    ("omega3_clo", "abdelhamid2020_omega3_mortality"): _COCHRANE_OMEGA3_DEATHS,
+    ("omega3_epa_2g", "abdelhamid2020_omega3_mortality"): _COCHRANE_OMEGA3_DEATHS,
+    ("omega3_clo", "aung2018_omega3_vascular"): (
+        "This is a ratio for heart events and not for deaths, in an older pool of ten trials."
     ),
     ("omega3_clo", "manson2019_vital_cvd"): _VITAL_HEART_EVENTS,
     ("omega3_clo", "manson2019_vital_omega3_mortality"): _VITAL_OMEGA3_DEATHS,

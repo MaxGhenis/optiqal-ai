@@ -206,9 +206,10 @@ rule, with no threshold for significance. What the rule leaves out is listed bel
 1. **The study's own ratio, with its interval.** The item takes the newest systematic review
    of randomized trials of the item that isn't limited to people with a disease, to an age
    group or to a product that the item isn't for, and that holds every trial of 10,000 people
-   or more that counted deaths and was known when it searched. Its other limits (size, length,
-   language, outcomes) don't matter as long as it holds those trials, and the item's text names
-   them. For the statin it must also give a ratio for each mmol/L less LDL. If the figure isn't
+   or more that counted deaths and was known when it searched. The newest is the one with the
+   latest search, not the latest print. A review whose full text can't be read doesn't count,
+   because nobody can check it. A review's other limits (size, length, language, outcomes) don't
+   matter as long as it holds those trials, and the item's text names them. For the statin it must also give a ratio for each mmol/L less LDL. If the figure isn't
    in the abstract, it's taken from the paper, with its place (`POOLS_FROM_PAPERS` in
    `optiqal/study_differences.py`). An item without such a review takes its only large trial.
    The ratio counts on either side of 1, and whether or not the result is significant.
@@ -238,7 +239,7 @@ rule, with no threshold for significance. What the rule leaves out is listed bel
 | --- | --- | --- |
 | Finasteride 1.25 mg | The only large trial, PCPT: hazard ratio [1.02 (0.97 to 1.08)](https://pubmed.ncbi.nlm.nih.gov/23944298/) | Yes: the men were [55 or older and took 5 mg](https://pubmed.ncbi.nlm.nih.gov/12824459/) |
 | Aspirin 81 mg | 14 pooled trials: risk ratio [0.97 (0.93 to 1.01)](https://pmc.ncbi.nlm.nih.gov/articles/PMC10774080/), under "Other clinical events" | No: the same dose in most trials, people without heart disease, and no difference by age, sex or diabetes was found |
-| Omega-3, two items | 24 pooled trials: rate ratio [0.97 (0.93 to 1.02)](https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/), in the first paragraph of the results. They ran for a year or more, against no omega-3 or a lower dose. The authors call the certainty low | No: people with and without heart disease, and [Cochrane](https://pmc.ncbi.nlm.nih.gov/articles/PMC7049091/) found no difference by dose |
+| Omega-3, two items | 14 pooled trials: risk ratio [0.98 (0.95 to 1.02)](https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/), in Figure 3A. Each had more than 1,000 people and had to count deaths or heart events. Most of the people had heart disease or a high risk of it | No: the largest trial, VITAL, was in adults at usual risk, and [Cochrane](https://pmc.ncbi.nlm.nih.gov/articles/PMC7049091/) found no difference by heart disease or by dose |
 | Vitamin D 2,000 IU | 15 pooled trials: risk ratio [0.96 (0.92 to 1.00)](https://pmc.ncbi.nlm.nih.gov/articles/PMC11543226/), under "All-cause mortality". They ran for a year or more and looked at heart disease too. The largest, WHI, gave calcium as well | Yes: the effect may depend on the blood level, and the pool didn't compare by it. [Another review](https://pmc.ncbi.nlm.nih.gov/articles/PMC6689821/) found 0.95 (0.90 to 1.01) below 50 nmol/L and 1.04 (0.97 to 1.12) above |
 | Rosuvastatin 5 mg | 28 pooled trials (CTT 2019): rate ratio [0.91 (0.88 to 0.93)](https://pmc.ncbi.nlm.nih.gov/articles/PMC6429627/) for each mmol/L less LDL, after figure 4. Each had 1,000 people or more and was planned for two years or more. 5 mg takes off about 1.29 mmol/L, so 0.89 | No: the ratio was the same in people without vascular disease alone |
 
@@ -274,27 +275,26 @@ it's [VITAL](https://pubmed.ncbi.nlm.nih.gov/30415637/): 1.02 (0.90 to 1.15). Fo
 it's [D-Health](https://pubmed.ncbi.nlm.nih.gov/35026158/), in Australians of 60 and older:
 1.04 (0.93 to 1.18).
 
-**Newer reviews that don't pass:**
+**Other recent reviews, and why the model doesn't take them:**
 
-- **Omega-3.** Two have 0.98 where the model takes 0.97. One of
-  [2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/), 0.98 (0.95 to 1.02), took only
-  people with heart disease or at high risk of it. One of
-  [2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10334139/), 0.98 (0.94 to 1.02), is an
-  overview that searched one database for the major trials. A [third](https://pmc.ncbi.nlm.nih.gov/articles/PMC9333496/),
-  0.97 (0.92 to 1.03), also took only heart patients and people at high risk. Two of
-  [2022](https://pubmed.ncbi.nlm.nih.gov/36103100/) and
-  [2023](https://pubmed.ncbi.nlm.nih.gov/39076869/) lack large trials (GISSI-Prevenzione and
-  JELIS; VITAL), and one of [2024](https://pubmed.ncbi.nlm.nih.gov/39639295/) is of
-  prescription products alone.
+- **Omega-3.** An [overview of 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10334139/), 0.98
+  (0.94 to 1.02), searched one database. One of
+  [2022](https://pubmed.ncbi.nlm.nih.gov/36103100/) we couldn't read in full. One of
+  [2023](https://pubmed.ncbi.nlm.nih.gov/39076869/) lacks VITAL, and one of
+  [2024](https://pubmed.ncbi.nlm.nih.gov/39639295/) is of prescription products alone. Another of
+  [2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9333496/), 0.97 (0.92 to 1.03), came out later
+  than the one the model takes, but searched only up to September 2020. One of
+  [2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/), 0.97 (0.93 to 1.02), searched up to
+  June 2021, and the model's up to October 2021. With that 0.97, a made-up man of 40 would get
+  14.5 days from cod liver oil instead of 10.9.
 - **Vitamin D.** Reviews of [2025](https://pubmed.ncbi.nlm.nih.gov/40685646/) and
   [2026](https://pubmed.ncbi.nlm.nih.gov/41183312/) give no ratio for deaths from any cause in
-  their abstracts.
+  their abstracts, and we couldn't read them in full.
 - **Statins.** The [review for the US task force](https://pubmed.ncbi.nlm.nih.gov/35997724/) of
   2022, 0.92 (0.87 to 0.98), and [another](https://pmc.ncbi.nlm.nih.gov/articles/PMC8922205/) of
   2022, 0.91 (0.86 to 0.95), have ratios for statins as given and none for each mmol/L less LDL.
-  So they can't say what 5 mg does. The abstract of one of
-  [2026](https://pubmed.ncbi.nlm.nih.gov/42068528/) has no deaths from any cause. We couldn't
-  read the paper itself.
+  So they can't say what 5 mg does. One of [2026](https://pubmed.ncbi.nlm.nih.gov/42068528/) we
+  couldn't read in full, and its abstract has no deaths from any cause.
 - **Aspirin.** A [Cochrane review of 2026](https://pubmed.ncbi.nlm.nih.gov/41919561/) is about
   bowel cancer and doesn't list deaths from any cause among its outcomes.
 - **Finasteride.** [Two](https://pubmed.ncbi.nlm.nih.gov/32314009/)

@@ -3889,7 +3889,7 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.015,
                 personalization=(
-                    "The ratio of deaths of 24 pooled trials, 0.97 (0.93 to 1.02), scaled down by "
+                    "The ratio of deaths of 14 pooled trials, 0.98 (0.95 to 1.02), scaled down by "
                     f"{lipid_need_text(baseline['labs'])}. Another omega-3 product has the same "
                     "effect, and the two count once together."
                 ),
@@ -3897,8 +3897,8 @@ def build_specs(
                     "The marginal benefit of low-dose cod liver oil looks small at your baseline risk."
                 ),
                 sources=(
-                    # The deaths (Khan 2021).
-                    "https://pubmed.ncbi.nlm.nih.gov/34505026/",
+                    # The deaths (Shen 2022).
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/",
                     "https://pubmed.ncbi.nlm.nih.gov/32722395/",
                     "https://pubmed.ncbi.nlm.nih.gov/24638908/",
                     # Gencer 2021: the atrial-fibrillation harm.
@@ -4826,7 +4826,7 @@ def build_additional_specs(
                 high_qaly=0.02,
                 personalization=(
                     "The same effect on deaths as cod liver oil, because a higher dose hasn't been "
-                    "shown to prevent more: 0.97 (0.93 to 1.02) in 24 pooled trials, scaled down by "
+                    "shown to prevent more: 0.98 (0.95 to 1.02) in 14 pooled trials, scaled down by "
                     f"{lipid_need_text(baseline['labs'])}. Next to cod liver oil it adds none."
                 ),
                 rationale="Some cardiometabolic plausibility remains, but the incremental value for a healthy adult is modest.",
@@ -4835,8 +4835,8 @@ def build_additional_specs(
                 # VITAL (1 g, HR 0.92), Cochrane 2020 (all-cause RR 0.97), and
                 # Gencer 2021 (AF HR 1.49 above 1 g/d).
                 sources=(
-                    # The deaths (Khan 2021).
-                    "https://pubmed.ncbi.nlm.nih.gov/34505026/",
+                    # The deaths (Shen 2022).
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/",
                     "https://pubmed.ncbi.nlm.nih.gov/30415628/",
                     "https://pubmed.ncbi.nlm.nih.gov/33190147/",
                     "https://pubmed.ncbi.nlm.nih.gov/30415637/",

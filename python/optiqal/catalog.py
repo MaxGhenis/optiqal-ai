@@ -2218,26 +2218,26 @@ OMEGA3_AF_SOURCES = (
 )
 
 
-# Deaths with omega-3 capsules, against none or a lower dose: 0.97 (0.93 to 1.02) in 24
-# pooled trials, of people with and without heart disease (Khan 2021, PMID 34505026).
+# Deaths with omega-3 capsules, against placebo or none: 0.98 (0.95 to 1.02) in 14 pooled
+# trials, of people with and without heart disease (Shen 2022, PMID 35187035).
 # Cochrane found no difference by dose or heart disease (Abdelhamid 2020, PMID 32114706). So both
 # products have this one effect, with one prior (``confounding.SAME_EFFECT_AS``), and a
 # stack with both counts it once.
 OMEGA3_DEATHS: Dict[str, Any] = {
-    "hr_observed": 0.97,
-    "log_sd": 0.0236,
-    "deaths_study": "khan2021_omega3_mortality",
+    "hr_observed": 0.98,
+    "log_sd": 0.0181,
+    "deaths_study": "shen2022_omega3_mortality",
     "deaths_group": "omega3_deaths",
 }
 OMEGA3_DEATHS_NOTE = (
-    "Its rate ratio for death is that of 24 pooled trials with 140,983 people, 0.97 (0.93 "
-    "to 1.02), against no omega-3 or a lower dose. They ran for a year or more. The authors call the "
-    "certainty low. One of the trials, "
-    "VITAL, in adults at usual risk, found 1.02 (0.90 to 1.15) at 1 g a day. A higher dose "
-    "hasn't been shown to prevent more deaths."
+    "Its risk ratio for death is that of 14 pooled trials with 135,291 people, 0.98 (0.95 "
+    "to 1.02), against placebo or no omega-3. Each had more than 1,000 people and had to "
+    "count deaths or heart events. Most of the people had heart disease or a high risk of "
+    "it. The largest trial, VITAL, was in adults at usual risk and found 1.02 (0.90 to "
+    "1.15) at 1 g a day. A higher dose hasn't been shown to prevent more deaths."
 )
 OMEGA3_DEATHS_SOURCES = [
-    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/",
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/",
     "https://pubmed.ncbi.nlm.nih.gov/32114706/",
 ]
 
