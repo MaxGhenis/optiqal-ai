@@ -545,8 +545,9 @@ def find_optimal_portfolio_with_costs(
     all-cause hazard ratios multiplicatively (one joint survival integration via
     ``mortality_qaly_fn``) and adding the non-mortality (QoL/harm) QALYs across
     items. ``mortality_groups`` names items that share one effect on deaths, which
-    counts once (``stack_mortality_hr``). This avoids double-counting the shared baseline survival that summing
-    per-item totals (the ``single_qalys`` fallback) introduces.
+    counts once (``stack_mortality_hr``). This avoids double-counting the shared
+    baseline survival that summing per-item totals (the ``single_qalys`` fallback)
+    introduces.
 
     At each step, adds the intervention with highest marginal net value,
     accounting for:
