@@ -49,7 +49,7 @@ describe("baseline contract", () => {
           age: 39,
           sex: "male",
           bmi_category: "normal",
-          smoking_status: "not_current",
+          smoking_status: "never",
           has_diabetes: false,
           has_hypertension: false,
           activity_level: "active",
@@ -63,9 +63,11 @@ describe("baseline contract", () => {
       },
       risk: {
         lifestyle_multiplier: 0.92,
-        average_multiplier: 2.25,
+        condition_multiplier: 1,
         sleep_multiplier: 1.03,
-        relative_to_average: 0.42,
+        raw_multiplier: 0.95,
+        calibration_factor: 1.01,
+        calibrated_multiplier: 0.96,
       },
       survival_curve: [
         {
@@ -105,7 +107,7 @@ describe("baseline contract", () => {
         age: 39,
         sex: "male",
         bmi_category: "normal",
-        smoking_status: "not_current",
+        smoking_status: "never",
         has_diabetes: false,
         has_hypertension: false,
         activity_level: "active",
@@ -113,9 +115,11 @@ describe("baseline contract", () => {
     },
     risk: {
       lifestyle_multiplier: 0.92,
-      average_multiplier: 2.25,
+      condition_multiplier: 1,
       sleep_multiplier: 1.03,
-      relative_to_average: 0.42,
+      raw_multiplier: 0.95,
+      calibration_factor: 1.01,
+      calibrated_multiplier: 0.96,
     },
     survival_curve: [],
     sleep_estimate: null,
@@ -178,7 +182,7 @@ describe("baseline contract", () => {
             age: 39,
             sex: "male",
             bmi_category: "normal",
-            smoking_status: "not_current",
+            smoking_status: "never",
             has_diabetes: false,
             has_hypertension: false,
             activity_level: "active",
@@ -192,9 +196,11 @@ describe("baseline contract", () => {
         },
         risk: {
           lifestyle_multiplier: 0.92,
-          average_multiplier: 2.25,
+          condition_multiplier: 1,
           sleep_multiplier: 1.03,
-          relative_to_average: 0.42,
+          raw_multiplier: 0.95,
+          calibration_factor: 1.01,
+          calibrated_multiplier: 0.96,
         },
         survival_curve: [{ age: "bad" }],
         sleep_estimate: null,
@@ -208,6 +214,33 @@ describe("baseline response value ranges", () => {
 
   it("parses the unmodified model response", () => {
     expect(parseBaselineResponse(response)).not.toBeNull();
+  });
+
+  it("accepts the answer of the older model that is still live", () => {
+    // A merge publishes the page, and the model is deployed on its own day. So the page
+    // has to read both. This is what the older one says of the same person.
+    const { meta, ...rest } = response as {
+      meta: { scope: string; profile: Record<string, unknown> };
+    };
+    const { scope, ...olderMeta } = meta;
+    const older = {
+      ...rest,
+      meta: { ...olderMeta, profile: { ...meta.profile, smoking_status: "never" } },
+      risk: {
+        lifestyle_multiplier: 1.15,
+        condition_multiplier: 1.0,
+        sleep_multiplier: 1.0,
+        raw_multiplier: 1.15,
+        calibration_factor: 2.596,
+        calibrated_multiplier: 0.443,
+      },
+    };
+    expect(scope).toMatch(/heart disease/);
+    expect(parseBaselineResponse(older)?.risk).toEqual(older.risk);
+    // And the new one has the same fields.
+    expect(Object.keys(response.risk as object).sort()).toEqual(
+      Object.keys(older.risk).sort()
+    );
   });
 
   it("rejects reversed intervals", () => {

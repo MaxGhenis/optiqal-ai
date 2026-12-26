@@ -415,12 +415,19 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
             ],
         },
         "risk": {
-            # The first two compare with a healthy person, and the last one with the
-            # average of the same age and sex, at the start of the projection.
+            # The names are older than what they mean now. The page reads them, and it
+            # can be newer or older than the model that answers.
+            # Weight, smoking and activity, against a healthy person.
             "lifestyle_multiplier": round(fmean(ratios), 4),
-            "average_multiplier": round(fmean(averages), 4),
+            # Diabetes and high blood pressure don't change the chance of dying.
+            "condition_multiplier": 1.0,
             "sleep_multiplier": round(float(sleep_multiplier), 4),
-            "relative_to_average": round(
+            # The product of the three above.
+            "raw_multiplier": round(fmean(ratios) * float(sleep_multiplier), 4),
+            # The average of the first one over the people of this sex and age.
+            "calibration_factor": round(fmean(averages), 4),
+            # The person's chance of dying this year against the average of 1.
+            "calibrated_multiplier": round(
                 fmean(own / all_ for own, all_ in zip(ratios, averages))
                 * float(sleep_multiplier),
                 4,

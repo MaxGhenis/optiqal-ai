@@ -250,12 +250,15 @@ def assert_risk_is_that_of_the_oracle(profile: dict, response: dict) -> None:
     sleep = _sleep_multiplier(profile)
     expected = {
         "lifestyle_multiplier": sum(ratios) / len(sexes),
-        "average_multiplier": sum(averages) / len(sexes),
+        "condition_multiplier": 1.0,
         "sleep_multiplier": sleep,
-        "relative_to_average": sleep
+        "raw_multiplier": sleep * sum(ratios) / len(sexes),
+        "calibration_factor": sum(averages) / len(sexes),
+        "calibrated_multiplier": sleep
         * sum(own / average for own, average in zip(ratios, averages))
         / len(sexes),
     }
+    # The page that is live refuses an answer without one of these.
     assert response["risk"] == pytest.approx(expected, abs=ROUNDING_4DP)
 
 
@@ -424,7 +427,7 @@ def test_baseline_invariants_hold_for_generated_profiles(profile):
 PINNED_BASELINE_DIGESTS = {
     "male_35_healthy_7h": (
         {"profile": {**HEALTHY, "age": 35, "sex": "male", "sleep_hours_per_night": 7}},
-        "ecd505f83e9be076737e2f081084736aa2615cfd3bfe228c05c4973f68ee30ed",
+        "a96c681d19e4607e2bc7baa78df4ca6fa12197fa2247c029ec2db4f3d702f94c",
     ),
     "female_35_healthy_7h": (
         {
@@ -435,27 +438,27 @@ PINNED_BASELINE_DIGESTS = {
                 "sleep_hours_per_night": 7,
             }
         },
-        "0d6ebb2923ac38ebbe79a57b230b3f2c9723cee1957e26adf500da01517a7a84",
+        "18970c8d72184ed6659f676e778e5c4332085a8dc18fbabe53bd825b9647024b",
     ),
     "male_18_healthy": (
         {"profile": {**HEALTHY, "age": 18, "sex": "male"}},
-        "4806038f9ba015b39798c07320862b14794fbd61d5304cca254683d99d6905b1",
+        "e2651850cd1a1c8bd0797f617eac941523ece7b60cc45bf72eeadfbcff450803",
     ),
     "female_75_high_risk": (
         {"profile": {**HIGH_RISK, "age": 75, "sex": "female"}},
-        "c619e4990e56fe4c4745a9aa4844c89a8f2ff4f9c8f6880de41668ef02599dbf",
+        "f9b1d8b186b9312c4cac28e3a0fe0cfb7914945c95b17ac7511d58cdaab833fa",
     ),
     "male_0_high_risk": (
         {"profile": {**HIGH_RISK, "age": 0, "sex": "male"}},
-        "c26960c0779631b3e2517a661a6106fdecbe32b93ee25c5f7db9c1975e718679",
+        "9b6d15974a4e8141f3cfccce71004a43d4d5eb3db614d7c379d6615876ae15c6",
     ),
     "female_100_healthy": (
         {"profile": {**HEALTHY, "age": 100, "sex": "female"}},
-        "7149d40b1e05a310d9b3318261bb116c2a2a418173948decd418566e33a3a189",
+        "e4ee1367e6c7c11921ed1653735d1b732f122e893d740ec4dea2b799cf4b30db",
     ),
     "male_110_healthy": (
         {"profile": {**HEALTHY, "age": 110, "sex": "male"}},
-        "b233f01e8b9447511ad93b80b96a71c37fc865dc54681f693fb343eedb4bea48",
+        "c05c53933a9d56c679b1f52507642c2d76c291198b4004471fb9197d14757692",
     ),
     "male_50_sleep_metrics": (
         {
@@ -472,7 +475,7 @@ PINNED_BASELINE_DIGESTS = {
                 "routine_score": 60,
             },
         },
-        "3dfe5242a820aa8dcd169a370020f1a6df84dca78f8b7e5501a1f18be73a1522",
+        "93f103574a589d68f352d79036b4366c5075b122bbb0375171101471371f8331",
     ),
 }
 

@@ -110,9 +110,11 @@ export function parseBaselineResponse(value: unknown): BaselineResponse | null {
   );
 
   const lifestyleMultiplier = parseFiniteNumber(value.risk.lifestyle_multiplier);
-  const averageMultiplier = parseFiniteNumber(value.risk.average_multiplier);
+  const conditionMultiplier = parseFiniteNumber(value.risk.condition_multiplier);
   const sleepMultiplier = parseFiniteNumber(value.risk.sleep_multiplier);
-  const relativeToAverage = parseFiniteNumber(value.risk.relative_to_average);
+  const rawMultiplier = parseFiniteNumber(value.risk.raw_multiplier);
+  const calibrationFactor = parseFiniteNumber(value.risk.calibration_factor);
+  const calibratedMultiplier = parseFiniteNumber(value.risk.calibrated_multiplier);
 
   const survivalCurve = parseOptionalArray(value.survival_curve, parseSurvivalRow);
   const sleepEstimate = parseSleepEstimate(value.sleep_estimate);
@@ -129,9 +131,11 @@ export function parseBaselineResponse(value: unknown): BaselineResponse | null {
     remainingLifeExpectancyCi === INVALID ||
     remainingQalysCi === INVALID ||
     lifestyleMultiplier === null ||
-    averageMultiplier === null ||
+    conditionMultiplier === null ||
     sleepMultiplier === null ||
-    relativeToAverage === null ||
+    rawMultiplier === null ||
+    calibrationFactor === null ||
+    calibratedMultiplier === null ||
     survivalCurve === INVALID ||
     (value.sleep_estimate !== null && sleepEstimate === null)
   ) {
@@ -157,9 +161,11 @@ export function parseBaselineResponse(value: unknown): BaselineResponse | null {
     },
     risk: {
       lifestyle_multiplier: lifestyleMultiplier,
-      average_multiplier: averageMultiplier,
+      condition_multiplier: conditionMultiplier,
       sleep_multiplier: sleepMultiplier,
-      relative_to_average: relativeToAverage,
+      raw_multiplier: rawMultiplier,
+      calibration_factor: calibrationFactor,
+      calibrated_multiplier: calibratedMultiplier,
     },
     survival_curve: survivalCurve ?? [],
     sleep_estimate: sleepEstimate,
