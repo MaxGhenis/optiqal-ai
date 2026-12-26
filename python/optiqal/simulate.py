@@ -1297,8 +1297,8 @@ def simulate_qaly_profile_vectorized(
     )
     persistence = float(np.clip(annual_persistence, 0.0, 1.0))
 
-    # Item baselines include lifestyle and any sleep risk. Only the web baseline
-    # adds a death risk for diabetes or high blood pressure.
+    # Lifestyle and any sleep risk, as on every path. Diabetes and high blood pressure
+    # don't change the chance of dying anywhere.
     rates = annual_death_rates(
         profile.age,
         profile.sex,

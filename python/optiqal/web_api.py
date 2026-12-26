@@ -36,6 +36,7 @@ from optiqal.lifecycle import (
     CONDITION_DECREMENTS,
     DeathRates,
     annual_death_rates,
+    get_mortality_rate,
     get_quality_weight,
 )
 from optiqal.profile import Profile, get_baseline_mortality_multiplier
@@ -51,7 +52,9 @@ from optiqal.sleep import (
 
 Sex = Literal["male", "female"]
 
+# The projection goes at least this far, and ten years past a higher age.
 MAX_AGE = 110
+YEARS_PAST_MAX_AGE = 10
 # The form doesn't ask about these, and they raise the risk far above the average.
 SCOPE = "The numbers aren't for people who have heart disease or have had a stroke."
 ACCESS_COVERAGE_RANK = {"likely": 0, "na": 0, "mixed": 1, "unlikely": 2}
@@ -247,7 +250,7 @@ def _annual_survival(death_rates: DeathRates) -> list[float]:
     """Survival to the start of each projection year.
 
     Entry ``year`` is the probability of being alive that many years from now. The
-    series always runs to ``MAX_AGE`` without truncation, so the series for different
+    series runs through all the years that it is given, so the series for different
     sexes share one annual age grid and can be mixed entry by entry.
     """
     survival = 1.0
@@ -356,19 +359,18 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
     # age. Mix their survival on one annual age grid, then project the mixed
     # cohort once, so the curve, point estimates and age-at-death interval all
     # describe the same population.
-    ratios, averages, survival_series = [], [], []
+    last_age = max(MAX_AGE, age + YEARS_PAST_MAX_AGE)
+    ratios, averages, own_today, table_today, survival_series = [], [], [], [], []
     for sex in _sexes(sex_value):
         ratio = get_baseline_mortality_multiplier(replace(profile, sex=sex))
-        today = annual_death_rates(age, sex, ratio, last_age=age)
+        # Both cohorts need the same years, even if the projection of their mixture
+        # will stop sooner. Item simulations end at 99.
+        rates = annual_death_rates(age, sex, ratio, sleep_multiplier, last_age=last_age)
         ratios.append(ratio)
-        averages.append(today.average_ratio[0])
-        # Both cohorts need the same years through age 110, even if the projection
-        # of their mixture will stop sooner. Item simulations end at 99.
-        survival_series.append(
-            _annual_survival(
-                annual_death_rates(age, sex, ratio, sleep_multiplier, last_age=MAX_AGE)
-            )
-        )
+        averages.append(rates.average_ratio[0])
+        own_today.append(rates.total[0])
+        table_today.append(get_mortality_rate(age, sex))
+        survival_series.append(_annual_survival(rates))
     projection = _calculate_projection(
         age=age,
         survival_by_year=_mix_survival(survival_series),
@@ -426,12 +428,9 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
             "raw_multiplier": round(fmean(ratios) * float(sleep_multiplier), 4),
             # The average of the first one over the people of this sex and age.
             "calibration_factor": round(fmean(averages), 4),
-            # The person's chance of dying this year against the average of 1.
-            "calibrated_multiplier": round(
-                fmean(own / all_ for own, all_ in zip(ratios, averages))
-                * float(sleep_multiplier),
-                4,
-            ),
+            # The person's chance of dying this year, up to its limit, over the life
+            # table's. For "other" both sexes count the same.
+            "calibrated_multiplier": round(float(sum(own_today) / sum(table_today)), 4),
         },
         "survival_curve": [
             {

@@ -18,7 +18,12 @@ from dataclasses import dataclass
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
-from population_reference import average_ratios, group_share, person_rate
+from population_reference import (
+    average_ratios,
+    group_share,
+    person_rate,
+    table_rate,
+)
 
 from optiqal import web_api
 from optiqal.analyzer import AnalysisConfig
@@ -39,7 +44,8 @@ from optiqal.sleep import (
 from optiqal.web_api import build_baseline_response
 
 # The projection contract the oracle implements. Survival is tracked to the
-# start of each year up to HORIZON_END_AGE, the projection stops once under
+# start of each year up to HORIZON_END_AGE (or ten years on, if that is later), the
+# projection stops once under
 # PROJECTION_FLOOR of the cohort is alive, and the published curve keeps the
 # first year, every fifth age and every year with survival under
 # CURVE_TAIL_SURVIVAL. "other" is a cohort that is half male and half female
@@ -144,7 +150,7 @@ class Oracle:
 def oracle_projection(profile: dict) -> Oracle:
     """Project the profile's cohort from the data tables alone."""
     age = int(profile["age"])
-    years = range(max(0, HORIZON_END_AGE - age + 1))
+    years = range(last_age(age) - age + 1)
     per_sex = []
     for sex in COHORT_SEXES[profile.get("sex", "male")]:
         ratio, sleep = _lifestyle_ratio(profile, sex), _sleep_multiplier(profile)
@@ -254,12 +260,19 @@ def assert_risk_is_that_of_the_oracle(profile: dict, response: dict) -> None:
         "sleep_multiplier": sleep,
         "raw_multiplier": sleep * sum(ratios) / len(sexes),
         "calibration_factor": sum(averages) / len(sexes),
-        "calibrated_multiplier": sleep
-        * sum(own / average for own, average in zip(ratios, averages))
-        / len(sexes),
+        # After the limit on a yearly chance, and for "other" over both sexes at once.
+        "calibrated_multiplier": sum(
+            person_rate(age, sex, 0, ratio, sleep) for sex, ratio in zip(sexes, ratios)
+        )
+        / sum(table_rate(age, sex) for sex in sexes),
     }
     # The page that is live refuses an answer without one of these.
     assert response["risk"] == pytest.approx(expected, abs=ROUNDING_4DP)
+
+
+def last_age(age: int) -> int:
+    """At least ten years are projected, whatever the age."""
+    return max(HORIZON_END_AGE, age + 10)
 
 
 def assert_matches_oracle(profile: dict, response: dict) -> None:
@@ -336,6 +349,57 @@ def test_baseline_invariants_hold_for_every_age(sex, risk):
         response = build_baseline_response({"profile": profile})
         assert_baseline_invariants(profile, response)
         assert_matches_oracle(profile, response)
+
+
+@pytest.mark.parametrize(
+    "profile, ratio",
+    [
+        # 2.06 x 2.80 x 1.40 would give him a chance of 110% this year. The limit is 99%,
+        # and the table has 0.253029: 0.99 / 0.253029.
+        (
+            {
+                "age": 95,
+                "sex": "male",
+                "weight_kg": 120,
+                "height_cm": 175,
+                "smoker": True,
+                "activity_level": "sedentary",
+            },
+            3.9126,
+        ),
+        # Of as many men as women, 0.003540509 and 0.002020122 die this year. In the
+        # table it is 0.007039 and 0.004287. The mean of the two ratios is 0.4871.
+        (
+            {
+                "age": 55,
+                "sex": "other",
+                "weight_kg": 70,
+                "height_cm": 175,
+                "smoker": False,
+                "activity_level": "moderate",
+            },
+            0.4910,
+        ),
+    ],
+    ids=["at the limit", "both sexes"],
+)
+def test_the_reported_ratio_is_that_of_the_deaths(profile, ratio):
+    """Worked out by hand from the two life tables."""
+    risk = build_baseline_response({"profile": profile})["risk"]
+    assert risk["calibrated_multiplier"] == ratio
+
+
+@pytest.mark.parametrize("age", [105, 110, 120])
+def test_the_projection_does_not_end_at_the_persons_age(age):
+    """From 100 on the table's chance is the same every year, 1 / 2.52 for men.
+
+    By hand from the shares at 85: of men like him 71% are alive after one year, 11.8%
+    after five and 6.9% after six. Over eleven years that adds up to 2.95 years.
+    """
+    response = build_baseline_response({"profile": {**HEALTHY, "age": age}})
+    estimate = response["point_estimate"]
+    assert estimate["remaining_life_expectancy"] == pytest.approx(2.95, abs=0.06)
+    assert estimate["remaining_life_expectancy_ci"] == [1.0, 6.0]
 
 
 def test_diabetes_and_high_blood_pressure_change_quality_and_not_survival():
