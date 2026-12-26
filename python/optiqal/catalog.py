@@ -2226,7 +2226,7 @@ OMEGA3_DEATHS_NOTE = (
 )
 OMEGA3_DEATHS_SOURCES = [
     "https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/",
-    "https://pmc.ncbi.nlm.nih.gov/articles/PMC7049091/",
+    "https://pubmed.ncbi.nlm.nih.gov/32114706/",
 ]
 
 
