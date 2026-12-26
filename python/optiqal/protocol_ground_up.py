@@ -871,6 +871,13 @@ def lab_or_reference(labs: Mapping[str, Any], name: str) -> float:
     return REFERENCE_LABS[name] if value is None else float(value)
 
 
+def lipid_need(labs: Mapping[str, Any]) -> float:
+    """How far LDL and triglycerides are above the levels with nothing to correct, 0 to 1."""
+    ldl = clamp((lab_or_reference(labs, "LDL") - 50.0) / 70.0, 0.0, 1.0)
+    fats = clamp((lab_or_reference(labs, "Triglycerides") - 100.0) / 150.0, 0.0, 1.0)
+    return clamp(0.6 * ldl + 0.4 * fats, 0.0, 1.0)
+
+
 def render_lab_line(baseline: Mapping[str, Any]) -> str:
     """The latest labs. It names those not on record, and what stands in for them."""
     note = " and ".join(
@@ -3239,13 +3246,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     sleep_quality_gap = sleep_estimate.component_burdens["quality"]
     waso_gap = sleep_estimate.component_burdens["continuity"]
     sleep_burden_annual_qaly = sleep_estimate.annual_qaly_loss
-    cardio_need = clamp(
-        0.6 * clamp((lab_or_reference(labs, "LDL") - 50.0) / 70.0, 0.0, 1.0)
-        + 0.4
-        * clamp((lab_or_reference(labs, "Triglycerides") - 100.0) / 150.0, 0.0, 1.0),
-        0.0,
-        1.0,
-    )
+    cardio_need = lipid_need(labs)
     high_strain_share = float(training["high_strain_share"] or 0.0)
     very_high_strain_share = float(training["very_high_strain_share"] or 0.0)
     avg_rhr, avg_hrv = training["avg_rhr"], training["avg_hrv"]
