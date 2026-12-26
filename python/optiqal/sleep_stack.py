@@ -789,7 +789,8 @@ def render_sleep_stack_markdown(result: Mapping[str, Any]) -> list[str]:
     lines.append(
         "P(best) is the share of Monte Carlo draws in which the optimum has the "
         f"highest value among the top {top_k} states by the same objective; it is "
-        "low when many near-equal stacks compete. Current rank is the current "
+        "low when many near-equal stacks compete. Draws worth the same go to the stack "
+        "ranked first. Current rank is the current "
         "stack's position among all states by that objective."
     )
 
