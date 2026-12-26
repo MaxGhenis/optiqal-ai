@@ -518,19 +518,15 @@ class TestAnalyze:
 
         def decide(kind, entries):
             stack = [epa] if kind == "add" else [clo, epa]
-            # An adjusted item lives longer or shorter, so it is charged anew.
-            hazard_ratio = 0.5 if kind == "adjust" else None
             (row,) = analyze(
                 config,
                 current_stack=stack,
-                decisions=[
-                    Decision(kind, item_id=clo, label="x", override_hr=hazard_ratio)
-                ],
+                decisions=[Decision(kind, item_id=clo, label="x")],
                 catalog_entries=entries,
             ).decisions
             return row
 
-        for kind in ("add", "drop") if bare else ("add", "drop", "adjust"):
+        for kind in ("add", "drop"):
             covered, without = decide(kind, entries), decide(kind, safe)
             assert covered["direct_harm_qaly"] != 0.0 == without["direct_harm_qaly"]
             assert covered["harm_qaly"] == pytest.approx(0.0, abs=1e-15)
@@ -549,10 +545,10 @@ class TestAnalyze:
             if bare:
                 assert covered["p_benefit"] == covered["p_harm"] == 0.0
 
-    def test_an_adjusted_item_is_charged_anew(self, config):
-        """It changes how long the person lives, and so its harm."""
+    def test_an_item_with_another_ratio_is_charged_anew(self, config):
+        """The ratio changes how long the person lives, and so the item's harm."""
         clo = "omega3_clo"
-        change = Decision("adjust", item_id=clo, label="x", override_hr=0.5)
+        change = Decision("drop", item_id=clo, label="x", override_hr=0.5)
         in_the_stack, alone = (
             analyze(
                 replace(config, n_simulations=400),
@@ -566,7 +562,7 @@ class TestAnalyze:
             assert in_the_stack[field] == pytest.approx(alone[field], abs=1e-12), field
 
     @pytest.mark.parametrize("effect", [0.0, 1e-25, -1e-25])
-    @pytest.mark.parametrize("kind", ["add", "drop", "adjust"])
+    @pytest.mark.parametrize("kind", ["add", "drop"])
     def test_the_sign_of_an_effect_beside_a_covered_harm(self, config, kind, effect):
         """No effect is no chance of any, and the smallest effect counts in full.
 
@@ -891,22 +887,11 @@ class TestDecisions:
         assert d["annual_cost"] < 0  # Savings
         assert d["decision_type"] == "drop"
 
-    def test_adjust_decision(self, config):
-        result = analyze(
-            config,
-            decisions=[
-                Decision(
-                    "adjust",
-                    "melatonin_300mcg",
-                    "ADJUST: Melatonin 1.5mg→300mcg",
-                    override_hr=0.998,
-                    override_cost=0,
-                    override_qol=0.002,
-                ),
-            ],
-        )
-        d = result.decisions[0]
-        assert d["decision_type"] == "adjust"
+    def test_a_decision_is_to_add_or_to_drop(self, config):
+        """A changed item isn't one: its row would be the item's whole value."""
+        change = Decision("adjust", "melatonin_300mcg", "x", override_cost=0)
+        with pytest.raises(ValueError, match="Unknown decision type: adjust"):
+            analyze(config, decisions=[change])
 
     def test_multiple_decisions_sorted(self, config):
         result = analyze(

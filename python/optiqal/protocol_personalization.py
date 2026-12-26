@@ -7,6 +7,7 @@ from typing import Any
 from .profile import Profile
 from .protocol_ground_up import (
     ProtocolContext,
+    ResolvedStackSpec,
     apply_profile_inputs,
     apply_spec_to_catalog_entry,
     build_additional_specs,
@@ -92,11 +93,34 @@ def apply_protocol_spec(
     specs: dict[str, Any],
     annual_cost: float | None = None,
 ):
-    """Apply a personalized protocol overlay to a catalog entry when one exists."""
+    """Apply a personalized protocol overlay to a catalog entry when one exists.
+
+    Raises ValueError for an item that is valued by its effect on cholesterol and blood
+    pressure (``StackSpec.risk_factors``), which a catalog entry can't hold.
+    """
     spec = specs.get(item_id)
     if spec is None:
         return base_entry
     return apply_spec_to_catalog_entry(base_entry, spec, annual_cost=annual_cost)
+
+
+def _death_assumptions(resolved: ResolvedStackSpec) -> dict[str, Any]:
+    """What an item's effect on deaths rests on: its hazard ratio or its risk factors."""
+    if resolved.risk_factors is not None:
+        return {
+            "observed_hr": None,
+            "log_sd": None,
+            "confounding_prior": None,
+            "risk_factors": resolved.risk_factors.payload(),
+        }
+    return {
+        "observed_hr": resolved.observed_hr,
+        "log_sd": resolved.log_sd,
+        "confounding_prior": {
+            "alpha": resolved.conf_alpha,
+            "beta": resolved.conf_beta,
+        },
+    }
 
 
 def protocol_metadata_from_specs(
@@ -113,12 +137,7 @@ def protocol_metadata_from_specs(
             "range_high_qaly": resolved.high_qaly,
             "within_range": None,
             "assumptions": {
-                "observed_hr": resolved.observed_hr,
-                "log_sd": resolved.log_sd,
-                "confounding_prior": {
-                    "alpha": resolved.conf_alpha,
-                    "beta": resolved.conf_beta,
-                },
+                **_death_assumptions(resolved),
                 "qol_annual": apply_sleep_residual_rule(
                     item_id,
                     resolved.qol_annual,

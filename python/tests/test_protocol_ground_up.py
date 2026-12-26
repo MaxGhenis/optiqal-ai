@@ -1435,26 +1435,31 @@ def test_longevity_mix_specs_inherit_catalog_evidence():
 
     for iid in LONGEVITY_MIX_MISSING_SPEC_IDS:
         spec = specs[iid]
-        resolved = resolve_stack_spec(spec, CATALOG[iid])
         # Sanity range must be explicitly declared (no NaN).
         assert not math.isnan(spec.low_qaly)
         assert not math.isnan(spec.high_qaly)
+        if iid == "magnesium_citrate_150":
+            # Valued by its blood-pressure effect, with sources of its own.
+            continue
+        resolved = resolve_stack_spec(spec, CATALOG[iid])
         # Evidence fields are inherited from the catalog, not fabricated.
         assert resolved.observed_hr == pytest.approx(CATALOG[iid].hr_observed)
         assert resolved.sources == tuple(CATALOG[iid].sources)
         assert resolved.rationale == CATALOG[iid].notes
 
 
-def test_no_mix_component_carries_a_mortality_signal():
+def test_only_the_magnesium_of_the_mix_changes_mortality():
     """No Longevity Mix active has mortality evidence that survives correction.
+
+    Magnesium citrate has none either. Its small gain is what the fall in blood
+    pressure is worth, by the slope that every blood-pressure item has.
 
     Glucosamine used to be the sole exception, entered at a conservative HR of
     0.92 off the UK Biobank cohort. It was moved to the 1.0 null on 2026-08-03:
     the exposure is a yes/no checkbox with no dose recorded, Mendelian
     randomization does not replicate it, and a 685,778-patient osteoarthritis
-    cohort found the opposite direction. So every Mix active now holds
-    mortality at the null, and whatever value the product has comes from QoL
-    terms only.
+    cohort found the opposite direction. So every other Mix active now holds
+    mortality at the null, and its value comes from QoL terms only.
 
     That is a substantive claim about the product, not a bookkeeping detail:
     glucosamine carried ~92% of the Mix's modelled in-state value, so zeroing
@@ -1476,7 +1481,11 @@ def test_no_mix_component_carries_a_mortality_signal():
             # Null-mortality components contribute no mortality QALYs.
             assert estimate["mortality_qaly"] == pytest.approx(0.0, abs=1e-6)
 
-    assert with_mortality_signal == []
+    assert with_mortality_signal == ["magnesium_citrate_150"]
+    magnesium = estimate_item(
+        loaded["magnesium_citrate_150"], specs["magnesium_citrate_150"], baseline
+    )
+    assert 0 < magnesium["mortality_qaly"] * 365.25 < 1
 
     # l-theanine is modeled-null on mortality but carries its cited QoL term,
     # so the Mix is not uniformly worthless — the distinction is on

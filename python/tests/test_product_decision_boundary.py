@@ -32,7 +32,7 @@ def synthetic_change():
 
 
 @pytest.mark.parametrize("entrypoint", [analyzer.analyze, analyzer.evaluate_decisions])
-@pytest.mark.parametrize("decision_type", ["add", "drop", "adjust"])
+@pytest.mark.parametrize("decision_type", ["add", "drop"])
 def test_product_change_is_rejected_before_any_simulation_or_ranking(
     monkeypatch, synthetic_change, entrypoint, decision_type
 ):

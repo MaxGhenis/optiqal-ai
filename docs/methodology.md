@@ -88,9 +88,11 @@ $$
 q_a^{\text{int}} = q_a \times \left(f_{\text{CVD}} \times \text{HR}_{\text{CVD}} + f_{\text{cancer}} \times \text{HR}_{\text{cancer}} + f_{\text{other}} \times \text{HR}_{\text{other}}\right)
 $$
 
-`LifecycleModel` accepts pathway-specific hazard ratios in this form for callers that have them. The Monte Carlo simulator does not split an intervention's hazard ratio across pathways for survival: every `simulate_*` entry point runs one integrator, which applies the sampled all-cause hazard ratio flat to baseline mortality, $q_a^{\text{int}} = \min(q_a \times \text{HR}, 0.99)$. Splitting it with pathway weights inside the survival integral attenuated every effect toward the null in an age-dependent way.
+`LifecycleModel` accepts pathway-specific hazard ratios in this form for callers that have them. The Monte Carlo simulator does not split an all-cause hazard ratio across pathways for survival: every `simulate_*` entry point runs one integrator, which applies a sampled all-cause hazard ratio flat to baseline mortality, $q_a^{\text{int}} = \min(q_a \times \text{HR}, 0.99)$. Splitting it with pathway weights inside the survival integral attenuated every effect toward the null in an age-dependent way.
 
-The simulator uses pathway weights only to report how an effect decomposes across causes:
+A ratio of vascular deaths alone is the exception. The cholesterol and blood-pressure items of the personal protocol have one, and it changes only the vascular part of each year's rate (see "Cholesterol and Blood-Pressure Items"). For such an item the simulator reports the vascular part of the change in deaths as its CVD contribution, added up over the years that the item is taken, and the rest as other causes.
+
+For an all-cause ratio the simulator uses pathway weights only to report how an effect decomposes across causes:
 
 $$
 \log(\text{HR}_{\text{pathway}}) = w_{\text{pathway}} \times \log(\text{HR}_{\text{obs}})
@@ -339,9 +341,12 @@ counts in full. One without such a source counts at 67.5% of its size: what an
 authored benefit keeps when its evidence is the best kind (90% after
 study-quality shrinkage, times the 75% mean of the authored_shaded prior). The
 share is the same for every item and applies to direct harms, stack rules and
-quality-of-life losses alike.
+quality-of-life losses alike. The exception is a "registered" harm: how often it
+happens has a source, and the size of its loss is a stated range that starts from zero.
+Such a harm counts in full, and its draws come from that range. The two are the statin's
+new diabetes and muscle symptoms on the personal path.
 
-A harm without a source is a guess, and its draws show it. In each draw the loss
+Any other harm without a source is a guess, and its draws show it. In each draw the loss
 lies between nothing and twice the share that counts, any size as likely as any
 other, whatever spread its author gave it. So the mean is 67.5% of what the author
 wrote, while the harm may hardly exist or may cost up to 1.35 times as much. That
@@ -379,6 +384,8 @@ Baseline mortality rates are adjusted for individual risk profiles using multipl
 $$
 q_a^{\text{profile}} = q_a \times \text{RR}_{\text{BMI}} \times \text{RR}_{\text{smoking}} \times \text{RR}_{\text{diabetes}} \times \text{RR}_{\text{HTN}} \times \text{RR}_{\text{activity}}
 $$
+
+The baseline answer of the web API uses all five ratios. The simulators, in the public analysis and in the personal protocol, use those for weight, smoking and activity, and leave out diabetes and hypertension.
 
 This multiplicative model is conservative (may overestimate combined risk) but computationally tractable.
 
@@ -505,6 +512,188 @@ where $m(\text{profile})$ is a multiplicative modifier:
 ### Stress/Sleep Interventions
 
 **Sedentary modifier**: +10-15% effect (worse baseline sleep/stress management)
+
+## Cholesterol and Blood-Pressure Items
+
+In the personal protocol the statin, garlic, cocoa, magnesium and green tea extract
+(EGCG) are valued by what trials found they do to LDL cholesterol and systolic blood
+pressure (`optiqal/cardiometabolic.py`). They have no hazard ratio of their own, and
+no confounding prior, because four things come from randomized trials: the effects on
+LDL, on pressure, on vascular deaths and on heart attacks. How many people die, get
+diabetes or have a heart attack, and what a heart attack costs, come from death counts,
+surveys and the control groups of the trials. The public catalog still gives these
+items the hazard ratios it had.
+
+| Item | LDL cholesterol | Systolic pressure with hypertension | Without |
+| --- | --- | --- | --- |
+| Rosuvastatin 5 mg | −38% (SD 3 points) | | |
+| Garlic, LDL above 130 mg/dL | −8.09 mg/dL (−14.29 to −1.88) | −8.7 mm Hg (−10.9 to −6.5) | −1.5 mm Hg (−3.4 to 0.4) |
+| Garlic, LDL of 130 mg/dL or less | +0.48 mg/dL (−7.83 to 8.79) | the same | the same |
+| Cocoa flavanols | −5.90 mg/dL (−10.47 to −1.32) | −4.00 mm Hg (−6.71 to −1.30) | −0.65 mm Hg (−2.13 to 0.84) |
+| Magnesium, 365 mg or more | | −2.96 mm Hg (−5.53 to −0.38) | −0.59 mm Hg (−1.54 to 0.37) |
+| EGCG | −4.55 mg/dL (−6.31 to −2.80) | | |
+
+Where a paper prints the figure of a group, the model takes it with its interval, whether
+it is significant or not and whichever way it points. Garlic's LDL figures are the one
+exception, below. A smaller magnesium dose gets its part of 365 mg, the median dose of the
+trials. The doses of several magnesium items add up, and together they get the whole fall
+at most.
+
+**Garlic and pressure.** Of the reviews we found with a figure for each group the model takes
+the newest, Ried 2016. Its table 3 prints a fall of 8.7 ± 2.2 mm Hg with hypertension (10
+comparisons, 440 people) and of 1.5 ± 1.9 without it (11 comparisons, 468 people), which
+isn't significant. The model takes the ± as half of a 95% interval, though the table's
+footnote calls it a standard error. For all trials the table has 5.1 ± 2.2, and figure 1
+prints the same result as 5.07 (2.85 to 7.30). For hypertension, figure 3 has 8.35 (6.11 to
+10.58), with one more trial arm. The paper prints no interval for people without
+hypertension, so that one, 1.5 (−0.4 to 3.4), is inferred. Pooling the trials that figure 1
+lists gives 1.45 (−0.40 to 3.30). The same table has Ried 2008 as 2.3 ± 2.3 for this group,
+and that review prints 2.28 (−0.05 to 4.61), from six small trials. Reinhart 2008 found no
+significant fall in people without raised pressure.
+
+**Garlic and LDL.** Ried 2013 (table 4A) splits its trials by the average LDL they started
+from. It prints −9.05 mg/dL (−15.19 to −2.91) above 130 mg/dL and +3.51 (−2.57 to 9.59) at
+or below it. Its lower group holds one trial, Gardner 2007, that took only people with an
+LDL of 130 to 190. It has 46% of that group's weight. So the model counts it in the upper
+group, and pools the figures that the paper prints for each trial in the paper's way
+(random effects, DerSimonian and Laird). For the paper's own groups that gives the paper's
+own numbers. For ours it gives −8.09 with 19 trials and +0.48 with 7. We read the
+abstracts of 22 of the other 25 trials. Few say what LDL people started from, and none of
+those is in the wrong group. The paper prints +7.00 for Gardner's aged extract, and that
+trial's abstract has +0.2 against −3.9 with placebo, which is +4.1. With that the upper
+group has −8.24 (−14.30 to −2.17). The model keeps the paper's figure.
+
+Gardner 2007 is also evidence against garlic: in six months none of raw garlic, garlic
+powder and aged extract lowered LDL in its 192 people. They could enter with 130 to 190
+mg/dL. On average those on aged extract started from 136 and those on placebo from 139.
+
+The change at 130 mg/dL is a step, because Ried 2013 doesn't say what its two groups
+started from on average. It is a limit between trials, and whether it holds for a person
+isn't known.
+
+**Where the person starts.** A measured LDL already holds the effect of the items in use,
+so their middle effect is divided out first. That assumes that the person took them when
+it was measured. For a statin user measured at 70 mg/dL the model starts from 70 / 0.62 =
+113 mg/dL. A missing LDL takes the US average, 116 mg/dL, and the output says so. When it
+isn't known whether the person has hypertension, each simulation draws it with the model's
+chance, once for all items.
+
+**From a fall to fewer deaths.** With $\Delta L$ the fall in LDL in mmol/L (38.67
+mg/dL each) and $\Delta P$ the fall in systolic pressure in mm Hg, vascular deaths
+change by
+
+$$
+\text{RR} = 0.85^{\Delta L} \times 0.95^{\Delta P / 5}.
+$$
+
+Only vascular deaths change. With $v(a)$ the vascular share of deaths at age $a$
+(CDC, United States, 2019: 15% at 40, 29% at 80), the death rate of each year is
+multiplied by $1 + v(a)\,(\text{RR} - 1)$.
+
+**Non-fatal heart attacks.** Their yearly rate is 0.90 times the vascular death rate:
+1.33% against 1.47% a year in the control groups of the statin trials. Those are all
+participants, with and without vascular disease. Each mmol/L less LDL multiplies the rate
+by 0.60 (99% interval 0.49 to 0.74) up to a vascular death rate of 0.3% a year, and by
+0.73 (0.65 to 0.83) above it. The trials sorted people by their risk of a major vascular
+event in five years, so that limit stands in for their groups. The group with the lowest
+risk had 0.46, from 117 heart attacks. The model doesn't use that, which is the more
+careful choice. Each 5 mm Hg multiplies the rate by 0.92, the trials' ratio for ischaemic
+heart disease. Everyone who had a heart attack loses 0.108 QALYs in that year and in every
+later one. That is the difference between people with and without heart disease in MEPS,
+not adjusted for age or other illness, so it isn't a measured effect of a heart attack.
+
+**The statin's harms.** The personal path charges two. New diabetes: 1.10 times (1.04
+to 1.16) the US rate of 6.0 per 1,000 adults a year. That rate is multiplied by 0.51
+when HbA1c is below 5.7% and by 2.48 from 5.7% up. The model counts an HbA1c from 6.5%
+up as diabetes, and leaves the harm out then. Its yearly loss is drawn from 0 up to
+the average loss with diabetes. Muscle symptoms: 1.8% of users once, in the first
+year, for a loss of 0 to 0.01 QALYs. A stack that holds the statin already isn't charged
+for them again. How often each happens comes from a source. The size of each loss is a
+judgment that starts from zero, so the 67.5% share for unsourced harms is not taken as
+well.
+
+**The pressure slopes** are those of all participants, because the source found the effect
+similar in people with and without earlier cardiovascular disease. For those without it
+the figures are 0.93 for deaths and 0.95 for heart disease. With that pair garlic would be
+worth 8.0 days and not 6.2 for a made-up man of 40 with hypertension and an LDL of 100,
+and cocoa 5.9 and not 5.0.
+
+**Several items at once** are valued by their combined change, simulation by simulation,
+and that value counts once. What each item does besides comes on top, its harms too.
+Changes in LDL are shares of the level without any of these items, and the shares
+multiply. Falls in pressure add. So the order of the items makes no difference, and an
+item changes LDL by the same share beside any others: none turns another one's fall into a
+rise. At the middle of every effect the statin, cocoa and EGCG lower LDL at any level,
+garlic lowers it above 130 mg/dL and raises it by 0.5 up to there, and garlic, cocoa and
+magnesium lower pressure. A single simulation can go either way. When items stop at
+different times, each year takes those that are in use then. These items take no part in
+the `cardiometabolic_support` overlap pool.
+
+**Beside other heart drugs** they add up in full. Aspirin, metformin, empagliflozin,
+semaglutide and omega-3 keep their hazard ratios, and nothing is taken off for risk that
+both kinds of item lower. That can count too much. A separate rough calculation, in which
+the other drug acts on vascular deaths alone, put it at under 0.1 day for aspirin beside
+a statin at age 40, and at up to about 3.5 days for semaglutide in a man of 65 at high
+risk.
+
+**Uncertainty.** Ratios are drawn on the log scale, and falls on their own scale, so an
+uncertain effect can go either way. Items on the same slope share its draw. So an item
+that adds little to a stack adds little to its spread too.
+
+**One rule for all.** No item gets credit from an outcome trial of its own. COSMOS, a
+trial of a cocoa extract, found a hazard ratio of 0.90 (0.78 to 1.02) for cardiovascular
+events, which was its primary outcome and not significant, and of 0.73 (0.54 to 0.98) for
+cardiovascular deaths, a secondary one. The item's text says so, and the model uses
+neither.
+
+**What is left out, and which way it points.** Each direction holds if the rest is right.
+How far the total is off for one person, and which way, isn't known.
+
+- Non-fatal strokes and stent or bypass operations are left out. That makes these items
+  worth less here.
+- A fall counts in full from the first day. That makes them worth more: in 58 trials 1
+  mmol/L less LDL cut coronary events by 11% in the first year, 24% in the second and 33%
+  in the next three (Law 2003).
+- The slopes are those of statins and of blood-pressure drugs. Whether a fall from a
+  supplement does the same has not been shown, nor that these products, at these doses,
+  keep up their effect for the 10 to 15 years that the model counts.
+- The garlic and cocoa trials mean 140 mm Hg and more by hypertension. The model counts
+  it from 130/80, and in people under treatment. For someone in between the falls may
+  be smaller.
+- The person's death rate follows age, sex, weight, smoking and activity, and not LDL,
+  hypertension or diabetes. By itself that makes these items worth more than the model says
+  for people at high risk, and less for people at low risk.
+- The death rates are the model's own life table and not a published one. At 40 a man has
+  0.26% a year here and 0.38% in the published US table of 2021.
+- The shares of deaths are those of both sexes together.
+
+**Judgments.** These are ours and not from a source: the spread of the statin's LDL share
+(1.1 points come from the interval of the trials, the rest stands for differences between
+people), the correction of the two garlic groups in a published table, the use of their
+limit of 130 mg/dL for a person, the lower of two levels when a measured LDL on garlic
+fits both (125 can be 124.5 or 133 without it), the magnesium dose rule (the trials showed
+no effect of the dose), the limit of 0.3% for the two heart attack ratios, the 5.7% cut
+for HbA1c, and the sizes of the two harms.
+
+Sources: LDL slopes and rates of heart attacks,
+[CTT 2012](https://pmc.ncbi.nlm.nih.gov/articles/PMC3437972/) and its appendix
+(webfigures 3 and 8); pressure slopes,
+[BPLTTC 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8102467/), figure 3; statin,
+[Law 2003](https://pmc.ncbi.nlm.nih.gov/articles/PMC162260/), table 2,
+[CTT 2024](https://pubmed.ncbi.nlm.nih.gov/38554713/),
+[Benoit 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6557467/) and the
+[US label](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=325a5d0e-9a72-4015-9fcd-1655fb504cee);
+garlic, [Ried 2016](https://pubmed.ncbi.nlm.nih.gov/26764326/), table 3 and figures 1 and 3,
+[Ried 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2442048/), figure 3, and
+[Reinhart 2008](https://pubmed.ncbi.nlm.nih.gov/19017826/) for pressure, and
+[Ried 2013](https://pubmed.ncbi.nlm.nih.gov/23590705/), table 4A and figure 4, and
+[Gardner 2007](https://pubmed.ncbi.nlm.nih.gov/17325296/) for LDL; cocoa,
+[Cochrane 2017](https://pmc.ncbi.nlm.nih.gov/articles/PMC6478304/), analysis 2.1,
+[Tokede 2011](https://pubmed.ncbi.nlm.nih.gov/21559039/) and
+[COSMOS 2022](https://pubmed.ncbi.nlm.nih.gov/35294962/); magnesium,
+[a meta-analysis of 38 trials](https://pmc.ncbi.nlm.nih.gov/articles/PMC12529988/), figure
+4; EGCG, [a meta-analysis of green tea](https://pubmed.ncbi.nlm.nih.gov/32434539/);
+vascular deaths, [CDC](https://data.cdc.gov/resource/ezfr-g6hf).
 
 ## Combination Effects
 
@@ -643,7 +832,7 @@ because a first event can only happen in a year that is still event-free. When t
 
 A harm can also come with the start alone. Its event has one chance, in the first year, however long the item is taken, so the expected loss is $p \, L$. A person who already takes the item isn't charged for it. That is an assumption: that they have taken it for a while and don't have the harm. For one who started lately, or has the harm now, the value is too high. A stack that holds the item from the beginning therefore leaves it out. Dropping the item doesn't give it back, and starting again later costs it again. So for such an item a drop isn't the exact opposite of a later add. An item's value on its own is always that of a person who starts it. So is its part of the sum of the items' own values, and the report shows what a stack isn't charged as a line of its own.
 
-Finasteride is the only item with such a harm. Its [US label](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=6f904709-65aa-44ce-b144-b4c8a0416e36) reports a sexual side effect in the first year in 3.8% of men, against 2.1% on placebo. The model charges two losses, both at 0.11 a year, the gain that [Stolk 2000](https://pmc.ncbi.nlm.nih.gov/articles/PMC27357/) found from treating erectile dysfunction:
+The statin's muscle symptoms are such a harm on the personal path (see [Cholesterol and Blood-Pressure Items](#cholesterol-and-blood-pressure-items)). On the public path finasteride is the only item with one. Its [US label](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=6f904709-65aa-44ce-b144-b4c8a0416e36) reports a sexual side effect in the first year in 3.8% of men, against 2.1% on placebo. The model charges two losses, both at 0.11 a year, the gain that [Stolk 2000](https://pmc.ncbi.nlm.nih.gov/articles/PMC27357/) found from treating erectile dysfunction:
 
 - **Side effects that go away**: a chance of 1.7% for a person who starts, lasting between 0 and 1 year. The label says that they went away in the men who stopped and in most of those who went on, but not when. The length is a judgment. The label's figure counts all sexual side effects of the first year, also those that will last. The model charges the lasting ones on top, so a few cases count twice in that year, for about 0.02 days.
 - **Side effects that last**: a chance between 0 and 0.3%, for the years the drug is taken. That range is a chosen scenario, unsure in both directions. The label puts new cases of each of three side effects at 0.3% or less by the fifth year, among the men who were still in the study, and only 23 men on placebo entered that year. It doesn't say how many men have a side effect that goes on. It lists sexual dysfunction that went on after stopping, and depression, without a rate. With 0 to 0.9% instead, the item is worth about a day less over 15 years for a man of 40, and about two days less for life.

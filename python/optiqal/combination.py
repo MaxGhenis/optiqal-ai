@@ -24,7 +24,7 @@ from .profile import (
     Profile,
     get_intervention_modifier,
 )
-from .simulate import SimulationResult, _active_years_curve, simulate_qaly_profile
+from .simulate import SimulationResult, active_years_curve, simulate_qaly_profile
 
 # =============================================================================
 # INTERVENTION OVERLAP MATRIX
@@ -139,6 +139,7 @@ def combine_intervention_effects(
     individual_hrs = {}
     covered = _covered_members(interventions)
     for intervention in interventions:
+        intervention.require_all_cause("a combination")
         # The all-cause HR lives on the mortality effect; a no-mortality
         # intervention contributes a neutral 1.0.
         base_hr = (
@@ -292,7 +293,7 @@ class _StackHazard:
             by_years[years] = by_years.get(years, 0.0) + log_hr
         ratio = np.ones((n, n_years))
         for years, log_hr in by_years.items():
-            curve = _active_years_curve(n_years, years)
+            curve = active_years_curve(n_years, years)
             ratio *= 1.0 + curve * (np.exp(log_hr) - 1.0)[:, None]
         return ratio
 

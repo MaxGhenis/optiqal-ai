@@ -5,6 +5,7 @@ Reads the packaged YAML intervention definitions under
 ``optiqal/data/interventions/``.
 """
 
+import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -69,6 +70,9 @@ class Distribution:
     (the mean-centered form is always unambiguous). The raw form is kept so
     existing YAML files and direct ``log_mean`` callers aren't silently
     re-interpreted.
+
+    A ``beta`` with a ``scale`` is that many times a beta, for a part of a loss. Only
+    ``scale_distribution`` makes one.
     """
 
     type: Literal["point", "normal", "lognormal", "beta", "uniform"]
@@ -96,6 +100,8 @@ class Distribution:
                 params["log_mean"] = data.get("log_mean", data.get("logMean"))
             params["log_sd"] = data.get("log_sd", data.get("logSd"))
         elif dist_type == "beta":
+            if "scale" in data:
+                raise ValueError("A beta in a file has no scale: it runs from 0 to 1")
             params["alpha"] = data["alpha"]
             params["beta"] = data["beta"]
         elif dist_type == "uniform":
@@ -162,7 +168,8 @@ class Distribution:
             log_mean, log_sd = self._lognormal_params()
             return np.exp(rng.normal(log_mean, log_sd, size=n))
         elif self.type == "beta":
-            return rng.beta(self.params["alpha"], self.params["beta"], size=n)
+            draws = rng.beta(self.params["alpha"], self.params["beta"], size=n)
+            return draws * self.params.get("scale", 1.0)
         elif self.type == "uniform":
             return rng.uniform(self.params["min"], self.params["max"], size=n)
 
@@ -187,9 +194,50 @@ class Distribution:
             return float(np.exp(mu + sigma**2 / 2))
         elif self.type == "beta":
             a, b = self.params["alpha"], self.params["beta"]
-            return a / (a + b)
+            return a / (a + b) * self.params.get("scale", 1.0)
         elif self.type == "uniform":
             return (self.params["min"] + self.params["max"]) / 2
+
+
+def immutable_draws(draws: np.ndarray) -> np.ndarray:
+    """A copy that nobody can write to, or make writable again.
+
+    Its shape and type can still be set. So who keeps one gives others a view of it.
+    """
+    draws = np.asarray(draws)
+    return np.frombuffer(draws.tobytes(), dtype=draws.dtype)
+
+
+class PairedDraws:
+    """A quantity given by its draws, which stay paired with others of the same inputs.
+
+    It stands in for a ``Distribution``. A sample is the draws as they are, so it needs
+    as many simulations as there are draws. It keeps their bytes, and everybody gets an
+    array of his own over them. So nobody can change what the next one gets.
+    """
+
+    type: Literal["paired"] = "paired"
+
+    def __init__(self, draws: np.ndarray) -> None:
+        self._bytes = np.asarray(draws, dtype=float).tobytes()
+
+    @property
+    def draws(self) -> np.ndarray:
+        return np.frombuffer(self._bytes, dtype=float)
+
+    def sample(
+        self,
+        n: int = 1,
+        random_state: Optional[Union[int, np.random.Generator]] = None,
+    ) -> np.ndarray:
+        draws = self.draws
+        if n != len(draws):
+            raise ValueError(f"{len(draws)} paired draws can't give {n} samples")
+        return draws
+
+    @property
+    def mean(self) -> float:
+        return float(np.mean(self.draws))
 
 
 @dataclass
@@ -220,9 +268,14 @@ class MortalityEffect:
     ``carry_over`` is for a study of clearly different people or of another dose: the
     share of its log ratio that holds here. One draw of it per simulation multiplies the
     log ratio, beside the causal share of ``Intervention.confounding_prior``.
+
+    ``applies_to`` says which deaths the ratio is for. ``"all_cause"`` multiplies the
+    whole death rate. ``"vascular"`` multiplies the part of it that heart disease and
+    stroke cause (``lifecycle.get_vascular_share``) and leaves the rest as it is. Code
+    that knows only all-cause ratios calls ``Intervention.require_all_cause`` first.
     """
 
-    hazard_ratio: Distribution
+    hazard_ratio: Union[Distribution, PairedDraws]
     onset_delay: float = 0
     ramp_up: float = 0
     decay_rate: float = 0
@@ -231,8 +284,13 @@ class MortalityEffect:
     # against none of them. A stack counts it once, for as long as any of them is taken
     # (``covered_deaths``).
     group: Optional[str] = None
+    applies_to: Literal["all_cause", "vascular"] = "all_cause"
 
     def __post_init__(self) -> None:
+        if self.applies_to not in ("all_cause", "vascular"):
+            raise ValueError(
+                f"applies_to must be all_cause or vascular, got {self.applies_to!r}"
+            )
         for name in ("onset_delay", "ramp_up", "decay_rate"):
             setattr(self, name, validate_effect_timing(name, getattr(self, name)))
 
@@ -246,6 +304,24 @@ def validate_effect_timing(name: str, value: Any) -> float:
     if not np.isfinite(number) or number < 0:
         raise ValueError(f"{name} must be finite and nonnegative, got {value!r}")
     return number
+
+
+@dataclass
+class HeartAttackEffect:
+    """Fewer or more non-fatal heart attacks while an intervention is active.
+
+    A ratio below 1 is a gain. The yearly rate without the intervention follows the
+    person's rate of vascular death (``lifecycle.nonfatal_heart_attack_rate``).
+    ``low_risk_ratio`` counts in years when that death rate is at most
+    ``lifecycle.LOW_VASCULAR_DEATH_RATE``, and ``higher_risk_ratio`` in the others. From
+    the heart attack on, every year of life loses ``annual_qaly_loss``. The effect is
+    there as long as the intervention is active, whatever timing its mortality effect
+    declares.
+    """
+
+    low_risk_ratio: Union[Distribution, PairedDraws]
+    higher_risk_ratio: Union[Distribution, PairedDraws]
+    annual_qaly_loss: Distribution
 
 
 @dataclass(frozen=True)
@@ -303,6 +379,9 @@ class HarmEffect:
     is taken. A person who already takes the item isn't charged for it. That assumes
     that they have taken it for a while and don't have the harm. For one who started
     lately, or has the harm now, the item's value is too high.
+
+    ``incidence_multiplier`` is the uncertainty of the baseline incidence: one draw
+    multiplies it at every age.
     """
 
     id: str
@@ -328,6 +407,7 @@ class HarmEffect:
     # to another, in which this harm is charged. An item's own harms last as long as the
     # item is taken.
     charged_years: Optional[Tuple[float, Optional[float]]] = None
+    incidence_multiplier: Optional[Distribution] = None
 
     def __post_init__(self) -> None:
         incident_fields = (
@@ -341,6 +421,10 @@ class HarmEffect:
             raise ValueError(
                 f"Harm {self.id}: baseline_incidence, relative_risk and "
                 "chronic_annual_qaly_loss must be set together"
+            )
+        if self.incidence_multiplier is not None and self.relative_risk is None:
+            raise ValueError(
+                f"Harm {self.id}: incidence_multiplier needs an incident-condition harm"
             )
         if self.dose_band_group is not None and self.relative_risk is None:
             raise ValueError(
@@ -392,7 +476,7 @@ def scale_distribution(
     distribution: Optional[Distribution],
     factor: float,
 ) -> Optional[Distribution]:
-    """Scale a harm-magnitude or event-probability distribution."""
+    """The distribution of ``factor`` times the value, for a loss."""
     if distribution is None or factor == 1.0:
         return distribution
     params = dict(distribution.params)
@@ -405,23 +489,34 @@ def scale_distribution(
         low = params["min"] * factor
         high = params["max"] * factor
         params["min"], params["max"] = min(low, high), max(low, high)
+    elif distribution.type == "beta":
+        params["scale"] = params.get("scale", 1.0) * factor
+    elif distribution.type == "lognormal" and factor > 0:
+        if "hr" in params:
+            params["hr"] *= factor
+        else:
+            params["log_mean"] += math.log(factor)
     else:
-        raise ValueError(f"Cannot scale {distribution.type} distribution")
+        raise ValueError(f"Cannot scale {distribution.type} distribution by {factor}")
     return Distribution(type=distribution.type, params=params)
 
 
 def allocate_interaction_rule(
     rule: InteractionRule,
-    matches: int,
+    *,
+    share: float,
 ) -> InteractionRule:
-    """Allocate shared stack-level harm across matched contributors."""
-    if rule.allocation != "split_across_matches" or matches <= 1:
+    """What an item with this share of a rule's tags bears of a shared rule.
+
+    It bears that share of the losses. An event's chance stays whole: when it can happen
+    only so often, parts of the chance don't add up to it.
+    """
+    if rule.allocation != "split_across_matches":
         return rule
-    share = 1.0 / matches
     return replace(
         rule,
         annual_qaly_loss=scale_distribution(rule.annual_qaly_loss, share),
-        event_probability=scale_distribution(rule.event_probability, share),
+        event_qaly_loss=scale_distribution(rule.event_qaly_loss, share),
     )
 
 
@@ -433,13 +528,16 @@ def item_interaction_rules(
     """One item's share of each rule it helps to set off beside ``other_tags``.
 
     An item helps when it has a tag that the rule counts. It then takes a share,
-    even where the other tags are enough without it. A rule that counts none of its
-    tags is not its harm, even if the item carries the rule.
+    as large as its part of the tags that count, even where the other tags are enough
+    without it. A rule that counts none of its tags is not its harm, even if the item
+    carries the rule.
     """
     item_counts = Counter(item_tags)
     counts = item_counts + Counter(other_tags or [])
     return [
-        allocate_interaction_rule(rule, rule.matches(counts))
+        allocate_interaction_rule(
+            rule, share=rule.matches(item_counts) / rule.matches(counts)
+        )
         for rule in rules
         if rule.matches(item_counts) > 0 and rule.is_set_off_by(counts)
     ]
@@ -540,10 +638,27 @@ class Intervention:
     # Provenance
     lineage: Optional[InterventionLineage] = None
 
+    # Fewer or more non-fatal heart attacks, beside the effect on deaths.
+    heart_attacks: Optional[HeartAttackEffect] = None
+
     def __post_init__(self) -> None:
         groups = [harm.dose_band_group for harm in self.harm_model]
         if any(group and groups.count(group) > 1 for group in groups):
             raise ValueError(f"{self.id}: one item holds one dose of an exposure")
+
+    def require_all_cause(self, reader: str) -> None:
+        """Stop ``reader``, which takes a hazard ratio for every death, if this isn't one.
+
+        It would read a ratio for vascular deaths as one for all deaths, and leave out
+        non-fatal heart attacks.
+        """
+        if self.heart_attacks is not None or (
+            self.mortality is not None and self.mortality.applies_to != "all_cause"
+        ):
+            raise ValueError(
+                f"{self.id}: {reader} knows only effects on all-cause mortality, and "
+                "this one is on vascular deaths or heart attacks"
+            )
 
     @classmethod
     def from_yaml(cls, path: Union[str, Path]) -> "Intervention":
@@ -598,6 +713,7 @@ class Intervention:
                 onset_delay=mort.get("onset_delay", 0),
                 ramp_up=mort.get("ramp_up", 0),
                 decay_rate=mort.get("decay_rate", 0),
+                applies_to=mort.get("applies_to", "all_cause"),
             )
 
         harm_model = []
@@ -743,6 +859,7 @@ class Intervention:
         Returns:
             Dict with cvd, cancer, other HRs
         """
+        self.require_all_cause("to_pathway_hrs")
         if self.mortality is None:
             return {"cvd": 1.0, "cancer": 1.0, "other": 1.0}
 

@@ -88,6 +88,46 @@ CONDITION_DECREMENTS = _QUALITY_WEIGHT_SNAPSHOT.named_table(
     maximum=1.0,
 )
 
+# Deaths in the United States in 2019, of both sexes: of every cause, of heart disease
+# and of cerebrovascular disease. Each age group stands at its middle. Judgment: the
+# open one stands at 90.
+VASCULAR_AGE_GROUPS = {
+    "15-24": 20,
+    "25-34": 30,
+    "35-44": 40,
+    "45-54": 50,
+    "55-64": 60,
+    "65-74": 70,
+    "75-84": 80,
+    "85+": 90,
+}
+_VASCULAR_SNAPSHOT = load_snapshot("vascular_death_shares")
+
+
+def _deaths_2019(cause: str) -> dict[str, float]:
+    return _VASCULAR_SNAPSHOT.named_table(
+        "deaths_2019", cause, keys=tuple(VASCULAR_AGE_GROUPS)
+    )
+
+
+# The part of all deaths that is vascular, by age.
+VASCULAR_DEATH_SHARES = {
+    age: (_deaths_2019("heart")[group] + _deaths_2019("stroke")[group])
+    / _deaths_2019("all_causes")[group]
+    for group, age in VASCULAR_AGE_GROUPS.items()
+}
+
+# Heart attacks that people survive, for each vascular death: 1.33% against 1.47% a year
+# in the control groups of CTT 2012 (PMC3437972, appendix, webfigures 3 and 8). Those are
+# all participants, with and without vascular disease. The five risk groups lie between
+# 0.85 and 1.14, without a trend, so one number stands for every age.
+NONFATAL_ATTACKS_PER_VASCULAR_DEATH = 1.33 / 1.47
+# Up to this yearly rate of vascular death, a fall in LDL prevents a larger share of
+# heart attacks. In people without vascular disease the group with a five-year risk of
+# 5-10% had this rate (CTT 2012, table 3). In all participants that group had 0.59%, so
+# the lower limit is the more careful choice.
+LOW_VASCULAR_DEATH_RATE = 0.003
+
 
 def interpolate_table(table: dict, age: float) -> float:
     """Log-linear interpolation for mortality rates."""
@@ -148,6 +188,20 @@ def get_cause_fraction(age: float) -> dict:
         "cancer": lower["cancer"] + fraction * (upper["cancer"] - lower["cancer"]),
         "other": lower["other"] + fraction * (upper["other"] - lower["other"]),
     }
+
+
+def get_vascular_share(age: float) -> float:
+    """The part of deaths at this age that heart disease and stroke cause."""
+    return float(
+        np.interp(
+            age, list(VASCULAR_DEATH_SHARES), list(VASCULAR_DEATH_SHARES.values())
+        )
+    )
+
+
+def nonfatal_heart_attack_rate(vascular_death_rate: np.ndarray) -> np.ndarray:
+    """The yearly rate of heart attacks survived that goes with a vascular death rate."""
+    return vascular_death_rate * NONFATAL_ATTACKS_PER_VASCULAR_DEATH
 
 
 def get_quality_weight(age: float) -> float:

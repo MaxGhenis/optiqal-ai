@@ -478,7 +478,7 @@ def _qol_only_items_without_harms() -> list:
 @settings(max_examples=30, deadline=None, derandomize=True, database=None)
 @given(
     item_id=st.sampled_from(_qol_only_items_without_harms()),
-    action=st.sampled_from(["add", "drop", "adjust"]),
+    action=st.sampled_from(["add", "drop"]),
     age=st.integers(18, 95),
     annual_qol=st.floats(1e-4, 0.05) | st.floats(-0.05, -1e-4),
     n_simulations=st.integers(4, 64),
@@ -511,7 +511,7 @@ def test_deterministic_total_collapses_every_interval(
 @settings(max_examples=40, deadline=None, derandomize=True, database=None)
 @given(
     item_id=st.sampled_from(SHIPPED_IDS),
-    action=st.sampled_from(["add", "drop", "adjust"]),
+    action=st.sampled_from(["add", "drop"]),
     age=st.integers(18, 99),
     sex=st.sampled_from(["male", "female"]),
     n_simulations=st.integers(4, 64),

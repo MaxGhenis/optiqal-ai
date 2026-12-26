@@ -358,14 +358,11 @@ confounding:
     semaglutide:not_weight_indicated: {alpha: 1.3, beta: 7.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     semaglutide:weight_indicated: {alpha: 2.2, beta: 4.8, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     tadalafil_2.5mg: {alpha: 1.2, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    magnesium_200: {alpha: 2.8, beta: 4.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     trazodone_50mg: {alpha: 1.5, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     melatonin_300mcg: {alpha: 1.7, beta: 5.5, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     head_elevation_nightly: {alpha: 2.1, beta: 4.4, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    cocoa_flavanols_500: {alpha: 2.5, beta: 4.5, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     creatine_5g: {alpha: 2.0, beta: 5.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     omega3_clo: {alpha: 3.2, beta: 4.2, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    garlic_1200: {alpha: 2.8, beta: 4.2, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     prebiotics: {alpha: 1.7, beta: 5.5, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     vitamin_d_2000: {alpha: 3.0, beta: 4.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     astaxanthin_12: {alpha: 1.2, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
@@ -389,7 +386,6 @@ confounding:
     ginger_400: {alpha: 1.5, beta: 5.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     boron_3: {alpha: 1.0, beta: 6.2, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     fisetin_100: {alpha: 1.0, beta: 6.5, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    statin_5mg: {alpha: 3.8, beta: 3.2, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     metformin_500mg: {alpha: 2.0, beta: 5.5, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     empagliflozin: {alpha: 1.8, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     aspirin_81mg: {alpha: 2.2, beta: 5.8, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
@@ -405,7 +401,6 @@ confounding:
     quercetin_500: {alpha: 1.3, beta: 5.8, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     sulforaphane_20_extra: {alpha: 1.2, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     pterostilbene_50: {alpha: 1.0, beta: 6.5, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
-    egcg_400: {alpha: 1.2, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     berberine_500: {alpha: 1.6, beta: 5.8, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     alpha_lipoic_acid_300: {alpha: 1.2, beta: 6.0, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}
     pqq_20: {alpha: 1.1, beta: 6.2, source: "No prior-specific source was recorded for this protocol override in protocol_ground_up.py."}

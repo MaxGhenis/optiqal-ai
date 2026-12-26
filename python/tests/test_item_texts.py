@@ -200,14 +200,18 @@ def test_the_reasons_follow_the_labs(tmp_path):
             **pg.build_additional_specs(baseline, context),
         }
 
-    lipid_items = ["statin_5mg", "omega3_epa_2g", "omega3_clo", "cocoa_flavanols_500"]
-    lipid_items.append("garlic_1200")
     measured = pg.resolve_protocol_context(None)
     without = _on_a_copy(tmp_path, "DELETE FROM bloodwork WHERE marker = 'LDL'")
-    for context, phrase in ((measured, "your lipid need"), (without, "typical US")):
+    by_need = {"omega3_epa_2g", "omega3_clo"}
+    by_ldl = {"statin_5mg", "cocoa_flavanols_500", "garlic_1200", "egcg_400"}
+    for context, need, ldl in (
+        (measured, "your lipid need", "Your LDL cholesterol was measured as"),
+        (without, "typical US", "Your LDL cholesterol is not measured"),
+    ):
         texts = specs(context)
-        for item_id in lipid_items:
-            assert phrase in texts[item_id].personalization, item_id
+        for item_ids, phrase in ((by_need, need), (by_ldl, ldl)):
+            for item_id in item_ids:
+                assert phrase in texts[item_id].personalization, item_id
     # These don't depend on an answer or a lab, so they are true for anyone.
     for item_id in ("metformin_500mg", "empagliflozin", "berberine_500"):
         text = texts[item_id].personalization

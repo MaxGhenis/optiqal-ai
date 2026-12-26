@@ -111,15 +111,13 @@ class AnalysisConfig:
 class Decision:
     """A specific stack change to evaluate."""
 
-    type: Literal["add", "drop", "adjust"]
+    type: Literal["add", "drop"]
     item_id: str
     label: str  # Human-readable description, e.g. "ADD: Glycine 2g ($40/yr)"
     # For ADD: the catalog item as simulate_catalog models it, overrides on top
     # For DROP: the exact negation of the ADD with the same overrides; the
     #   item's effect is negated and cost becomes savings. What only a start brings
     #   isn't given back
-    # For ADJUST: override any of these to model the changed version; unset
-    #   cost and QoL overrides count as 0, not the entry's values
     override_hr: Optional[float] = None
     override_cost: Optional[float] = None
     override_qol: Optional[float] = None
@@ -204,6 +202,7 @@ def _decision_intervention(
     intervention = entry.to_intervention(
         config.pub_bias_shrinkage, profile=config.profile
     )
+    intervention.require_all_cause("a decision")
     if decision.override_hr is None or not _decision_has_mortality_arm(entry, decision):
         return intervention
     hazard_ratio = Distribution(
@@ -433,25 +432,16 @@ def _evaluate_decision(
     entry = entries.get(decision.item_id)
     if entry is None:
         raise ValueError(f"Unknown catalog item: {decision.item_id}")
-    if decision.type in ("add", "drop"):
-        cost_override = decision.override_cost
-        qol_override = decision.override_qol
-    elif decision.type == "adjust":
-        cost_override = (
-            decision.override_cost if decision.override_cost is not None else 0.0
-        )
-        qol_override = (
-            decision.override_qol if decision.override_qol is not None else 0.0
-        )
-    else:
+    if decision.type not in ("add", "drop"):
         raise ValueError(f"Unknown decision type: {decision.type}")
+    cost_override = decision.override_cost
 
     intervention = _decision_intervention(entry, decision, config)
     overrides = {
-        "annual_qol_override": qol_override,
+        "annual_qol_override": decision.override_qol,
         "annual_cost_override": cost_override,
-        # Nobody drops or adjusts what they don't take.
-        "already_taken": decision.type != "add" or entry.id in current_ids,
+        # Nobody drops what they don't take.
+        "already_taken": decision.type == "drop" or entry.id in current_ids,
     }
     if stack_change_fn is None:
         catalog_row, qaly_draws = _simulate_entry(
@@ -503,7 +493,7 @@ def evaluate_decisions(
     current_ids: Collection[str] = (),
 ) -> List[dict]:
     """
-    Evaluate specific add/drop/adjust decisions.
+    Evaluate specific add and drop decisions.
 
     ADD: Simulate the item exactly as ``simulate_catalog`` does (same draws,
     harm model and interaction rules), with any overrides applied on top, and
@@ -516,7 +506,6 @@ def evaluate_decisions(
     brings (``HarmEffect.only_when_starting``) is the exception. The person has been
     through it, so a DROP doesn't give it back, and adding the item again later costs
     it again.
-    ADJUST: Simulate with overridden parameters, for a person who takes the item.
 
     ``stack_change_fn`` gives the changes an item makes to a known stack
     (``StackChangeFn``). For the harms, these are the rules it sets off, and its
@@ -580,7 +569,7 @@ def analyze(
         current_stack: Optional list of catalog IDs currently being taken.
             Used as the baseline for portfolio selection, for the harms a
             decision shares with the rest of the stack and for what it costs.
-        decisions: Optional specific add/drop/adjust decisions to evaluate.
+        decisions: Optional specific add and drop decisions to evaluate.
         catalog_entries: Optional custom catalog (default: full CATALOG). A
             decision on an item outside it reads the shipped entry.
         marginal_cost_value_fn: What an item adds to the lifetime cost of the
