@@ -39,6 +39,8 @@ MAN = cm.RiskSetting(
     n_draws=4000,
 )
 FEW = replace(MAN, n_draws=200)
+# What rosuvastatin 5 mg leaves of LDL: it takes off 39.12%.
+LEFT = 0.6088
 
 
 def member(item_id, years=20.0):
@@ -412,7 +414,7 @@ def test_an_unknown_status_is_drawn_once_for_all_items():
 
 def test_a_statin_user_starts_from_the_ldl_without_it():
     statin, cocoa = EFFECTS["statin_5mg"], EFFECTS["cocoa_flavanols_500"]
-    assert cm.ldl_without_items(70.0, [statin]) == pytest.approx(70 / 0.62)
+    assert cm.ldl_without_items(70.0, [statin]) == pytest.approx(70 / LEFT)
     assert cm.ldl_without_items(70.0, []) == 70.0
     assert cm.ldl_without_items(94.1, [cocoa]) == pytest.approx(100.0)
     assert cm.ldl_without_items(70.0, [EFFECTS["magnesium_200"]]) == 70.0
@@ -448,15 +450,15 @@ def test_garlic_lowers_ldl_above_130_only():
     # The level is the one without any item, so a statin doesn't switch garlic off. The
     # 8.09 mg/dL are a share of the 150, and that share comes off what the statin leaves.
     assert cm.ldl_with_items(150.0, [garlic, statin]) == pytest.approx(
-        150 * 0.62 * (1 - 8.09 / 150)
+        150 * LEFT * (1 - 8.09 / 150)
     )
-    assert cm.ldl_with_items(129.0, [garlic, statin]) == pytest.approx(129.48 * 0.62)
+    assert cm.ldl_with_items(129.0, [garlic, statin]) == pytest.approx(129.48 * LEFT)
     # 125 measured can be 124.52 and a small rise, or 133.09 and a fall. The lower counts.
     assert cm.ldl_without_items(125.0, [garlic]) == pytest.approx(124.52)
     assert cm.ldl_without_items(135.0, [garlic]) == pytest.approx(143.09)
     # 90 with both in use has to be more than 130 without them.
     assert cm.ldl_without_items(90.0, [garlic, statin]) == pytest.approx(
-        90 / 0.62 + 8.09
+        90 / LEFT + 8.09
     )
 
 
@@ -473,7 +475,7 @@ def test_garlic_lowers_ldl_above_130_only():
 def test_a_measured_level_comes_back_or_is_refused(measured, in_use):
     """Garlic adds 0.48 mg/dL to a low LDL, so nobody on garlic alone has less."""
     effects = [EFFECTS[item_id] for item_id in in_use]
-    after_shares = measured / (0.62 if "statin_5mg" in in_use else 1.0)
+    after_shares = measured / (LEFT if "statin_5mg" in in_use else 1.0)
     # Cocoa and green tea can take a low LDL down to any level.
     lowers = {"cocoa_flavanols_500", "egcg_400"} & set(in_use)
     if "garlic_1200" in in_use and not lowers and 0 < after_shares <= 0.48:
@@ -529,7 +531,7 @@ def test_the_items_in_use_bring_the_level_back_to_the_measured_one(measured, ite
     effects = [EFFECTS[item_id] for item_id in items]
     ldl = cm.ldl_without_items(measured, effects)
     # Only garlic can have raised it, and by no more than this.
-    assert ldl >= measured - (0.48 / 0.62 if "garlic_1200" in items else 0.0) - 1e-9
+    assert ldl >= measured - (0.48 / LEFT if "garlic_1200" in items else 0.0) - 1e-9
     assert cm.ldl_with_items(ldl, effects) == pytest.approx(measured, rel=1e-9)
 
 
@@ -645,7 +647,7 @@ def test_falls_through_one_risk_factor_compose_by_themselves():
     """LDL shares multiply, so a fall after a statin is a smaller one."""
     statin, tea = EFFECTS["statin_5mg"], EFFECTS["egcg_400"]
     after = cm.ldl_with_items(100.0, [statin, tea])
-    assert after == pytest.approx(100 * 0.62 * (1 - 0.0455))
+    assert after == pytest.approx(100 * LEFT * (1 - 0.0455))
     # Pressure falls add up.
     pills = [
         EFFECTS[i] for i in ("garlic_1200", "cocoa_flavanols_500", "magnesium_200")

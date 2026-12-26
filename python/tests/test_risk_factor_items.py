@@ -29,6 +29,8 @@ ITEMS = sorted(RISK_FACTOR_EFFECTS)
 STATIN, GARLIC, COCOA = "statin_5mg", "garlic_1200", "cocoa_flavanols_500"
 MAGNESIUM, CITRATE = "magnesium_200", "magnesium_citrate_150"
 DAYS = 365.25
+# What rosuvastatin 5 mg leaves of LDL: it takes off 39.12%.
+LEFT = 0.6088
 
 
 @pytest.fixture(autouse=True)
@@ -94,12 +96,12 @@ def risk_part(estimate):
 
 def test_a_statin_user_gets_the_same_value_as_a_non_user_with_the_ldl_behind_it(person):
     user = estimates_of(*person(taking=[STATIN], LDL=70.0), [STATIN, COCOA])
-    other = estimates_of(*person(LDL=70.0 / 0.62), [STATIN, COCOA])
+    other = estimates_of(*person(LDL=70.0 / LEFT), [STATIN, COCOA])
     for item_id in (STATIN, COCOA):
         np.testing.assert_allclose(
             user[item_id]["_total_draws"], other[item_id]["_total_draws"], atol=1e-13
         )
-    assert user[STATIN]["risk_factors"]["ldl_without_items"] == pytest.approx(70 / 0.62)
+    assert user[STATIN]["risk_factors"]["ldl_without_items"] == pytest.approx(70 / LEFT)
     assert user[STATIN]["risk_factors"]["items_in_use"] == [STATIN]
     # An item that isn't taken leaves the level as it is.
     at_70 = estimates_of(*person(LDL=70.0), [STATIN])[STATIN]
@@ -130,8 +132,8 @@ def test_the_texts_follow_the_profile_and_the_labs(person):
         specs = specs_of(context, baseline)
         return {i: specs[i].personalization for i in ITEMS}
 
-    now = texts(taking=[STATIN, GARLIC], LDL=62.0)
-    assert "was measured as 62 mg/dL. The model assumes that you took" in now[COCOA]
+    now = texts(taking=[STATIN, GARLIC], LDL=61.0)
+    assert "was measured as 61 mg/dL. The model assumes that you took" in now[COCOA]
     assert f"{CATALOG[GARLIC].name} and {CATALOG[STATIN].name} then" in now[COCOA] or (
         f"{CATALOG[STATIN].name} and {CATALOG[GARLIC].name} then" in now[COCOA]
     )
@@ -139,9 +141,7 @@ def test_the_texts_follow_the_profile_and_the_labs(person):
     # Magnesium does nothing to LDL.
     assert "The model assumes" not in texts(taking=[MAGNESIUM])[COCOA]
     alone = "By itself the item then lowers LDL by {} mg/dL"
-    assert (
-        f"{alone.format(37.8)} on average. That is from the LDL without" in now[STATIN]
-    )
+    assert f"{alone.format(39)} on average. That is from the LDL without" in now[STATIN]
     assert (
         "By itself the item then raises LDL by 0.5 mg/dL and lowers systolic pressure "
         "by 1.5 mm Hg on average. That is from the LDL without" in now[GARLIC]

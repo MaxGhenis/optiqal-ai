@@ -245,8 +245,8 @@ from the [trial's own slides](https://www.phri.ca/wp-content/uploads/2020/04/HOP
 **How far rosuvastatin 5 mg lowers LDL** has one figure for the public and the personal path:
 39.1% (37.1 to 41.1), from the 9 placebo-controlled trials of that dose in the
 [Cochrane review of 2014](https://pmc.ncbi.nlm.nih.gov/articles/PMC6463960/) (analysis 3.2, 762
-people). The review also gives 41.3% (40.7 to 42.0) for those and 16 trials without a control
-group. An older review, [Law 2003](https://pmc.ncbi.nlm.nih.gov/articles/PMC162260/) (table 2),
+people). The review's headline figure for the dose is 41.3% (40.7 to 42.0), and the model
+doesn't use it: 16 of its 25 trials had no control group. An older review, [Law 2003](https://pmc.ncbi.nlm.nih.gov/articles/PMC162260/) (table 2),
 has 38%. From an LDL of 3.3 mmol/L, 39.1% is 1.29 mmol/L.
 
 **Two products, one effect.** Both omega-3 items have the ratio of omega-3 against none, and a

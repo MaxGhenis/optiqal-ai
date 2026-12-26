@@ -354,13 +354,13 @@
     4.8)
   since: '2026-09-04'
 - id: catalog:statin_5mg:typed_value_differs
-  reason: the item's ratio of deaths (0.88) isn't that of 2 cited studies
+  reason: the item's ratio of deaths (0.89) isn't that of 2 cited studies
   since: '2026-09-04'
   differences:
   - study: ctt2010_ldl_vascular
     endpoint: major_vascular_event
     carries_the_value: false
-    model: 0.88
+    model: 0.89
     estimate: 0.78
     ci_low: 0.76
     ci_high: 0.8
@@ -370,14 +370,14 @@
   - study: ctt2012_ldl_low_risk_mortality
     endpoint: all_cause_mortality
     carries_the_value: true
-    model: 0.88
+    model: 0.89
     estimate: 0.91
     ci_low: 0.85
     ci_high: 0.97
     how: inside the interval
     reason: This pool carries the value. Its ratio is for each 1 mmol/L less LDL. HOPE-3, a later trial,
-      is added by its precision, and the ratio stays 0.91. Rosuvastatin 5 mg takes off about 1.36 mmol/L,
-      and 0.91 to the power of 1.36 is 0.88.
+      is added by its precision, and the ratio stays 0.91. Rosuvastatin 5 mg takes off about 1.29 mmol/L,
+      and 0.91 to the power of 1.29 is 0.89.
 - id: catalog:sulforaphane_20_extra:confounding_prior
   reason: per-item (conf_alpha, conf_beta) (1.5, 4.5) differs from the CATEGORY_PRIORS fallback (1.2,
     4.8)
