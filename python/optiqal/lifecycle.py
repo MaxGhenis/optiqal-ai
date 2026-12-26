@@ -223,7 +223,7 @@ def annual_death_rates(
     mortality_multiplier: float = 1.0,
     hazard_multiplier: float = 1.0,
     *,
-    last_age: int = LAST_SIMULATION_AGE,
+    last_age: int | None = None,
 ) -> DeathRates:
     """One person's death rates from age through last_age, inclusive.
 
@@ -232,6 +232,9 @@ def annual_death_rates(
     parts back or dividing to recover the share can change the last bit, and
     the share also matters in years with a zero rate.
     """
+    if last_age is None:
+        # Read here and not as the default, which Python would fix once and for all.
+        last_age = LAST_SIMULATION_AGE
     ages = np.arange(age, last_age + 1)
     table = np.array([get_mortality_rate(int(a), sex) for a in ages])
     total = np.minimum(
