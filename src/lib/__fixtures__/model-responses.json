@@ -420,7 +420,7 @@
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.5692,
+     "calibrated_multiplier": 0.5691,
      "calibration_factor": 2.1985,
      "condition_multiplier": 1.0,
      "lifestyle_multiplier": 1.2467,
@@ -608,7 +608,7 @@
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.6364,
+     "calibrated_multiplier": 0.6406,
      "calibration_factor": 1.9001,
      "condition_multiplier": 1.0,
      "lifestyle_multiplier": 1.2047,
@@ -887,7 +887,7 @@
    }
   },
   {
-   "name": "age_110_horizon_end",
+   "name": "age_110",
    "request": {
     "profile": {
      "activity_level": "light",
@@ -919,20 +919,20 @@
     },
     "point_estimate": {
      "current_quality_weight": 0.75,
-     "expected_death_age": 111.0,
+     "expected_death_age": 112.9,
      "expected_death_age_ci": [
-      110.0,
-      110.0
+      111.0,
+      116.0
      ],
-     "remaining_life_expectancy": 1.0,
+     "remaining_life_expectancy": 2.9,
      "remaining_life_expectancy_ci": [
-      0.0,
-      0.0
+      1.0,
+      6.0
      ],
-     "remaining_qalys": 0.8,
+     "remaining_qalys": 2.1,
      "remaining_qalys_ci": [
-      0.8,
-      0.8
+      1.5,
+      4.8
      ]
     },
     "risk": {
@@ -962,12 +962,30 @@
       "expected_qaly": 0.75,
       "quality_weight": 0.75,
       "survival_probability": 1.0
+     },
+     {
+      "age": 115,
+      "expected_qaly": 0.0753,
+      "quality_weight": 0.75,
+      "survival_probability": 0.1164
+     },
+     {
+      "age": 119,
+      "expected_qaly": 0.0067,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0117
+     },
+     {
+      "age": 120,
+      "expected_qaly": 0.0034,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0061
      }
     ]
    }
   },
   {
-   "name": "age_120_past_horizon",
+   "name": "age_120",
    "request": {
     "profile": {
      "activity_level": "light",
@@ -999,20 +1017,20 @@
     },
     "point_estimate": {
      "current_quality_weight": 0.75,
-     "expected_death_age": 120.0,
+     "expected_death_age": 122.9,
      "expected_death_age_ci": [
-      120.0,
-      120.0
+      121.0,
+      126.0
      ],
-     "remaining_life_expectancy": 0.0,
+     "remaining_life_expectancy": 2.9,
      "remaining_life_expectancy_ci": [
-      0.0,
-      0.0
+      1.0,
+      6.0
      ],
-     "remaining_qalys": 0.0,
+     "remaining_qalys": 2.1,
      "remaining_qalys_ci": [
-      0.0,
-      0.0
+      1.5,
+      4.8
      ]
     },
     "risk": {
@@ -1036,7 +1054,32 @@
      },
      "mortality_signal": 0.0307
     },
-    "survival_curve": []
+    "survival_curve": [
+     {
+      "age": 120,
+      "expected_qaly": 0.75,
+      "quality_weight": 0.75,
+      "survival_probability": 1.0
+     },
+     {
+      "age": 125,
+      "expected_qaly": 0.0753,
+      "quality_weight": 0.75,
+      "survival_probability": 0.1164
+     },
+     {
+      "age": 129,
+      "expected_qaly": 0.0067,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0117
+     },
+     {
+      "age": 130,
+      "expected_qaly": 0.0034,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0061
+     }
+    ]
    }
   }
  ],
