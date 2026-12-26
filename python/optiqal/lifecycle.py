@@ -175,6 +175,8 @@ class DeathRates:
     other: np.ndarray
     total: np.ndarray
     vascular_share: np.ndarray
+    # The life table's own chance in each year.
+    table: np.ndarray
     # What the person's ratio was divided by in each year. ``None`` if he had none.
     average_ratio: Optional[np.ndarray] = None
 
@@ -228,6 +230,7 @@ def annual_death_rates(
         other=total - vascular,
         total=total,
         vascular_share=share,
+        table=table,
         average_ratio=average,
     )
 

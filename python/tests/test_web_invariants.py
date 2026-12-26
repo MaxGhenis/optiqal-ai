@@ -522,7 +522,7 @@ PINNED_BASELINE_DIGESTS = {
     ),
     "male_110_healthy": (
         {"profile": {**HEALTHY, "age": 110, "sex": "male"}},
-        "c05c53933a9d56c679b1f52507642c2d76c291198b4004471fb9197d14757692",
+        "3ed1885072d2b516ffa60178b9f03555723303f5b4ce4b837cb005ec8b59693e",
     ),
     "male_50_sleep_metrics": (
         {

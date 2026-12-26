@@ -36,7 +36,6 @@ from optiqal.lifecycle import (
     CONDITION_DECREMENTS,
     DeathRates,
     annual_death_rates,
-    get_mortality_rate,
     get_quality_weight,
 )
 from optiqal.profile import Profile, get_baseline_mortality_multiplier
@@ -369,7 +368,7 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
         ratios.append(ratio)
         averages.append(rates.average_ratio[0])
         own_today.append(rates.total[0])
-        table_today.append(get_mortality_rate(age, sex))
+        table_today.append(rates.table[0])
         survival_series.append(_annual_survival(rates))
     projection = _calculate_projection(
         age=age,
