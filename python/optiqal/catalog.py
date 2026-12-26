@@ -2036,9 +2036,9 @@ _add(
         notes=(
             "For people without vascular disease. Its risk ratio for death is that of 14 "
             "pooled trials with 167,587 people, 0.97 (0.93 to 1.01). Each trial had to report "
-            "heart attacks or strokes, or major bleeding. No difference by age, sex or "
-            "diabetes was found. One of the trials, ASPREE, in 19,114 people of about 70 and "
-            "older, found 1.14 (1.01 to 1.29). Its authors didn't expect that and ask "
+            "ischemic heart or vascular events, or major bleeding. No difference by age, sex "
+            "or diabetes was found. One of the trials, ASPREE, in 19,114 people of about 70 "
+            "and older, found 1.14 (1.01 to 1.29). Its authors didn't expect that and ask "
             "for caution, and over a longer follow-up it was 1.06 (0.99 to 1.14). The "
             "bleeding rate is ASPREE's, which may be too high for a younger person. Heart "
             "attacks and strokes count through deaths alone."
@@ -2234,9 +2234,10 @@ OMEGA3_DEATHS: Dict[str, Any] = {
 OMEGA3_DEATHS_NOTE = (
     "Its risk ratio for death is that of 14 pooled trials with 135,291 people, 0.98 (0.95 "
     "to 1.02), against placebo or no omega-3. Each had more than 1,000 people and had to "
-    "count deaths or heart events. Most of the people had heart disease or a high risk of "
-    "it. The largest trial, VITAL, was in adults at usual risk and found 1.02 (0.90 to "
-    "1.15) at 1 g a day. A higher dose hasn't been shown to prevent more deaths."
+    "count deaths, heart events, strokes or procedures to open arteries. Most of the "
+    "people had heart disease or a high risk of it. The largest trial, VITAL, was in "
+    "adults at usual risk and found 1.02 (0.90 to 1.15) at 1 g a day. A higher dose hasn't "
+    "been shown to prevent more deaths."
 )
 OMEGA3_DEATHS_SOURCES = [
     "https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/",

@@ -197,8 +197,8 @@ class SimulationResult:
     expected_heart_attack_qalys: float = 0.0
 
 
-# A draw is a gain or a loss only beyond this: 0.03 seconds of health. Less is the rounding
-# of sums.
+# A draw is a gain or a loss only beyond this: 0.03 seconds of health. Less counts as no
+# change, be it the rounding of sums or an effect too small to matter.
 ROUNDING_QALY = 1e-9
 
 
