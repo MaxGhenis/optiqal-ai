@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from population_reference import person_rate
 
 import optiqal
 from optiqal import catalog, combination, lifecycle, simulate, snapshots
@@ -31,6 +32,7 @@ from optiqal.intervention import (
     MortalityEffect,
     PairedDraws,
 )
+from optiqal.profile import Profile
 from optiqal.simulate import (
     SimulationResult,
     condition_loss_by_year,
@@ -41,7 +43,14 @@ from optiqal.simulate import (
     simulate_qaly_profile_vectorized,
 )
 
-PERSON = population_average_profile(50, "male")
+PERSON = Profile(
+    age=50,
+    sex="male",
+    bmi_category="normal",
+    smoking_status="never",
+    has_diabetes=False,
+    activity_level="moderate",
+)
 N = 400
 
 
@@ -72,57 +81,89 @@ def run(intervention, profile=PERSON, **settings_):
 # ---------------------------------------------------------------------------
 
 
-def test_the_shares_are_the_cdc_counts_of_2019():
-    shares = {age: round(s, 3) for age, s in lifecycle.VASCULAR_DEATH_SHARES.items()}
+def test_the_shares_are_the_cdc_counts_of_2024():
+    shares = {
+        sex: {age: round(share, 3) for age, share in own.items()}
+        for sex, own in lifecycle.VASCULAR_DEATH_SHARES.items()
+    }
     assert shares == {
-        20: 0.034,
-        30: 0.069,
-        40: 0.148,
-        50: 0.226,
-        60: 0.250,
-        70: 0.264,
-        80: 0.289,
-        90: 0.361,
+        "male": {
+            30: 0.067,
+            40: 0.143,
+            50: 0.243,
+            60: 0.280,
+            70: 0.285,
+            80: 0.293,
+            90: 0.353,
+        },
+        "female": {
+            30: 0.078,
+            40: 0.135,
+            50: 0.184,
+            60: 0.205,
+            70: 0.230,
+            80: 0.267,
+            90: 0.348,
+        },
     }
     vascular_death_shares.validate_committed_snapshot()
 
 
-def test_the_share_runs_straight_between_the_middles_of_the_age_groups():
-    share, at = lifecycle.get_vascular_share, lifecycle.VASCULAR_DEATH_SHARES
+@pytest.mark.parametrize("sex", ["male", "female"])
+def test_the_share_runs_straight_between_the_middles_of_the_age_groups(sex):
+    at = lifecycle.VASCULAR_DEATH_SHARES[sex]
+
+    def share(age):
+        return lifecycle.get_vascular_share(age, sex)
+
     assert share(45) == pytest.approx((at[40] + at[50]) / 2)
     assert share(42.5) == pytest.approx(0.75 * at[40] + 0.25 * at[50])
-    assert share(0) == share(20) == at[20]
+    assert share(0) == share(30) == at[30]
     assert share(90) == share(99) == at[90]
+
+
+def report_text(deaths):
+    """Table 1 of the report as pdftotext gives it, with other tables around."""
+    names = {
+        "all_causes": "… All causes . . . . ",
+        "heart": "1 Diseases of heart . . . . (I00–I09,I11,I13,I20–I51)",
+        "stroke": "5 Cerebrovascular diseases . . (I60–I69)",
+    }
+    lines = []
+    for origins in ("All races, all origins", "White, non-Hispanic"):
+        for sex, counts in deaths.items():
+            for group, name in vascular_death_shares.AGE_GROUPS.items():
+                lines.append(f"          {origins}, {sex}, {name}")
+                lines += [
+                    f"{label}    {count[group]:,}   12.3    1,456.7"
+                    for label, count in ((names[c], counts[c]) for c in names)
+                ]
+        # Another group of people has other numbers.
+        deaths = {
+            sex: {c: {g: 7 for g in own} for c, own in counts.items()}
+            for sex, counts in deaths.items()
+        }
+    return "\n".join(lines) + "\n"
 
 
 def test_the_generator_writes_the_committed_file(tmp_path, monkeypatch):
     committed = lifecycle.load_snapshot("vascular_death_shares")
-    deaths = committed.data["deaths_2019"]
-    rows = [
-        {
-            "agegroup": name,
-            "months": "12",
-            "allcause": str(deaths["all_causes"][group]),
-            "heart": str(deaths["heart"][group]),
-            "stroke": str(deaths["stroke"][group]),
-        }
-        for group, name in vascular_death_shares.AGE_GROUPS.items()
-    ]
-    source = tmp_path / "answer.json"
-    source.write_text(json.dumps(rows))
+    source = tmp_path / "report.txt"
+    text = report_text(committed.data["deaths_2024"])
+    source.write_text(text)
     monkeypatch.setattr(vascular_death_shares, "snapshot_dir", lambda: tmp_path)
     vascular_death_shares.main(["--source", str(source)])
     written = tmp_path / "vascular_death_shares.json"
     assert written.read_bytes() == committed.path.read_bytes()
-    source.write_text(json.dumps([{**row, "months": "11"} for row in rows]))
-    with pytest.raises(vascular_death_shares.SnapshotError, match="11 months"):
+    source.write_text(text.replace("Cerebrovascular", "Other", 1))
+    with pytest.raises(vascular_death_shares.SnapshotError, match="Cerebrovascular"):
         vascular_death_shares.main(["--source", str(source)])
 
 
 def test_a_changed_count_stops_the_import(tmp_path, monkeypatch):
     path = lifecycle.load_snapshot("vascular_death_shares").path
     changed = json.loads(Path(path).read_text())
-    changed["data"]["deaths_2019"]["heart"]["45-54"] += 1
+    changed["data"]["deaths_2024"]["male"]["heart"]["45-54"] += 1
     (tmp_path / path.name).write_text(json.dumps(changed))
     monkeypatch.setattr(snapshots, "snapshot_dir", lambda: tmp_path)
     with pytest.raises(snapshots.SnapshotError, match="sha256"):
@@ -162,12 +203,12 @@ def old_engine(ratio, profile, multiplier, hazard, years, seed, n=N):
     """The gains of a lognormal all-cause ratio, as the engine worked them out."""
     quality_rng, hr_rng, causal_rng, _ = simulate._spawn_generators(seed, 4)
     ages = profile.age + np.arange(100 - profile.age)
-    base_qx = np.array(
-        [lifecycle.get_mortality_rate(int(a), profile.sex) for a in ages]
-    )
-    base_qx = np.minimum(
-        base_qx * simulate.get_baseline_mortality_multiplier(profile) * hazard, 0.99
-    )
+    base_qx = lifecycle.annual_death_rates(
+        profile.age,
+        profile.sex,
+        simulate.get_baseline_mortality_multiplier(profile),
+        hazard,
+    ).total
     base_quality = np.array([lifecycle.get_quality_weight(int(a)) for a in ages])
     offsets = quality_rng.normal(0, lifecycle.QUALITY_WEIGHT_STD, n)
     quality = np.clip(base_quality[None, :] + offsets[:, None], 0.1, 1.0)
@@ -227,7 +268,7 @@ def test_a_vascular_ratio_of_one_gives_exactly_nothing():
 def test_a_share_of_one_at_every_age_is_the_all_cause_case(
     monkeypatch, multiplier, ratio
 ):
-    monkeypatch.setattr(lifecycle, "get_vascular_share", lambda age: 1.0)
+    monkeypatch.setattr(lifecycle, "get_vascular_share", lambda age, sex: 1.0)
     ratio = Distribution("lognormal", {"hr": ratio, "log_sd": 0.2})
     fields = {
         "global_intervention_hr_multiplier": multiplier,
@@ -262,7 +303,7 @@ def test_a_vascular_ratio_changes_only_the_vascular_part_of_each_year():
         age = 97 + year
         gain += (with_item - without) * quality[:, year] / 1.03**year
         rate = lifecycle.get_mortality_rate(age, "female")
-        share = lifecycle.get_vascular_share(age)
+        share = lifecycle.get_vascular_share(age, "female")
         without *= 1 - rate
         with_item *= 1 - rate * sleep * ((1 - share) + share * ratio)
     np.testing.assert_allclose(draws.net(), gain, rtol=0, atol=1e-14)
@@ -281,13 +322,13 @@ def split(ratio, applies_to="vascular", sleep=1.0, timing=None, age=50, **fields
     )
 
 
-def split_by_hand(ratio, sleep, effect_by_year, age=50, own_ratio=1.0):
+def split_by_hand(ratio, sleep, effect_by_year, age=50, own_ratio=None):
     """The deaths that each of the two ratios changes, year by year."""
     vascular = other = 0.0
     alive = 1.0
     for year, effect in enumerate(effect_by_year):
-        rate = min(lifecycle.get_mortality_rate(age + year, "male") * own_ratio, 0.99)
-        share = lifecycle.get_vascular_share(age + year)
+        rate = person_rate(age, "male", year, own_ratio)
+        share = lifecycle.get_vascular_share(age + year, "male")
         asked = effect * (share * ratio * sleep + (1 - share) * sleep - 1)
         # Survival stops at 99% a year. What is over that changes no deaths.
         done = min(1.0, (0.99 / rate - 1) / asked) if asked > 0 else 1.0
@@ -304,7 +345,7 @@ HIGHEST_RISK = {
 }
 
 
-def split_at_the_highest_risk(ratio, sleep=1.0, age=90, **fields):
+def split_at_the_highest_risk(ratio, sleep=1.0, age=96, **fields):
     person = replace(population_average_profile(age, "male"), **HIGHEST_RISK)
     result, _ = run(
         item(ratio), person, global_intervention_hr_multiplier=sleep, **fields
@@ -317,7 +358,7 @@ def split_at_the_highest_risk(ratio, sleep=1.0, age=90, **fields):
 
 
 def test_a_death_rate_at_its_limit_has_no_parts():
-    """At 90 with these risks, 8.08 times the average rate is over the limit already."""
+    """At 96 a person with these risks is over the limit already."""
     assert split_at_the_highest_risk(1.3, active_years=1.0) == (0.0, 0.0, 0.0)
     assert split_at_the_highest_risk(1.3, sleep=1.1) == (0.0, 0.0, 0.0)
     # A fall starts from the limit, and is a change.
@@ -327,15 +368,12 @@ def test_a_death_rate_at_its_limit_has_no_parts():
 def test_a_year_that_reaches_the_limit_counts_by_what_it_changed():
     """From 80 on: first a full rise, then the rest of the way to 99%, then nothing."""
     own_ratio = 2.06 * 2.80 * 1.40
-    rates = [
-        lifecycle.get_mortality_rate(80 + year, "male") * own_ratio
-        for year in range(20)
-    ]
+    rates = [person_rate(80, "male", year, own_ratio) for year in range(20)]
     risen = [
-        rate * (1.4 * (1 + 0.5 * lifecycle.get_vascular_share(80 + year)))
+        rate * (1.4 * (1 + 0.5 * lifecycle.get_vascular_share(80 + year, "male")))
         for year, rate in enumerate(rates)
     ]
-    assert risen[0] < 0.99 < rates[-1]
+    assert risen[0] < 0.99 == rates[-1]
     assert any(rate < 0.99 < after for rate, after in zip(rates, risen))
     expected = split_by_hand(1.5, 1.4, [1.0] * 20, 80, own_ratio)
     assert split_at_the_highest_risk(1.5, 1.4, age=80) == pytest.approx(
@@ -368,9 +406,9 @@ def test_the_reported_parts_are_those_of_the_survival_curve(
 
 
 def test_the_reported_parts_are_nothing_when_nothing_changes():
-    # One year at 40, where 15% of deaths are vascular: 0.148 x 0.24 against 0.852 x 0.05.
+    # One year at 40, where 14% of deaths are vascular: 0.143 x 0.24 against 0.857 x 0.05.
     first_year = split(0.8, sleep=0.95, age=40, active_years=1.0)
-    assert first_year[0] == pytest.approx(0.454, abs=1e-3)
+    assert first_year[0] == pytest.approx(0.445, abs=1e-3)
     # Nobody is followed past 100.
     assert split(0.8, sleep=0.95, age=100) == (0.0, 0.0, 0.0)
     # More vascular deaths and no others: all of the change is vascular.
@@ -407,9 +445,10 @@ def test_every_simulate_function_honours_a_vascular_ratio():
             [what], PERSON, N, random_state=5
         ),
     }
-    expected = run(vascular)[0].mean
+    unknown = population_average_profile(50, "male")
     for name, value in values.items():
-        assert value(vascular).mean == expected, name
+        person = unknown if name == "simulate_qaly" else PERSON
+        assert value(vascular).mean == run(vascular, person)[0].mean, name
         assert 0 < value(vascular).mean < 0.5 * value(every).mean, name
         assert value(vascular).posterior_hr_mean is None, name
         assert value(vascular).cvd_contribution == 1.0, name

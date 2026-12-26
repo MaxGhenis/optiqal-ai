@@ -259,7 +259,7 @@ class ProfilePrecomputedResult:
     causal_fraction_ci95_high: float = 1.0
 
     # Baseline mortality context
-    baseline_mortality_multiplier: float = 1.0
+    baseline_mortality_multiplier: Optional[float] = None
 
     # Effect modifier applied
     intervention_effect_modifier: float = 1.0

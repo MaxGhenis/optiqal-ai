@@ -30,6 +30,7 @@ import {
   parseOptionalArray,
   parseOptionalConfidenceInterval,
   parseOptionalBoundedNumber,
+  parseOptionalString,
   parseOutcomeProbabilities,
   parseProbability,
   parseString,
@@ -828,6 +829,7 @@ export function parseFrontierResponse(value: unknown): FrontierResponse | null {
   const nSimulations = parseFiniteNumber(value.meta.n_simulations);
   const rankableCount = parseFiniteNumber(value.meta.rankable_count);
   const profile = parseMetaProfile(value.meta.profile);
+  const scope = parseOptionalString(value.meta.scope);
   const sleepEstimate = parseSleepEstimate(value.sleep_estimate);
   const publicPolicy = parsePublicPolicy(value.public_policy);
   const frontier = parseOptionalArray(value.frontier, parseFrontierStep);
@@ -844,6 +846,7 @@ export function parseFrontierResponse(value: unknown): FrontierResponse | null {
     nSimulations === null ||
     rankableCount === null ||
     profile === null ||
+    scope === INVALID ||
     (value.sleep_estimate !== null && sleepEstimate === null) ||
     publicPolicy === null ||
     frontier === INVALID ||
@@ -863,6 +866,7 @@ export function parseFrontierResponse(value: unknown): FrontierResponse | null {
       cost_discount_rate: costDiscountRate,
       n_simulations: nSimulations,
       rankable_count: rankableCount,
+      ...(scope !== undefined ? { scope } : {}),
       profile,
     },
     sleep_estimate: sleepEstimate,

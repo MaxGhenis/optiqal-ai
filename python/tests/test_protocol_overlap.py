@@ -6,10 +6,10 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from population_reference import person_rate
 
 from optiqal import protocol_ground_up as pgu
 from optiqal.catalog import CATALOG
-from optiqal.lifecycle import get_mortality_rate
 from optiqal.profile import Profile, get_baseline_mortality_multiplier
 from optiqal.protocol_overlap import ProtocolInteractionEvaluator
 from optiqal.simulate import QalyDraws
@@ -203,7 +203,7 @@ def test_a_kept_answer_is_the_one_a_fresh_run_gives(monkeypatch):
     )
     assert value(states[0]) != apart[0]
     with pytest.raises(ValueError, match="read-only"):
-        _survival_curve(60, "male", 1.0)[0] = 0.5
+        _survival_curve((0.1, 0.2))[0] = 0.5
     # What a caller does with the curve it gets is its own affair.
     curve, _ = stack_exposure(MADE_UP, 0.03)
     before = curve.copy()
@@ -219,8 +219,8 @@ def test_survival_follows_the_life_table(age, sex):
     alive, expected = 1.0, []
     for year in range(age, 100):
         expected.append(alive)
-        risk = get_mortality_rate(year, sex) * get_baseline_mortality_multiplier(person)
-        alive *= 1 - min(risk, 0.99)
+        ratio = get_baseline_mortality_multiplier(person)
+        alive *= 1 - person_rate(age, sex, year - age, ratio)
     assert _baseline_survival(person) == pytest.approx(expected)
 
 

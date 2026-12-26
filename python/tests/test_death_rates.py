@@ -1,6 +1,7 @@
 """Keep each use of the life table exact, including where the baselines differ."""
 
 import ast
+import json
 import runpy
 import sys
 from pathlib import Path
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+from population_reference import person_rate
 
 from optiqal import cardiometabolic as cm
 from optiqal import lifecycle, simulate, sleep_overlap, stack_interactions, web_api
@@ -28,18 +30,16 @@ SLEEP = 1.07643
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def check_rates(rates, age, sex, multiplier, sleep=1.0, last_age=99):
-    """The old arithmetic. Regrouping the two multiplications changes some years."""
+def check_rates(rates, age, sex, ratio, sleep=1.0, last_age=99):
+    """The life table times the ratio over the average of the living, times sleep."""
     ages = range(age, last_age + 1)
-    table = np.array([lifecycle.get_mortality_rate(a, sex) for a in ages])
-    total = np.minimum(table * multiplier * float(max(sleep, 0.0)), 0.99)
-    share = np.array([lifecycle.get_vascular_share(a) for a in ages])
-    vascular = total * share
+    total = [person_rate(age, sex, a - age, ratio, max(sleep, 0.0)) for a in ages]
+    share = np.array([lifecycle.get_vascular_share(a, sex) for a in ages])
     assert np.array_equal(rates.ages, list(ages))
-    assert np.array_equal(rates.total, total)
+    np.testing.assert_allclose(rates.total, total, rtol=1e-12)
     assert np.array_equal(rates.vascular_share, share)
-    assert np.array_equal(rates.vascular, vascular)
-    assert np.array_equal(rates.other, total - vascular)
+    assert np.array_equal(rates.vascular, rates.total * share)
+    assert np.array_equal(rates.other, rates.total - rates.vascular)
 
 
 @pytest.mark.parametrize(
@@ -49,6 +49,7 @@ def check_rates(rates, age, sex, multiplier, sleep=1.0, last_age=99):
         (45, "female", LIFESTYLE, SLEEP),
         (95, "male", 10.0, 0.4),  # Clipping before the sleep adjustment would differ.
         (65, "female", 1.0, -0.5),
+        (65, "female", None, SLEEP),
         (100, "male", 1.0, 1.0),
     ],
 )
@@ -82,9 +83,14 @@ def test_unadjusted_simulation_and_precomputed_tables(seen, monkeypatch):
     script["calculate_life_expectancy"](55, "male", max_age=88)
     script["calculate_remaining_qalys"](55, "male", max_age=88)
     simulation, life, qalys = seen
-    check_rates(simulation, 55, "male", 1.0)
-    check_rates(life, 55, "male", 1.0, last_age=87)
-    check_rates(qalys, 55, "male", 1.0, last_age=87)
+    check_rates(simulation, 55, "male", None)
+    check_rates(life, 55, "male", None, last_age=87)
+    check_rates(qalys, 55, "male", None, last_age=87)
+    # The committed file is what the script gives today.
+    committed = json.loads(
+        (ROOT / "python" / "optiqal" / "data" / "baselines.json").read_text()
+    )
+    assert json.loads(json.dumps(script["precompute_baselines"]())) == committed
 
 
 def test_sleep_overlap_counts_sleep_but_interaction_penalties_do_not(seen):
@@ -93,7 +99,6 @@ def test_sleep_overlap_counts_sleep_but_interaction_penalties_do_not(seen):
     check_rates(sleep_rates, 45, "female", LIFESTYLE, SLEEP)
     assert np.array_equal(qx, sleep_rates.total)
 
-    stack_interactions._survival_curve.cache_clear()
     alive = stack_interactions._baseline_survival(PERSON)
     _, interaction_rates = seen
     check_rates(interaction_rates, 45, "female", LIFESTYLE)
@@ -128,7 +133,7 @@ def test_lifecycle_uses_the_supplied_ratio_and_stops_early(seen):
     assert result.baseline_qalys == result.intervention_qalys == qalys
 
 
-def test_web_adds_conditions_and_sleep_before_dividing_for_each_sex(seen, monkeypatch):
+def test_the_web_uses_the_same_ratio_and_average_for_each_sex(seen, monkeypatch):
     monkeypatch.setattr(web_api, "sleep_baseline_mortality_multiplier", lambda _: SLEEP)
     web_api.build_baseline_response(
         {
@@ -145,10 +150,9 @@ def test_web_adds_conditions_and_sleep_before_dividing_for_each_sex(seen, monkey
             }
         }
     )
-    male, female = seen
-    raw = LIFESTYLE * (1.80 * 1.50) * SLEEP
-    check_rates(male, 45, "male", raw / 2.7883, last_age=110)
-    check_rates(female, 45, "female", raw / 3.0324, last_age=110)
+    male, female = (rates for rates in seen if len(rates.ages) > 1)
+    check_rates(male, 45, "male", LIFESTYLE, SLEEP, last_age=110)
+    check_rates(female, 45, "female", LIFESTYLE, SLEEP, last_age=110)
 
 
 def test_item_and_stack_use_the_same_rates_for_deaths_and_attacks(seen):

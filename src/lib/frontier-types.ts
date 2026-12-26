@@ -278,6 +278,8 @@ export interface FrontierResponse {
     cost_discount_rate: number;
     n_simulations: number;
     rankable_count: number;
+    /** Whom the numbers aren't for. An older model doesn't say it. */
+    scope?: string;
     profile: {
       age: number;
       sex: string;

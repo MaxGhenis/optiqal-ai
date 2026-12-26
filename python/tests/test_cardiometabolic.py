@@ -33,7 +33,7 @@ MAN = cm.RiskSetting(
     hypertension=0.0,
     age=40,
     sex="male",
-    mortality_multiplier=1.0,
+    mortality_multiplier=None,
     hazard_multiplier=1.0,
     discount_rate=0.03,
     n_draws=4000,
@@ -76,19 +76,17 @@ def test_a_hand_calculated_example(monkeypatch):
     attack_ratio = 0.60**steps
     assert attack_ratio == pytest.approx(0.596444, abs=1e-6)
 
-    # The life table gives 0.00261 at 40 and 0.00369 at 45. Between them the logarithm
-    # runs straight.
-    death_rates = [0.00261 * (0.00369 / 0.00261) ** (year / 5) for year in range(3)]
-    assert death_rates == pytest.approx([0.002610, 0.002797, 0.002998], abs=1e-6)
-    # Heart disease and stroke: 12,330 of 83,470 deaths at 35-44, which stands at 40,
-    # and 36,489 of 161,210 at 45-54, which stands at 50.
-    at_40, at_50 = 12330 / 83470, 36489 / 161210
+    # Out of a million men of 40, 2,855 die within a year. Then 3,010 and 3,152.
+    death_rates = [0.002855, 0.003010, 0.003152]
+    # Heart disease and stroke: 9,176 of 64,093 men's deaths at 35-44, which stands at
+    # 40, and 23,931 of 98,643 at 45-54, which stands at 50.
+    at_40, at_50 = 9176 / 64093, 23931 / 98643
     shares = [at_40 + year / 10 * (at_50 - at_40) for year in range(3)]
-    assert shares == pytest.approx([0.147718, 0.155580, 0.163443], abs=1e-6)
+    assert shares == pytest.approx([0.143167, 0.153110, 0.163054], abs=1e-6)
     # 1.33 non-fatal heart attacks for every 1.47 vascular deaths.
     vascular = [rate * share for rate, share in zip(death_rates, shares)]
     attack_rates = [1.33 / 1.47 * rate for rate in vascular]
-    assert attack_rates == pytest.approx([0.000349, 0.000394, 0.000443], abs=1e-6)
+    assert attack_rates == pytest.approx([0.000370, 0.000417, 0.000465], abs=1e-6)
     # Quality of life runs straight from 0.922 at 35 to 0.904 at 45.
     quality = [0.922 + (5 + year) / 10 * (0.904 - 0.922) for year in range(3)]
     assert quality == pytest.approx([0.9130, 0.9112, 0.9094])
@@ -105,7 +103,7 @@ def test_a_hand_calculated_example(monkeypatch):
     deaths = sum(
         (alive_with[t] - alive_without[t]) * quality[t] * discount[t] for t in range(3)
     )
-    assert deaths == pytest.approx(1.5808309e-04, rel=1e-6)
+    assert deaths == pytest.approx(1.6750363e-04, rel=1e-6)
 
     # Heart attacks. Someone who had one loses 0.108 a year from then on.
     free_without = np.cumprod([1 - rate for rate in attack_rates])
@@ -119,7 +117,7 @@ def test_a_hand_calculated_example(monkeypatch):
         alive_with[t] * (free_with[t] - free_without[t]) * 0.108 * discount[t]
         for t in range(3)
     )
-    assert attacks == pytest.approx(7.6857744e-05, rel=1e-6)
+    assert attacks == pytest.approx(8.1419883e-05, rel=1e-6)
 
     # Harms, with an HbA1c of 5.3%. Below 5.7% the rate of new diabetes is 0.51 times 6
     # in 1,000 a year, and the statin makes it 1.10 times that. Each case loses half of
@@ -131,13 +129,13 @@ def test_a_hand_calculated_example(monkeypatch):
         alive_with[t] * (healthy_without[t] - healthy_with[t]) * 0.046 * discount[t]
         for t in range(3)
     )
-    assert diabetes == pytest.approx(6.7481346e-05, rel=1e-6)
+    assert diabetes == pytest.approx(6.7462922e-05, rel=1e-6)
     # Muscle symptoms: 1.8 in 100, once, for 0.005 QALYs.
     muscle = 0.018 * 0.005
-    # In days: 0.086 before harms, and 0.028 after them.
-    assert (deaths + attacks) * DAYS == pytest.approx(0.0858, abs=1e-4)
+    # In days: 0.091 before harms, and 0.033 after them.
+    assert (deaths + attacks) * DAYS == pytest.approx(0.0909, abs=1e-4)
     net = deaths + attacks - diabetes - muscle
-    assert net * DAYS == pytest.approx(0.0283, abs=1e-4)
+    assert net * DAYS == pytest.approx(0.0334, abs=1e-4)
 
     # The model, with no spread anywhere.
     monkeypatch.setattr(lifecycle, "LAST_SIMULATION_AGE", 42)
@@ -722,7 +720,7 @@ def test_no_kept_answer_serves_another_setting(monkeypatch):
     answers.append(cm.risk_draws([pair[0]._replace(effect=stronger), pair[1]], base))
     # What the model's tables say, and its constants.
     for module, name, new in (
-        (lifecycle, "get_vascular_share", lambda age: 0.1),
+        (lifecycle, "get_vascular_share", lambda age, sex: 0.1),
         (lifecycle, "get_mortality_rate", lambda age, sex: 0.01),
         (lifecycle, "LAST_SIMULATION_AGE", 79),
         (simulate, "get_quality_weight", lambda age: 0.5),

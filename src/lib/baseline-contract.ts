@@ -9,6 +9,7 @@ import {
   parseNumberRecord,
   parseOptionalArray,
   parseOptionalConfidenceInterval,
+  parseOptionalString,
   parseProbability,
 } from "@/lib/contract-validation";
 
@@ -97,6 +98,7 @@ export function parseBaselineResponse(value: unknown): BaselineResponse | null {
   const explicitInputsOnly =
     typeof value.meta.explicit_inputs_only === "boolean" ? value.meta.explicit_inputs_only : null;
   const profile = parseMetaProfile(value.meta.profile);
+  const scope = parseOptionalString(value.meta.scope);
 
   const remainingLifeExpectancy = parseFiniteNumber(value.point_estimate.remaining_life_expectancy);
   const expectedDeathAge = parseFiniteNumber(value.point_estimate.expected_death_age);
@@ -124,6 +126,7 @@ export function parseBaselineResponse(value: unknown): BaselineResponse | null {
     qalyDiscountRate === null ||
     explicitInputsOnly === null ||
     profile === null ||
+    scope === INVALID ||
     remainingLifeExpectancy === null ||
     expectedDeathAge === null ||
     remainingQalys === null ||
@@ -147,6 +150,7 @@ export function parseBaselineResponse(value: unknown): BaselineResponse | null {
       model,
       qaly_discount_rate: qalyDiscountRate,
       explicit_inputs_only: explicitInputsOnly,
+      ...(scope !== undefined ? { scope } : {}),
       profile,
     },
     point_estimate: {

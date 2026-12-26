@@ -1,4 +1,5 @@
 import modelResponses from "@/lib/__fixtures__/model-responses.json";
+import olderModelResponses from "@/lib/__fixtures__/older-model-responses.json";
 
 /**
  * Real Python web API responses for the contract tests, written by
@@ -25,6 +26,17 @@ export function modelResponse(
     throw new Error(`No ${kind} model response fixture named ${name}`);
   }
   return sample.response;
+}
+
+/**
+ * One whole answer of each endpoint from the model before the average was right, copied
+ * from model-responses.json at 1b974749. A merge publishes the page, and the model is
+ * deployed on its own day, so the page has to read both. No script makes this file
+ * again. It can go once the new model is live.
+ */
+export function olderModelResponse(kind: "baseline" | "frontier"): unknown {
+  const samples = olderModelResponses as unknown as typeof MODEL_RESPONSES;
+  return samples[kind][0].response;
 }
 
 export type JsonPath = ReadonlyArray<string | number>;

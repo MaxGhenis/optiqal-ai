@@ -3,7 +3,12 @@ import {
   parseBaselineRequest,
   parseBaselineResponse,
 } from "@/lib/baseline-contract";
-import { modelResponse, setAt } from "@/lib/__fixtures__/model-responses";
+import {
+  getAt,
+  modelResponse,
+  olderModelResponse,
+  setAt,
+} from "@/lib/__fixtures__/model-responses";
 
 describe("baseline contract", () => {
   it("accepts valid request bodies", () => {
@@ -214,6 +219,24 @@ describe("baseline response value ranges", () => {
 
   it("parses the unmodified model response", () => {
     expect(parseBaselineResponse(response)).not.toBeNull();
+  });
+
+  it("reads a whole answer of the older model that is still live", () => {
+    const older = olderModelResponse("baseline");
+    const parsed = parseBaselineResponse(older);
+    expect(parsed?.point_estimate.remaining_life_expectancy).toBe(55.2);
+    expect(parsed?.risk).toEqual(getAt(older, ["risk"]));
+    expect(parsed?.meta).toEqual(getAt(older, ["meta"]));
+    expect(parsed?.meta).not.toHaveProperty("scope");
+    // And the new one has the same fields for the risk.
+    expect(Object.keys(getAt(response, ["risk"]) as object).sort()).toEqual(
+      Object.keys(parsed?.risk ?? {}).sort()
+    );
+  });
+
+  it("keeps the sentence on whom the numbers aren't for", () => {
+    expect(parseBaselineResponse(response)?.meta.scope).toMatch(/heart disease/);
+    expect(parseBaselineResponse(setAt(response, ["meta", "scope"], 1))).toBeNull();
   });
 
   it("rejects reversed intervals", () => {

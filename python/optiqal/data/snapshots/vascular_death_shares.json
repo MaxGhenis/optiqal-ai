@@ -1,47 +1,74 @@
 {
   "provenance": {
-    "source": "CDC NCHS, AH Monthly Provisional Counts of Deaths by Age Group and HHS region for Select Causes of Death, 2019-2021",
-    "url": "https://data.cdc.gov/resource/ezfr-g6hf",
-    "table": "ezfr-g6hf; rows of hhsregion 'United States' for 2019, both sexes, added up over 12 months",
+    "source": "Tejada-Vera, Bastian and Miniño, Deaths: Leading Causes for 2024, NVSR 75(7), 22 September 2026",
+    "url": "https://www.cdc.gov/nchs/data/nvsr/nvsr75/nvsr75-07.pdf",
+    "table": "Table 1; all races, all origins, by sex and age group",
     "retrieved": "2026-12-25",
-    "generator": "python -m optiqal.data_build.vascular_death_shares --source <file>",
+    "generator": "python -m optiqal.data_build.vascular_death_shares --source <text file>",
     "version": 1,
-    "query": "https://data.cdc.gov/resource/ezfr-g6hf.json?$select=agegroup,count(*) as months,sum(allcause) as allcause,sum(diseases_of_heart_i00_i09) as heart,sum(cerebrovascular_diseases) as stroke&$where=date_of_death_year=2019 and hhsregion='United States'&$group=agegroup",
     "causes": "heart is heart disease (ICD-10 I00-I09, I11, I13, I20-I51) and stroke is cerebrovascular disease (I60-I69), as the underlying cause",
-    "status": "provisional counts, analysed by CDC on 2021-08-25",
-    "sha256_of_data": "7a4a4be2912f34221f689d05103ca0dfed364e9da318e14703b4c90789af7d0b"
+    "status": "final data",
+    "sha256_of_data": "dd881771c5fb293d292d0fdf55a633d74ca9b7472142e941376d81de4d37421b"
   },
   "data": {
-    "deaths_2019": {
-      "all_causes": {
-        "15-24": 29977,
-        "25-34": 59543,
-        "35-44": 83470,
-        "45-54": 161210,
-        "55-64": 376409,
-        "65-74": 557070,
-        "75-84": 689086,
-        "85+": 874196
+    "deaths_2024": {
+      "male": {
+        "all_causes": {
+          "25-34": 40651,
+          "35-44": 64093,
+          "45-54": 98643,
+          "55-64": 217362,
+          "65-74": 361356,
+          "75-84": 424609,
+          "85+": 354272
+        },
+        "heart": {
+          "25-34": 2391,
+          "35-44": 7958,
+          "45-54": 20906,
+          "55-64": 53058,
+          "65-74": 87664,
+          "75-84": 102043,
+          "85+": 101985
+        },
+        "stroke": {
+          "25-34": 313,
+          "35-44": 1218,
+          "45-54": 3025,
+          "55-64": 7837,
+          "65-74": 15299,
+          "75-84": 22339,
+          "85+": 22999
+        }
       },
-      "heart": {
-        "15-24": 877,
-        "25-34": 3536,
-        "35-44": 10576,
-        "45-54": 31317,
-        "55-64": 81297,
-        "65-74": 122949,
-        "75-84": 158708,
-        "85+": 251041
-      },
-      "stroke": {
-        "15-24": 129,
-        "25-34": 594,
-        "35-44": 1754,
-        "45-54": 5172,
-        "55-64": 12980,
-        "65-74": 24133,
-        "75-84": 40672,
-        "85+": 64600
+      "female": {
+        "all_causes": {
+          "25-34": 17176,
+          "35-44": 33337,
+          "45-54": 59127,
+          "55-64": 140834,
+          "65-74": 267060,
+          "75-84": 398335,
+          "85+": 535968
+        },
+        "heart": {
+          "25-34": 1120,
+          "35-44": 3649,
+          "45-54": 8718,
+          "55-64": 23443,
+          "65-74": 48471,
+          "75-84": 79658,
+          "85+": 141007
+        },
+        "stroke": {
+          "25-34": 222,
+          "35-44": 868,
+          "45-54": 2167,
+          "55-64": 5385,
+          "65-74": 12844,
+          "75-84": 26587,
+          "85+": 45334
+        }
       }
     }
   }

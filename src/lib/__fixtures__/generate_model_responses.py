@@ -67,10 +67,9 @@ BASELINE_CASES = [
         "high_risk_with_sleep",
         {"profile": HIGH_RISK_PROFILE, "sleep_metrics": HEAVY_SLEEP_METRICS},
     ),
-    # Last modeled year: the interval collapses to a single year.
-    ("age_110_horizon_end", {"profile": {**DEFAULT_PROFILE, "age": 110}}),
-    # Past the life-table horizon: the survival curve is empty.
-    ("age_120_past_horizon", {"profile": {**DEFAULT_PROFILE, "age": 120}}),
+    # The projection goes ten years past today's age for someone older than 100.
+    ("age_110", {"profile": {**DEFAULT_PROFILE, "age": 110}}),
+    ("age_120", {"profile": {**DEFAULT_PROFILE, "age": 120}}),
 ]
 
 N_SIMULATIONS = 32

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from population_reference import person_rate
 
 from optiqal import cardiometabolic, harm_annotations, lifecycle, simulate
 from optiqal import protocol_ground_up as pgu
@@ -20,9 +21,9 @@ from optiqal.harm_annotations import (
     guess_multipliers,
 )
 from optiqal.intervention import Distribution, HarmEffect, Intervention
+from optiqal.profile import Profile
 from optiqal.protocol_overlap import RISK_FACTOR_POOL, ProtocolInteractionEvaluator
 from optiqal.protocol_personalization import protocol_metadata_from_specs
-from optiqal.simulate import population_average_profile
 from optiqal.sleep_stack import SleepStackEvaluator, optimize_sleep_stack
 
 ITEMS = sorted(RISK_FACTOR_EFFECTS)
@@ -38,9 +39,19 @@ def few_simulations(monkeypatch):
     monkeypatch.setattr(pgu, "N_SIMULATIONS", 2000)
 
 
+HEALTHY = Profile(
+    age=40,
+    sex="male",
+    bmi_category="normal",
+    smoking_status="never",
+    has_diabetes=False,
+    activity_level="moderate",
+)
+
+
 @pytest.fixture
 def person(tmp_path):
-    """A made-up man of 40 with average US death rates, and what he takes."""
+    """A made-up healthy man of 40, and what he takes."""
 
     def build(hypertension=0.0, taking=(), considering=ITEMS, **labs):
         path = tmp_path / f"protocol-{len(list(tmp_path.iterdir()))}.json"
@@ -56,7 +67,7 @@ def person(tmp_path):
             protocol_json=path,
             home_sleep_study=None,
             profile=replace(
-                population_average_profile(40, "male"),
+                HEALTHY,
                 hypertension_probability=hypertension,
                 alcohol_drinks_per_week=0,
             ),
@@ -334,12 +345,12 @@ def test_a_value_adds_up_from_its_parts(person):
 def test_a_statin_users_ldl_can_cross_garlics_step(person):
     """Garlic lowers an LDL above 130 mg/dL, and up to there it raises it a little.
 
-    80 on the statin is 131.4 without it, and 79 is 129.8. By hand, garlic is worth 3.95
-    days alone and 2.13 beside the statin above the step, and 0.96 and 0.81 below it.
+    80 on the statin is 131.4 without it, and 79 is 129.8. By hand, garlic is worth 1.97
+    days alone and 1.05 beside the statin above the step, and 0.44 and 0.39 below it.
     """
     for measured, untreated, alone, beside in (
-        (80.0, 131.4, 3.95, 2.13),
-        (79.0, 129.8, 0.96, 0.81),
+        (80.0, 131.4, 1.97, 1.05),
+        (79.0, 129.8, 0.44, 0.39),
     ):
         context, baseline = person(taking=[STATIN], LDL=measured)
         specs = specs_of(context, baseline)
@@ -439,8 +450,8 @@ def by_hand(ids, stack, ldl, hypertension):
     free, free_without = np.ones(n), 1.0
     gain = np.zeros(n)
     for year in range(60):
-        rate = lifecycle.get_mortality_rate(40 + year, "male") * sleep
-        share = lifecycle.get_vascular_share(40 + year)
+        rate = person_rate(40, "male", year, ratio=1.0, sleep=sleep)
+        share = lifecycle.get_vascular_share(40 + year, "male")
         taken = [RISK_FACTOR_EFFECTS[i] for i, last in years.items() if year < last]
         ratios = cardiometabolic.ratio_draws(ldl, hypertension, taken, n)
         vascular = rate * share
@@ -503,7 +514,7 @@ def statin_harm_draws(estimates, hba1c=5.3):
             heart_attacks=plan.heart_attacks(n),
             harm_model=list(cardiometabolic.statin_harms(person)),
         ),
-        population_average_profile(40, "male"),
+        HEALTHY,
         n_simulations=n,
         discount_rate=0.03,
         baseline_hazard_multiplier=known["hazard_multiplier"],

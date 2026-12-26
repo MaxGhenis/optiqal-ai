@@ -26,6 +26,7 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from population_reference import person_rate
 from scipy.integrate import quad
 
 import optiqal.simulate as simulate
@@ -41,7 +42,7 @@ from optiqal.intervention import (
     allocate_interaction_rule,
     item_interaction_rules,
 )
-from optiqal.lifecycle import get_mortality_rate, get_quality_weight
+from optiqal.lifecycle import get_quality_weight
 from optiqal.profile import (
     ACTIVITY_MORTALITY_RR,
     BMI_MORTALITY_RR,
@@ -126,8 +127,10 @@ def quality_noise_disabled():
         simulate.QUALITY_WEIGHT_STD = original
 
 
-def table_multiplier(profile: Profile) -> float:
-    """Baseline mortality multiplier straight from the relative-risk tables."""
+def table_multiplier(profile: Profile) -> Optional[float]:
+    """The person's ratio straight from the relative-risk tables, if he is known."""
+    if profile.smoking_status is None:
+        return None
     return (
         BMI_MORTALITY_RR[profile.bmi_category]
         * SMOKING_MORTALITY_RR[profile.smoking_status]
@@ -150,14 +153,14 @@ def reference_path(
     ``m_t`` is the year's hazard multiplier. QALYs are
     ``sum_t S[t] * Q(age_t) * (1 + r)**-t``.
     """
-    rr = table_multiplier(profile) * max(baseline_hazard_multiplier, 0.0)
+    ratio, extra = table_multiplier(profile), max(baseline_hazard_multiplier, 0.0)
     alive = 1.0
     qalys = 0.0
     life_years = 0.0
     survival = []
     for t in range(MAX_AGE - profile.age):
         age = profile.age + t
-        q = min(get_mortality_rate(age, profile.sex) * rr, 0.99)
+        q = person_rate(profile.age, profile.sex, t, ratio, extra)
         survival.append(alive)
         qalys += alive * get_quality_weight(age) * (1.0 + discount_rate) ** -t
         life_years += alive
@@ -432,22 +435,16 @@ def test_public_wrappers_return_the_vectorized_result_field_for_field(
 
 
 SCALAR_VECTOR_CASES = [
-    # (age, sex, hr, audited scalar value where the audit recorded one)
-    (40, "male", 0.8, 0.580388223690651),
-    (20, "female", 1.2, -0.2629746958726642),
-    (90, "male", 0.0001, 3.058797176716233),
-    *[
-        (age, sex, hr, None)
-        for age, sex, hr in itertools.product(
-            (40, 80), ("male", "female"), (0.5, 0.8, 1.0)
-        )
-    ],
+    # (age, sex, hr)
+    (20, "female", 1.2),
+    (90, "male", 0.0001),
+    *itertools.product((40, 80), ("male", "female"), (0.5, 0.8, 1.0)),
 ]
 
 
-@pytest.mark.parametrize("age,sex,hr,audited_scalar", SCALAR_VECTOR_CASES)
-def test_audit_scalar_and_vector_engines_agree(age, sex, hr, audited_scalar):
-    """Audit: HR .8 at 40 gave scalar 0.5804 against vector 0.6604 QALYs."""
+@pytest.mark.parametrize("age,sex,hr", SCALAR_VECTOR_CASES)
+def test_audit_scalar_and_vector_engines_agree(age, sex, hr):
+    """An audit found two engines that gave 0.58 and 0.66 for one item."""
     profile = make_profile(age, sex)
     with quality_noise_disabled():
         scalar = simulate_qaly_profile(
@@ -461,10 +458,6 @@ def test_audit_scalar_and_vector_engines_agree(age, sex, hr, audited_scalar):
     policy, _, _ = reference_path(profile, np.full(n_years, hr))
     assert scalar.mean == vector.mean
     assert math.isclose(vector.mean, policy - base, rel_tol=1e-12, abs_tol=1e-11)
-    if audited_scalar is not None:
-        assert not math.isclose(scalar.mean, audited_scalar, abs_tol=1e-3)
-    if (age, sex, hr) == (40, "male", 0.8):
-        assert vector.mean == pytest.approx(0.6604002678252101, abs=1e-12)
 
 
 def test_simulate_qaly_counts_harms_and_cost_exposure_without_a_mortality_arm():
@@ -473,29 +466,23 @@ def test_simulate_qaly_counts_harms_and_cost_exposure_without_a_mortality_arm():
     result = simulate_qaly(
         make_item(None, harms=(harm,)), 40, "male", n_simulations=8, random_state=0
     )
-    _, _, survival = reference_path(make_profile(40), np.ones(MAX_AGE - 40))
+    unknown = population_average_profile(40, "male")
+    _, _, survival = reference_path(unknown, np.ones(MAX_AGE - 40))
     exposure = float(np.sum(np.array(survival) * 1.03 ** -np.arange(MAX_AGE - 40)))
     assert result.expected_harm_qalys == pytest.approx(-0.01 * exposure, rel=1e-12)
     assert result.mean == pytest.approx(result.expected_harm_qalys, rel=1e-12)
     assert result.expected_discounted_cost_factor == pytest.approx(exposure, rel=1e-12)
 
 
-def test_population_average_profile_has_unit_baseline_multiplier(monkeypatch):
-    for sex in ("male", "female"):
-        assert table_multiplier(population_average_profile(40, sex)) == 1.0
-    monkeypatch.setitem(ACTIVITY_MORTALITY_RR, "moderate", 1.1)
-    with pytest.raises(RuntimeError, match="multiplier"):
-        population_average_profile(40, "male")
-
-
 def test_simulate_qaly_skips_the_profile_effect_modifier():
-    """An exercise item keeps its HR: the moderate-activity modifier (0.6) is off."""
+    """An exercise item keeps its HR, and nobody's activity is guessed."""
     item = make_item(0.8)
     item.category = "exercise"
     with quality_noise_disabled():
         result = simulate_qaly(item, 40, "male", n_simulations=1, random_state=0)
-    base, _, _ = reference_path(make_profile(40), np.ones(MAX_AGE - 40))
-    policy, _, _ = reference_path(make_profile(40), np.full(MAX_AGE - 40, 0.8))
+    unknown = population_average_profile(40, "male")
+    base, _, _ = reference_path(unknown, np.ones(MAX_AGE - 40))
+    policy, _, _ = reference_path(unknown, np.full(MAX_AGE - 40, 0.8))
     assert result.mean == pytest.approx(policy - base, rel=1e-12)
 
 
@@ -813,15 +800,9 @@ def test_audit_first_event_risk_is_not_overcounted(survival, probability, expect
     np.testing.assert_allclose(losses, expected, rtol=1e-14)
 
 
-@pytest.mark.parametrize(
-    "age,probability,expected",
-    [
-        # Audited engine: .6712 and .78332 over 100,000 Bernoulli draws.
-        (95, 0.3, 0.6381638811877043),
-        (97, 0.5, 0.7668374360993012),
-    ],
-)
-def test_audit_public_first_event_probability(age, probability, expected):
+@pytest.mark.parametrize("age,probability", [(95, 0.3), (97, 0.5)])
+def test_audit_public_first_event_probability(age, probability):
+    """Only the first event counts, and only for people who are alive."""
     harm = HarmEffect(
         "event", event_probability=point(probability), event_qaly_loss=point(1.0)
     )
@@ -836,7 +817,6 @@ def test_audit_public_first_event_probability(age, probability, expected):
     oracle = sum(
         s * (1 - probability) ** t * probability for t, s in enumerate(survival)
     )
-    assert oracle == pytest.approx(expected, rel=1e-12)
     assert -result.expected_harm_qalys == pytest.approx(oracle, rel=1e-12)
 
 
@@ -1035,13 +1015,12 @@ def test_policy_survival_is_a_non_increasing_probability(
     profile, hrs, baseline_hazard_multiplier, onset, ramp, decay, exposure_seed
 ):
     n_years = MAX_AGE - profile.age
-    base_qx = np.minimum(
-        np.array(
-            [get_mortality_rate(profile.age + t, profile.sex) for t in range(n_years)]
-        )
-        * table_multiplier(profile)
-        * baseline_hazard_multiplier,
-        0.99,
+    ratio = table_multiplier(profile)
+    base_qx = np.array(
+        [
+            person_rate(profile.age, profile.sex, t, ratio, baseline_hazard_multiplier)
+            for t in range(n_years)
+        ]
     )
     exposure = np.random.default_rng(exposure_seed).uniform(0.0, 1.0, n_years)
     quality = np.full((len(hrs), n_years), 0.8)

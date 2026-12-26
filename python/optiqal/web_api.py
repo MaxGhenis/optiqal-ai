@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
+from statistics import fmean
 from typing import Any, Dict, Literal, Optional
 
 # Import from defining submodules, never the optiqal package root: this module
@@ -32,17 +34,11 @@ from optiqal.decision_states import (
 from optiqal.defaults import DEFAULT_QALY_DISCOUNT_RATE
 from optiqal.lifecycle import (
     CONDITION_DECREMENTS,
+    DeathRates,
     annual_death_rates,
     get_quality_weight,
 )
-from optiqal.profile import (
-    ACTIVITY_MORTALITY_RR,
-    BMI_MORTALITY_RR,
-    DIABETES_MORTALITY_RR,
-    HYPERTENSION_MORTALITY_RR,
-    SMOKING_MORTALITY_RR,
-    Profile,
-)
+from optiqal.profile import Profile, get_baseline_mortality_multiplier
 from optiqal.report import (
     serialize_decision_sequence,
     serialize_decision_state_evaluations,
@@ -55,26 +51,11 @@ from optiqal.sleep import (
 
 Sex = Literal["male", "female"]
 
-CALIBRATION_BY_AGE_SEX: dict[str, dict[str, float]] = {
-    "18-24": {"male": 1.8136, "female": 1.8746},
-    "25-34": {"male": 2.4368, "female": 2.4272},
-    "35-44": {"male": 2.6050, "female": 2.5871},
-    "45-54": {"male": 2.7883, "female": 3.0324},
-    "55-64": {"male": 3.0901, "female": 2.9073},
-    "65-74": {"male": 2.9299, "female": 3.0071},
-    "75-84": {"male": 2.8262, "female": 2.9369},
-}
-CALIBRATION_BY_SEX = {"male": 2.6415, "female": 2.6912}
-AGE_GROUP_BOUNDS = [
-    (18, 24, "18-24"),
-    (25, 34, "25-34"),
-    (35, 44, "35-44"),
-    (45, 54, "45-54"),
-    (55, 64, "55-64"),
-    (65, 74, "65-74"),
-    (75, 84, "75-84"),
-]
+# The projection goes at least this far, and ten years past a higher age.
 MAX_AGE = 110
+YEARS_PAST_MAX_AGE = 10
+# The form doesn't ask about these, and they raise the risk far above the average.
+SCOPE = "The numbers aren't for people who have heart disease or have had a stroke."
 ACCESS_COVERAGE_RANK = {"likely": 0, "na": 0, "mixed": 1, "unlikely": 2}
 ACCESS_FRICTION_RANK = {"low": 0, "medium": 1, "high": 2}
 
@@ -127,6 +108,31 @@ def _hypertension_answer(profile_payload: Dict[str, Any]) -> bool:
     if profile_payload.get("hypertension_probability") is not None:
         raise ValueError("hypertension_probability is not an input: give a yes or a no")
     return answer
+
+
+def _request_profile(profile_payload: Dict[str, Any]) -> Profile:
+    """The one reading of a request's person, shared by both endpoints.
+
+    The form asks only whether a person smokes now, so a no stands for people who never
+    did and people who stopped. A sex of "other" is male here, and the baseline mixes
+    both sexes.
+    """
+    weight_kg = _bounded_number(
+        profile_payload["weight_kg"], name="weight_kg", low=20, high=500
+    )
+    height_cm = _bounded_number(
+        profile_payload["height_cm"], name="height_cm", low=50, high=275
+    )
+    smoker = bool(profile_payload.get("smoker"))
+    return Profile(
+        age=int(_bounded_number(profile_payload["age"], name="age", low=0, high=120)),
+        sex=_sexes(str(profile_payload.get("sex", "male")))[0],
+        bmi_category=_bmi_category(weight_kg, height_cm),
+        smoking_status="current" if smoker else "not_current",
+        has_diabetes=bool(profile_payload.get("has_diabetes")),
+        has_hypertension=_hypertension_answer(profile_payload),
+        activity_level=profile_payload.get("activity_level", "light"),
+    )
 
 
 def _bounded_simulations(value: Any, *, default: int = 5000, cap: int = 20000) -> int:
@@ -230,13 +236,6 @@ def _request_sleep_metrics(
     return _build_sleep_metrics(sleep_payload, sleep_hours)
 
 
-def _get_calibration_factor(age: int, sex: Sex) -> float:
-    for min_age, max_age, label in AGE_GROUP_BOUNDS:
-        if min_age <= age <= max_age:
-            return CALIBRATION_BY_AGE_SEX[label][sex]
-    return CALIBRATION_BY_SEX[sex]
-
-
 def _condition_quality_decrement(has_diabetes: bool, has_hypertension: bool) -> float:
     decrement = 0.0
     if has_diabetes:
@@ -246,26 +245,18 @@ def _condition_quality_decrement(has_diabetes: bool, has_hypertension: bool) -> 
     return decrement
 
 
-def _annual_survival(
-    *,
-    age: int,
-    sex: Sex,
-    mortality_multiplier: float,
-) -> list[float]:
-    """Survival from ``age`` to the start of each projection year.
+def _annual_survival(death_rates: DeathRates) -> list[float]:
+    """Survival to the start of each projection year.
 
-    Entry ``year`` is the probability of being alive at age ``age + year``.
-    The series always runs to ``MAX_AGE`` without truncation, so the series for
-    different sexes share one annual age grid and can be mixed entry by entry.
+    Entry ``year`` is the probability of being alive that many years from now. The
+    series runs through all the years that it is given, so the series for different
+    sexes share one annual age grid and can be mixed entry by entry.
     """
-    # Both cohorts need the same years through age 110, even if the projection
-    # of their mixture will stop sooner. Item simulations end at 99.
-    rates = annual_death_rates(age, sex, mortality_multiplier, last_age=MAX_AGE)
     survival = 1.0
     series: list[float] = []
-    for base_qx in rates.total:
+    for rate in death_rates.total:
         series.append(survival)
-        survival *= 1.0 - base_qx
+        survival *= 1.0 - rate
     return series
 
 
@@ -301,7 +292,7 @@ def _calculate_projection(
     death_targets = {"p10": 0.90, "p50": 0.50, "p90": 0.10}
     le_at: dict[str, float] = {}
     qalys_at: dict[str, float] = {}
-    last_year = 0
+    last_year, qalys_before_last_year = 0, 0.0
 
     for year, survival in enumerate(survival_by_year):
         # The projection ends once under 0.1% of the cohort is still alive.
@@ -314,12 +305,14 @@ def _calculate_projection(
 
         remaining_life_expectancy += survival
         remaining_qalys += expected_qaly
-        realized_qalys += quality_weight * discount
 
+        # Who has died by the start of this year has lived only the years before it.
         for key, threshold in death_targets.items():
             if key not in le_at and survival <= threshold:
                 le_at[key] = float(year)
                 qalys_at[key] = float(realized_qalys)
+        last_year, qalys_before_last_year = year, realized_qalys
+        realized_qalys += quality_weight * discount
 
         if year == 0 or current_age % 5 == 0 or survival < 0.02:
             curve.append(
@@ -331,12 +324,10 @@ def _calculate_projection(
                 }
             )
 
-        last_year = year
-
     # Percentiles not reached within the horizon clamp to the horizon end.
     for key in death_targets:
         le_at.setdefault(key, float(last_year))
-        qalys_at.setdefault(key, float(realized_qalys))
+        qalys_at.setdefault(key, float(qalys_before_last_year))
 
     return {
         "remaining_life_expectancy": remaining_life_expectancy,
@@ -354,62 +345,37 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
     profile_payload = payload.get("profile") or {}
     sleep_payload = payload.get("sleep_metrics") or {}
 
-    age = int(_bounded_number(profile_payload["age"], name="age", low=0, high=120))
+    profile = _request_profile(profile_payload)
+    age = profile.age
     sex_value = str(profile_payload.get("sex", "male"))
-    weight_kg = _bounded_number(
-        profile_payload["weight_kg"], name="weight_kg", low=20, high=500
-    )
-    height_cm = _bounded_number(
-        profile_payload["height_cm"], name="height_cm", low=50, high=275
-    )
-    smoker = bool(profile_payload.get("smoker"))
-    # The form asks this as yes or no too, and starts at no.
-    has_diabetes = bool(profile_payload.get("has_diabetes"))
-    has_hypertension = _hypertension_answer(profile_payload)
-    activity_level = str(profile_payload.get("activity_level", "light"))
-
-    bmi_category = _bmi_category(weight_kg, height_cm)
     sleep_metrics = _request_sleep_metrics(profile_payload, sleep_payload)
     sleep_estimate = (
         estimate_sleep_burden(sleep_metrics) if sleep_metrics is not None else None
     )
     sleep_multiplier = sleep_baseline_mortality_multiplier(sleep_estimate)
 
-    lifestyle_multiplier = (
-        float(BMI_MORTALITY_RR[bmi_category])
-        * float(SMOKING_MORTALITY_RR["current" if smoker else "never"])
-        * float(ACTIVITY_MORTALITY_RR[activity_level])
-    )
-    # Only this page adds diabetes and high blood pressure to lifestyle and sleep.
-    # Divide the whole product by the starting age and sex calibration once.
-    condition_multiplier = (float(DIABETES_MORTALITY_RR) if has_diabetes else 1.0) * (
-        float(HYPERTENSION_MORTALITY_RR) if has_hypertension else 1.0
-    )
-    raw_multiplier = (
-        lifestyle_multiplier * condition_multiplier * float(sleep_multiplier)
-    )
-
     # "other" is an equal mix of the male and female cohorts at the current
     # age. Mix their survival on one annual age grid, then project the mixed
     # cohort once, so the curve, point estimates and age-at-death interval all
     # describe the same population.
-    survival_series = []
-    calibration_factors = []
-    calibrated_multipliers = []
+    last_age = max(MAX_AGE, age + YEARS_PAST_MAX_AGE)
+    ratios, averages, own_today, table_today, survival_series = [], [], [], [], []
     for sex in _sexes(sex_value):
-        calibration_factor = _get_calibration_factor(age, sex)
-        calibrated_multiplier = raw_multiplier / calibration_factor
-        survival_series.append(
-            _annual_survival(
-                age=age, sex=sex, mortality_multiplier=calibrated_multiplier
-            )
-        )
-        calibration_factors.append(calibration_factor)
-        calibrated_multipliers.append(calibrated_multiplier)
+        ratio = get_baseline_mortality_multiplier(replace(profile, sex=sex))
+        # Both cohorts need the same years, even if the projection of their mixture
+        # will stop sooner. Item simulations end at 99.
+        rates = annual_death_rates(age, sex, ratio, sleep_multiplier, last_age=last_age)
+        ratios.append(ratio)
+        averages.append(rates.average_ratio[0])
+        own_today.append(rates.total[0])
+        table_today.append(rates.table[0])
+        survival_series.append(_annual_survival(rates))
     projection = _calculate_projection(
         age=age,
         survival_by_year=_mix_survival(survival_series),
-        quality_decrement=_condition_quality_decrement(has_diabetes, has_hypertension),
+        quality_decrement=_condition_quality_decrement(
+            profile.has_diabetes, profile.has_hypertension
+        ),
         discount_rate=DEFAULT_QALY_DISCOUNT_RATE,
     )
 
@@ -418,14 +384,15 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
             "model": "canonical_python_baseline",
             "qaly_discount_rate": DEFAULT_QALY_DISCOUNT_RATE,
             "explicit_inputs_only": True,
+            "scope": SCOPE,
             "profile": {
                 "age": age,
                 "sex": sex_value,
-                "bmi_category": bmi_category,
-                "smoking_status": "current" if smoker else "never",
-                "has_diabetes": has_diabetes,
-                "has_hypertension": has_hypertension,
-                "activity_level": activity_level,
+                "bmi_category": profile.bmi_category,
+                "smoking_status": profile.smoking_status,
+                "has_diabetes": profile.has_diabetes,
+                "has_hypertension": profile.has_hypertension,
+                "activity_level": profile.activity_level,
             },
         },
         "point_estimate": {
@@ -449,16 +416,20 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
             ],
         },
         "risk": {
-            "lifestyle_multiplier": round(float(lifestyle_multiplier), 4),
-            "condition_multiplier": round(float(condition_multiplier), 4),
+            # The names are older than what they mean now. The page reads them, and it
+            # can be newer or older than the model that answers.
+            # Weight, smoking and activity, against a healthy person.
+            "lifestyle_multiplier": round(fmean(ratios), 4),
+            # Diabetes and high blood pressure don't change the chance of dying.
+            "condition_multiplier": 1.0,
             "sleep_multiplier": round(float(sleep_multiplier), 4),
-            "raw_multiplier": round(float(raw_multiplier), 4),
-            "calibration_factor": round(
-                float(sum(calibration_factors) / len(calibration_factors)), 4
-            ),
-            "calibrated_multiplier": round(
-                float(sum(calibrated_multipliers) / len(calibrated_multipliers)), 4
-            ),
+            # The product of the three above.
+            "raw_multiplier": round(fmean(ratios) * float(sleep_multiplier), 4),
+            # The average of the first one over the people of this sex and age.
+            "calibration_factor": round(fmean(averages), 4),
+            # The person's chance of dying this year, up to its limit, over the life
+            # table's. For "other" both sexes count the same.
+            "calibrated_multiplier": round(float(sum(own_today) / sum(table_today)), 4),
         },
         "survival_curve": [
             {
@@ -631,26 +602,7 @@ def build_frontier_response_with_policy(
     profile_payload = payload.get("profile") or {}
     sleep_payload = payload.get("sleep_metrics") or {}
 
-    weight_kg = _bounded_number(
-        profile_payload["weight_kg"], name="weight_kg", low=20, high=500
-    )
-    height_cm = _bounded_number(
-        profile_payload["height_cm"], name="height_cm", low=50, high=275
-    )
-    sex = profile_payload.get("sex", "male")
-    if sex not in ("male", "female"):
-        sex = "male"
-
-    profile = Profile(
-        age=int(_bounded_number(profile_payload["age"], name="age", low=0, high=120)),
-        sex=sex,
-        bmi_category=_bmi_category(weight_kg, height_cm),
-        smoking_status="current" if bool(profile_payload.get("smoker")) else "never",
-        has_diabetes=bool(profile_payload.get("has_diabetes")),
-        has_hypertension=_hypertension_answer(profile_payload),
-        activity_level=profile_payload.get("activity_level", "light"),
-    )
-
+    profile = _request_profile(profile_payload)
     sleep_metrics = _request_sleep_metrics(profile_payload, sleep_payload)
 
     n_simulations = _bounded_simulations(payload.get("n_simulations", 5000))
@@ -1080,6 +1032,7 @@ def build_frontier_response_with_policy(
     payload_out = {
         "meta": {
             "selection_mode": "ordered_by_marginal_cost_per_qaly",
+            "scope": SCOPE,
             "analyzed_count": len(items),
             "positive_count": positive_items,
             "qaly_discount_rate": config.qaly_discount_rate,
