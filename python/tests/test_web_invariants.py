@@ -193,7 +193,7 @@ def oracle_death_interval(oracle: Oracle) -> tuple[list[float], list[float]]:
 
     The first year whose starting survival is at or below 1 - p is the p
     percentile; percentiles the projection never reaches take its last year.
-    The QALYs are those accrued through that year.
+    The QALYs are those accrued in the years before that one.
     """
     years, qalys = [], []
     for threshold in (0.9, 0.1):
@@ -202,9 +202,7 @@ def oracle_death_interval(oracle: Oracle) -> tuple[list[float], list[float]]:
             max(len(oracle.survival) - 1, 0),
         )
         years.append(float(year))
-        qalys.append(
-            sum(q * d for q, d in zip(oracle.quality[: year + 1], oracle.discount))
-        )
+        qalys.append(sum(q * d for q, d in zip(oracle.quality[:year], oracle.discount)))
     return years, qalys
 
 
@@ -549,6 +547,19 @@ def test_male_and_female_baseline_output_is_byte_identical(name):
     request, digest = PINNED_BASELINE_DIGESTS[name]
     text = json.dumps(build_baseline_response(request))
     assert hashlib.sha256(text.encode()).hexdigest() == digest, text
+
+
+def test_the_interval_counts_only_years_that_were_lived():
+    """By hand, at 110: a year is worth 0.75, and a later one 3% less each time.
+
+    One in ten has died by the start of the next year and nine in ten by that of the
+    sixth. So they lived one full year and six.
+    """
+    request = {"profile": {**HEALTHY, "age": 110, "sex": "male"}}
+    estimate = build_baseline_response(request)["point_estimate"]
+    six_years = 0.75 * sum(1.03**-year for year in range(6))
+    assert estimate["remaining_life_expectancy_ci"] == [1.0, 6.0]
+    assert estimate["remaining_qalys_ci"] == [0.8, round(six_years, 1)] == [0.8, 4.2]
 
 
 # ---------------------------------------------------------------------------

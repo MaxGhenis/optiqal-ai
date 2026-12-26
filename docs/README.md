@@ -1,12 +1,12 @@
 # Reproducing the Optiqal Paper
 
-This guide explains how to build the paper and reproduce all results.
+This guide explains how to build the paper. Its results can't be reproduced: they are typed in, and the TypeScript engine that made them was removed on 4 September 2026. The present engine is the Python package in `python/`, and it gives other values.
 
 ## Prerequisites
 
 - Python 3.11 or higher
 - [uv](https://github.com/astral-sh/uv) package manager
-- [Bun](https://bun.sh) for running JavaScript tests
+- [Bun](https://bun.sh) for running the site's tests
 
 ## Building the Paper
 
@@ -59,21 +59,18 @@ docs/
     └── pan-ukb-plan.md  # Pan-UKB validation plan
 ```
 
-## Reproducing Calculations
+## Tests of the present engine and site
 
-### JavaScript/TypeScript Tests
-
-All core QALY calculations are implemented in TypeScript with comprehensive test coverage.
-
-Run tests:
+The engine:
 ```bash
-cd ..  # Return to project root
-bun test
+cd ../python
+uv run --all-extras pytest
 ```
 
-Run with UI:
+The site:
 ```bash
-bun test:ui
+cd ..  # Return to project root
+bun run test
 ```
 
 ### Python Validation
@@ -119,7 +116,7 @@ To regenerate specific figures, modify the code blocks in `index.md` or `appendi
 
 1. **Edit content**: Modify `.md` files in the `docs/` directory
 2. **Update bibliography**: Add references to `references.bib`
-3. **Test calculations**: Run `bun test` from project root
+3. **Test the engine**: Run `uv run --all-extras pytest` in `python/`
 4. **Rebuild**: Run `myst build --execute --html` to see changes
 5. **Review**: Open `_build/site/public/index.html` in your browser
 
@@ -142,7 +139,6 @@ The paper is configured in `docs/myst.yml`:
 ### JavaScript (package.json at project root)
 - `vitest` - Testing framework
 - `@vitest/ui` - Test UI
-- Core libraries for QALY calculations
 
 ## Troubleshooting
 
@@ -167,7 +163,7 @@ If code execution fails:
 
 Run tests with verbose output to diagnose:
 ```bash
-bun test --reporter=verbose
+bun run test --reporter=verbose
 ```
 
 ## Citation

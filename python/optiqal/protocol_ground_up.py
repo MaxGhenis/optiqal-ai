@@ -1095,6 +1095,8 @@ def build_glp1_phenotype_model(
     other numbers. The hazard is averaged on the log scale, which the transport
     multiplies.
     """
+    if profile.bmi_midpoint is None:
+        raise ValueError("semaglutide's effects need a known weight")
     p = profile.expected_hypertension
     yes, no = (
         _glp1_effects(baseline, profile, has_hypertension=status)

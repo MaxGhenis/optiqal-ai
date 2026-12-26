@@ -74,9 +74,10 @@ snapshots without regenerating them.
   single year of age. The values come from the report's spreadsheets and are rounded to
   the six decimals that it prints.
 - **From 100 on.** The tables end with one row for everybody of 100 and older, in which
-  all die. The web baseline goes to 110. So from 100 on, the engine takes one chance for
-  every year, such that the years left at 100 are those of the tables (2.02 and 2.28) if
-  the year of death counts half: 0.397 for men and 0.360 for women. That is a judgment. The
+  all die. The web baseline goes to 110, or to ten years past the person's age if that is
+  later. So from 100 on, the engine's table has one chance for every year, such that the years left at 100 are those of the tables (2.02 and 2.28) if
+  the year of death counts half: 0.397 for men and 0.360 for women. That is a judgment. It
+  is the table's chance: a person's own still changes with the average of those alive. The
   web page counts in full every year that a person starts, so it shows half a year more.
 - **What it replaced.** Until December 2026 the engine used values for 22 ages without a
   source. Between 20 and 95 they were 0.78 to 1.25 times those of 2024: mostly too high

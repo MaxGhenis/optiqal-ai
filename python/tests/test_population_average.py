@@ -99,6 +99,25 @@ def test_the_average_by_hand(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "sex, chance, never, current",
+    [
+        ("male", 0.00126622, 0.010736, 0.007255),
+        ("female", 0.00068542, 0.034662, 0.009097),
+    ],
+)
+def test_a_healthy_persons_chance_at_40_by_hand(sex, chance, never, current):
+    """Worked out outside the code, from the shares by name and the table's chance.
+
+    It fails if shares and names are mixed up. So do the shares of two groups that are
+    alike but for smoking.
+    """
+    assert rates(person(40, sex)).total[0] == pytest.approx(chance, abs=5e-9)
+    shares = dict(zip(LIFESTYLE_GROUPS, lifestyle_shares(40, sex)))
+    assert shares["normal", "never", "moderate"] == never
+    assert shares["normal", "current", "moderate"] == current
+
+
+@pytest.mark.parametrize(
     "sex, chance, heart, stroke, every",
     [("male", 0.002855, 7958, 1218, 64093), ("female", 0.001512, 3649, 868, 33337)],
 )

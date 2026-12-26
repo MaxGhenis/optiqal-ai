@@ -316,9 +316,9 @@ where $w_g$ is the group's share at the person's current age and $S_g$ is its su
 
 **A person's death rate** is
 
-$$q(\text{age}) = \min\left(0.99,\; q_{\text{table}}(\text{age}) \times \frac{R}{\bar{R}(\text{age}, \text{sex})}\right)$$
+$$q(\text{age}) = \min\left(0.99,\; q_{\text{table}}(\text{age}) \times \frac{R}{\bar{R}(\text{age}, \text{sex})} \times H\right)$$
 
-times a ratio for poor sleep if something is known of it. At the oldest ages some groups reach the limit of 99%. Then $\bar{R}$ is a little lower than the average, so that the deaths of all groups still add up to those of the life table.
+where $H$ is a ratio for poor sleep, or 1 if nothing is known of it. At the oldest ages some groups reach the limit of 99%. Then $\bar{R}$ is a little lower than the average, so that the deaths of all groups still add up to those of the life table.
 
 Weighted by who is still alive, the rates of the 48 groups average the life table in every year of age, before sleep. For the answers of the web form that is an approximation, because it doesn't ask people who don't smoke whether they ever did. People with high ratios die sooner, so the average falls as a cohort ages, while a person's own ratio stays the same.
 

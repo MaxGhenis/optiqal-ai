@@ -292,7 +292,7 @@ def _calculate_projection(
     death_targets = {"p10": 0.90, "p50": 0.50, "p90": 0.10}
     le_at: dict[str, float] = {}
     qalys_at: dict[str, float] = {}
-    last_year = 0
+    last_year, qalys_before_last_year = 0, 0.0
 
     for year, survival in enumerate(survival_by_year):
         # The projection ends once under 0.1% of the cohort is still alive.
@@ -305,12 +305,14 @@ def _calculate_projection(
 
         remaining_life_expectancy += survival
         remaining_qalys += expected_qaly
-        realized_qalys += quality_weight * discount
 
+        # Who has died by the start of this year has lived only the years before it.
         for key, threshold in death_targets.items():
             if key not in le_at and survival <= threshold:
                 le_at[key] = float(year)
                 qalys_at[key] = float(realized_qalys)
+        last_year, qalys_before_last_year = year, realized_qalys
+        realized_qalys += quality_weight * discount
 
         if year == 0 or current_age % 5 == 0 or survival < 0.02:
             curve.append(
@@ -322,12 +324,10 @@ def _calculate_projection(
                 }
             )
 
-        last_year = year
-
     # Percentiles not reached within the horizon clamp to the horizon end.
     for key in death_targets:
         le_at.setdefault(key, float(last_year))
-        qalys_at.setdefault(key, float(realized_qalys))
+        qalys_at.setdefault(key, float(qalys_before_last_year))
 
     return {
         "remaining_life_expectancy": remaining_life_expectancy,

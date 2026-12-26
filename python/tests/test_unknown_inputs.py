@@ -674,6 +674,11 @@ def test_the_hazard_that_a_personal_run_simulates_is_the_average(
         assert value == pytest.approx(average, abs=rounding), key
 
 
+def test_semaglutides_model_refuses_an_unknown_weight():
+    with pytest.raises(ValueError, match="known weight"):
+        build_glp1_phenotype_model({}, population_average_profile(40, "male"))
+
+
 def test_a_need_score_at_its_cap_is_not_read_as_a_diagnosis():
     changes, labs, cardio_need = PEOPLE["at the cap"]
     baseline = {"labs": labs, "derived": {"cardio_need": cardio_need}}

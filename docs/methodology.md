@@ -461,8 +461,11 @@ alive then are healthy too. Without the division he would have the average death
 start, and most others more than that.
 
 - A person of whom nothing is known has the life table's rate.
-- Poor sleep is in the rate on every path, so the same person has the same rate on the
-  baseline page and in every item. It isn't divided by an average. For sleep hours alone the
+- Poor sleep is in the rate on the baseline page and in the values of single items. So with
+  the same sex, answers and sleep a person has the same rate in both. There are two
+  exceptions. For the sex "other" the page mixes men and women, while items use the rate of
+  men. And what items in a stack take from each other is worked out without sleep.
+- The ratio for poor sleep isn't divided by an average. For sleep hours alone the
   average in the survey is between 1.01 and 1.02 (the [provenance
   file](DATA_PROVENANCE.md#shares-of-weight-smoking-and-activity) says how we worked it out).
   For the other signs of poor sleep it isn't known. So people of whom we know only the hours
@@ -501,7 +504,7 @@ came from isn't recorded. It matches that of Gellert et al. 2012.
 | Smoking Status | Relative Risk | Value in the study                                    |
 |----------------|---------------|-------------------------------------------------------|
 | Never          | 1.00          | Reference                                             |
-| Former         | 1.34          | 1.34 (1.28-1.40), people of 60 and older, 17 studies  |
+| Former         | 1.34          | 1.34 (1.28-1.40), people of 60 and older              |
 | Current        | 2.80          | men 2.8 (99% CI 2.4-3.1), women 3.0 (99% CI 2.7-3.3)  |
 
 One ratio for both sexes and all ages is our own choice. So is using the ratio for people who
