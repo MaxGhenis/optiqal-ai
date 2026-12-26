@@ -10,6 +10,7 @@ incomplete. Every entry below was verified against the file it describes.
 | --- | --- | --- | --- | --- |
 | Legacy life-table anchors | Transcribed from the pre-snapshot engine; historically attributed to CDC 2021, but not a match for NVSR 72-12 | `python/optiqal/data/snapshots/cdc_life_table.json` plus source comparison | lifecycle / analyzer / web API | Runtime gap closed; source mismatch recorded |
 | Cause fractions | Transcribed approximation attributed to CDC WONDER 2021; no saved query or export | `python/optiqal/data/snapshots/cause_fractions.json` | lifecycle / analyzer / web API | Runtime gap closed; historical query absent |
+| Vascular death counts | CDC NCHS, data.cdc.gov dataset ezfr-g6hf: US deaths of 2019 by age group, provisional counts analysed on 2021-08-25 | `python/optiqal/data/snapshots/vascular_death_shares.json` | lifecycle; the cholesterol and blood-pressure items of the personal protocol | Generated from a saved answer of a recorded query |
 | MEPS quality weights | Committed AHRQ MEPS 2019–2022 calibration, SF-12→EQ-5D (Franks 2004), plus an authored age-95 anchor | `python/optiqal/data/snapshots/meps_quality_weights.json`; calibration artifact in `python/optiqal/data/meps/` | lifecycle | Generated from calibration; authored value labeled |
 | Disability weights | Haagsma et al. (GBD-style), ECDC PDF | `python/optiqal/reference_case.py` | reference-case utilities | Documented in code |
 | `baselines.json` | Derived from the legacy life-table and quality-weight values now held in snapshots | `python/optiqal/data/baselines.json` | lifecycle, `scripts/precompute_baselines.py` | Derived; historical CDC label is not source validation |
@@ -20,10 +21,11 @@ incomplete. Every entry below was verified against the file it describes.
 
 ## Runtime snapshot pattern
 
-`python/optiqal/lifecycle.py` contains no lifecycle data tables. It loads three
-committed JSON snapshots through `python/optiqal/snapshots.py` at import while
-retaining the public names `CDC_LIFE_TABLE`, `CAUSE_FRACTIONS`, `QUALITY_WEIGHTS`,
-`QUALITY_WEIGHT_STD`, and `CONDITION_DECREMENTS`.
+`python/optiqal/lifecycle.py` contains no lifecycle data tables. It loads four
+committed JSON snapshots through `python/optiqal/snapshots.py` at import. Three of them
+retain the public names `CDC_LIFE_TABLE`, `CAUSE_FRACTIONS`, `QUALITY_WEIGHTS`,
+`QUALITY_WEIGHT_STD`, and `CONDITION_DECREMENTS`. The fourth gives
+`VASCULAR_DEATH_SHARES` (see "Vascular death counts").
 
 Every snapshot has a `provenance` block (`source`, `url`, `table`, `retrieved`,
 `generator`, and schema `version`) and a `data` block. It also carries the sha256
@@ -48,6 +50,7 @@ Run the commands from `python/` after `uv sync`:
 uv run python -m optiqal.data_build.meps_quality_weights
 uv run python -m optiqal.data_build.cdc_life_table
 uv run python -m optiqal.data_build.cause_fractions
+uv run python -m optiqal.data_build.vascular_death_shares --check
 ```
 
 The MEPS command rewrites its snapshot from the committed calibration artifact.
@@ -56,7 +59,7 @@ source-refresh steps; they do not claim an automatic fetch or rewrite values
 whose derivations are absent. Each snapshot repeats its command in
 `provenance.generator`.
 
-All three accept `--check`, which writes nothing and exits non-zero on drift; for
+All four accept `--check`, which writes nothing and exits non-zero on drift; for
 MEPS that compares the committed bytes against a rebuild. Use it to audit the
 snapshots without regenerating them.
 
@@ -110,6 +113,23 @@ snapshots without regenerating them.
   commit.
 - **Consumer and determinism.** `get_cause_fraction` performs deterministic
   lookup/interpolation over the snapshot.
+
+## Vascular death counts
+
+- **Source.** CDC NCHS, *AH Monthly Provisional Counts of Deaths by Age Group and HHS
+  region for Select Causes of Death, 2019-2021*, data.cdc.gov dataset `ezfr-g6hf`: the
+  national rows of 2019, both sexes, added up over the twelve months. Heart disease is
+  ICD-10 I00-I09, I11, I13 and I20-I51, and stroke is I60-I69, as the underlying cause.
+  The counts are provisional, as CDC analysed them on 2021-08-25.
+- **How it is made.** `python/optiqal/data_build/vascular_death_shares.py` holds the full
+  query, which the snapshot repeats. It builds the snapshot from a saved answer
+  (`--source <file>`, retrieved 2026-12-25) and stops when an age group doesn't have
+  twelve months. The answer itself isn't committed. `--check` compares the committed
+  counts with their pinned checksum.
+- **Consumer and determinism.** `lifecycle.VASCULAR_DEATH_SHARES` is heart disease plus
+  stroke over all deaths in each of eight age groups, set at the middle of the group.
+  `get_vascular_share` runs straight between those ages. It isn't the CVD column of the
+  cause fractions above, which still serves the public analysis.
 
 ## MEPS quality weights (SF-12 → EQ-5D)
 
