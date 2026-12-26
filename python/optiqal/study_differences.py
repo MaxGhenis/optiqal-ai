@@ -22,8 +22,8 @@ Where randomized trials have counted deaths, one rule holds:
 3. Where the trials can't say whether their ratio holds for the item's people or dose,
    only a share of the log ratio counts, drawn evenly from 0 to 1
    (``CatalogEntry.study_of_others``).
-4. The effect runs for the years in which the item is taken, like its other harms and its
-   cost.
+4. The effect runs for the years in which the item is taken, like the risk of its harms and
+   its cost.
 5. A single trial inside the pool changes no value. The item's text names it where it
    matters.
 

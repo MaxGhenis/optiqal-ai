@@ -639,11 +639,12 @@ def optimize_sleep_stack(
         "method": (
             "Exhaustive search: every feasible subset of the sleep-domain universe "
             "(at most one item per exclusive group) is valued as a full protocol "
-            "state with every other current item held fixed. State value = paired "
-            "latent draws of all items, less any harm that another item already "
-            "bears and with one value for their combined change in cholesterol and "
-            "blood pressure, + expected_stack_interaction_qaly on the full id list, "
-            "identical to evaluate_protocol_state."
+            "state with every other current item held fixed. State value = the "
+            "draws of all items, + expected_stack_interaction_qaly on the full id "
+            "list, identical to evaluate_protocol_state. What several items share "
+            "counts once and keeps its simulations: their combined change in "
+            "cholesterol and blood pressure, an effect on deaths and the harm of a "
+            "dose. Only the rest of each item's draws is rank-paired with the others'."
         ),
         "perspective": perspective or _default_perspective(context, cost_overrides),
         "cost_overrides": {

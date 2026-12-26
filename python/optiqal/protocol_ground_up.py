@@ -7668,9 +7668,11 @@ def main(context: ProtocolContext | None = None) -> None:
                     "Each Monte Carlo row is treated as one latent personal world. Item draws keep "
                     "their original marginal distributions but are rank-paired through shared global, "
                     "mechanism, and category factors before full-state values and marginal deltas are "
-                    "computed. Items that change LDL cholesterol or blood pressure are an exception: "
-                    "what that change brings keeps its row and is calculated once for all of them "
-                    "together, and only the rest of their draws is rank-paired."
+                    "computed. What several items can share is an exception: what a change in LDL "
+                    "cholesterol or blood pressure brings, an effect on deaths that two products "
+                    "have in common, and the harm of a dose. Each of these keeps its row and counts "
+                    "once for all of the items together, and only the rest of their draws is "
+                    "rank-paired."
                 ),
                 "global_score_weight": LATENT_GLOBAL_SCORE_WEIGHT,
                 "mechanism_score_weight": LATENT_MECHANISM_SCORE_WEIGHT,

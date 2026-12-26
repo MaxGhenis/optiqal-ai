@@ -1003,7 +1003,7 @@ def find_typed_value_mismatches(
     catalog: Mapping[str, CatalogEntry] | None = None,
     studies: Iterable[StudyRow] | None = None,
 ) -> dict[str, tuple[StudyRow, ...]]:
-    """Return linked ratio estimates differing from the typed HR by over 1%.
+    """Return linked ratio estimates that differ from the typed HR at two decimals.
 
     A role or endpoint mismatch does not erase the judgment: if a catalog claim
     links a ratio row, ``study_differences.WHY_IT_DIFFERS`` must say why its typed

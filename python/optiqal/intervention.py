@@ -665,8 +665,8 @@ class Intervention:
     # Fewer or more non-fatal heart attacks, beside the effect on deaths.
     heart_attacks: Optional[HeartAttackEffect] = None
 
-    # For how many years it's taken, from now. None: for life. Its effect on deaths and
-    # its harms end then.
+    # For how many years it's taken, from now. None: for life. Its effect on deaths and the
+    # risk of its harms end then. An illness that it caused goes on.
     taken_years: Optional[float] = None
 
     def __post_init__(self) -> None:

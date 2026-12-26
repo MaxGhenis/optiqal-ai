@@ -229,7 +229,7 @@ rule, with no threshold for significance. What the rule leaves out is listed bel
    own death rate, which goes by age and sex. The share is a judgment. It can't make an effect
    larger or turn it around.
 4. **Only while it's taken.** The effect runs for the years in which the item is taken, like
-   its other harms and its cost, alone and next to other items. In the catalog finasteride is
+   the risk of its harms and its cost, alone and next to other items. In the catalog finasteride is
    taken for 15 years, and the other items below for life. The 15 years are an assumption: the
    trial gives the ratio and not how long people take the drug.
 5. **A single trial inside a pool changes no value.** The item's text gives its figures
@@ -238,7 +238,7 @@ rule, with no threshold for significance. What the rule leaves out is listed bel
 | Item | Study that carries the value | A share for other people or dose |
 | --- | --- | --- |
 | Finasteride 1.25 mg | The only large trial, PCPT: hazard ratio [1.02 (0.97 to 1.08)](https://pubmed.ncbi.nlm.nih.gov/23944298/) | Yes: the men were [55 or older and took 5 mg](https://pubmed.ncbi.nlm.nih.gov/12824459/) |
-| Aspirin 81 mg | 14 pooled trials: risk ratio [0.97 (0.93 to 1.01)](https://pmc.ncbi.nlm.nih.gov/articles/PMC10774080/), under "Other clinical events" | No: the same dose in most trials, people without heart disease, and no difference by age, sex or diabetes was found |
+| Aspirin 81 mg | 14 pooled trials: risk ratio [0.97 (0.93 to 1.01)](https://pmc.ncbi.nlm.nih.gov/articles/PMC10774080/), under "Other clinical events". Each trial had to report heart attacks or strokes, or major bleeding | No: the same dose in most trials, people without heart disease, and no difference by age, sex or diabetes was found |
 | Omega-3, two items | 14 pooled trials: risk ratio [0.98 (0.95 to 1.02)](https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/), in Figure 3A. Each had more than 1,000 people and had to count deaths or heart events. Most of the people had heart disease or a high risk of it | No: the largest trial, VITAL, was in adults at usual risk, and [Cochrane](https://pmc.ncbi.nlm.nih.gov/articles/PMC7049091/) found no difference by heart disease or by dose |
 | Vitamin D 2,000 IU | 15 pooled trials: risk ratio [0.96 (0.92 to 1.00)](https://pmc.ncbi.nlm.nih.gov/articles/PMC11543226/), under "All-cause mortality". They ran for a year or more and looked at heart disease too. The largest, WHI, gave calcium as well | Yes: the effect may depend on the blood level, and the pool didn't compare by it. [Another review](https://pmc.ncbi.nlm.nih.gov/articles/PMC6689821/) found 0.95 (0.90 to 1.01) below 50 nmol/L and 1.04 (0.97 to 1.12) above |
 | Rosuvastatin 5 mg | 28 pooled trials (CTT 2019): rate ratio [0.91 (0.88 to 0.93)](https://pmc.ncbi.nlm.nih.gov/articles/PMC6429627/) for each mmol/L less LDL, after figure 4. Each had 1,000 people or more and was planned for two years or more. 5 mg takes off about 1.29 mmol/L, so 0.89 | No: the ratio was the same in people without vascular disease alone |
@@ -763,10 +763,11 @@ For pairs not in the matrix, the default overlap factor is 1.0 (fully additive).
 
 The combined hazard ratio is capped at HR = 0.10 (maximum 90% mortality reduction).
 
-Each member's effect on deaths and each of its harms last for the years in which that member
-is taken. So finasteride's last for its 15 years, next to an item for life too. After it stops,
-overlap and the cap are those of the members who are left. A harm that several members set off
-together lasts while they're all taken.
+Each member's effect on deaths and each risk of a harm last for the years in which that member
+is taken. So finasteride's last for its 15 years, next to an item for life too. A lasting illness
+that began in those years, such as atrial fibrillation, goes on costing health after them. Once a
+member stops, overlap and the cap are those of the members who are left. A harm that several
+members set off together lasts while they're all taken.
 
 Two members that are products of one thing, such as the two omega-3 items, have one effect on
 deaths, and a stack counts it once. It also counts one of their doses, the higher one. Both have
