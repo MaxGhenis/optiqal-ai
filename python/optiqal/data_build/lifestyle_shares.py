@@ -122,7 +122,7 @@ def people(folder: Path) -> pd.DataFrame:
 
 
 def mean_age_of_the_oldest(rates: dict[int, float]) -> float:
-    """The mean age of the living of 80 and older in a life table."""
+    """The mean age of the living of 80 and older in a life table, whose last row is 100."""
     alive, everybody, years = 1.0, 0.0, 0.0
     for age in range(TOP_CODED_AGE, 101):
         everybody += alive
@@ -171,7 +171,6 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             sex: table.age_table("life_table", sex, maximum=1.0)
             for sex in ("male", "female")
         }
-        # The table's last row is everybody of 100 and older. Nobody is followed further.
         path = write_snapshot(
             snapshot_dir() / f"{SNAPSHOT_NAME}.json",
             PROVENANCE,
