@@ -22,7 +22,7 @@ from .intervention import (
     covered_deaths,
     rule_active_years,
 )
-from .lifecycle import get_mortality_rate
+from .lifecycle import annual_death_rates
 from .profile import Profile, get_baseline_mortality_multiplier
 from .simulate import expected_event_loss, expected_incident_condition_loss
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
@@ -86,10 +86,9 @@ def _baseline_survival(profile: Profile) -> np.ndarray:
 @lru_cache(maxsize=256)
 def _survival_curve(age: int, sex: str, mortality_multiplier: float) -> np.ndarray:
     """One read-only curve per person: a search asks for it in every state."""
-    ages = np.arange(age, 100)
-    base_qx = np.array([get_mortality_rate(int(a), sex) for a in ages])
-    base_qx = np.minimum(base_qx * mortality_multiplier, 0.99)
-    survival = np.concatenate([[1.0], np.cumprod(1 - base_qx)])[: len(ages)]
+    # Interaction penalties use lifestyle alone, without sleep or either condition.
+    rates = annual_death_rates(age, sex, mortality_multiplier)
+    survival = np.concatenate([[1.0], np.cumprod(1 - rates.total)])[: len(rates.ages)]
     survival.setflags(write=False)
     return survival
 

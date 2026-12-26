@@ -226,7 +226,7 @@ def test_a_vascular_ratio_of_one_gives_exactly_nothing():
 def test_a_share_of_one_at_every_age_is_the_all_cause_case(
     monkeypatch, multiplier, ratio
 ):
-    monkeypatch.setattr(simulate, "get_vascular_share", lambda age: 1.0)
+    monkeypatch.setattr(lifecycle, "get_vascular_share", lambda age: 1.0)
     ratio = Distribution("lognormal", {"hr": ratio, "log_sd": 0.2})
     fields = {
         "global_intervention_hr_multiplier": multiplier,
@@ -666,8 +666,8 @@ def test_risks_and_incidences_can_have_a_row_per_draw():
 def test_heart_attacks_take_the_ratio_for_the_risk_of_the_year():
     """A 40-year-old crosses the limit later, so both ratios have a part."""
     person = population_average_profile(40, "male")
-    ages, rates = simulate.baseline_death_rates(40, "male")
-    low = np.array(simulate.vascular_years(ages, rates).low_risk)
+    rates = lifecycle.annual_death_rates(40, "male")
+    low = np.array(simulate.vascular_years(rates).low_risk)
     assert low[0] and not low[-1] and (np.diff(low.astype(int)) <= 0).all()
 
     def gain(low_ratio, higher_ratio, **fields):

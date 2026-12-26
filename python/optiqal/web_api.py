@@ -33,7 +33,7 @@ from optiqal.decision_states import (
 from optiqal.defaults import DEFAULT_QALY_DISCOUNT_RATE
 from optiqal.lifecycle import (
     CONDITION_DECREMENTS,
-    get_mortality_rate,
+    annual_death_rates,
     get_quality_weight,
 )
 from optiqal.profile import (
@@ -260,11 +260,13 @@ def _annual_survival(
     The series always runs to ``MAX_AGE`` without truncation, so the series for
     different sexes share one annual age grid and can be mixed entry by entry.
     """
+    # Both cohorts need the same years through age 110, even if the projection
+    # of their mixture will stop sooner. Item simulations end at 99.
+    rates = annual_death_rates(age, sex, mortality_multiplier, last_age=MAX_AGE)
     survival = 1.0
     series: list[float] = []
-    for year in range(max(0, MAX_AGE - age + 1)):
+    for base_qx in rates.total:
         series.append(survival)
-        base_qx = min(get_mortality_rate(age + year, sex) * mortality_multiplier, 0.99)
         survival *= 1.0 - base_qx
     return series
 
@@ -380,6 +382,8 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
         * float(SMOKING_MORTALITY_RR["current" if smoker else "never"])
         * float(ACTIVITY_MORTALITY_RR[activity_level])
     )
+    # Only this page adds diabetes and high blood pressure to lifestyle and sleep.
+    # Divide the whole product by the starting age and sex calibration once.
     condition_multiplier = (float(DIABETES_MORTALITY_RR) if has_diabetes else 1.0) * (
         float(HYPERTENSION_MORTALITY_RR) if has_hypertension else 1.0
     )
