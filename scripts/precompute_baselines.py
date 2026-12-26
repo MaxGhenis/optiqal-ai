@@ -2,25 +2,21 @@
 """
 Precompute baseline life expectancy and QALY data.
 
-This script generates pre-tabulated data for ages 0-100 to replace
-runtime interpolations with O(1) lookups. This improves performance
-by replacing ~70 interpolations per simulation with simple array access.
+These lookups use the unadjusted life table. Simulations calculate their own
+baselines because their risk multipliers and time horizons can differ.
 
 Output:
 - python/optiqal/data/baselines.json
 """
 
 import json
-import os
-from pathlib import Path
-
-# Import from the lifecycle module
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "python"))
 
 from optiqal.lifecycle import (
-    get_mortality_rate,
+    annual_death_rates,
     get_cause_fraction,
     get_quality_weight,
 )
@@ -31,10 +27,8 @@ def calculate_life_expectancy(start_age: int, sex: str, max_age: int = 100) -> f
     survival = 1.0
     life_years = 0.0
 
-    for year in range(max_age - start_age):
-        current_age = start_age + year
-        qx = get_mortality_rate(current_age, sex)
-
+    rates = annual_death_rates(start_age, sex, last_age=max_age - 1)
+    for qx in rates.total:
         # Add expected life years this year
         life_years += survival
 
@@ -55,9 +49,9 @@ def calculate_remaining_qalys(
     survival = 1.0
     qalys = 0.0
 
-    for year in range(max_age - start_age):
+    rates = annual_death_rates(start_age, sex, last_age=max_age - 1)
+    for year, qx in enumerate(rates.total):
         current_age = start_age + year
-        qx = get_mortality_rate(current_age, sex)
         quality = get_quality_weight(current_age)
         discount = 1 / (1 + discount_rate) ** year
 
@@ -150,9 +144,7 @@ def main():
     print(
         f"  Female life expectancy at birth: {data['life_expectancy']['female'][0]:.1f} years"
     )
-    print(
-        f"  Male remaining QALYs at birth: {data['remaining_qalys']['male'][0]:.1f}"
-    )
+    print(f"  Male remaining QALYs at birth: {data['remaining_qalys']['male'][0]:.1f}")
     print(
         f"  Female remaining QALYs at birth: {data['remaining_qalys']['female'][0]:.1f}"
     )

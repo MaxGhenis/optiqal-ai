@@ -5516,7 +5516,7 @@ def cost_label(qaly: float, cost: float) -> str:
     """What a $/QALY ratio is, or why there is none ("priced": there is).
 
     Give it unrounded values: a gain too small to print is still a gain. Below
-    1e-9 QALY (a thirtieth of a second) is simulation noise. A move that gains
+    1e-9 QALY (a thirtieth of a second) counts as no change. A move that gains
     nothing isn't automatically a bad one: if it frees up money, it dominates.
     """
     if qaly <= -1e-9:

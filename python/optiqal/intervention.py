@@ -273,7 +273,7 @@ class MortalityEffect:
 
     ``applies_to`` says which deaths the ratio is for. ``"all_cause"`` multiplies the
     whole death rate. ``"vascular"`` multiplies the part of it that heart disease and
-    stroke cause (``lifecycle.get_vascular_share``) and leaves the rest as it is. Code
+    stroke cause (``lifecycle.annual_death_rates``) and leaves the rest as it is. Code
     that knows only all-cause ratios calls ``Intervention.require_all_cause`` first.
     """
 

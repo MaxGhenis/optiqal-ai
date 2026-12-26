@@ -13,7 +13,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from optiqal import cardiometabolic as cm
-from optiqal import simulate
+from optiqal import lifecycle, simulate
 from optiqal.intervention import (
     Distribution,
     HeartAttackEffect,
@@ -140,7 +140,7 @@ def test_a_hand_calculated_example(monkeypatch):
     assert net * DAYS == pytest.approx(0.0283, abs=1e-4)
 
     # The model, with no spread anywhere.
-    monkeypatch.setattr(simulate, "MAX_MODELED_AGE", 43)
+    monkeypatch.setattr(lifecycle, "LAST_SIMULATION_AGE", 42)
     monkeypatch.setattr(simulate, "QUALITY_WEIGHT_STD", 0.0)
     exact = cm.RiskSlopes(
         **{
@@ -721,17 +721,17 @@ def test_no_kept_answer_serves_another_setting(monkeypatch):
     stronger = replace(pair[0].effect, ldl_share=cm.Fall(0.45, 0.03))
     answers.append(cm.risk_draws([pair[0]._replace(effect=stronger), pair[1]], base))
     # What the model's tables say, and its constants.
-    for name, new in {
-        "get_vascular_share": lambda age: 0.1,
-        "get_quality_weight": lambda age: 0.5,
-        "get_mortality_rate": lambda age, sex: 0.01,
-        "nonfatal_heart_attack_rate": lambda rate: rate,
-        "LOW_VASCULAR_DEATH_RATE": 0.0,
-        "QUALITY_WEIGHT_STD": 0.0,
-        "MAX_MODELED_AGE": 80,
-    }.items():
+    for module, name, new in (
+        (lifecycle, "get_vascular_share", lambda age: 0.1),
+        (lifecycle, "get_mortality_rate", lambda age, sex: 0.01),
+        (lifecycle, "LAST_SIMULATION_AGE", 79),
+        (simulate, "get_quality_weight", lambda age: 0.5),
+        (simulate, "nonfatal_heart_attack_rate", lambda rate: rate),
+        (simulate, "LOW_VASCULAR_DEATH_RATE", 0.0),
+        (simulate, "QUALITY_WEIGHT_STD", 0.0),
+    ):
         with monkeypatch.context() as patch:
-            patch.setattr(simulate, name, new)
+            patch.setattr(module, name, new)
             answers.append(cm.risk_draws(pair, base))
     monkeypatch.setattr(cm, "RISK_FACTOR_SEED", cm.RISK_FACTOR_SEED + 1)
     answers.append(cm.risk_draws(pair, base))
