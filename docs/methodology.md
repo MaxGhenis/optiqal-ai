@@ -36,44 +36,9 @@ $$
 S(t) = \prod_{i=0}^{t-1} \left(1 - q_{\text{age}_0 + i}\right)
 $$
 
-where $q_a$ is the person's chance of dying within a year at age $a$.
-
-### A person's own death rate
-
-The US life table of 2024 (CDC, by sex and single year of age) gives the chance of dying
-for the average person. That average has smokers and people who never smoked, light and
-heavy people, active and inactive ones. A person's own chance is
-
-$$
-q_a = q_a^{\text{table}} \times \frac{R}{\bar{R}_a}
-$$
-
-- $R$ compares him with a healthy person: someone with a body-mass index under 25 who
-  never smoked and gets 150 to 300 minutes of activity a week. It is the product of three
-  ratios, one each for weight (1, 1.11, 1.44 or 2.06), smoking (1, 1.34 for people who
-  stopped, 2.80 for smokers) and activity (1.40, 1.15, 1 or 0.90).
-- $\bar{R}_a$ is the average of the same ratio over the people of his sex who are as old
-  as he is and still alive at age $a$. The national health survey (NHANES, 2011 to March
-  2020) says how common each of the 48 groups of weight, smoking and activity is. The
-  average is 2.3 for a man of 40 today, and falls over his life, because people with a
-  high ratio die sooner.
-
-Weighted by who is still alive, the death rates of all groups then average the life table
-in every year. A healthy person is below the table, and a smoker above it. Without the
-division a healthy person would have the average death rate, and most others more than
-that.
-
-- A person of whom nothing is known has the life table's rate.
-- The public forms ask only whether someone smokes now. A no stands for people who never
-  did and people who stopped, in the proportion of that sex and age.
-- Poor sleep multiplies the rate too, and isn't divided by an average. For sleep hours
-  the average in the survey is between 1.01 and 1.02. For the other signs of poor sleep it isn't known.
-- Diabetes, high blood pressure and cholesterol aren't in the death rate, and neither is
-  known heart disease or a past stroke. The results aren't for people who have one of the
-  last two.
-- No chance is above 99%. Where a group reaches that, the average is a little lower, so
-  that the others make up for it. From 100 on the chance stays the same (0.40 for men and
-  0.36 for women), so that the years left at 100 are the table's.
+where $q_a$ is the person's chance of dying within a year at age $a$. It comes from the US
+life table of 2024 and the person's weight, smoking and activity: see [A person's own
+death rate](#a-persons-own-death-rate).
 
 ### Quality-of-Life Weights
 
@@ -426,17 +391,46 @@ information, not an error to be tuned away.
 
 ## Baseline Mortality Adjustments by Profile
 
-### Risk Factor Model
+### A person's own death rate
 
-Baseline mortality rates are adjusted for individual risk profiles using multiplicative relative risks:
+The US life table of 2024 (CDC, by sex and single year of age) gives the chance of dying
+for the average person. That average has smokers and people who never smoked, light and
+heavy people, active and inactive ones. A person's own chance is
 
 $$
-q_a^{\text{profile}} = q_a \times \text{RR}_{\text{BMI}} \times \text{RR}_{\text{smoking}} \times \text{RR}_{\text{diabetes}} \times \text{RR}_{\text{HTN}} \times \text{RR}_{\text{activity}}
+q_a = q_a^{\text{table}} \times \frac{R}{\bar{R}_a}
 $$
 
-The baseline answer of the web API uses all five ratios. The simulators, in the public analysis and in the personal protocol, use those for weight, smoking and activity, and leave out diabetes and hypertension.
+- $R$ compares him with a healthy person: someone with a body-mass index under 25 who
+  never smoked and gets 150 to 300 minutes of activity a week. It is the product of three
+  ratios, one each for weight (1, 1.11, 1.44 or 2.06), smoking (1, 1.34 for people who
+  stopped, 2.80 for smokers) and activity (1.40, 1.15, 1 or 0.90).
+- $\bar{R}_a$ is the average of the same ratio over the people of his sex who are as old
+  as he is and still alive at age $a$. The national health survey (NHANES, 2011 to March
+  2020) says how common each of the 48 groups of weight, smoking and activity is. The
+  average is 2.3 for a man of 40 today, and falls over his life, because people with a
+  high ratio die sooner.
 
-This multiplicative model is conservative (may overestimate combined risk) but computationally tractable.
+Weighted by who is still alive, the death rates of all groups then average the life table
+in every year. A healthy person is below the table, and a smoker above it. Without the
+division a healthy person would have the average death rate, and most others more than
+that.
+
+- A person of whom nothing is known has the life table's rate.
+- The public forms ask only whether someone smokes now. A no stands for people who never
+  did and people who stopped, in the proportion of that sex and age.
+- Poor sleep multiplies the rate too, and isn't divided by an average. For sleep hours
+  the average in the survey is between 1.01 and 1.02. For the other signs of poor sleep
+  it isn't known.
+- Diabetes, high blood pressure and cholesterol aren't in the death rate, and neither is
+  known heart disease or a past stroke. The results aren't for people who have one of the
+  last two.
+- No chance is above 99%. Where a group reaches that, the average is a little lower, so
+  that the others make up for it. From 100 on the chance stays the same (0.40 for men and
+  0.36 for women), so that the years left at 100 are the table's.
+
+The three ratios are multiplied. That may give too high a rate to someone with several
+risks at once.
 
 ### BMI Relative Risks
 
@@ -444,10 +438,13 @@ This multiplicative model is conservative (may overestimate combined risk) but c
 
 | BMI Category       | BMI Range | Relative Risk | 95% CI        |
 |--------------------|-----------|---------------|---------------|
-| Normal             | 18.5-25   | 1.00          | Reference     |
+| Normal             | under 25  | 1.00          | Reference     |
 | Overweight         | 25-30     | 1.11          | 1.10-1.11     |
 | Obese              | 30-35     | 1.44          | 1.38-1.50     |
 | Severely obese     | 35+       | 2.06          | 1.90-2.23     |
+
+The reference of the source is 18.5 to 25. The model has no ratio for people under 18.5
+and counts them as normal.
 
 ### Smoking Relative Risks
 
@@ -458,21 +455,6 @@ This multiplicative model is conservative (may overestimate combined risk) but c
 | Never          | 1.00          | Reference                                |
 | Former         | 1.34          | Former smokers retain ~34% excess risk   |
 | Current        | 2.80          | Current smokers: 2.8× all-cause mortality|
-
-### Diabetes Relative Risk
-
-**Source**: Emerging Risk Factors Collaboration, 2011 (NEJM)
-
-- Diabetes: RR = 1.80 (95% CI: 1.71-1.90)
-- Adjusted for age, sex, smoking, BMI
-
-### Hypertension Relative Risk
-
-**Source**: Lewington et al. 2002 (Lancet, Prospective Studies Collaboration)
-
-- Hypertension: RR = 1.50 (conservative for treated hypertension)
-- Note: Each 20 mmHg SBP increase doubles CVD mortality in ages 40-69
-- Untreated/uncontrolled hypertension would be higher (~2.0×)
 
 ### Physical Activity Relative Risks
 
@@ -636,8 +618,8 @@ $$
 $$
 
 Only vascular deaths change. With $v(a)$ the vascular share of deaths at age $a$
-(CDC, United States, 2024: 14% at 40 and 29% at 80 for men, 14% and 27% for women), the death rate of each year is
-multiplied by $1 + v(a)\,(\text{RR} - 1)$.
+(CDC, United States, 2024: 14% at 40 and 29% at 80 for men, 14% and 27% for women), the
+death rate of each year is multiplied by $1 + v(a)\,(\text{RR} - 1)$.
 
 **Non-fatal heart attacks.** Their yearly rate is 0.90 times the vascular death rate:
 1.33% against 1.47% a year in the control groups of the statin trials. Those are all
@@ -664,8 +646,8 @@ well.
 **The pressure slopes** are those of all participants, because the source found the effect
 similar in people with and without earlier cardiovascular disease. For those without it
 the figures are 0.93 for deaths and 0.95 for heart disease. With that pair garlic would be
-worth 8.0 days and not 6.2 for a made-up man of 40 with hypertension and an LDL of 100,
-and cocoa 5.9 and not 5.0.
+worth 4.0 days and not 3.1 for a made-up healthy man of 40 with hypertension and an LDL
+of 100, and cocoa 3.0 and not 2.5.
 
 **Several items at once** are valued by their combined change, simulation by simulation,
 and that value counts once. What each item does besides comes on top, its harms too.
@@ -683,7 +665,8 @@ semaglutide and omega-3 keep their ratios for all deaths, and nothing is taken o
 that both kinds of item lower. That can count too much. A separate rough calculation, in
 which the other drug acts on vascular deaths alone, put it at about 0.3 days for aspirin
 beside a statin at age 40 and 0.8 at 60, at about as much for omega-3, and at up to about
-3.5 days for semaglutide in a man of 65 at high risk.
+3.5 days for semaglutide in a man of 65 at high risk. That was with the older, higher
+death rates. With those of now it would be less.
 
 **Uncertainty.** Ratios are drawn on the log scale, and falls on their own scale, so an
 uncertain effect can go either way. Items on the same slope share its draw. So an item
