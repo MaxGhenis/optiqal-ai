@@ -9,7 +9,7 @@ import math
 import zlib
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 import numpy as np
 
@@ -17,8 +17,8 @@ from .intervention import (
     HarmEffect,
     Intervention,
     MortalityEffect,
-    covered_deaths,
     rule_active_years,
+    shared_part_holders,
 )
 from .profile import (
     Profile,
@@ -31,8 +31,8 @@ from .simulate import SimulationResult, active_years_curve, simulate_qaly_profil
 # =============================================================================
 
 # Interventions that share mechanisms get overlap penalties
-# Value represents the fraction of the second intervention's effect retained
-# when the first is already applied (1.0 = fully additive, 0.0 = fully redundant)
+# Value represents the fraction of the weaker intervention's effect retained
+# when the stronger one is already applied (1.0 = fully additive, 0.0 = fully redundant)
 
 OVERLAP_MATRIX: Dict[Tuple[str, str], float] = {
     # Exercise interventions overlap substantially
@@ -94,11 +94,31 @@ class CombinedEffect:
         return 1.0 - self.combined_hr
 
 
-def _covered_members(interventions: List[Intervention]) -> set[str]:
-    """The members whose effect on deaths another one already brings."""
-    return covered_deaths(
-        (i.id, i.mortality and i.mortality.group, i.taken_years) for i in interventions
+def _shared_parts_once(interventions: List[Intervention]) -> List[Intervention]:
+    """The members, each without what the stack counts at another one of them."""
+    holders = shared_part_holders(
+        part for member in interventions for part in member.shared_parts()
     )
+
+    def counts(member: Intervention, group: Optional[str]) -> bool:
+        return group is None or holders[group] == member.id
+
+    return [
+        replace(
+            member,
+            mortality=(
+                member.mortality
+                if member.mortality and counts(member, member.mortality.group)
+                else None
+            ),
+            harm_model=[
+                harm
+                for harm in member.harm_model
+                if counts(member, harm.dose_band_group)
+            ],
+        )
+        for member in interventions
+    ]
 
 
 def combine_intervention_effects(
@@ -113,8 +133,11 @@ def combine_intervention_effects(
     1. Start with each intervention's hazard ratio, or 1.0 where another member already
        brings the effect on deaths that they share (``MortalityEffect.group``)
     2. Apply profile-specific effect modifiers (if profile provided)
-    3. Apply overlap corrections for interventions with shared mechanisms
+    3. Apply overlap corrections for interventions with shared mechanisms: the strongest
+       gain counts whole, and a weaker one for what the stronger ones leave of it
     4. Multiply all adjusted HRs
+
+    The order of the list makes no difference.
 
     Args:
         interventions: List of Intervention objects to combine
@@ -137,14 +160,14 @@ def combine_intervention_effects(
 
     # Get base HRs with profile modifiers
     individual_hrs = {}
-    covered = _covered_members(interventions)
     for intervention in interventions:
         intervention.require_all_cause("a combination")
+    for intervention in _shared_parts_once(interventions):
         # The all-cause HR lives on the mortality effect; a no-mortality
         # intervention contributes a neutral 1.0.
         base_hr = (
             intervention.mortality.hazard_ratio.mean
-            if intervention.mortality is not None and intervention.id not in covered
+            if intervention.mortality is not None
             else 1.0
         )
 
@@ -161,31 +184,33 @@ def combine_intervention_effects(
 
     # Calculate combined log HR with overlap adjustments
     overlap_adjustments = {}
-    intervention_ids = [i.id for i in interventions]
+    intervention_ids = sorted(
+        individual_hrs, key=lambda id_: (individual_hrs[id_], id_)
+    )
 
     # Track effective log HRs
     effective_log_hrs = {}
 
-    for i, intervention in enumerate(interventions):
-        log_hr = np.log(individual_hrs[intervention.id])
+    for i, item_id in enumerate(intervention_ids):
+        log_hr = np.log(individual_hrs[item_id])
 
         # Overlap is about shared gains: a harm to survival stays whole, and an
-        # item without a gain takes nothing from the items after it.
+        # item without a gain takes nothing from the others.
         if apply_overlap and i > 0 and log_hr < 0:
-            # Apply overlap corrections for all previous interventions
+            # Apply overlap corrections for all stronger interventions
             cumulative_overlap = 1.0
             for j in range(i):
                 prev_id = intervention_ids[j]
                 if individual_hrs[prev_id] >= 1.0:
                     continue
-                overlap = get_overlap_factor(prev_id, intervention.id)
+                overlap = get_overlap_factor(prev_id, item_id)
                 if overlap < 1.0:
-                    overlap_adjustments[(prev_id, intervention.id)] = overlap
+                    overlap_adjustments[(prev_id, item_id)] = overlap
                 cumulative_overlap *= overlap
 
             log_hr *= cumulative_overlap
 
-        effective_log_hrs[intervention.id] = log_hr
+        effective_log_hrs[item_id] = log_hr
 
     # Sum log HRs
     total_log_hr = sum(effective_log_hrs.values())
@@ -214,34 +239,13 @@ def combine_intervention_effects(
 def combined_harm_model(interventions: List[Intervention]) -> List[HarmEffect]:
     """Every member's own harms, each for as long as the member is taken.
 
-    An exposure counts at the highest dose band that is still taken. So a lower band is
-    charged only for the years after the higher ones stop, if there are any.
+    An exposure counts once, at its highest dose band (``shared_part_holders``).
     """
-    harms = [
-        (harm, math.inf if member.taken_years is None else member.taken_years)
-        for member in interventions
+    return [
+        replace(harm, charged_years=member.taken_years)
+        for member in _shared_parts_once(interventions)
         for harm in member.harm_model
     ]
-    # The bands of each exposure, highest first.
-    bands: Dict[str, List[Tuple[float, float, int]]] = {}
-    for index, (harm, end) in enumerate(harms):
-        if harm.dose_band_group is not None:
-            bands.setdefault(harm.dose_band_group, []).append(
-                (-harm.relative_risk.mean, -end, index)
-            )
-    model = []
-    for index, (harm, end) in enumerate(harms):
-        start = 0.0
-        for _, other_end, other in sorted(bands.get(harm.dose_band_group, ())):
-            if other == index:
-                break
-            start = max(start, -other_end)
-        if start == 0.0 and end == math.inf:
-            model.append(harm)
-        elif start < end:
-            years = (start, None if end == math.inf else end)
-            model.append(replace(harm, charged_years=years))
-    return model
 
 
 @dataclass
@@ -256,18 +260,20 @@ class _StackHazard:
     """
 
     members: List[Intervention]
-    log_hrs: Mapping[str, float]
+    # The log ratios of the members who are still taken, until each year in which one of
+    # them stops (None: for life).
+    log_hrs_until: List[Tuple[Optional[float], Mapping[str, float]]]
     type: str = "stack"
 
     @property
     def changes_by_year(self) -> bool:
-        return any(member.taken_years is not None for member in self.members)
+        return any(until is not None for until, _ in self.log_hrs_until)
 
-    def _member_log_hrs(
-        self, n: int, random_state: np.random.Generator
-    ) -> Iterator[Tuple[Intervention, np.ndarray]]:
+    def _ratios(self, n: int, random_state: np.random.Generator) -> List[np.ndarray]:
+        """The stack's ratio in each stretch of ``log_hrs_until``."""
         quantiles = random_state.uniform(size=n)
         seed = int(random_state.integers(2**32))
+        shares = {}
         # In one order, because sums round.
         for member in sorted(self.members, key=lambda member: member.id):
             prior = member.confounding_prior
@@ -275,26 +281,26 @@ class _StackHazard:
             if member.mortality is not None and member.mortality.carry_over is not None:
                 own = np.random.default_rng([seed, zlib.crc32(member.id.encode())])
                 share = share * member.mortality.carry_over.sample(n, random_state=own)
-            yield member, self.log_hrs[member.id] * share
+            shares[member.id] = share
+        return [
+            np.exp(sum(log_hrs[id_] * shares[id_] for id_ in shares if id_ in log_hrs))
+            for _, log_hrs in self.log_hrs_until
+        ]
 
     def sample(self, n: int, random_state: np.random.Generator) -> np.ndarray:
         """The ratio while every member is taken."""
-        return np.exp(
-            sum(log_hr for _, log_hr in self._member_log_hrs(n, random_state))
-        )
+        return self._ratios(n, random_state)[0]
 
     def sample_by_year(
         self, n: int, random_state: np.random.Generator, n_years: int
     ) -> np.ndarray:
-        """One column a year: a member counts for the part in which it's taken."""
-        by_years: Dict[Optional[float], np.ndarray] = {}
-        for member, log_hr in self._member_log_hrs(n, random_state):
-            years = member.taken_years
-            by_years[years] = by_years.get(years, 0.0) + log_hr
-        ratio = np.ones((n, n_years))
-        for years, log_hr in by_years.items():
-            curve = active_years_curve(n_years, years)
-            ratio *= 1.0 + curve * (np.exp(log_hr) - 1.0)[:, None]
+        """One column a year. In a year with a stop, each side counts for its part."""
+        ratio, before = np.ones((n, n_years)), np.zeros(n_years)
+        stretches = zip(self.log_hrs_until, self._ratios(n, random_state))
+        for (until, _), stretch_ratio in stretches:
+            curve = active_years_curve(n_years, until)
+            ratio += (curve - before) * (stretch_ratio - 1.0)[:, None]
+            before = curve
         return ratio
 
 
@@ -332,7 +338,8 @@ def simulate_combined_qaly(
     effect on deaths that members share (``MortalityEffect.group``) counts once.
 
     A member's effect on deaths and its harms end when it does
-    (``Intervention.taken_years``). The joint HR applies from the first year: members'
+    (``Intervention.taken_years``). From then on, overlap and the limit are those of
+    the members that are left. The joint HR applies from the first year: members'
     onset, ramp-up and decay timing is not carried into the combined effect. The result's
     cost and quality-of-life factors are those of something taken for life.
 
@@ -360,12 +367,21 @@ def simulate_combined_qaly(
             random_state=random_state,
         )
 
-    # Combine effects
-    combined = combine_intervention_effects(
-        interventions,
-        profile,
-        apply_overlap=apply_overlap,
-    )
+    # Combine effects, for those who are still taken until each stop
+    def years(member: Intervention) -> float:
+        return math.inf if member.taken_years is None else member.taken_years
+
+    log_hrs_until = [
+        (
+            None if stop == math.inf else stop,
+            combine_intervention_effects(
+                [member for member in interventions if years(member) >= stop],
+                profile,
+                apply_overlap=apply_overlap,
+            ).effective_log_hrs,
+        )
+        for stop in sorted({years(member) for member in interventions})
+    ]
 
     # The first intervention is only the template: everything that the
     # simulation reads is set below.
@@ -374,10 +390,9 @@ def simulate_combined_qaly(
     combined_intervention.name = " + ".join(i.name for i in interventions)
     # The simulator derives the per-pathway split from cause fractions
     # internally, so there is no separate cause_pathways field to merge.
-    log_hrs = combined.effective_log_hrs
     combined_intervention.mortality = (
-        MortalityEffect(hazard_ratio=_StackHazard(interventions, log_hrs))
-        if any(log_hrs.values())
+        MortalityEffect(hazard_ratio=_StackHazard(interventions, log_hrs_until))
+        if any(log_hrs_until[0][1].values())
         else None
     )
     combined_intervention.confounding_prior = None  # in the hazard ratio already
@@ -398,13 +413,12 @@ def simulate_combined_qaly(
         for rule in member.interaction_rules:
             if rule.id in stack_rules:
                 continue
-            years = rule_active_years(
-                rule, [(i.taken_years, i.interaction_tags) for i in interventions]
-            )
             stack_rules[rule.id] = replace(
                 deepcopy(rule),
                 allocation="per_item",
-                charged_years=None if years is None else (0.0, years),
+                charged_years=rule_active_years(
+                    rule, [(i.taken_years, i.interaction_tags) for i in interventions]
+                ),
             )
     combined_intervention.interaction_rules = list(stack_rules.values())
 

@@ -122,6 +122,11 @@ class TestCatalog:
         untiered = _replace(entry, study_quality=None)
         corrected_untiered = untiered.corrected_hr_observed(pub_bias_shrinkage=0.90)
         assert corrected_untiered > 0.99  # 90% shrinkage → near null
+        # Today's ratio is above 1, and the tier wins there too.
+        today = CATALOG["finasteride_1.25mg"]
+        assert today.corrected_hr_observed(pub_bias_shrinkage=0.90) == pytest.approx(
+            1.02 ** (0.9 * 0.95)
+        )
 
 
 class TestBundleCostAllocation:
@@ -197,6 +202,16 @@ class TestPosteriorHrExposure:
         assert tadalafil["hr_observed"] < tadalafil["hr_posterior_median"] <= 1.01
         # Posterior HR is weaker (closer to 1) than pub-bias-only HR.
         assert tadalafil["hr_posterior_median"] >= tadalafil["hr_corrected"] - 1e-3
+        # Finasteride's ratio is above 1, so its posterior comes down to 1.
+        finasteride = next(r for r in results if r["id"] == "finasteride_1.25mg")
+        ci_low, ci_high = finasteride["hr_posterior_ci95"]
+        assert ci_low < finasteride["hr_posterior_median"] < ci_high
+        assert (
+            1.0
+            < finasteride["hr_posterior_median"]
+            < finasteride["hr_corrected"]
+            < finasteride["hr_observed"]
+        )
 
     def test_to_intervention_applies_evidence_shrinkage(self):
         high = CatalogEntry(

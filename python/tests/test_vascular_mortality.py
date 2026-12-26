@@ -17,7 +17,7 @@ from hypothesis import strategies as st
 import optiqal
 from optiqal import catalog, combination, lifecycle, simulate, snapshots
 from optiqal.analyzer import AnalysisConfig, Decision, evaluate_decisions
-from optiqal.catalog import CATALOG, simulate_catalog_entry
+from optiqal.catalog import CATALOG, CatalogEntry, simulate_catalog_entry
 from optiqal.combination import combine_intervention_effects, simulate_combined_qaly
 from optiqal.confounding import ConfoundingPrior
 from optiqal.data_build import vascular_death_shares
@@ -26,6 +26,7 @@ from optiqal.intervention import (
     Distribution,
     HarmEffect,
     HeartAttackEffect,
+    InteractionRule,
     Intervention,
     MortalityEffect,
     PairedDraws,
@@ -484,15 +485,33 @@ mortality:
     assert Intervention.from_yaml_string(plain).mortality.applies_to == "all_cause"
 
 
-def test_new_fields_come_after_the_old_ones():
+@pytest.mark.parametrize(
+    "kind, last_old_one, new",
+    [
+        (Intervention, "heart_attacks", ["taken_years"]),
+        (HarmEffect, "incidence_multiplier", ["charged_years"]),
+        (InteractionRule, "guess", ["charged_years"]),
+        (MortalityEffect, "applies_to", ["carry_over", "group"]),
+        (SimulationResult, "expected_heart_attack_qalys", []),
+        (
+            CatalogEntry,
+            "public_display_category_override",
+            [
+                "deaths_study",
+                "study_of_others",
+                "stops_after_qol_years",
+                "deaths_group",
+            ],
+        ),
+    ],
+)
+def test_new_fields_come_after_the_old_ones(kind, last_old_one, new):
     """Else a call by position would put an old value under a new name."""
-    names = [field.name for field in fields(Intervention)]
-    assert names.index("heart_attacks") == len(names) - 1
-    names = [field.name for field in fields(SimulationResult)]
-    assert names.index("expected_heart_attack_qalys") == len(names) - 1
-    names = [field.name for field in fields(HarmEffect)]
-    assert names[-1] == "incidence_multiplier"
-    assert [field.name for field in fields(MortalityEffect)][-1] == "applies_to"
+    names = [field.name for field in fields(kind)]
+    assert names[names.index(last_old_one) + 1 :] == new
+
+
+def test_a_call_by_position_means_what_it_meant():
     harm = HarmEffect(id="made_up", annual_qaly_loss=point(0.1))
     by_position = Intervention("x", "X", "medical", None, [], [], None, [harm])
     assert by_position.harm_model == [harm]

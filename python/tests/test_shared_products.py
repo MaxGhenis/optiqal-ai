@@ -1162,6 +1162,16 @@ def test_the_portfolio_buys_a_product_no_single_item_pays_for():
     assert row["name"] == " + ".join(names[i] for i in row["ids"])
 
 
+def test_the_portfolio_leaves_a_product_that_its_items_do_not_pay_for():
+    """Today's vitamin D and NR are worth less than the capsule, together too."""
+    entries = {item_id: CATALOG[item_id] for item_id in ("vitamin_d_2000", "nr_300")}
+    result = analyze(_config(), catalog_entries=entries)
+    rows = result.item_results_by_id
+    assert all(rows[item_id]["total_qaly"] > 0 for item_id in entries)
+    assert result.selected_ids == [] and result.total_annual_cost == 0
+    assert result.bundle_recommendations == []
+
+
 def test_a_decision_counts_no_purchase_that_is_only_advised():
     """The portfolio advises the capsule, and the person doesn't have it yet."""
     pair = ["vitamin_d_2000", "nr_300"]

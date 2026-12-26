@@ -2,14 +2,21 @@
 
 Where randomized trials have counted deaths, one rule holds:
 
-1. The item takes the ratio, with its interval, of the newest systematic review that (a)
-   looked for all randomized trials of the item that counted deaths, in people and at
-   doses like the item's, and (b) holds every trial of 10,000 people or more that was
-   known when it searched. A later trial of that size is added by its precision
-   (``LATER_TRIALS``). A figure that the abstract doesn't give is taken from the paper,
-   with its place (``POOLS_FROM_PAPERS``). An item without such a review takes its only
-   large trial. All this holds on either side of 1, and whether or not the result is
-   significant.
+1. The item takes the ratio, with its interval, of the newest systematic review of
+   randomized trials of the item that isn't limited to people with a disease, to an age
+   group or to a product that the item isn't for, and that holds every trial of 10,000
+   people or more that counted deaths and was known when it searched. Its other limits
+   (size, length, language, outcomes) don't matter as long as it holds those trials, and
+   the item's text names them. For the statin it must also give a ratio for each mmol/L
+   less LDL.
+
+   What counts as a systematic review: one that searched more than one source and says how
+   it chose its trials, or one by a collaboration that collects the data of every large
+   trial, by methods agreed before the trials' results.
+
+   A figure that the abstract doesn't give is taken from the paper, with its place
+   (``POOLS_FROM_PAPERS``). An item without such a review takes its only large trial. All
+   this holds on either side of 1, and whether or not the result is significant.
 2. The usual discount applies, the same for more deaths as for fewer.
 3. Where the trials can't say whether their ratio holds for the item's people or dose,
    only a share of the log ratio counts, drawn evenly from 0 to 1
@@ -20,14 +27,15 @@ Where randomized trials have counted deaths, one rule holds:
    matters.
 
 ``CatalogEntry.deaths_study`` marks the study that carries the value, and ``wrong_ratios``
-finds each item whose ratio or spread isn't that study's. No reason excuses that. The rule
-doesn't reach these:
+finds each item whose ratio or spread isn't that study's, to four decimals. No reason
+excuses that. The rule doesn't reach these:
 
 - ``HEART_EVENTS_AS_DEATHS``: three items take a ratio of heart events as one of deaths.
 - ``NO_STUDY_OF_DEATHS``: these claim an effect on deaths and cite no study of deaths.
-- Items that cite cohorts alone. They may claim less than those found, but never more, and
-  never the other way. A cohort of something else than the item (``OTHER_EXPOSURES``)
-  carries no claim.
+- ``CLAIMS_FROM_COHORTS``: these rest on a cohort. They may claim less than it found, but
+  never more, and never the other way. No other item can rest on one.
+
+An item with none of these has no effect on deaths at all: not a ratio of 1 with a spread.
 
 Every other ratio that an item cites needs a reason in ``WHY_IT_DIFFERS``, and the list of
 judgments (``data/ratchets/known_judgment_atoms.yaml``) shows both numbers with it.
@@ -50,14 +58,15 @@ from .cardiometabolic import ROSUVASTATIN_5MG_LDL_SHARE
 from .catalog import CATALOG, CatalogEntry
 from .evidence import RATIO_ESTIMATE_TYPES, StudyRow, load_studies
 
-# Studies give their ratios to two decimals, and an item's is compared at that precision.
+# Studies give their ratios to two decimals, and an item's is compared to them at that
+# precision. The catalog holds what follows from its own study to four.
 DECIMALS = 2
+OWN_DECIMALS = 4
 DEATHS = "all_cause_mortality"
 POOL_OF_TRIALS = "meta_analysis_rcts"
 RANDOMIZED = frozenset(
     {POOL_OF_TRIALS, "rct_preregistered_hard_endpoint", "rct_standard"}
 )
-_SECOND_READER = "Claude (Optiqal coordinating session), 2026-12-25"
 
 
 @dataclass(frozen=True)
@@ -76,10 +85,7 @@ class PaperFigure:
     ci_high: float
     source: str
     where: str
-    read_by: str = _SECOND_READER
-    # How many of the pool's own steps the trial's people took, where the pool's ratio is
-    # for each step.
-    steps: float = 1.0
+    read_by: str
 
 
 POOLS_FROM_PAPERS: Dict[str, PaperFigure] = {
@@ -94,6 +100,7 @@ POOLS_FROM_PAPERS: Dict[str, PaperFigure] = {
         ci_high=1.01,
         source="https://pmc.ncbi.nlm.nih.gov/articles/PMC10774080/",
         where='Results, "Other clinical events"',
+        read_by="Claude (Optiqal coordinating session), 2026-12-25",
     ),
     "khan2021_omega3_mortality": PaperFigure(
         name=(
@@ -106,35 +113,37 @@ POOLS_FROM_PAPERS: Dict[str, PaperFigure] = {
         ci_high=1.02,
         source="https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/",
         where="Results, first paragraph on outcomes",
+        read_by="Claude (Optiqal coordinating session), 2026-12-25",
     ),
-}
-# By item: the trials of 10,000 people or more that came after its pool.
-LATER_TRIALS: Dict[str, Tuple[PaperFigure, ...]] = {
-    "statin_5mg": (
-        PaperFigure(
-            name=(
-                "HOPE-3, rosuvastatin 10 mg against placebo in 12,705 people without "
-                "heart disease"
-            ),
-            measure="risk ratio, worked out here from the numbers of deaths",
-            value=0.93,
-            ci_low=0.81,
-            ci_high=1.08,
-            source="https://pmc.ncbi.nlm.nih.gov/articles/PMC7590109/",
-            where=(
-                'Table A3, "All-Cause Mortality": 334 of 6,361 people and 357 of 6,344. '
-                "LDL was 0.90 mmol/L (34.6 mg/dL) lower: "
-                "https://www.phri.ca/wp-content/uploads/2020/04/HOPE3-results-2016MAR29.pdf"
-            ),
-            steps=0.90,
+    "mirza2024_vitamin_d_mortality": PaperFigure(
+        name=(
+            "Mirza 2024: 18 trials of a year or more, 15 of which counted deaths, searched "
+            "up to September 1, 2023"
         ),
+        measure="risk ratio",
+        value=0.96,
+        ci_low=0.92,
+        ci_high=1.00,
+        source="https://pmc.ncbi.nlm.nih.gov/articles/PMC11543226/",
+        where='Results, "All-cause mortality", and Figure 3',
+        read_by="Claude (Optiqal coordinating session), 2026-12-26",
+    ),
+    "ctt2019_statin_mortality": PaperFigure(
+        name="CTT 2019: 28 trials, 186,854 people, for each 1 mmol/L less LDL",
+        measure="rate ratio",
+        value=0.91,
+        ci_low=0.88,
+        ci_high=0.93,
+        source="https://pmc.ncbi.nlm.nih.gov/articles/PMC6429627/",
+        where="Results, the paragraph on vascular deaths after Figure 4",
+        read_by="Claude (Optiqal coordinating session), 2026-12-26",
     ),
 }
 # By item: how many of its study's own steps it takes, and why. Only these take another
 # number than one.
 STEPS: Dict[str, Tuple[float, str]] = {
     "statin_5mg": (
-        round(3.3 * ROSUVASTATIN_5MG_LDL_SHARE, 2),
+        3.3 * ROSUVASTATIN_5MG_LDL_SHARE,
         "The pool's ratio is for each 1 mmol/L less LDL. Rosuvastatin 5 mg lowers LDL by "
         "39.1% against placebo (Cochrane 2014), which is 1.29 mmol/L from a level of 3.3.",
     ),
@@ -201,10 +210,12 @@ NO_STUDY_OF_DEATHS = frozenset(
         "zinc_carnosine_75",
     }
 )
-# Cohorts of something else than the item, here of a nutrient in food where the item is a
-# capsule.
-OTHER_EXPOSURES = frozenset(
-    {"geleijnse2004_k2_mortality", "fang2016_magnesium_mortality"}
+# (item, cohort): the items whose effect on deaths rests on a cohort, and which one.
+CLAIMS_FROM_COHORTS = frozenset(
+    {
+        ("strength_maintenance", "shailendra2022_resistance_training_mortality"),
+        ("tadalafil_2.5mg", "anderson2016_pde5_mortality"),
+    }
 )
 
 _VITAL_HEART_EVENTS = (
@@ -256,14 +267,19 @@ WHY_IT_DIFFERS: Dict[Tuple[str, str], str] = {
         "prevent fewer deaths than those."
     ),
     ("statin_5mg", "ctt2012_ldl_low_risk_mortality"): (
-        "This pool carries the value. Its ratio is for each 1 mmol/L less LDL. HOPE-3, a "
-        "later trial, is added by its precision, and the ratio stays 0.91. Rosuvastatin 5 "
-        "mg takes off about 1.29 mmol/L, and 0.91 to the power of 1.29 is 0.89."
+        "An older pool, of people without vascular disease alone. The model takes the "
+        "newer one, which has the same ratio for each 1 mmol/L less LDL, 0.91, and a "
+        "narrower interval. Rosuvastatin 5 mg takes off about 1.29 mmol/L, and 0.91 to "
+        "the power of 1.29 is 0.89."
     ),
     ("traditional_sauna_4x_week", "laukkanen2015_sauna_scd"): (
         "The model has no effect. The study is one cohort of Finnish men, compared by how "
-        "often they went, and men in better health may go more often. The ratio is for "
-        "sudden cardiac death alone."
+        "often they went, and men in better health may go more often. This ratio is for "
+        "sudden cardiac death, one of several outcomes that it gives."
+    ),
+    ("vitamin_d_2000", "ruizgarcia2023_vitamin_d_mortality"): (
+        "An older pool, of 80 trials and with an odds ratio. The model takes the newer "
+        "one, which also holds the three large trials."
     ),
     ("vitamin_d_2000", "bjelakovic2014_vitamin_d3_mortality"): (
         "An older pool, mostly of women over 70. The model takes the newer one, which also "
@@ -288,7 +304,6 @@ class StudyDifference:
 
     study: str
     endpoint: str
-    carries_the_value: bool
     model: float
     estimate: float
     ci_low: float
@@ -332,42 +347,30 @@ def _log_spread(low: float, high: float, level: float = 0.95) -> float:
     return (math.log(high) - math.log(low)) / width
 
 
-def ratio_from_studies(
-    study: Union[StudyRow, PaperFigure],
-    steps: float = 1.0,
-    later: Iterable[PaperFigure] = (),
+def ratio_from_study(
+    study: Union[StudyRow, PaperFigure], steps: float = 1.0
 ) -> Tuple[float, float]:
     """The ratio, and the spread of its log, that a study gives an item.
 
-    ``steps`` is how many of the study's own steps the item takes. Later trials are added
-    by their precision, one over the square of the spread, each per step of the study.
+    ``steps`` is how many of the study's own steps the item takes.
     """
-    parts = [(p.value, p.ci_low, p.ci_high, 0.95, p.steps) for p in later]
-    if isinstance(study, PaperFigure):
-        parts.append((study.value, study.ci_low, study.ci_high, 0.95, study.steps))
-    else:
-        found = study.estimate
-        parts.append((found.value, found.ci_low, found.ci_high, found.ci_level, 1.0))
-    logs = [math.log(value) / own for value, _, _, _, own in parts]
-    weights = [
-        (_log_spread(low, high, level) / own) ** -2
-        for _, low, high, level, own in parts
-    ]
-    total = sum(weights)
-    log_ratio = sum(w * log for w, log in zip(weights, logs)) / total
-    return math.exp(steps * log_ratio), steps * total**-0.5
+    found = study if isinstance(study, PaperFigure) else study.estimate
+    level = getattr(found, "ci_level", 0.95)
+    spread = _log_spread(found.ci_low, found.ci_high, level)
+    return found.value**steps, steps * spread
 
 
 def _why_cohorts_do_not_carry_it(
     entry: CatalogEntry, cohorts: Iterable[StudyRow]
 ) -> Optional[str]:
-    """What is wrong with an item's ratio where it cites no trial of deaths."""
-    claimed = math.log(entry.hr_observed) if entry.has_direct_mortality_effect else 0.0
-    if claimed == 0.0:
+    """What is wrong with an item's effect on deaths where it cites no trial of deaths."""
+    # Without this the item has no ratio to draw. A ratio of 1 with it has a spread.
+    if not entry.has_direct_mortality_effect:
         return None
-    own = [row for row in cohorts if row.id not in OTHER_EXPOSURES]
+    own = [row for row in cohorts if (entry.id, row.id) in CLAIMS_FROM_COHORTS]
     if not own and entry.id not in HEART_EVENTS_AS_DEATHS | NO_STUDY_OF_DEATHS:
         return f"{entry.hr_observed:g} claims an effect on deaths without a study of it"
+    claimed = math.log(entry.hr_observed)
     for row in own:
         found = math.log(row.estimate.value)
         if claimed * found < 0 or abs(claimed) > abs(found):
@@ -376,9 +379,7 @@ def _why_cohorts_do_not_carry_it(
 
 
 def _why_wrong(
-    entry: CatalogEntry,
-    studies_by_id: Mapping[str, StudyRow],
-    later: Iterable[PaperFigure],
+    entry: CatalogEntry, studies_by_id: Mapping[str, StudyRow]
 ) -> Optional[str]:
     """What is wrong with an item's ratio of deaths beside its studies, if anything."""
     deaths = [r for r in cited_ratios(entry, studies_by_id) if r.endpoint == DEATHS]
@@ -400,10 +401,10 @@ def _why_wrong(
     if not entry.has_direct_mortality_effect:
         return f"the ratio of {marked} doesn't count"
     steps, _ = STEPS.get(entry.id, (1.0, ""))
-    ratio, spread = ratio_from_studies(study, steps, later)
+    given = tuple(round(x, OWN_DECIMALS) for x in ratio_from_study(study, steps))
     typed = (entry.hr_observed, entry.log_sd)
-    if typed != (round(ratio, 2), round(spread, 3)):
-        return f"{typed} isn't {marked}'s ratio and spread ({ratio:.2f}, {spread:.3f})"
+    if typed != given:
+        return f"{typed} isn't {marked}'s ratio and spread, {given}"
     return None
 
 
@@ -417,10 +418,7 @@ def wrong_ratios(
     """
     catalog = CATALOG if catalog is None else catalog
     rows = {row.id: row for row in (load_studies() if studies is None else studies)}
-    found = {
-        item_id: _why_wrong(entry, rows, LATER_TRIALS.get(item_id, ()))
-        for item_id, entry in catalog.items()
-    }
+    found = {item_id: _why_wrong(entry, rows) for item_id, entry in catalog.items()}
     return {item_id: why for item_id, why in found.items() if why}
 
 
@@ -454,10 +452,7 @@ def study_differences(
             StudyDifference(
                 study=row.id,
                 endpoint=row.endpoint,
-                carries_the_value=(
-                    row.id == getattr(catalog[item_id], "deaths_study", None)
-                ),
-                model=catalog[item_id].hr_observed,
+                model=round(catalog[item_id].hr_observed, DECIMALS),
                 estimate=row.estimate.value,
                 ci_low=row.estimate.ci_low,
                 ci_high=row.estimate.ci_high,
