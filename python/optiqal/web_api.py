@@ -10,7 +10,7 @@ from typing import Any, Dict, Literal, Optional
 # Import from defining submodules, never the optiqal package root: this module
 # is itself imported during package __init__, so a root import would create a
 # cycle that only resolves for some __init__ import orders.
-from optiqal.analyzer import AnalysisConfig, analyze
+from optiqal.analyzer import AnalysisConfig, analyze, stack_search_inputs
 from optiqal.bundles import marginal_purchase_cost, purchase_cost
 from optiqal.catalog import (
     PublicPolicy,
@@ -24,7 +24,6 @@ from optiqal.catalog import (
     public_display_name,
     public_rankability_reason,
     public_recommendation_lane,
-    qaly_in_stack,
 )
 from optiqal.combination import rank_interventions_by_marginal_cost_per_qaly
 from optiqal.decision_states import (
@@ -49,7 +48,6 @@ from optiqal.sleep import (
     estimate_sleep_burden,
     sleep_baseline_mortality_multiplier,
 )
-from optiqal.stack_interactions import build_stack_interaction_penalty_fn
 
 Sex = Literal["male", "female"]
 
@@ -669,82 +667,20 @@ def build_frontier_response_with_policy(
     # as additions but still participate in interactions, overlap, and cost.
     frontier_context_ids = set(rankable_ids) | set(current_stack_ids)
 
-    # What the current stack holds, the person has started already.
-    single_qalys = {
-        item_id: qaly_in_stack(result, current_stack_ids)
-        for item_id, result in analysis.item_results_by_id.items()
-        if item_id in frontier_context_ids
-    }
-    annual_costs = {
-        item_id: result["effective_annual_cost"]
-        for item_id, result in analysis.item_results_by_id.items()
-        if item_id in frontier_context_ids
-    }
-    cost_values = {
-        item_id: result["total_cost"]
-        for item_id, result in analysis.item_results_by_id.items()
-        if item_id in frontier_context_ids
-    }
+    rows = analysis.item_results_by_id
+    searched_rows = [
+        rows[item_id] for item_id in rows if item_id in frontier_context_ids
+    ]
+    searched = stack_search_inputs(searched_rows, entries, config, current_stack_ids)
+    annual_costs = {row["id"]: row["effective_annual_cost"] for row in searched_rows}
+    cost_values = {row["id"]: row["total_cost"] for row in searched_rows}
     exclusive_groups = {
         item_id: entry.exclusive_group
         for item_id, entry in entries.items()
         if entry.exclusive_group and item_id in frontier_context_ids
     }
-    # Hazard-aware stacking: mortality combines multiplicatively (one joint
-    # survival integration); non-mortality (QoL/harm) QALYs add across items.
-    # Each item's effective HR is inverted from its own sim mort_qaly so a
-    # single-item stack reproduces the sim exactly (raw posterior HR does not —
-    # the MC mean is convex over the HR/quality draws).
-    from .simulate import (
-        effective_hr_for_mortality_qaly,
-        mortality_qaly_for_combined_hr,
-    )
 
-    item_mortality_hrs = {
-        item_id: effective_hr_for_mortality_qaly(
-            config.profile,
-            result["mort_qaly"],
-            discount_rate=config.qaly_discount_rate,
-            baseline_hazard_multiplier=config.sleep_baseline_hazard_multiplier,
-        )
-        for item_id, result in analysis.item_results_by_id.items()
-        if item_id in frontier_context_ids
-    }
-    item_qol_qalys = {
-        item_id: single_qalys[item_id] - max(result["mort_qaly"], 0.0)
-        for item_id, result in analysis.item_results_by_id.items()
-        if item_id in frontier_context_ids
-    }
-
-    def _stack_mortality_qaly(combined_hr: float) -> float:
-        return mortality_qaly_for_combined_hr(
-            config.profile,
-            combined_hr,
-            discount_rate=config.qaly_discount_rate,
-            baseline_hazard_multiplier=config.sleep_baseline_hazard_multiplier,
-        )
-
-    stack_penalty_fn = build_stack_interaction_penalty_fn(
-        catalog_entries=entries,
-        profile=config.profile,
-        qaly_discount_rate=config.qaly_discount_rate,
-        item_qalys={
-            item_id: analysis.item_results_by_id[item_id]["benefit_qaly"]
-            for item_id in single_qalys
-        },
-        benefit_tag_multipliers=config.sleep_overlap_multipliers,
-        item_dose_band_harms={
-            item_id: analysis.item_results_by_id[item_id]["dose_band_harm_qaly"]
-            for item_id in single_qalys
-        },
-        item_shared_deaths={
-            item_id: analysis.item_results_by_id[item_id]["shared_deaths_qaly"]
-            for item_id in single_qalys
-        },
-    )
     # A set of items pays for each shared product once.
-    rows = analysis.item_results_by_id
-
     def marginal_cost_value(selected: list[str], candidate: str) -> float:
         return marginal_purchase_cost(selected, candidate, rows, "total_cost")
 
@@ -752,23 +688,14 @@ def build_frontier_response_with_policy(
         return purchase_cost(item_ids, rows, "effective_annual_cost")
 
     frontier = rank_interventions_by_marginal_cost_per_qaly(
-        single_qalys=single_qalys,
+        **searched,
         annual_costs=annual_costs,
         cost_values=cost_values,
         horizon_years=config.horizon_years,
-        stack_interaction_penalty_fn=stack_penalty_fn,
         marginal_cost_value_fn=marginal_cost_value,
         total_annual_cost_fn=total_annual_cost,
         exclusive_groups=exclusive_groups,
         preselected=current_stack_ids,
-        item_mortality_hrs=item_mortality_hrs,
-        item_qol_qalys=item_qol_qalys,
-        mortality_qaly_fn=_stack_mortality_qaly,
-        mortality_groups={
-            item_id: group
-            for item_id in single_qalys
-            for group in analysis.item_results_by_id[item_id]["shared_deaths_qaly"]
-        },
     )
 
     selected_ids = (
@@ -1017,7 +944,7 @@ def build_frontier_response_with_policy(
             annual_costs=decision_annual_costs,
             cost_values=decision_cost_values,
             horizon_years=config.horizon_years,
-            stack_interaction_penalty_fn=stack_penalty_fn,
+            stack_interaction_penalty_fn=searched["stack_interaction_penalty_fn"],
             marginal_cost_value_fn=added_marginal_cost,
             total_annual_cost_fn=added_annual_cost,
             total_cost_value_fn=added_cost_value,

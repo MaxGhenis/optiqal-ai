@@ -24,8 +24,6 @@ from optiqal.stack_interactions import (
     _baseline_survival,
     _overlap_by_year,
     _survival_curve,
-    covered_deaths_shares,
-    covered_dose_shares,
     expected_stack_interaction_qaly,
     stack_exposure,
 )
@@ -145,7 +143,8 @@ def test_legacy_mode_matches_original_rank_retention_to_1e9(real_estimates):
 
 
 MADE_UP = Profile(60, "male", "normal", "never", False)
-OVERLAPPING = ["statin_5mg", "omega3_clo", "omega3_epa_2g", "garlic_1200"]
+# In one overlap pool, and with nothing that counts once.
+OVERLAPPING = ["statin_5mg", "cocoa_flavanols_500", "semaglutide", "garlic_1200"]
 
 
 def test_a_kept_answer_is_the_one_a_fresh_run_gives(monkeypatch):
@@ -225,40 +224,33 @@ def test_survival_follows_the_life_table(age, sex):
     assert _baseline_survival(person) == pytest.approx(expected)
 
 
-@pytest.mark.parametrize(
-    ("person", "rate", "years"),
-    [
-        (MADE_UP, 0.03, 5.0),
-        (replace(MADE_UP, age=80), 0.03, 5.0),
-        (MADE_UP, 0.0, 5.0),
-        (MADE_UP, 0.03, 9.0),
-    ],
-)
-def test_an_evaluator_keeps_covered_shares_for_its_own_inputs(person, rate, years):
-    ids = OVERLAPPING
-    items = {item_id: {"_qaly_draws": QalyDraws(np.zeros(2))} for item_id in ids}
-    for who, discount, epa_years in ((MADE_UP, 0.03, 5.0), (person, rate, years)):
-        active = {"omega3_clo": 20.0, "omega3_epa_2g": epa_years}
-        given = dict(active)
-        evaluator = ProtocolInteractionEvaluator(
-            items, given, who, discount, "component"
-        )
-        given["omega3_epa_2g"] = 1.0
-        exposure = stack_exposure(who, discount)
-        for state in (ids[:2], ids, ids[:1], ids[2:], ids[::-1], ids, ids[:2]):
-            harms = covered_dose_shares(
-                state, CATALOG, who, *exposure, item_active_years=active
-            )
-            deaths = covered_deaths_shares(state, CATALOG, active)
-            assert evaluator.covered_shares(state) == {
-                item_id: {**harms.get(item_id, {}), **deaths.get(item_id, {})}
-                for item_id in {*harms, *deaths}
-            }
-        shares = evaluator.covered_shares(ids)
-        assert shares
-        for kept in (shares, *shares.values()):
-            with pytest.raises(TypeError):
-                kept["omega3_clo"] = 0.0
+def test_an_evaluator_refuses_two_doses_for_different_years():
+    """And it goes by the years that it was given, whatever happens to them later."""
+    ids = ["omega3_clo", "omega3_epa_2g"]
+    group = CATALOG[ids[0]].harm_effects[0].dose_band_group
+    items = {
+        item_id: {"_qaly_draws": QalyDraws(np.zeros(2), {group: np.zeros(2)})}
+        for item_id in ids
+    }
+
+    def evaluator(years):
+        return ProtocolInteractionEvaluator(items, years, MADE_UP, 0.03, "component")
+
+    given = dict.fromkeys(ids, 15.0)
+    held = evaluator(given)
+    given[ids[1]] = 5.0
+    assert held.counted_parts(ids) == {group: ids[1]}
+    assert held.shared_draws(ids, 2).shape == (2,)
+    for ask, more in (
+        ("counted_parts", ()),
+        ("shared_draws", (2,)),
+        ("charged_qaly", ()),
+        ("evaluate", ()),
+    ):
+        with pytest.raises(ValueError, match="the same years"):
+            getattr(evaluator(given), ask)(ids, *more)
+    # One of them alone can be taken for any time.
+    assert evaluator(given).counted_parts(ids[1:]) == {group: ids[1]}
 
 
 def test_legacy_restores_pre_b2_latent_ordering_without_reusing_component_cache(

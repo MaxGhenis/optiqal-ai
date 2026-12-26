@@ -230,7 +230,9 @@ def test_the_spreads_give_back_the_published_intervals():
 
 
 # Ried 2013, figure 4: the change in LDL (mg/dL) and its 95% interval in each trial. The
-# two lists are the groups of table 4A, by the average LDL that a trial started from.
+# two lists are the groups of table 4A, by the average LDL that a trial started from. The
+# table counts 17 trials above 130 and the figure has 18. Of all sets of 8 trials only the
+# second list gives what the table prints for the lower group.
 GARLIC_TRIALS_ABOVE_130 = {
     "Bordia 1981": (-13.40, -25.69, -1.11),
     "Jain 1993": (-14.00, -35.54, 7.54),
@@ -467,6 +469,7 @@ def test_garlic_lowers_ldl_above_130_only():
 )
 @example(0.3, ["garlic_1200"])
 @example(1e-7, ["garlic_1200"])
+@example(1e-10, ["cocoa_flavanols_500"])
 @example(0.48, ["garlic_1200"])
 @example(0.49, ["garlic_1200"])
 @example(0.3, ["garlic_1200", "statin_5mg"])
@@ -610,7 +613,7 @@ def test_one_item_gives_the_same_draws_in_a_stack_as_alone():
             in_a_stack, draws.risk_factor_gain, rtol=0, atol=1e-14
         )
         # It is all there is to an item without harms.
-        assert not draws.without_risk_factors().net().any()
+        assert not draws.own().net().any()
 
 
 stacks = st.lists(

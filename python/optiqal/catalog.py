@@ -39,6 +39,8 @@ from .intervention import (
     InterventionLineage,
     MortalityEffect,
     item_interaction_rules,
+    shared_part_holders,
+    shared_parts,
 )
 from .priors import load_priors
 from .profile import Profile
@@ -606,19 +608,6 @@ class CatalogEntry:
     qol_effects: List[QolEffect] = field(default_factory=list)
     qol_years: float = 40.0
     has_direct_mortality_effect: bool = True
-    # The study whose ratio of deaths ``hr_observed`` is: one in ``study_ids``, or one of
-    # ``study_differences.POOLS_FROM_PAPERS``.
-    deaths_study: Optional[str] = None
-    # Why that study can't say whether its ratio holds for the item's people or dose.
-    # Then only a share of its log ratio holds here, drawn evenly from 0 to 1.
-    study_of_others: Optional[str] = None
-    # Whether the cost, the harms and the effect on deaths end after ``qol_years`` too, as
-    # they do in a personal run. Else they go on for life.
-    stops_after_qol_years: bool = False
-    # Items with the same group have one effect on deaths between them, measured against
-    # none of them: a stack counts it once (``MortalityEffect.group``). They have one
-    # ratio and one prior.
-    deaths_group: Optional[str] = None
     harm_effects: List[HarmEffect] = field(default_factory=list)
     interaction_tags: List[str] = field(default_factory=list)
     interaction_rules: List[InteractionRule] = field(default_factory=list)
@@ -659,6 +648,19 @@ class CatalogEntry:
     public_lane: PublicRecommendationLane = "personal_only"
     public_condition: Optional[PublicCondition] = None
     public_display_category_override: Optional[PublicDisplayCategory] = None
+    # The study whose ratio of deaths ``hr_observed`` is: one in ``study_ids``, or one of
+    # ``study_differences.POOLS_FROM_PAPERS``.
+    deaths_study: Optional[str] = None
+    # Why that study can't say whether its ratio holds for the item's people or dose.
+    # Then only a share of its log ratio holds here, drawn evenly from 0 to 1.
+    study_of_others: Optional[str] = None
+    # Whether the cost, the harms and the effect on deaths end after ``qol_years`` too, as
+    # they do in a personal run. Else they go on for life.
+    stops_after_qol_years: bool = False
+    # Items with the same group have one effect on deaths between them, measured against
+    # none of them: a stack counts it once (``MortalityEffect.group``). They have one
+    # ratio and one prior.
+    deaths_group: Optional[str] = None
 
     def profile_effect_multiplier(self, profile: Optional[Profile]) -> float:
         """Transport-study effects into the user profile with explicit shrinkage rules.
@@ -1091,7 +1093,7 @@ _add(
         "rx_current",
         # Deaths in PCPT, against placebo: 1.02 (0.97 to 1.08).
         hr_observed=1.02,
-        log_sd=0.027,
+        log_sd=0.0274,
         deaths_study="thompson2013_pcpt_survival",
         study_of_others=(
             "The trial's men were 55 or older and took 5 mg a day. The model means "
@@ -2007,7 +2009,7 @@ _add(
         "rx_candidate",
         # Deaths in 14 pooled trials: 0.97 (0.93 to 1.01).
         hr_observed=0.97,
-        log_sd=0.021,
+        log_sd=0.0211,
         deaths_study="laferriere2023_aspirin_mortality",
         annual_cost=15,
         qol_annual=-0.001,
@@ -2027,8 +2029,8 @@ _add(
         benefit_tags=["cardiometabolic_support"],
         notes=(
             "For people without vascular disease. Its risk ratio for death is that of 14 "
-            "pooled trials with 167,587 people, 0.97 (0.93 to 1.01). It didn't change with "
-            "age, sex or diabetes. One of the trials, ASPREE, in 19,114 people of about 70 "
+            "pooled trials with 167,587 people, 0.97 (0.93 to 1.01). No difference by age, "
+            "sex or diabetes was found. One of the trials, ASPREE, in 19,114 people of about 70 "
             "and older, found 1.14 (1.01 to 1.29). Its authors didn't expect that and ask "
             "for caution, and over a longer follow-up it was 1.06 (0.99 to 1.14). The "
             "bleeding rate is ASPREE's, which may be too high for a younger person. Heart "
@@ -2125,21 +2127,26 @@ _add(
         "statin_5mg",
         "Statin (rosuvastatin 5mg)",
         "rx_candidate",
-        # People without vascular disease, for each mmol/L less LDL: 0.91 (0.85 to 0.97) in
-        # pooled trials, with HOPE-3 added. 5 mg takes off 1.29 (``study_differences``).
-        # A personal run doesn't take this ratio (``cardiometabolic``).
-        hr_observed=0.89,
-        log_sd=0.040,
-        deaths_study="ctt2012_ldl_low_risk_mortality",
+        # Deaths for each mmol/L less LDL in 28 pooled trials: 0.91 (0.88 to 0.93). 5 mg
+        # takes off 1.29 (``study_differences.STEPS``). A personal run doesn't take this
+        # ratio (``cardiometabolic``).
+        hr_observed=0.8854,
+        log_sd=0.0182,
+        deaths_study="ctt2019_statin_mortality",
         annual_cost=120,
         qol_annual=-0.002,
         benefit_tags=["cardiometabolic_support"],
         notes=(
-            "For people without vascular disease. Its rate ratio for death is 0.91 (0.86 to "
-            "0.97) for each 1 mmol/L less LDL: 0.91 (0.85 to 0.97) in 27 pooled trials (CTT "
-            "2012), with HOPE-3 added, a later trial of 12,705 people. 5 mg takes off about "
-            "1.29 mmol/L from a level of 3.3 (39.1%), which makes 0.89."
+            "For people without vascular disease. Its rate ratio for death is that of 28 "
+            "pooled trials, 0.91 (0.88 to 0.93) for each 1 mmol/L less LDL. Each had at "
+            "least 1,000 people and was planned for two years or more. The pool also holds "
+            "heart patients, and people with heart failure or on dialysis. An older pool "
+            "found the same ratio in people without vascular disease alone, 0.91 (0.85 to "
+            "0.97). The reductions tended to be smaller at higher ages, less clearly so "
+            "without the trials in heart failure and dialysis. 5 mg takes off about 1.29 "
+            "mmol/L from a level of 3.3 (39.1%), which makes 0.89."
         ),
+        sources=["https://pmc.ncbi.nlm.nih.gov/articles/PMC6429627/"],
     )
 )
 
@@ -2172,10 +2179,8 @@ OMEGA3_AF_RR_OVER_1G = _lognormal_ratio_from_ci(1.49, 1.04, 2.15)
 # Each omega-3 item carries its own dose band's full relative risk against no
 # omega-3: <=1 g/d for omega3_clo, >1 g/d for omega3_epa_2g. A stack holding
 # both is in the >1 g/d band, so it is charged that band once, not the sum: the
-# harms share ``dose_band_group``, and the stack covers the lower band's charge
-# (``stack_interactions.shared_dose_bands``). If the lower dose goes on after the
-# higher one stops, only the share for the years together is covered. That share is
-# worked out at the mean relative risks.
+# harms share ``dose_band_group``, and the stack counts the higher band's charge alone
+# (``intervention.shared_part_holders``). Both have to be taken for the same years.
 OMEGA3_AF_DOSE_BAND_GROUP = "omega3_atrial_fibrillation"
 
 # Baseline incidence: Kjerpeseth et al. 2021, Heart 107:201 (PMID 32820014),
@@ -2208,20 +2213,21 @@ OMEGA3_AF_SOURCES = (
 )
 
 
-# Deaths with omega-3 capsules, against none: 0.97 (0.93 to 1.02) in 24 pooled trials, of
-# people with and without heart disease (Khan 2021, PMID 34505026). Cochrane found no
-# effect of the dose or of heart disease (Abdelhamid 2020, PMID 32114706). So both
+# Deaths with omega-3 capsules, against none or a lower dose: 0.97 (0.93 to 1.02) in 24
+# pooled trials, of people with and without heart disease (Khan 2021, PMID 34505026).
+# Cochrane found no difference by dose or heart disease (Abdelhamid 2020, PMID 32114706). So both
 # products have this one effect, with one prior (``confounding.SAME_EFFECT_AS``), and a
 # stack with both counts it once.
 OMEGA3_DEATHS: Dict[str, Any] = {
     "hr_observed": 0.97,
-    "log_sd": 0.024,
+    "log_sd": 0.0236,
     "deaths_study": "khan2021_omega3_mortality",
     "deaths_group": "omega3_deaths",
 }
 OMEGA3_DEATHS_NOTE = (
     "Its rate ratio for death is that of 24 pooled trials with 140,983 people, 0.97 (0.93 "
-    "to 1.02), against no omega-3. The authors call the certainty low. One of the trials, "
+    "to 1.02), against no omega-3 or a lower dose. They ran for a year or more. The authors call the "
+    "certainty low. One of the trials, "
     "VITAL, in adults at usual risk, found 1.02 (0.90 to 1.15) at 1 g a day. A higher dose "
     "hasn't been shown to prevent more deaths."
 )
@@ -2275,10 +2281,11 @@ _add(
         "vitamin_d_2000",
         "Vitamin D 2000 IU",
         "supplement_current",
-        # Deaths in 80 pooled trials, VITAL and D-Health among them: 0.95 (0.91 to 0.99).
-        hr_observed=0.95,
-        log_sd=0.021,
-        deaths_study="ruizgarcia2023_vitamin_d_mortality",
+        # Deaths in 15 pooled trials, WHI, VITAL and D-Health among them: 0.96 (0.92 to
+        # 1.00).
+        hr_observed=0.96,
+        log_sd=0.0213,
+        deaths_study="mirza2024_vitamin_d_mortality",
         study_of_others=(
             "The effect may depend on a person's blood level of vitamin D. The pool didn't "
             "compare its trials by it, and the model means an adult whose level nobody has "
@@ -2293,13 +2300,19 @@ _add(
         interaction_tags=["vitamin_d"],
         interaction_rules=[DUPLICATE_VITAMIN_D_RULE],
         notes=(
-            "Its odds ratio for death is that of 80 pooled trials, 0.95 (0.91 to 0.99). "
-            "Only a share of it counts, drawn evenly from 0 to 1, because the effect may "
+            "Its risk ratio for death is that of 15 pooled trials, 0.96 (0.92 to 1.00). "
+            "They ran for a year or more and looked at heart disease too. The largest, WHI, "
+            "gave calcium as well. Only a share of the ratio counts, drawn evenly from 0 to "
+            "1, because the effect may "
             "depend on a person's blood level: another review found 0.95 (0.90 to 1.01) in "
             "trials of people below 50 nmol/L (20 ng/mL) and 1.04 (0.97 to 1.12) above. Two "
             "large trials inside the pool found 0.99 (0.87 to 1.12, VITAL, at this dose) and "
             "1.04 (0.93 to 1.18, D-Health)."
         ),
+        sources=[
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC11543226/",
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC6689821/",
+        ],
     )
 )
 _add(
@@ -3604,6 +3617,20 @@ if missing_public_policy_items:
         "public_policy_items.json references unknown catalog ids: "
         f"{missing_public_policy_items}"
     )
+
+
+def check_shared_parts(catalog: Mapping[str, CatalogEntry]) -> None:
+    """Stop if items that share an exposure or an effect on deaths have other years."""
+    shared_part_holders(
+        part
+        for entry in catalog.values()
+        for part in shared_parts(
+            entry.id, entry.harm_effects, entry.deaths_group, entry.taken_years
+        )
+    )
+
+
+check_shared_parts(CATALOG)
 
 
 # =============================================================================

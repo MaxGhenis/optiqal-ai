@@ -204,7 +204,9 @@ def annual_death_rates(
     dividing to recover the share can change the last bit, and the share also matters in
     years with a zero rate.
     """
-    last_age = LAST_SIMULATION_AGE if last_age is None else last_age
+    if last_age is None:
+        # Read here and not as the default, which Python would fix once and for all.
+        last_age = LAST_SIMULATION_AGE
     ages = np.arange(age, last_age + 1)
     table = np.array([get_mortality_rate(int(a), sex) for a in ages])
     relative, average = 1.0, None

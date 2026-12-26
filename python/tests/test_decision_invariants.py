@@ -242,6 +242,17 @@ def test_drop_is_negated_add_for_vitamin_d_regression():
     assert drop["verdict"] != "DO IT"
     _assert_drop_negates_add(add, drop)
 
+    # And with today's ratio, of which only a share counts.
+    decisions = [Decision(kind, entry.id, "same label") for kind in ("add", "drop")]
+    today = evaluate_decisions(decisions, _config())
+    today_add, today_drop = (
+        next(row for row in today if row["decision_type"] == kind)
+        for kind in ("add", "drop")
+    )
+    assert 0 < today_add["mort_qaly"] < add["mort_qaly"] / 2
+    assert today_drop["mort_qaly"] == -today_add["mort_qaly"]
+    _assert_drop_negates_add(today_add, today_drop)
+
 
 @pytest.mark.parametrize("age", [18, 40, 85])
 @pytest.mark.parametrize("sex", ["male", "female"])

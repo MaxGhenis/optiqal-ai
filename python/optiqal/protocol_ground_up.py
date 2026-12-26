@@ -923,8 +923,8 @@ def vitamin_d_personalization(labs: Mapping[str, Any]) -> str:
     level = labs.get("Vitamin D")
     if level is None:
         return (
-            "No 25(OH)D level is on record. So the item keeps the ratio of deaths of 80 "
-            "pooled trials, 0.95 (0.91 to 0.99), and only a share of it counts, drawn evenly "
+            "No 25(OH)D level is on record. So the item keeps the ratio of deaths of 15 "
+            "pooled trials, 0.96 (0.92 to 1.00), and only a share of it counts, drawn evenly "
             "from 0 to 1, because the effect may depend on the level. With a measured "
             "level, the estimate goes by that."
         )
@@ -1951,23 +1951,28 @@ def rank_preserving_latent_draws(
     return reordered
 
 
-def in_latent_order_beside_risk_factors(item_id: str, draws: QalyDraws) -> QalyDraws:
-    """The draws of a cholesterol or blood-pressure item, paired with the other items'.
+def in_latent_order_beside_shared_parts(item_id: str, draws: QalyDraws) -> QalyDraws:
+    """The draws of an item that shares parts with others, paired with the other items'.
 
-    What it gains through LDL or pressure stays in the order of its simulations, because
-    the items share the slopes there. The item's score orders the rest, as it orders all
-    of any other item. One order moves every other part, so a harm stays the size it was
-    drawn with. The estimate itself is made of these draws, and nothing orders them again.
+    A shared part keeps the order of its simulations, whoever takes the item and whatever
+    is taken with it: what a gain through LDL or pressure, an effect on deaths or a dose
+    band is in a simulation goes by its own random numbers, and not by the item. The
+    item's score orders the rest, as it orders all of any other item. One order moves
+    everything in the rest, so a harm stays the size it was drawn with. The estimate
+    itself is made of these draws, and nothing orders them again.
     """
-    others = draws.without_risk_factors()
-    simulation = np.empty(len(others.rest), dtype=int)
+    own = draws.own()
+    simulation = np.empty(len(own.rest), dtype=int)
     simulation[np.argsort(latent_protocol_item_score(item_id), kind="mergesort")] = (
-        np.argsort(others.net(), kind="mergesort")
+        np.argsort(own.net(), kind="mergesort")
     )
-    return replace(
-        others.each(lambda part: part[simulation]),
-        risk_factor_gain=draws.risk_factor_gain,
-    )
+    own = own.each(lambda part: part[simulation])
+    return replace(draws, rest=own.rest, starting_charge=own.starting_charge)
+
+
+def _is_in_order(estimate: Mapping[str, Any]) -> bool:
+    """Whether the estimate's draws were paired when it was made. No mode changes that."""
+    return "_qaly_draws" in estimate and estimate["_qaly_draws"].has_shared_parts
 
 
 def latent_protocol_item_draws(
@@ -1975,26 +1980,16 @@ def latent_protocol_item_draws(
     estimate: dict[str, Any],
     *,
     legacy_entry: CatalogEntry | None = None,
-    covered_shares: Mapping[str, float] | None = None,
 ) -> np.ndarray:
     """Pair draws, keeping the restored legacy tag ordering in its own cache.
 
-    ``covered_shares`` is what the rest of the stack covers of the parts that the item
-    shares. The item is then paired by the draws that are left. Kept draws can't be
-    changed, and are used again only for the draws and the order they were made from.
-
-    An item with ``risk_factors`` was put in its order when it was estimated
-    (``in_latent_order_beside_risk_factors``). That one order holds in either mode.
+    Kept draws can't be changed, and are used again only for the draws and the order they
+    were made from. An item that shares parts with others was put in its order when it was
+    estimated (``in_latent_order_beside_shared_parts``). That one order holds in either
+    mode.
     """
-    if estimate.get("risk_factors"):
-        if covered_shares:
-            return estimate["_qaly_draws"].net(covered_shares)
+    if _is_in_order(estimate):
         return estimate["_total_draws"].view()
-    if covered_shares:
-        return rank_preserving_latent_draws(
-            estimate["_qaly_draws"].net(covered_shares),
-            latent_protocol_item_score(item_id, entry=legacy_entry),
-        )
     # Synthetic callers may supply already-paired arrays without standalone
     # draws. Preserve their existing contract in either overlap mode.
     if "_total_draws" not in estimate and "_latent_total_draws" in estimate:
@@ -2027,18 +2022,15 @@ def item_draws_in_state(
     estimate: dict[str, Any],
     *,
     legacy_entry: CatalogEntry | None = None,
-    covered_shares: Mapping[str, float] | None = None,
 ) -> np.ndarray:
     """What an item brings to a state by itself.
 
-    Its part through LDL or blood pressure isn't in that. A state counts that part once
-    for all its items (``ProtocolInteractionEvaluator.shared_draws``).
+    The parts that it shares with others aren't in that. A state counts those once for all
+    its items (``ProtocolInteractionEvaluator.shared_draws``).
     """
-    if estimate.get("risk_factors"):
-        return estimate["_qaly_draws"].without_risk_factors().net(covered_shares)
-    return latent_protocol_item_draws(
-        item_id, estimate, legacy_entry=legacy_entry, covered_shares=covered_shares
-    )
+    if _is_in_order(estimate):
+        return estimate["_qaly_draws"].own().net()
+    return latent_protocol_item_draws(item_id, estimate, legacy_entry=legacy_entry)
 
 
 def _listed_protocol_entries(path: Path) -> dict[str, dict[str, Any]]:
@@ -5679,7 +5671,8 @@ def simulate_structured_qaly(
         active_interaction_tags=active_interaction_tags,
         active_years=resolved.qol_years,
         random_state=(
-            # Items that share one effect on deaths have the same draws of it.
+            # Items that share one effect on deaths have the same draws of it. Their dose
+            # bands go by the same random numbers too: a high risk in one is one in all.
             stable_random_seed(catalog_entry.deaths_group or item_id, "structured_qaly")
             if plan is None
             else RISK_FACTOR_SEED
@@ -6060,10 +6053,9 @@ def estimate_item(
             )
         # As a stack works it out, so that it is the same number in both.
         member = Member(item["id"], plan.effect, resolved.qol_years)
-        qaly_draws = in_latent_order_beside_risk_factors(
-            item["id"],
-            replace(qaly_draws, risk_factor_gain=risk_draws([member], setting)),
-        )
+        qaly_draws = replace(qaly_draws, risk_factor_gain=risk_draws([member], setting))
+    if qaly_draws.has_shared_parts:
+        qaly_draws = in_latent_order_beside_shared_parts(item["id"], qaly_draws)
     total_draws = qaly_draws.net()
     total_qaly = float(np.mean(total_draws))
     p_benefit = float(np.mean(total_draws > 0))
@@ -6373,7 +6365,6 @@ def evaluate_protocol_state(
         QALY_DISCOUNT_RATE,
         context.overlap_mode,
     )
-    covered_shares = interactions.covered_shares(sorted_ids)
     draws = np.zeros(N_SIMULATIONS)
     additive_qaly = 0.0
     uncharged_start_qaly = 0.0
@@ -6383,7 +6374,6 @@ def evaluate_protocol_state(
             item_id,
             estimate,
             legacy_entry=interactions.legacy_entry(item_id),
-            covered_shares=covered_shares.get(item_id),
         )
         additive_qaly += float(
             estimate.get("_standalone_total_qaly", estimate["total_qaly"])

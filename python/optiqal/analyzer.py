@@ -60,7 +60,7 @@ from .sleep import (
 from .stack_interactions import (
     HarmQaly,
     build_stack_interaction_penalty_fn,
-    stack_deaths_qaly,
+    shared_parts_qaly,
     stack_harm_qaly,
 )
 
@@ -327,8 +327,7 @@ def _decision_verdict(net_value: float) -> str:
 
 
 # From an item's id and its own draws, the changes it makes to a known stack: to its
-# harms (``stack_harm_qaly``), and to the deaths that its items share an effect on
-# (``stack_deaths_qaly``).
+# harms (``stack_harm_qaly``), and to the deaths that its items share an effect on.
 StackChangeFn = Callable[[str, QalyDraws], Tuple[HarmQaly, HarmQaly]]
 
 
@@ -344,7 +343,7 @@ def _join_stack(
     ``stack_harm`` takes the place of the item's own dose-band charges, and
     ``stack_deaths`` that of an effect on deaths that it shares.
     """
-    draws = qaly_draws.without_shared_parts() + stack_harm + stack_deaths
+    draws = qaly_draws.own().net() + stack_harm + stack_deaths
     fields = total_qaly_fields(draws)
     total_qaly, total_cost = fields["total_qaly"], row["total_cost"]
     priced = total_qaly > 0 and row["effective_annual_cost"] > 0
@@ -548,6 +547,66 @@ def evaluate_decisions(
     return results
 
 
+def stack_search_inputs(
+    rows: List[dict],
+    entries: Mapping[str, CatalogEntry],
+    config: AnalysisConfig,
+    current_ids: Collection[str],
+) -> Dict[str, Any]:
+    """What a search needs to value any set of these items (``combination``).
+
+    Hazard-aware stacking: mortality combines multiplicatively (one joint integration),
+    non-mortality (QoL/harm) QALYs add across items. Each item's effective HR is inverted
+    from its own sim mort_qaly so a single-item stack reproduces the sim exactly (the raw
+    posterior HR does NOT, due to Jensen over the HR/quality draws). A mortality loss maps
+    to HR 1.0, so it adds. What the current stack holds, the person has started already.
+    """
+    person = {
+        "discount_rate": config.qaly_discount_rate,
+        "baseline_hazard_multiplier": config.sleep_baseline_hazard_multiplier,
+    }
+    single_qalys = {r["id"]: qaly_in_stack(r, current_ids) for r in rows}
+    return {
+        "single_qalys": single_qalys,
+        "item_mortality_hrs": {
+            r["id"]: effective_hr_for_mortality_qaly(
+                config.profile, r["mort_qaly"], **person
+            )
+            for r in rows
+        },
+        # The penalty charges each interaction rule once, for the whole stack, so an
+        # item's own share of a rule is left out.
+        "item_qol_qalys": {
+            r["id"]: single_qalys[r["id"]]
+            - max(r["mort_qaly"], 0.0)
+            - r["interaction_harm_qaly"]
+            for r in rows
+        },
+        "mortality_qaly_fn": lambda combined_hr: mortality_qaly_for_combined_hr(
+            config.profile, combined_hr, **person
+        ),
+        "mortality_groups": {
+            r["id"]: group for r in rows for group in r["shared_deaths_qaly"]
+        },
+        "stack_interaction_penalty_fn": build_stack_interaction_penalty_fn(
+            catalog_entries=entries,
+            profile=config.profile,
+            qaly_discount_rate=config.qaly_discount_rate,
+            extra_tags=config.active_interaction_tags,
+            item_shared_parts=_shared_parts(rows),
+            item_qalys={r["id"]: r["benefit_qaly"] for r in rows},
+            benefit_tag_multipliers=config.sleep_overlap_multipliers,
+        ),
+    }
+
+
+def _shared_parts(rows: List[dict]) -> Dict[str, Dict[str, float]]:
+    """By item and group, the mean of each part that the item may share."""
+    return {
+        r["id"]: {**r["dose_band_harm_qaly"], **r["shared_deaths_qaly"]} for r in rows
+    }
+
+
 def analyze(
     config: AnalysisConfig,
     current_stack: Optional[List[str]] = None,
@@ -684,31 +743,13 @@ def analyze(
             return purchase_cost(item_ids, item_results_by_id, "effective_annual_cost")
 
     # 2. Build greedy portfolio
-    # What the current stack holds, the person has started already.
-    single_qalys = {r["id"]: qaly_in_stack(r, baseline_stack) for r in item_results}
     annual_costs = {r["id"]: r["effective_annual_cost"] for r in item_results}
-    # Hazard-aware stacking: mortality combines multiplicatively (one joint
-    # integration), non-mortality (QoL/harm) QALYs add across items. Each item's
-    # effective HR is inverted from its own sim mort_qaly so a single-item stack
-    # reproduces the sim exactly (the raw posterior HR does NOT, due to Jensen
-    # over the HR/quality draws).
-    item_mortality_hrs = {
-        r["id"]: effective_hr_for_mortality_qaly(
-            config.profile,
-            r["mort_qaly"],
-            discount_rate=config.qaly_discount_rate,
-            baseline_hazard_multiplier=config.sleep_baseline_hazard_multiplier,
-        )
-        for r in item_results
-    }
-    # A mortality loss maps to HR 1.0 above, so it adds here. ``penalty_fn`` charges
-    # each interaction rule once, for the whole stack, so an item's own share of
-    # a rule is left out.
-    item_qol_qalys = {
-        r["id"]: single_qalys[r["id"]]
-        - max(r["mort_qaly"], 0.0)
-        - r["interaction_harm_qaly"]
-        for r in item_results
+    searched = stack_search_inputs(item_results, all_entries, config, baseline_stack)
+    penalty_fn = searched["stack_interaction_penalty_fn"]
+    item_qol_qalys = searched["item_qol_qalys"]
+    shared_losses = {
+        item_id: {group: min(part, 0.0) for group, part in parts.items()}
+        for item_id, parts in _shared_parts(item_results).items()
     }
     # An item's losses, without the harms that ``_shared_harm_qaly`` charges.
     item_loss_qalys = {
@@ -716,41 +757,15 @@ def analyze(
             r["benefit_qaly"]
             - max(r["mort_qaly"], 0.0)
             - item_qol_qalys[r["id"]]
-            + sum(r["dose_band_harm_qaly"].values()),
+            + sum(shared_losses[r["id"]].values()),
             0.0,
         )
         for r in item_results
     }
 
-    def _stack_mortality_qaly(combined_hr: float) -> float:
-        return mortality_qaly_for_combined_hr(
-            config.profile,
-            combined_hr,
-            discount_rate=config.qaly_discount_rate,
-            baseline_hazard_multiplier=config.sleep_baseline_hazard_multiplier,
-        )
-
-    dose_band_means = {r["id"]: r["dose_band_harm_qaly"] for r in item_results}
-    shared_deaths_means = {r["id"]: r["shared_deaths_qaly"] for r in item_results}
-    mortality_groups = {
-        item_id: group
-        for item_id, shared in shared_deaths_means.items()
-        for group in shared
-    }
-    penalty_fn = build_stack_interaction_penalty_fn(
-        catalog_entries=all_entries,
-        profile=config.profile,
-        qaly_discount_rate=config.qaly_discount_rate,
-        extra_tags=config.active_interaction_tags,
-        item_dose_band_harms=dose_band_means,
-        item_shared_deaths=shared_deaths_means,
-        item_qalys={r["id"]: r["benefit_qaly"] for r in item_results},
-        benefit_tag_multipliers=config.sleep_overlap_multipliers,
-    )
-
     def _shared_harm_qaly(
         item_ids: List[str],
-        dose_band_harms: Mapping[str, Mapping[str, HarmQaly]],
+        shared: Mapping[str, Mapping[str, HarmQaly]],
         n_rule_draws: Optional[int] = None,
     ) -> HarmQaly:
         """The harms the stack bears once, by draw if the charges or rules are."""
@@ -760,19 +775,21 @@ def analyze(
             config.profile,
             qaly_discount_rate=config.qaly_discount_rate,
             extra_tags=config.active_interaction_tags,
-            item_dose_band_harms=dose_band_harms,
+            item_shared_parts=shared,
             n_rule_draws=n_rule_draws,
         )
 
     def _stack_loss_qaly(item_ids: List[str]) -> float:
         """QALYs the harms of these items take away together."""
         own = sum(item_loss_qalys[item_id] for item_id in item_ids)
-        return own - float(_shared_harm_qaly(item_ids, dose_band_means))
+        return own - float(_shared_harm_qaly(item_ids, shared_losses))
 
     def stack_qaly(item_ids: List[str]) -> float:
-        combined_hr = stack_mortality_hr(item_ids, item_mortality_hrs, mortality_groups)
+        combined_hr = stack_mortality_hr(
+            item_ids, searched["item_mortality_hrs"], searched["mortality_groups"]
+        )
         raw_qaly = (
-            _stack_mortality_qaly(combined_hr)
+            searched["mortality_qaly_fn"](combined_hr)
             + sum(item_qol_qalys[item_id] for item_id in item_ids)
             + float(penalty_fn(item_ids))
         )
@@ -789,19 +806,14 @@ def analyze(
     baseline_total_qaly = stack_qaly(baseline_stack)
 
     portfolio = find_optimal_portfolio_with_costs(
-        single_qalys=single_qalys,
+        **searched,
         annual_costs=annual_costs,
         wtp=config.wtp,
         horizon_years=config.horizon_years,
         preselected=baseline_stack,
-        stack_interaction_penalty_fn=penalty_fn,
         marginal_cost_value_fn=marginal_cost_value_fn,
         total_annual_cost_fn=total_annual_cost_fn,
         portfolio_qaly_ceiling=config.portfolio_qaly_ceiling,
-        item_mortality_hrs=item_mortality_hrs,
-        item_qol_qalys=item_qol_qalys,
-        mortality_qaly_fn=_stack_mortality_qaly,
-        mortality_groups=mortality_groups,
         exclusive_groups=exclusive_groups,
         stack_loss_fn=_stack_loss_qaly,
         products={
@@ -830,13 +842,10 @@ def analyze(
         stack_draws = {
             item_id: (
                 _simulate_entry(entries[item_id], config)[1]
-                if dose_band_means[item_id] or shared_deaths_means[item_id]
+                if shared_losses[item_id]
                 else QalyDraws(np.zeros(config.n_simulations))
             )
             for item_id in baseline_stack
-        }
-        taken_years = {
-            item_id: entry.taken_years for item_id, entry in all_entries.items()
         }
 
         def _others(item_id: str) -> List[str]:
@@ -853,7 +862,7 @@ def analyze(
             with_item, without = (
                 (
                     _shared_harm_qaly(ids, charges, config.n_simulations),
-                    stack_deaths_qaly(ids, deaths, taken_years),
+                    shared_parts_qaly(ids, all_entries, deaths),
                 )
                 for ids in (others + [item_id], others)
             )
