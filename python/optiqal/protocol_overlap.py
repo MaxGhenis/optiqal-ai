@@ -20,11 +20,9 @@ from .profile import Profile, get_baseline_mortality_multiplier
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 from .sleep_overlap import SleepOverlapEvaluator
 from .stack_interactions import (
-    covered_deaths_shares,
-    covered_dose_shares,
+    counted_parts,
     expected_stack_interaction_qaly,
     guessed_rule_spread,
-    stack_exposure,
 )
 
 OverlapMode = Literal["component", "legacy_rank_retention"]
@@ -43,6 +41,10 @@ class ProtocolInteractionEvaluator:
     pressure. The value of all such items' combined change counts once, in place of that
     part of each item's own draws (``QalyDraws.risk_factor_gain``). The overlap pools get
     only what the item gains in other ways.
+
+    An exposure or an effect on deaths that several items share counts once too, in the
+    order of its own simulations (``QalyDraws.shared``). So it's the same in each
+    simulation whichever of them is in the state.
     """
 
     def __init__(
@@ -78,32 +80,24 @@ class ProtocolInteractionEvaluator:
             for item_id, entry in CATALOG.items()
             if any(harm.dose_band_group is not None for harm in entry.harm_effects)
         )
-        self._sharing_ids = dose_band_ids.union(
-            item_id for item_id, entry in CATALOG.items() if entry.deaths_group
-        )
         catalog = dict(CATALOG)
         for item_id in dose_band_ids:
             entry = catalog[item_id]
             catalog[item_id] = replace(
                 entry, harm_effects=tuple(deepcopy(entry.harm_effects))
             )
-        self.dose_band_harms = {
-            item_id: {
-                group: float(np.mean(charge))
-                for group, charge in estimate["_qaly_draws"].dose_band_charges.items()
-            }
+        # What each item shares, as draws and as means. A state stops at an item without
+        # draws that shares something with another one.
+        self._shared = {
+            item_id: estimate["_qaly_draws"].shared
             for item_id, estimate in estimates_by_id.items()
             if "_qaly_draws" in estimate
         }
-        self.shared_deaths = {
-            item_id: {
-                group: float(np.mean(deaths))
-                for group, deaths in estimate["_qaly_draws"].shared_deaths.items()
-            }
-            for item_id, estimate in estimates_by_id.items()
-            if "_qaly_draws" in estimate
+        self._shared_means = {
+            item_id: {group: float(np.mean(part)) for group, part in parts.items()}
+            for item_id, parts in self._shared.items()
         }
-        self._covered: dict[tuple[str, ...], Mapping[str, Mapping[str, float]]] = {}
+        self._counted: dict[tuple[str, ...], Mapping[str, str]] = {}
         self._risk_members, self._risk_setting = self._read_risk_factors(
             estimates_by_id
         )
@@ -257,49 +251,32 @@ class ProtocolInteractionEvaluator:
             return 0.0
         return self.risk_factor_qaly(ids) - sum(self.risk_factor_qaly([i]) for i in ids)
 
-    def covered_shares(self, item_ids: list[str]) -> Mapping[str, Mapping[str, float]]:
-        """By item and group, the share of a dose band's harm or of an effect on deaths
-        that the rest of the state brings.
+    def counted_parts(self, item_ids: Iterable[str]) -> Mapping[str, str]:
+        """By group, the item whose part this state counts (``counted_parts``).
 
         Read-only, and worked out once for each set of items that share something.
         """
-        sharing = tuple(sorted(self._sharing_ids.intersection(item_ids)))
-        if sharing not in self._covered:
-            harms = covered_dose_shares(
-                list(sharing),
-                self._catalog,
-                self._profile,
-                *stack_exposure(self._profile, self._discount_rate),
-                item_active_years=self._active_years,
+        sharing = tuple(sorted({i for i in item_ids if self._shared.get(i)}))
+        if sharing not in self._counted:
+            self._counted[sharing] = MappingProxyType(
+                counted_parts(
+                    sharing, self._catalog, self._shared_means, self._active_years
+                )
             )
-            deaths = covered_deaths_shares(
-                list(sharing), self._catalog, self._active_years
-            )
-            self._covered[sharing] = MappingProxyType(
-                {
-                    item_id: MappingProxyType(
-                        {**harms.get(item_id, {}), **deaths.get(item_id, {})}
-                    )
-                    for item_id in sharing
-                    if item_id in harms or item_id in deaths
-                }
-            )
-        return self._covered[sharing]
+        return self._counted[sharing]
 
     def shared_qaly(self, item_ids: list[str]) -> float:
         """The stack's rules and overlap pools, on average.
 
-        It is for items whose draws leave out what the stack covers of the parts they
-        share, and what it counts once through LDL and blood pressure. The latter isn't
-        in it.
+        What the items share isn't in it, nor what they do through LDL and blood pressure.
         """
         return self._rules_and_pools(item_ids, details=False, added_up_whole=False)[0]
 
     def shared_draws(self, item_ids: list[str], n_draws: int) -> np.ndarray:
         """What a state adds to the draws that its items bring by themselves.
 
-        That is ``shared_qaly``, the spread of its rules that are guesses, and
-        ``risk_factor_draws``, simulation by simulation.
+        That is ``shared_qaly``, the spread of its rules that are guesses, each part that
+        items share, and ``risk_factor_draws``, simulation by simulation.
         """
         spread = guessed_rule_spread(
             item_ids,
@@ -310,20 +287,19 @@ class ProtocolInteractionEvaluator:
             item_active_years=self._active_years,
         )
         shared = np.full(n_draws, self.shared_qaly(item_ids)) + spread
+        for group, item_id in sorted(self.counted_parts(item_ids).items()):
+            shared = shared + self._shared[item_id][group]
         risk_factors = self.risk_factor_draws(item_ids)
         return shared if risk_factors is None else shared + risk_factors
 
     def charged_qaly(self, item_ids: list[str]) -> float:
-        """The average of ``shared_draws`` and of what items share, each counted once."""
-        covered = self.covered_shares(item_ids)
+        """The average of ``shared_draws``."""
         return (
             self.shared_qaly(item_ids)
             + self.risk_factor_qaly(item_ids)
             + sum(
-                (1.0 - covered.get(item_id, {}).get(group, 0.0)) * part
-                for item_id in item_ids
-                for parts in (self.dose_band_harms, self.shared_deaths)
-                for group, part in parts.get(item_id, {}).items()
+                self._shared_means[item_id][group]
+                for group, item_id in sorted(self.counted_parts(item_ids).items())
             )
         )
 
@@ -332,8 +308,7 @@ class ProtocolInteractionEvaluator:
     ) -> tuple[float, list[dict]]:
         """What the items' own values, added up, count wrongly, and the details.
 
-        ``added_up_whole=False`` is for items whose draws leave out what the rest of the
-        state brings already.
+        ``added_up_whole=False`` is for items whose draws leave out what they share.
         """
         value, rows = expected_stack_interaction_qaly(
             item_ids=item_ids,
@@ -342,10 +317,8 @@ class ProtocolInteractionEvaluator:
             qaly_discount_rate=self._discount_rate,
             item_active_years=self._active_years,
             item_qalys=self.item_qalys,
-            item_dose_band_harms=self.dose_band_harms,
-            refund_dose_bands=added_up_whole,
-            item_shared_deaths=self.shared_deaths,
-            take_off_shared_deaths=added_up_whole,
+            item_shared_parts=self._shared_means,
+            counted_twice="all" if added_up_whole else "nothing",
         )
         if self.sleep is not None:
             if details:

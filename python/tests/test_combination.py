@@ -319,15 +319,13 @@ class TestPortfolioQalyCeiling:
         assert harmed.overlap_adjustments == {}
         assert combined(0.8, 1.21).combined_hr == pytest.approx(0.8 * 1.21)
         assert combined(0.8, 1.0).combined_hr == pytest.approx(0.8)
-        # Between two gains, the second one shrinks.
-        second = 0.8 if fish_oil_first else 0.9
-        assert combined(0.8, 0.9).combined_hr == pytest.approx(
-            0.8 * 0.9 * second ** (overlap - 1.0)
-        )
+        # Between two gains, the weaker one shrinks, whichever comes first.
+        assert combined(0.8, 0.9).combined_hr == pytest.approx(0.8 * 0.9**overlap)
+        assert combined(0.9, 0.8).combined_hr == pytest.approx(0.8 * 0.9**overlap)
 
     @pytest.mark.parametrize("apply_overlap", [True, False])
     def test_a_simulated_stack_counts_a_shared_gain_once(self, apply_overlap):
-        """The second of two that overlap counts for its share, as if it were weaker."""
+        """The weaker of two that overlap counts for its share, in any order."""
         walking, exercise = "walking_30min_daily", "daily_exercise_moderate"
         kept = get_overlap_factor(walking, exercise) if apply_overlap else 1.0
 
@@ -337,9 +335,14 @@ class TestPortfolioQalyCeiling:
                 pair, _profile(), n_simulations=50, random_state=1, **settings
             ).mean
 
-        assert qaly(
-            (walking, exercise), (0.9, 0.8), apply_overlap=apply_overlap
-        ) == pytest.approx(qaly(("a", "b"), (0.9, 0.8**kept)))
+        expected = qaly(("a", "b"), (0.9**kept, 0.8))
+        for ids, ratios in (
+            ((walking, exercise), (0.9, 0.8)),
+            ((exercise, walking), (0.8, 0.9)),
+        ):
+            assert qaly(ids, ratios, apply_overlap=apply_overlap) == pytest.approx(
+                expected
+            )
 
     def test_ceiling_marginal_value_declines(self):
         """Each added item contributes less QALY under saturation."""
@@ -567,7 +570,11 @@ class TestEveryMemberKeepsItsOwnPrior:
         )
         log_hrs = {"a": np.log(0.8), "b": np.log(0.6)}
         first, second, both = (
-            np.log(_StackHazard(members, log_hrs).sample(500, np.random.default_rng(3)))
+            np.log(
+                _StackHazard(members, [(None, log_hrs)]).sample(
+                    500, np.random.default_rng(3)
+                )
+            )
             for members in ([low], [high], [high, low])
         )
         assert (np.argsort(first) == np.argsort(second)).all()

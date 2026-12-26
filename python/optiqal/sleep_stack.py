@@ -236,7 +236,7 @@ class SleepStackEvaluator:
             context.overlap_mode,
         )
         self.estimates_by_id = dict(estimates_by_id)
-        # Without the part through LDL and blood pressure, which counts once per state.
+        # Without the parts that items share, which a state counts once.
         self.draws = {item_id: self._item_draws(item_id) for item_id in all_ids}
         self.cost = {
             item_id: float(
@@ -246,10 +246,9 @@ class SleepStackEvaluator:
             )
             for item_id in all_ids
         }
-        # Averages without the parts that items share, which depend on the state.
-        self.base_mean = sum(self._rest_mean(item_id) for item_id in self.base_ids)
+        self.base_mean = sum(self._own_mean(item_id) for item_id in self.base_ids)
         self.base_cost = sum(self.cost[item_id] for item_id in self.base_ids)
-        self.universe_mean = {i: self._rest_mean(i) for i in self.universe_ids}
+        self.universe_mean = {i: self._own_mean(i) for i in self.universe_ids}
         # An overridden cost is the whole cost, so its product is not added.
         priced = {i: estimates_by_id[i] for i in all_ids if i not in overrides}
         self.base_products = shared_product_costs(
@@ -262,25 +261,15 @@ class SleepStackEvaluator:
             for i in self.universe_ids
         }
 
-    def _item_draws(
-        self, item_id: str, covered_shares: Mapping[str, float] | None = None
-    ) -> np.ndarray:
+    def _item_draws(self, item_id: str) -> np.ndarray:
         return pgu.item_draws_in_state(
             item_id,
             self.estimates_by_id[item_id],
             legacy_entry=self.interactions.legacy_entry(item_id),
-            covered_shares=covered_shares,
         )
 
-    def _rest_mean(self, item_id: str) -> float:
-        qaly_draws = self.estimates_by_id[item_id].get("_qaly_draws")
-        return float(
-            np.mean(
-                self.draws[item_id]
-                if qaly_draws is None
-                else qaly_draws.without_risk_factors().without_shared_parts()
-            )
-        )
+    def _own_mean(self, item_id: str) -> float:
+        return float(np.mean(self.draws[item_id]))
 
     def _searched_ids(self, subset: Sequence[int]) -> list[str]:
         return list(dict.fromkeys(self.universe_ids[index] for index in subset))
@@ -309,14 +298,9 @@ class SleepStackEvaluator:
 
     def state_draws(self, subset: Sequence[int]) -> np.ndarray:
         ids = self.state_ids(subset)
-        covered_shares = self.interactions.covered_shares(ids)
         draws = np.zeros(pgu.N_SIMULATIONS)
         for item_id in ids:
-            draws += (
-                self._item_draws(item_id, covered_shares[item_id])
-                if item_id in covered_shares
-                else self.draws[item_id]
-            )
+            draws += self.draws[item_id]
         return draws + self.interactions.shared_draws(ids, pgu.N_SIMULATIONS)
 
 

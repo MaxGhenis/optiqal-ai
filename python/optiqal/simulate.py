@@ -59,14 +59,13 @@ MAX_MODELED_AGE = 100
 
 @dataclass(frozen=True)
 class QalyDraws:
-    """An item's QALY draws, with the charges that a stack may leave out kept apart.
+    """An item's QALY draws, with the parts that a stack may leave out kept apart.
 
-    A stack pays for one exposure once, so part of a dose band's charge can be covered
-    by another item. Nor does it count one effect on deaths twice, when two of its items
-    share it (``MortalityEffect.group``). And it isn't charged what only a start brings
-    (``HarmEffect.only_when_starting``) for an item that the person already takes. Such
-    a part is left out here. Adding it and giving it back would leave rounding errors,
-    and those would count as chances of benefit and harm.
+    A stack counts one exposure once, and one effect on deaths, when several of its items
+    share it (``intervention.shared_part_holders``). And it isn't charged what only a
+    start brings (``HarmEffect.only_when_starting``) for an item that the person already
+    takes. Such a part is left out here. Adding it and giving it back would leave rounding
+    errors, and those would count as chances of benefit and harm.
     """
 
     rest: np.ndarray
@@ -88,25 +87,26 @@ class QalyDraws:
         """The draws of a person who already takes the item."""
         return replace(self, starting_charge=None)
 
-    def without_risk_factors(self) -> "QalyDraws":
-        """What the item brings to a stack that counts its risk factors' part itself."""
-        return replace(self, risk_factor_gain=None)
+    @property
+    def shared(self) -> Mapping[str, np.ndarray]:
+        """The parts by group: its dose bands' charges, and an effect on deaths."""
+        return {**self.dose_band_charges, **self.shared_deaths}
 
-    def without_shared_parts(self) -> np.ndarray:
-        """The draws without any dose band's charge or shared effect on deaths."""
-        return replace(self, dose_band_charges={}, shared_deaths={}).net()
+    @property
+    def has_shared_parts(self) -> bool:
+        return bool(self.shared) or self.risk_factor_gain is not None
 
-    def net(self, covered_shares: Optional[Mapping[str, float]] = None) -> np.ndarray:
-        """The draws with the uncovered share (default: all) of each shared part.
+    def own(self) -> "QalyDraws":
+        """What the item brings to a stack beside the parts that a stack counts once."""
+        return QalyDraws(self.rest, starting_charge=self.starting_charge)
 
-        The risk factors' part comes last, as a stack adds it.
-        """
+    def net(self) -> np.ndarray:
+        """All of it. What a stack counts once comes last, as a stack adds it."""
         draws = self.rest.view()
         if self.starting_charge is not None:
             draws = draws + self.starting_charge
-        for parts in (self.dose_band_charges, self.shared_deaths):
-            for group, part in parts.items():
-                draws = draws + (1.0 - (covered_shares or {}).get(group, 0.0)) * part
+        for part in self.shared.values():
+            draws = draws + part
         if self.risk_factor_gain is not None:
             draws = draws + self.risk_factor_gain
         return draws
@@ -651,16 +651,6 @@ def active_years_curve(n_years: int, active_years: Optional[float]) -> np.ndarra
     return curve
 
 
-def _charged_years_curve(
-    n_years: int, charged_years: Optional[tuple[float, Optional[float]]]
-) -> np.ndarray:
-    """The part of each year in which a harm is charged: all of it by default."""
-    if charged_years is None:
-        return np.ones(n_years)
-    start, end = charged_years
-    return active_years_curve(n_years, end) - active_years_curve(n_years, start)
-
-
 def baseline_death_rates(
     age: int,
     sex: str,
@@ -972,7 +962,7 @@ class _SampledHarm:
     max_events: Optional[int]
     only_when_starting: bool = False
     # As on ``HarmEffect``.
-    charged_years: Optional[tuple[float, Optional[float]]] = None
+    charged_years: Optional[float] = None
     # Incident-condition harms: per-draw relative risk and post-onset annual
     # loss, and the baseline incidence at each model year's age, by draw if uncertain.
     relative_risk: Optional[np.ndarray] = None
@@ -1192,7 +1182,7 @@ def _harm_draws_for_policy(
 
     policy_curve = exposure_curve
     for harm in sampled_harms:
-        exposure_curve = policy_curve * _charged_years_curve(
+        exposure_curve = policy_curve * active_years_curve(
             len(policy_curve), harm.charged_years
         )
         if harm.annual_qaly_loss is not None:

@@ -615,7 +615,7 @@ def test_one_item_gives_the_same_draws_in_a_stack_as_alone():
             in_a_stack, draws.risk_factor_gain, rtol=0, atol=1e-14
         )
         # It is all there is to an item without harms.
-        assert not draws.without_risk_factors().net().any()
+        assert not draws.own().net().any()
 
 
 stacks = st.lists(

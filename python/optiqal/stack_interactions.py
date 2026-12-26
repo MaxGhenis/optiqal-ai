@@ -5,29 +5,25 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Dict, Iterable, List, Mapping, Optional, Tuple, Union
+from typing import Dict, Iterable, List, Literal, Mapping, Optional, Tuple, Union
 
 import numpy as np
 
 from .catalog import CatalogEntry
 from .defaults import DEFAULT_QALY_DISCOUNT_RATE, validate_qaly_discount_rate
-from .harm_annotations import (
-    guard_harm_effect,
-    guard_interaction_rule,
-    guess_multipliers,
-)
+from .harm_annotations import guard_interaction_rule, guess_multipliers
 from .intervention import (
-    HarmEffect,
     InteractionRule,
-    covered_deaths,
     rule_active_years,
+    shared_part_holders,
+    shared_parts,
 )
 from .lifecycle import get_mortality_rate
 from .profile import Profile, get_baseline_mortality_multiplier
-from .simulate import expected_event_loss, expected_incident_condition_loss
+from .simulate import expected_event_loss
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 
-# QALYs of a harm, zero or less: a mean, or one value per draw.
+# QALYs, of a harm zero or less: a mean, or one value per draw.
 HarmQaly = Union[float, np.ndarray]
 
 SLEEP_COMPONENT_RETENTION = (1.0, 0.55, 0.30, 0.15)
@@ -122,12 +118,33 @@ def _discounted_exposure_factor(
     )
 
 
+def _years_taken(
+    item_ids: Iterable[str],
+    catalog_entries: Mapping[str, CatalogEntry],
+    item_active_years: Optional[Mapping[str, float]] = None,
+    active_years: Optional[float] = None,
+) -> Dict[str, Optional[float]]:
+    """For how many years each item is taken, or None for life.
+
+    A personal plan gives its own, one by one or for all items. Else they are the
+    catalog's. Everything here that ends with an item asks this.
+    """
+    return {
+        item_id: (item_active_years or {}).get(
+            item_id,
+            getattr(catalog_entries.get(item_id), "taken_years", None)
+            if active_years is None
+            else active_years,
+        )
+        for item_id in item_ids
+    }
+
+
 def _rule_active_years(
     rule: InteractionRule,
     item_ids: List[str],
     catalog_entries: Dict[str, CatalogEntry],
-    item_active_years: Optional[Dict[str, float]],
-    active_years: Optional[float],
+    years: Mapping[str, Optional[float]],
     outside: Mapping[str, int],
 ) -> Optional[float]:
     """How long the items keep a rule set off, or None for life.
@@ -138,7 +155,7 @@ def _rule_active_years(
         rule,
         [
             (
-                (item_active_years or {}).get(item_id, active_years),
+                years[item_id],
                 getattr(catalog_entries.get(item_id), "interaction_tags", []),
             )
             for item_id in item_ids
@@ -229,10 +246,13 @@ def _expected_benefit_overlap_qaly(
     catalog_entries: Dict[str, CatalogEntry],
     item_qalys: Optional[Dict[str, float]] = None,
     exposure_weights: Optional[np.ndarray] = None,
-    item_active_years: Optional[Dict[str, float]] = None,
+    years: Optional[Mapping[str, Optional[float]]] = None,
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
 ) -> Tuple[float, List[dict]]:
-    """Return overlap penalty for positive benefits sharing the same domain."""
+    """Return overlap penalty for positive benefits sharing the same domain.
+
+    Where one of them stops, each year ranks those that are still taken.
+    """
     if not item_qalys:
         return 0.0, []
 
@@ -259,13 +279,13 @@ def _expected_benefit_overlap_qaly(
         )
         time_aware = (
             exposure_weights is not None
-            and item_active_years is not None
-            and all(item_id in item_active_years for item_id, _ in members)
+            and years is not None
+            and any(years[item_id] is not None for item_id, _ in members)
         )
         if time_aware:
             for item_id, penalty, retained in _overlap_by_year(
                 schedule,
-                tuple((*member, item_active_years[member[0]]) for member in members),
+                tuple((*member, years[member[0]]) for member in members),
                 tuple(exposure_weights.tolist()),
                 penalty_multiplier,
             ):
@@ -313,182 +333,56 @@ def _expected_benefit_overlap_qaly(
     return total_penalty, details
 
 
-def _expected_condition_loss(
-    harm: HarmEffect,
-    yearly_excess_risk: np.ndarray,
-    profile: Profile,
-    survival: np.ndarray,
-    discount: np.ndarray,
-) -> float:
-    """Expected loss when the harm's relative risk is ``1 + yearly_excess_risk``."""
-    peak = float(np.max(yearly_excess_risk, initial=0.0))
-    if peak <= 0:
-        return 0.0
-    ages = profile.age + np.arange(len(survival))
-    return float(
-        expected_incident_condition_loss(
-            survival,
-            yearly_excess_risk / peak,
-            discount,
-            harm.baseline_incidence.rates(ages, profile.sex),
-            1.0 + peak,
-            harm.chronic_annual_qaly_loss.mean,
-        )[0]
-    )
-
-
-def _shared_exposure_risk(
-    excess_risks: List[float], active_curves: List[np.ndarray]
-) -> np.ndarray:
-    """Yearly excess risk of one exposure held at its members' highest band.
-
-    A year's curve value is the fraction of it a member is active, counted from
-    its start. While several members are active the highest band applies; for
-    the rest of the year, the highest band still running does.
-    """
-    curves = np.asarray(active_curves, dtype=float)
-    # By year, members in the order they stop: each stretch between two stops takes
-    # the highest band among the members that are still active.
-    order = np.argsort(curves, axis=0)
-    stops = np.take_along_axis(curves, order, axis=0)
-    risks = np.asarray(excess_risks, dtype=float)[order]
-    highest_left = np.maximum.accumulate(risks[::-1], axis=0)[::-1]
-    return np.sum(np.diff(stops, axis=0, prepend=0.0) * highest_left, axis=0)
-
-
-@dataclass(frozen=True)
-class DoseBand:
-    """One item's place in a dose-band group that its stack holds several times."""
-
-    group: str
-    item_id: str
-    # Zero to one: how much of the item's harm the higher bands already cover.
-    covered_share: float
-    # The item's whole loss by the calculation behind the share.
-    modeled_loss: float
-
-
-def shared_dose_bands(
-    item_ids: List[str],
-    catalog_entries: Dict[str, CatalogEntry],
-    profile: Profile,
-    survival: np.ndarray,
-    discount: np.ndarray,
-    item_active_years: Optional[Dict[str, float]] = None,
+def counted_parts(
+    item_ids: Iterable[str],
+    catalog_entries: Mapping[str, CatalogEntry],
+    item_shared_parts: Optional[Mapping[str, Mapping[str, HarmQaly]]],
+    item_active_years: Optional[Mapping[str, float]] = None,
     active_years: Optional[float] = None,
-) -> List[DoseBand]:
-    """How much of each item's harm the other dose bands in its stack cover.
+) -> Dict[str, str]:
+    """By group, the item whose part a stack counts (``shared_part_holders``).
 
-    Items sharing a ``dose_band_group`` are one exposure, and its dose band is the
-    highest any active member carries that year. So each member after the highest
-    is covered as far as it adds nothing to the bands above it.
-
-    Judgment: the shares are worked out at mean relative risks and at survival
-    without the items. A mean relative risk of 1 or less has nothing to cover.
+    ``item_shared_parts`` is what each item's own value holds of such parts, by item and
+    group: a dose band's charge, or an effect on deaths. Items that share something with
+    each other all need one, so that none is left out by mistake.
     """
-    groups: Dict[str, List[tuple]] = defaultdict(list)
-    for item_id in dict.fromkeys(item_ids):
-        entry = catalog_entries.get(item_id)
-        for harm in getattr(entry, "harm_effects", None) or []:
-            if harm.dose_band_group is not None:
-                groups[harm.dose_band_group].append(
-                    (item_id, guard_harm_effect(item_id, harm))
-                )
-
-    bands: List[DoseBand] = []
-    for group, members in sorted(groups.items()):
-        if len(members) < 2:
-            continue
-        members.sort(key=lambda member: (-member[1].relative_risk.mean, member[0]))
-        risks = [max(harm.relative_risk.mean - 1.0, 0.0) for _, harm in members]
-        curves = [
-            _active_years_curve(
-                len(survival), (item_active_years or {}).get(item_id, active_years)
-            )
-            for item_id, _ in members
-        ]
-
-        def _loss(harm: HarmEffect, yearly_excess_risk: np.ndarray) -> float:
-            return _expected_condition_loss(
-                harm, yearly_excess_risk, profile, survival, discount
-            )
-
-        stack_loss = 0.0
-        for count, (item_id, harm) in enumerate(members, start=1):
-            own_loss = _loss(harm, risks[count - 1] * curves[count - 1])
-            loss_without, stack_loss = (
-                stack_loss,
-                _loss(harm, _shared_exposure_risk(risks[:count], curves[:count])),
-            )
-            share = 0.0
-            if own_loss > 0:
-                share = float(
-                    np.clip(1.0 - (stack_loss - loss_without) / own_loss, 0.0, 1.0)
-                )
-            # Rounding must not leave a covered harm a trace, or the reverse.
-            if min(share, 1.0 - share) < 1e-9:
-                share = float(round(share))
-            bands.append(DoseBand(group, item_id, share, own_loss))
-    return bands
-
-
-def dose_band_refund_qaly(
-    item_ids: List[str],
-    catalog_entries: Dict[str, CatalogEntry],
-    profile: Profile,
-    survival: np.ndarray,
-    discount: np.ndarray,
-    item_active_years: Optional[Dict[str, float]] = None,
-    active_years: Optional[float] = None,
-    item_dose_band_harms: Optional[Mapping[str, Mapping[str, float]]] = None,
-) -> Tuple[float, List[dict]]:
-    """Expected QALYs to give back when a stack holds several dose bands of one harm.
-
-    Each item's own value charges its band's full harm, so the share the other
-    bands cover (``shared_dose_bands``) comes back.
-
-    ``item_dose_band_harms`` is what each item was charged on average, by item and
-    group: zero or less. An item never gets back more than it paid, so an item that
-    gets something back needs its charge. Without the mapping, the refund is worked
-    out from modeled losses.
-
-    This is for expected values. Draws leave a covered charge out instead
-    (``QalyDraws.net``).
-    """
-    refunds: Dict[str, float] = defaultdict(float)
-    members: Dict[str, List[str]] = defaultdict(list)
-    for band in shared_dose_bands(
-        item_ids,
-        catalog_entries,
-        profile,
-        survival,
-        discount,
-        item_active_years=item_active_years,
-        active_years=active_years,
-    ):
-        members[band.group].append(band.item_id)
-        if band.covered_share == 0:
-            continue
-        paid = (
-            band.modeled_loss
-            if item_dose_band_harms is None
-            else -item_dose_band_harms[band.item_id][band.group]
+    known = item_shared_parts or {}
+    years = _years_taken(item_ids, catalog_entries, item_active_years, active_years)
+    parts = [
+        part
+        for item_id, taken in years.items()
+        if (entry := catalog_entries.get(item_id)) is not None
+        for part in shared_parts(
+            item_id,
+            getattr(entry, "harm_effects", None) or [],
+            getattr(entry, "deaths_group", None),
+            taken,
         )
-        refunds[band.group] += band.covered_share * paid
-
-    details = [
-        {
-            "id": f"dose_band:{group}",
-            "description": "One exposure charged once, at its highest dose band.",
-            "requires_tags": [],
-            "matched_tag_count": len(members[group]),
-            "item_ids": sorted(members[group]),
-            "penalty_qaly": refund,
-        }
-        for group, refund in refunds.items()
-        if refund > 0
+        if part[1] in known.get(item_id, (part[1],))
     ]
-    return sum(refunds.values(), 0.0), details
+    holders = shared_part_holders(parts)
+    if len(holders) < len(parts) and any(part[0] not in known for part in parts):
+        raise ValueError(
+            f"item_shared_parts is needed for each item that shares {sorted(holders)}"
+        )
+    return holders
+
+
+def shared_parts_qaly(
+    item_ids: Iterable[str],
+    catalog_entries: Mapping[str, CatalogEntry],
+    item_shared_parts: Mapping[str, Mapping[str, HarmQaly]],
+    item_active_years: Optional[Mapping[str, float]] = None,
+    active_years: Optional[float] = None,
+) -> HarmQaly:
+    """The parts that the items share, each counted once: as means or as draws."""
+    holders = counted_parts(
+        item_ids, catalog_entries, item_shared_parts, item_active_years, active_years
+    )
+    # In one order, because sums round.
+    return sum(
+        (item_shared_parts[holders[group]][group] for group in sorted(holders)), 0.0
+    )
 
 
 def stack_exposure(
@@ -537,15 +431,14 @@ def _stack_rules(
     extra_tags: Optional[Iterable[str]],
 ) -> List[_RuleCharge]:
     """The rules the stack sets off, each charged once."""
+    years = _years_taken(item_ids, catalog_entries, item_active_years, active_years)
     outside = Counter(extra_tags or [])
     tag_counts, triggered_rules = _get_triggered_rules(
         item_ids, catalog_entries, outside
     )
     charges: List[_RuleCharge] = []
     for rule in map(guard_interaction_rule, triggered_rules):
-        rule_years = _rule_active_years(
-            rule, item_ids, catalog_entries, item_active_years, active_years, outside
-        )
+        rule_years = _rule_active_years(rule, item_ids, catalog_entries, years, outside)
         exposure_curve = _active_years_curve(len(survival), rule_years)
         exposure_factor = float(np.sum(survival * discount * exposure_curve))
         penalty = 0.0
@@ -600,75 +493,6 @@ def guessed_rule_spread(
     return spread
 
 
-def covered_dose_shares(
-    item_ids: List[str],
-    catalog_entries: Dict[str, CatalogEntry],
-    profile: Profile,
-    survival: np.ndarray,
-    discount: np.ndarray,
-    item_active_years: Optional[Dict[str, float]] = None,
-    active_years: Optional[float] = None,
-) -> Dict[str, Dict[str, float]]:
-    """By item and dose-band group, the share of a charge the stack covers, if any."""
-    covered: Dict[str, Dict[str, float]] = defaultdict(dict)
-    for band in shared_dose_bands(
-        item_ids,
-        catalog_entries,
-        profile,
-        survival,
-        discount,
-        item_active_years=item_active_years,
-        active_years=active_years,
-    ):
-        if band.covered_share > 0:
-            covered[band.item_id][band.group] = band.covered_share
-    return dict(covered)
-
-
-def covered_deaths_shares(
-    item_ids: List[str],
-    catalog_entries: Dict[str, CatalogEntry],
-    item_active_years: Optional[Mapping[str, float]] = None,
-    active_years: Optional[float] = None,
-) -> Dict[str, Dict[str, float]]:
-    """By item and deaths group, the share of the effect that the stack has already.
-
-    It's all of it for every item but one of a group (``intervention.covered_deaths``).
-    """
-    groups = {
-        item_id: group
-        for item_id in item_ids
-        if (group := getattr(catalog_entries.get(item_id), "deaths_group", None))
-    }
-    covered = covered_deaths(
-        (item_id, group, (item_active_years or {}).get(item_id, active_years))
-        for item_id, group in groups.items()
-    )
-    return {item_id: {groups[item_id]: 1.0} for item_id in covered}
-
-
-def stack_deaths_qaly(
-    item_ids: List[str],
-    item_shared_deaths: Mapping[str, Mapping[str, HarmQaly]],
-    item_active_years: Mapping[str, Optional[float]],
-) -> HarmQaly:
-    """The effects on deaths that items of the stack share, each counted once.
-
-    ``item_shared_deaths`` is what each item has alone, by item and group, as a mean or
-    as draws. Every item needs an entry, an empty one if it shares nothing.
-    ``item_active_years`` is None for an item that is taken for life.
-    """
-    shared = [
-        (item_id, group, deaths)
-        for item_id in item_ids
-        for group, deaths in item_shared_deaths[item_id].items()
-    ]
-    covered = covered_deaths(
-        (item_id, group, item_active_years[item_id]) for item_id, group, _ in shared
-    )
-    return sum((deaths for item_id, _, deaths in shared if item_id not in covered), 0.0)
-
-
 def stack_harm_qaly(
     item_ids: List[str],
     catalog_entries: Dict[str, CatalogEntry],
@@ -678,18 +502,16 @@ def stack_harm_qaly(
     item_active_years: Optional[Dict[str, float]] = None,
     extra_tags: Optional[Iterable[str]] = None,
     *,
-    item_dose_band_harms: Mapping[str, Mapping[str, HarmQaly]],
+    item_shared_parts: Mapping[str, Mapping[str, HarmQaly]],
     n_rule_draws: Optional[int] = None,
 ) -> HarmQaly:
     """The harms that belong to the stack and not to one item: zero or less.
 
-    The rules the items set off together, each charged once, and each dose-band
-    exposure, charged once at its highest dose. ``item_dose_band_harms`` is what each
-    item would be charged alone, by item and group, as a mean or as draws. Every item
-    needs an entry, an empty one if it has no such charge, so that none is left out by
-    mistake. The rules count at their expected loss, or, with ``n_rule_draws``, a rule
-    that is a guess at the loss in each of that many draws. Draws give one value per
-    draw. The other arguments are ``expected_stack_interaction_qaly``'s.
+    The rules the items set off together, each charged once, and the harms that they
+    share (``shared_parts_qaly``). The rules count at their expected loss, or, with
+    ``n_rule_draws``, a rule that is a guess at the loss in each of that many draws.
+    Draws give one value per draw. The other arguments are
+    ``expected_stack_interaction_qaly``'s.
     """
     survival, discount = stack_exposure(profile, qaly_discount_rate)
     harm: HarmQaly = 0.0
@@ -705,19 +527,9 @@ def stack_harm_qaly(
         harm = harm + (
             charge.expected if n_rule_draws is None else charge.draws(n_rule_draws)
         )
-    covered = covered_dose_shares(
-        item_ids,
-        catalog_entries,
-        profile,
-        survival,
-        discount,
-        item_active_years=item_active_years,
-        active_years=active_years,
+    return harm + shared_parts_qaly(
+        item_ids, catalog_entries, item_shared_parts, item_active_years, active_years
     )
-    for item_id in item_ids:
-        for group, charge in item_dose_band_harms[item_id].items():
-            harm = harm + (1.0 - covered.get(item_id, {}).get(group, 0.0)) * charge
-    return harm
 
 
 def expected_stack_interaction_qaly(
@@ -730,30 +542,28 @@ def expected_stack_interaction_qaly(
     extra_tags: Optional[Iterable[str]] = None,
     item_qalys: Optional[Dict[str, float]] = None,
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
-    item_dose_band_harms: Optional[Mapping[str, Mapping[str, float]]] = None,
-    refund_dose_bands: bool = True,
-    item_shared_deaths: Optional[Mapping[str, Mapping[str, float]]] = None,
-    take_off_shared_deaths: bool = False,
+    item_shared_parts: Optional[Mapping[str, Mapping[str, float]]] = None,
+    counted_twice: Literal["all", "losses", "nothing"] = "all",
 ) -> Tuple[float, List[dict]]:
     """
     Return expected stack-level interaction QALYs and the details behind them.
 
     Three parts: the harm rules several items trigger together (each evaluated
-    once for the whole stack), the overlap of benefits in one domain, and the
-    refund for one exposure charged at several dose bands.
+    once for the whole stack), the overlap of benefits in one domain, and what the
+    items' own values, added up, count twice of the parts that they share.
 
     ``catalog_entries`` are the catalog's own entries: the harm guard
     (``harm_annotations``) is applied here, as in the single-item estimates.
     ``item_qalys`` are the items' gains, before their harms; without them there is
-    no overlap. ``item_dose_band_harms`` are the items' own mean charges for a dose
-    band (``dose_band_refund_qaly``). ``refund_dose_bands=False`` is for items that
-    are already charged only what the stack doesn't cover. ``extra_tags`` are
-    interaction tags from outside the stack.
+    no overlap. ``extra_tags`` are interaction tags from outside the stack.
 
-    ``item_shared_deaths`` are the items' mean gains through an effect on deaths that
-    they share with others, by item and group. Where the stack has that effect already,
-    it's no gain that could overlap. ``take_off_shared_deaths`` is for items whose values
-    are added up with it: then it comes off here.
+    ``item_shared_parts`` are the items' own means of the parts that they share
+    (``counted_parts``). A stack whose items share something needs them. What the stack
+    counts at another item comes off here, with its sign, and it's no gain that could
+    overlap. ``counted_twice`` says what the values that this is added to count for each
+    item: ``"losses"`` where shared gains are in a joint hazard ratio
+    (``combination.stack_mortality_hr``), and ``"nothing"`` where shared parts are left
+    out of them.
     """
     survival, discount = stack_exposure(profile, qaly_discount_rate)
     rules = _stack_rules(
@@ -769,50 +579,41 @@ def expected_stack_interaction_qaly(
     for charge in rules:
         harm += charge.expected
     details = [charge.details for charge in rules]
-    if refund_dose_bands:
-        refund, refund_details = dose_band_refund_qaly(
-            item_ids,
-            catalog_entries,
-            profile,
-            survival,
-            discount,
-            item_active_years=item_active_years,
-            active_years=active_years,
-            item_dose_band_harms=item_dose_band_harms,
+    years = _years_taken(item_ids, catalog_entries, item_active_years, active_years)
+    holders = counted_parts(item_ids, catalog_entries, item_shared_parts, years)
+    taken_off: Dict[str, float] = {}
+    item_qalys = dict(item_qalys or {})
+    for item_id in years:
+        for group, part in (item_shared_parts or {}).get(item_id, {}).items():
+            if holders[group] == item_id:
+                continue
+            left = item_qalys.get(item_id, 0.0) - max(part, 0.0)
+            # Sums round. The rest of an item with nothing else to it is no gain.
+            item_qalys[item_id] = left if left > 1e-12 else 0.0
+            if counted_twice != "nothing":
+                off = part if counted_twice == "all" else min(part, 0.0)
+                taken_off[group] = taken_off.get(group, 0.0) - off
+    for group, qaly in taken_off.items():
+        if qaly == 0.0:
+            continue
+        harm += qaly
+        sharing = sorted(i for i in years if group in item_shared_parts[i])
+        details.append(
+            {
+                "id": f"shared:{group}",
+                "description": "Several items share this, and it counts once.",
+                "requires_tags": [],
+                "matched_tag_count": len(sharing),
+                "item_ids": sharing,
+                "penalty_qaly": qaly,
+            }
         )
-        harm += refund
-        details.extend(refund_details)
-    counted_twice = {
-        (item_id, group): (item_shared_deaths or {}).get(item_id, {}).get(group, 0.0)
-        for item_id, groups in covered_deaths_shares(
-            item_ids, catalog_entries, item_active_years, active_years
-        ).items()
-        for group in groups
-    }
-    if take_off_shared_deaths:
-        for (item_id, group), deaths in sorted(counted_twice.items()):
-            harm -= deaths
-            details.append(
-                {
-                    "id": f"shared_deaths:{group}",
-                    "description": "One effect on deaths, counted once.",
-                    "requires_tags": [],
-                    "matched_tag_count": 1,
-                    "item_ids": [item_id],
-                    "penalty_qaly": -deaths,
-                }
-            )
-    if item_qalys is not None and counted_twice:
-        item_qalys = dict(item_qalys)
-        for (item_id, _), deaths in counted_twice.items():
-            if item_id in item_qalys:
-                item_qalys[item_id] -= max(deaths, 0.0)
     overlap, overlap_details = _expected_benefit_overlap_qaly(
         item_ids=item_ids,
         catalog_entries=catalog_entries,
         item_qalys=item_qalys,
         exposure_weights=survival * discount,
-        item_active_years=item_active_years,
+        years=years,
         benefit_tag_multipliers=benefit_tag_multipliers,
     )
     details.extend(overlap_details)
@@ -830,13 +631,12 @@ def build_stack_interaction_penalty_fn(
     extra_tags: Optional[Iterable[str]] = None,
     item_qalys: Optional[Dict[str, float]] = None,
     benefit_tag_multipliers: Optional[Dict[str, float]] = None,
-    item_dose_band_harms: Optional[Mapping[str, Mapping[str, float]]] = None,
-    item_shared_deaths: Optional[Mapping[str, Mapping[str, float]]] = None,
+    item_shared_parts: Optional[Mapping[str, Mapping[str, float]]] = None,
 ):
     """Create a callable suitable for the greedy portfolio optimizer.
 
-    The optimizer multiplies hazard ratios, so it counts a shared effect on deaths once
-    itself (``combination.stack_mortality_hr``).
+    The optimizer multiplies hazard ratios, so it counts a shared gain in deaths once
+    itself (``combination.stack_mortality_hr``). A shared loss adds up there.
     """
 
     def _penalty(item_ids: List[str]) -> float:
@@ -850,8 +650,8 @@ def build_stack_interaction_penalty_fn(
             extra_tags=extra_tags,
             item_qalys=item_qalys,
             benefit_tag_multipliers=benefit_tag_multipliers,
-            item_dose_band_harms=item_dose_band_harms,
-            item_shared_deaths=item_shared_deaths,
+            item_shared_parts=item_shared_parts,
+            counted_twice="losses",
         )
         return penalty
 

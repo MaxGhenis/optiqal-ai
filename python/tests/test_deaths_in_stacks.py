@@ -12,12 +12,13 @@ import numpy as np
 import pytest
 
 import optiqal.protocol_ground_up as pg
-from optiqal.analyzer import AnalysisConfig, Decision, analyze
-from optiqal.catalog import CATALOG, simulate_catalog_entry
+from optiqal.analyzer import AnalysisConfig, Decision, analyze, stack_search_inputs
+from optiqal.catalog import CATALOG, check_shared_parts, simulate_catalog_entry
 from optiqal.combination import (
     _StackHazard,
     combined_harm_model,
     find_optimal_portfolio_with_costs,
+    get_overlap_factor,
     rank_interventions_by_marginal_cost_per_qaly,
     simulate_combined_qaly,
     stack_mortality_hr,
@@ -28,16 +29,19 @@ from optiqal.intervention import (
     InteractionRule,
     Intervention,
     MortalityEffect,
-    covered_deaths,
+    shared_part_holders,
 )
 from optiqal.lifecycle import get_mortality_rate
 from optiqal.profile import Profile
-from optiqal.simulate import simulate_qaly_profile_vectorized
+from optiqal.simulate import QalyDraws, simulate_qaly_profile_vectorized
+from optiqal.sleep_stack import SleepStackEvaluator
+from optiqal.stack_interactions import expected_stack_interaction_qaly
 
 FINASTERIDE = "finasteride_1.25mg"
 VITAMIN_D = "vitamin_d_2000"
 STATIN = "statin_5mg"
 OMEGA3 = ("omega3_clo", "omega3_epa_2g")
+WALKING, EXERCISE = "walking_30min_daily", "daily_exercise_moderate"
 N = 4_000
 
 
@@ -131,6 +135,74 @@ def test_each_members_deaths_and_harms_end_in_its_own_year_by_hand():
         )
 
 
+@pytest.mark.parametrize(
+    "years, later",
+    [({WALKING: 1}, 0.6), ({EXERCISE: 1}, 0.8), ({WALKING: 1, EXERCISE: 1}, 1.0)],
+)
+def test_after_a_stop_the_others_count_as_if_they_were_alone(years, later):
+    """The weaker of two that overlap counts for less, and whole once it is alone."""
+    kept = get_overlap_factor(WALKING, EXERCISE)
+    assert kept < 1.0
+    ratios = {WALKING: 0.8, EXERCISE: 0.6}
+    members = [_drug(i, ratio, years.get(i)) for i, ratio in ratios.items()]
+    alive = _alive(lambda year: later if year else 0.6 * 0.8**kept)
+    for order in (members, members[::-1]):
+        result = simulate_combined_qaly(order, AVERAGE, n_simulations=20)
+        assert result.life_years_gained == pytest.approx(
+            alive.sum() - _alive(lambda _: 1.0).sum(), rel=1e-9
+        )
+
+
+def test_after_a_stop_the_limit_is_that_of_the_others():
+    """Five of 0.5 come to 0.03, and the limit is 0.10. Two of them come to 0.25."""
+    members = [_drug(f"m{i}", 0.5, 3 if i < 3 else None) for i in range(5)]
+    alive = _alive(lambda year: 0.10 if year < 3 else 0.25)
+    for order in (members, members[::-1]):
+        result = simulate_combined_qaly(order, AVERAGE, n_simulations=20)
+        assert result.life_years_gained == pytest.approx(
+            alive.sum() - _alive(lambda _: 1.0).sum(), rel=1e-9
+        )
+
+
+def test_the_searches_and_decisions_end_a_rule_and_a_pool_with_the_item():
+    """An entry's own years count in a portfolio and in a decision too.
+
+    Three items that thin the blood set off a rule. Two of them, aspirin and garlic, are
+    in one pool of gains. Made up: aspirin is taken for 7 years.
+    """
+    aspirin, garlic, ginger = ids = ["aspirin_81mg", "garlic_1200", "ginger_400"]
+    short = replace(CATALOG[aspirin], qol_years=7, stops_after_qol_years=True)
+    entries = {**{i: CATALOG[i] for i in ids}, aspirin: short}
+    config = AnalysisConfig(
+        profile=_man(), n_simulations=2_000, portfolio_qaly_ceiling=None
+    )
+
+    def loss(entries, **more):
+        return expected_stack_interaction_qaly(ids, entries, _man(), **more)[0]
+
+    seven_years = loss(CATALOG, item_active_years={aspirin: 7})
+    assert 1.5 * seven_years > loss(CATALOG) and seven_years < 0.0
+    assert loss(entries) == seven_years
+
+    # The penalty in both searches is that of the seven years, with the pool.
+    rows = analyze(config, ids, catalog_entries=entries).item_results
+    gains = {row["id"]: row["benefit_qaly"] for row in rows}
+    assert min(gains[aspirin], gains[garlic]) > 0.0
+    inputs = stack_search_inputs(rows, entries, config, ids)
+    penalty = inputs["stack_interaction_penalty_fn"](ids)
+    assert penalty == loss(entries, item_qalys=gains) < seven_years
+    assert penalty > loss(CATALOG, item_qalys=gains)
+    # And a decision charges the rule for the seven years, whichever item it adds.
+    for added in ids:
+        (row,) = analyze(
+            config,
+            [item_id for item_id in ids if item_id != added],
+            decisions=[Decision("add", added, "x")],
+            catalog_entries=entries,
+        ).decisions
+        assert row["interaction_harm_qaly"] == pytest.approx(seven_years, rel=0.03)
+
+
 def test_a_rule_lasts_as_long_as_the_members_set_it_off():
     rule = InteractionRule(
         "both", ["a", "b"], annual_qaly_loss=_point(0.01), allocation="per_item"
@@ -144,33 +216,34 @@ def test_a_rule_lasts_as_long_as_the_members_set_it_off():
     assert result.expected_interaction_harm_qalys == pytest.approx(-0.01 * seven)
 
 
-@pytest.mark.parametrize(
-    "high_years, low_years, low_charged",
-    [
-        (None, None, None),
-        (10, 10, None),
-        (10, 7, None),
-        (10, 15, (10, 15)),
-        (10, None, (10, None)),
-    ],
-)
-def test_a_lower_dose_band_counts_after_the_higher_one_stops(
-    high_years, low_years, low_charged
-):
+def test_an_exposure_counts_once_at_its_highest_dose():
+    """In any order, and for the years in which both doses are taken."""
     (low_band,), (high_band,) = (CATALOG[item_id].harm_effects for item_id in OMEGA3)
-    low = _drug("low", years=low_years, harm_model=[low_band])
-    high = _drug("high", years=high_years, harm_model=[high_band])
-    for members in ([low, high], [high, low]):
-        charged = {
-            harm.relative_risk.mean: harm.charged_years
-            for harm in combined_harm_model(members)
-        }
-        expected = {
-            high_band.relative_risk.mean: high_years and (0.0, high_years),
-        }
-        if low_charged:
-            expected[low_band.relative_risk.mean] = low_charged
-        assert charged == expected
+    for years in (None, 10):
+        low = _drug("low", years=years, harm_model=[low_band])
+        high = _drug("high", years=years, harm_model=[high_band])
+        for members in ([low, high], [high, low]):
+            (harm,) = combined_harm_model(members)
+            assert harm == replace(high_band, charged_years=years)
+
+
+@pytest.mark.parametrize("years", [(10, None), (None, 10), (10, 10.5)])
+@pytest.mark.parametrize("what", ["dose", "deaths"])
+def test_items_that_share_something_are_taken_for_the_same_years(what, years):
+    """Two doses for different years, or two effects on deaths, are refused."""
+    bands = [CATALOG[item_id].harm_effects for item_id in OMEGA3]
+    members = [
+        _drug(item_id, years=last, harm_model=bands[i] if what == "dose" else [])
+        for i, (item_id, last) in enumerate(zip("ab", years))
+    ]
+    if what == "deaths":
+        effect = MortalityEffect(_point(0.8), group="g")
+        members = [replace(member, mortality=effect) for member in members]
+    for order in (members, members[::-1]):
+        with pytest.raises(ValueError, match="a, b share .* the same years"):
+            _mean(*order)
+        with pytest.raises(ValueError, match="the same years"):
+            combined_harm_model(order)
 
 
 def test_the_order_of_two_items_with_a_share_does_not_matter():
@@ -222,7 +295,7 @@ def test_a_members_share_does_not_depend_on_who_else_is_in_the_stack():
     logs = {item_id: float(np.log(ratio)) for item_id, ratio in ratios.items()}
 
     def drawn(held):
-        return _StackHazard(held, logs).sample(200, np.random.default_rng(3))
+        return _StackHazard(held, [(None, logs)]).sample(200, np.random.default_rng(3))
 
     alone = [drawn([member]) for member in members]
     assert drawn(members) == pytest.approx(np.prod(alone, axis=0), rel=1e-12)
@@ -275,25 +348,39 @@ def test_items_with_one_effect_on_deaths_have_one_ratio_and_one_prior():
             assert "A higher dose hasn't been shown to prevent more" in entry.notes
 
 
-def test_the_one_who_takes_it_longest_brings_the_shared_effect():
-    assert covered_deaths([("a", "g", 10), ("b", "g", None), ("c", None, 5)]) == {"a"}
-    assert covered_deaths([("b", "g", 10), ("a", "g", 10), ("c", "h", 5)]) == {"b"}
-    assert covered_deaths([("b", None, 10), ("a", None, 10)]) == set()
+def test_one_item_holds_what_several_share():
+    """The highest relative risk, and among equals the first id, in any order."""
+    parts = [
+        ("b", "deaths", 1.0, 10),
+        ("a", "deaths", 1.0, 10),
+        ("a", "rhythm", 1.1, None),
+        ("b", "rhythm", 1.5, None),
+        ("c", "other", 1.0, 5),
+    ]
+    expected = {"deaths": "a", "rhythm": "b", "other": "c"}
+    assert shared_part_holders(parts) == shared_part_holders(parts[::-1]) == expected
+    with pytest.raises(ValueError, match="a, b share deaths"):
+        shared_part_holders([*parts[1:], ("b", "deaths", 1.0, 11)])
 
 
-def test_a_shared_effect_lasts_as_long_as_the_longest_member():
-    def member(item_id, years):
-        effect = MortalityEffect(_point(0.8), group="g")
-        return replace(_drug(item_id, years=years), mortality=effect)
+@pytest.mark.parametrize("ratio", [0.8, 1.25])
+def test_a_combination_counts_a_shared_effect_once_on_either_side_of_one(ratio):
+    def member(item_id):
+        effect = MortalityEffect(_point(ratio), group="g")
+        return replace(_drug(item_id, years=20), mortality=effect)
 
-    nothing = _drug("x")
-    longest = _mean(member("a", 20), nothing)
-    for members in (
-        [member("a", 20), member("b", 5)],
-        [member("a", 5), member("b", 20)],
-        [member("b", 20), member("a", 20)],
-    ):
-        assert _mean(*members) == pytest.approx(longest, rel=1e-12)
+    once = _mean(member("a"), _drug("x"))
+    assert (once > 0.0) is (ratio < 1.0)
+    for members in (("a", "b"), ("b", "a")):
+        assert _mean(*map(member, members)) == pytest.approx(once, rel=1e-12)
+
+
+def test_the_catalog_refuses_other_years_for_items_that_share_something():
+    check_shared_parts(CATALOG)
+    for item_id in OMEGA3:
+        shorter = replace(CATALOG[item_id], qol_years=5, stops_after_qol_years=True)
+        with pytest.raises(ValueError, match="omega3_clo, omega3_epa_2g share"):
+            check_shared_parts({**CATALOG, item_id: shorter})
 
 
 def test_an_item_can_not_share_a_vascular_effect():
@@ -350,10 +437,17 @@ def test_a_combination_counts_the_omega3_deaths_once():
     assert _mean(*reversed(alone)) == pytest.approx(one[0], rel=1e-12)
 
 
-def test_a_portfolio_counts_the_omega3_deaths_once():
-    entries = {item_id: _deaths_only(item_id) for item_id in OMEGA3}
+SIGNS = pytest.mark.parametrize("ratio", [0.97, 1.05], ids=["gain", "loss"])
+
+
+@SIGNS
+@pytest.mark.parametrize("ceiling", [None, 0.5])
+def test_a_portfolio_counts_the_omega3_deaths_once(ceiling, ratio):
+    entries = {
+        item_id: replace(_deaths_only(item_id), hr_observed=ratio) for item_id in OMEGA3
+    }
     config = AnalysisConfig(
-        profile=_man(), n_simulations=N, portfolio_qaly_ceiling=None
+        profile=_man(), n_simulations=N, portfolio_qaly_ceiling=ceiling
     )
 
     def held(*stack):
@@ -364,23 +458,36 @@ def test_a_portfolio_counts_the_omega3_deaths_once():
     assert held(OMEGA3[0]) == pytest.approx(held(OMEGA3[1]), rel=1e-9)
     for stack in (OMEGA3, OMEGA3[::-1]):
         assert held(*stack) == pytest.approx(held(OMEGA3[0]), rel=1e-9)
-    # So the search adds one of the two, and not the other.
+    # So the search adds one of the two if it is a gain, and never the other.
+    assert (held(OMEGA3[0]) > 0.0) is (ratio < 1.0)
     found = analyze(config, [], catalog_entries=entries)
-    assert len(found.portfolio) == 1
-    assert found.total_qaly == pytest.approx(held(OMEGA3[0]), rel=1e-9)
+    assert len(found.portfolio) == (ratio < 1.0)
+    assert found.total_qaly == pytest.approx(max(held(OMEGA3[0]), 0.0), rel=1e-9)
 
 
+@SIGNS
 @pytest.mark.parametrize("held, added", [OMEGA3, OMEGA3[::-1]])
-def test_the_second_omega3_product_adds_no_deaths_to_a_known_stack(held, added):
+def test_the_second_omega3_product_adds_no_deaths_to_a_known_stack(held, added, ratio):
     config = AnalysisConfig(profile=_man(), n_simulations=N)
+    entries = {
+        item_id: replace(CATALOG[item_id], hr_observed=ratio) for item_id in OMEGA3
+    }
 
-    def row(kind, stack):
+    def row(kind, stack, entries=entries):
         decision = Decision(kind, added, "x")
-        return analyze(config, stack, decisions=[decision]).decisions[0]
+        return analyze(
+            config, stack, decisions=[decision], catalog_entries=entries
+        ).decisions[0]
 
     alone, beside = row("add", []), row("add", [held])
-    assert alone["mort_qaly"] > 0.0
+    assert (alone["mort_qaly"] > 0.0) is (ratio < 1.0)
     assert beside["mort_qaly"] == pytest.approx(0.0, abs=1e-12)
+    # With nothing else to it, it changes no simulation.
+    bare = {i: replace(_deaths_only(i), hr_observed=ratio) for i in OMEGA3}
+    for kind, stack in (("add", [held]), ("drop", [held, added])):
+        nothing = row(kind, stack, bare)
+        assert nothing["p_benefit"] == nothing["p_harm"] == 0.0
+        assert nothing["total_qaly"] == 0.0
     # What is left is its quality of life and its harms.
     assert beside["total_qaly"] == pytest.approx(
         beside["qol_qaly"] + beside["harm_qaly"], abs=1e-9
@@ -388,6 +495,17 @@ def test_the_second_omega3_product_adds_no_deaths_to_a_known_stack(held, added):
     assert beside["qol_qaly"] == pytest.approx(alone["qol_qaly"])
     dropped = row("drop", [held, added])
     assert dropped["total_qaly"] == pytest.approx(-beside["total_qaly"], abs=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# The personal run: the same in each simulation, and not only on average
+# ---------------------------------------------------------------------------
+
+LOW, HIGH = OMEGA3
+# Neither thins the blood. With a third item that does, cod liver oil sets off a rule.
+OTHERS = (STATIN, VITAMIN_D)
+MODES = pytest.mark.parametrize("mode", ["component", "legacy_rank_retention"])
+BESIDE = pytest.mark.parametrize("others", [(), OTHERS], ids=["alone", "beside"])
 
 
 @pytest.fixture(scope="module")
@@ -399,49 +517,179 @@ def personal():
     items = {item["id"]: item for item in pg.load_protocol_items(context)}
     estimates = {
         item_id: pg.estimate_item(
-            {**items[OMEGA3[0]], "id": item_id},
+            {**items[LOW], "id": item_id},
             specs[item_id],
             baseline,
             context,
             include_draws=True,
         )
-        for item_id in OMEGA3
+        for item_id in (*OMEGA3, *OTHERS)
     }
     return context, specs, estimates
 
 
-@pytest.mark.parametrize("mode", ["component", "legacy_rank_retention"])
-def test_a_personal_state_counts_the_omega3_deaths_once(mode, personal):
+def _part(personal, item_id, name):
+    (part,) = getattr(personal[2][item_id]["_qaly_draws"], name).values()
+    return part
+
+
+def test_both_omega3_products_have_the_same_deaths_in_each_simulation(personal):
+    """And neither has any other effect here, but for the rhythm risk of its dose."""
+    deaths = [_part(personal, item_id, "shared_deaths") for item_id in OMEGA3]
+    np.testing.assert_array_equal(*deaths)
+    for item_id in OMEGA3:
+        estimate = personal[2][item_id]
+        assert not estimate["_qaly_draws"].rest.any()
+        rhythm = _part(personal, item_id, "dose_band_charges")
+        assert np.mean(rhythm) < 0.0 < np.mean(deaths[0])
+        np.testing.assert_array_equal(estimate["_total_draws"], rhythm + deaths[0])
+
+
+@MODES
+@BESIDE
+def test_cod_liver_oil_changes_no_simulation_beside_the_higher_dose(
+    others, mode, personal
+):
     context, specs, estimates = personal
     context = replace(context, overlap_mode=mode)
 
     def state(*ids):
-        return pg.evaluate_protocol_state(list(ids), estimates, specs, context)
+        return pg.evaluate_protocol_state([*others, *ids], estimates, specs, context)
 
-    both, reverse = state(*OMEGA3), state(*OMEGA3[::-1])
-    np.testing.assert_allclose(both["_draws"], reverse["_draws"], atol=1e-15)
-    # Neither product has a gain in quality of life here, and the higher dose has the
-    # larger harm. So the stack is worth what the higher dose is alone.
-    assert [estimates[i]["qol_qaly"] for i in OMEGA3] == [0.0, 0.0]
-    assert [estimates[i]["mortality_qaly"] > 0.0 for i in OMEGA3] == [True, True]
-    low, high = (state(item_id)["_total_qaly_raw"] for item_id in OMEGA3)
-    total = both["_total_qaly_raw"]
-    assert total == pytest.approx(high, abs=1e-12)
-    # So cod liver oil adds nothing next to the higher dose, and the higher dose adds its
-    # larger harm next to cod liver oil.
-    harms = [
-        sum(np.mean(c) for c in estimates[i]["_qaly_draws"].dose_band_charges.values())
-        for i in OMEGA3
-    ]
-    assert total - low == pytest.approx(harms[1] - harms[0], abs=1e-12)
-    assert harms[1] < harms[0] < 0.0
+    low, high, both, reverse = (
+        state(*ids) for ids in ([LOW], [HIGH], [LOW, HIGH], [HIGH, LOW])
+    )
+    assert np.std(high["_draws"]) > 0.0
+    for stack in (both, reverse):
+        np.testing.assert_array_equal(stack["_draws"], high["_draws"])
+        assert stack["_total_qaly_raw"] == high["_total_qaly_raw"]
+    if not others:
+        for item_id, one in zip(OMEGA3, (low, high)):
+            np.testing.assert_array_equal(
+                one["_draws"], estimates[item_id]["_total_draws"]
+            )
+    # The higher dose adds its larger charge to the lower one's, and nothing else.
+    charges = [_part(personal, item_id, "dose_band_charges") for item_id in OMEGA3]
+    np.testing.assert_allclose(
+        both["_draws"] - low["_draws"], charges[1] - charges[0], atol=1e-15
+    )
     # The parts still make up the total, and the details name what came off.
     parts = both["additive_qaly"] + both["stack_interaction_qaly"]
     assert parts == pytest.approx(both["total_qaly"], abs=2.1e-4)
-    (row,) = (
-        row
+    off = {
+        row["id"]: row["penalty_qaly"]
         for row in both["interaction_details"]
-        if row["id"] == "shared_deaths:omega3_deaths"
+        if row["id"].startswith("shared:")
+    }
+    assert off == pytest.approx(
+        {
+            "shared:omega3_deaths": -np.mean(_part(personal, LOW, "shared_deaths")),
+            "shared:omega3_atrial_fibrillation": -np.mean(charges[0]),
+        }
     )
-    deaths = estimates[OMEGA3[0]]["_qaly_draws"].shared_deaths["omega3_deaths"]
-    assert row["penalty_qaly"] == pytest.approx(-np.mean(deaths))
+
+
+@MODES
+@BESIDE
+def test_the_add_and_drop_table_gives_cod_liver_oil_no_chance_of_benefit(
+    others, mode, personal
+):
+    """Adding it beside the higher dose changes nothing, and so does dropping it."""
+    context, specs, estimates = personal
+    context = replace(context, overlap_mode=mode)
+    for status in ("taking", "considering"):
+        items = [
+            {"id": LOW, "status": status},
+            *({"id": item_id, "status": "taking"} for item_id in (HIGH, *others)),
+        ]
+        rows = pg.build_state_marginal_decision_table(items, estimates, specs, context)
+        (row,) = (row for row in rows if row["id"] == LOW)
+        assert row["p_positive"] == 0.0
+        assert row["delta_sd"] == 0.0
+        assert row["delta_ci80"] == [0.0, 0.0]
+        assert row["delta_qaly"] == 0.0
+
+
+@MODES
+@BESIDE
+def test_the_sleep_search_gives_each_stack_the_same_simulations(others, mode, personal):
+    context, specs, estimates = personal
+    context = replace(context, overlap_mode=mode)
+    search = SleepStackEvaluator([HIGH, *others], [LOW], estimates, specs, context)
+    np.testing.assert_array_equal(search.state_draws([0]), search.state_draws([]))
+    assert search.mean_qaly([0]) == search.mean_qaly([])
+    # And they are those of the state itself, both ways round.
+    search = SleepStackEvaluator(others, OMEGA3, estimates, specs, context)
+    for chosen in ([], [0], [1], [0, 1]):
+        ids = [*others, *(OMEGA3[i] for i in chosen)]
+        if ids:
+            state = pg.evaluate_protocol_state(ids, estimates, specs, context)
+            np.testing.assert_allclose(
+                search.state_draws(chosen), state["_draws"], atol=1e-15
+            )
+
+
+def test_a_shared_loss_counts_once_in_a_personal_run_too(personal):
+    """Made up: both products raise deaths by one tenth."""
+    context, specs, _ = personal
+    baseline = pg.load_baseline(context)
+    items = {item["id"]: item for item in pg.load_protocol_items(context)}
+    specs = {i: replace(specs[i], observed_hr=1.1, log_sd=0.01) for i in OMEGA3}
+    estimates = {
+        item_id: pg.estimate_item(
+            {**items[LOW], "id": item_id}, spec, baseline, context, include_draws=True
+        )
+        for item_id, spec in specs.items()
+    }
+    deaths = _part((context, specs, estimates), LOW, "shared_deaths")
+    assert np.mean(deaths) < 0.0
+
+    def state(*ids):
+        return pg.evaluate_protocol_state(list(ids), estimates, specs, context)
+
+    np.testing.assert_array_equal(state(LOW, HIGH)["_draws"], state(HIGH)["_draws"])
+    rows = pg.build_state_marginal_decision_table(
+        [{"id": item_id, "status": "taking"} for item_id in OMEGA3],
+        estimates,
+        specs,
+        context,
+    )
+    (row,) = (row for row in rows if row["id"] == LOW)
+    assert row["p_positive"] == row["delta_sd"] == row["delta_qaly"] == 0.0
+
+
+def test_an_items_score_orders_what_it_does_not_share():
+    """What it shares stays in the order of its simulations, in any item."""
+    rng = np.random.default_rng(5)
+    n = pg.N_SIMULATIONS
+    rest, start, charge, deaths = rng.normal(size=(4, n))
+    drawn = QalyDraws(
+        rest, {"band": charge}, starting_charge=start, shared_deaths={"g": deaths}
+    )
+    for item_id in OMEGA3:
+        paired = pg.in_latent_order_beside_shared_parts(item_id, drawn)
+        np.testing.assert_array_equal(paired.dose_band_charges["band"], charge)
+        np.testing.assert_array_equal(paired.shared_deaths["g"], deaths)
+        # One order for all of the rest, the largest where the score is the highest.
+        own = paired.rest + paired.starting_charge
+        score = pg.latent_protocol_item_score(item_id)
+        assert (np.diff(own[np.argsort(score)]) >= 0.0).all()
+        assert sorted(zip(rest, start)) == sorted(
+            zip(paired.rest, paired.starting_charge)
+        )
+
+
+@pytest.mark.parametrize("ask", ["state", "table", "search"])
+def test_a_personal_run_refuses_two_doses_for_different_years(ask, personal):
+    context, specs, estimates = personal
+    specs = {**specs, LOW: replace(specs[LOW], qol_years=specs[HIGH].qol_years + 1)}
+    with pytest.raises(ValueError, match="the same years"):
+        if ask == "state":
+            pg.evaluate_protocol_state([LOW, HIGH], estimates, specs, context)
+        elif ask == "table":
+            items = [{"id": item_id, "status": "taking"} for item_id in OMEGA3]
+            pg.build_state_marginal_decision_table(items, estimates, specs, context)
+        else:
+            SleepStackEvaluator([HIGH], [LOW], estimates, specs, context).state_draws(
+                [0]
+            )

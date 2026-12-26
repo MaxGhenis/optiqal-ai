@@ -214,8 +214,7 @@ def test_a_drop_gives_back_only_what_the_stack_is_charged(known_stack):
 
 
 def test_a_current_stack_is_charged_the_second_part_alone():
-    # Free, so that the search takes it.
-    entries = {FINASTERIDE: replace(CATALOG[FINASTERIDE], annual_cost=0)}
+    entries = {FINASTERIDE: CATALOG[FINASTERIDE]}
     config = replace(CONFIG, portfolio_qaly_ceiling=None)
     held = analyze(config, [FINASTERIDE], catalog_entries=entries)
     started = analyze(config, [], catalog_entries=entries)

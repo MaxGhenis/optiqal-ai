@@ -281,12 +281,11 @@ class MortalityEffect:
     onset_delay: float = 0
     ramp_up: float = 0
     decay_rate: float = 0
+    applies_to: Literal["all_cause", "vascular"] = "all_cause"
     carry_over: Optional[Distribution] = None
     # Items with the same group have one effect on deaths between them, each measured
-    # against none of them. A stack counts it once, for as long as any of them is taken
-    # (``covered_deaths``).
+    # against none of them. A stack counts it once (``shared_part_holders``).
     group: Optional[str] = None
-    applies_to: Literal["all_cause", "vascular"] = "all_cause"
 
     def __post_init__(self) -> None:
         if self.applies_to not in ("all_cause", "vascular"):
@@ -398,18 +397,17 @@ class HarmEffect:
     chronic_annual_qaly_loss: Optional[Distribution] = None
     # Incident-condition harms with the same group are dose bands of one
     # exposure: a stack takes the highest band, not the sum
-    # (``stack_interactions.shared_dose_bands``).
+    # (``shared_part_holders``).
     dose_band_group: Optional[str] = None
     only_when_starting: bool = False
     # Set by the harm guard where the losses are a guess: the name of its random
     # numbers. Then only the mean of each loss counts, and
     # ``harm_annotations.guess_multipliers`` gives the spread.
     guess: Optional[str] = None
-    # Set by a combination (``combination.simulate_combined_qaly``): the years, from one
-    # to another, in which this harm is charged. An item's own harms last as long as the
-    # item is taken.
-    charged_years: Optional[Tuple[float, Optional[float]]] = None
     incidence_multiplier: Optional[Distribution] = None
+    # Set by a combination (``combination.simulate_combined_qaly``): for how many years
+    # this harm is charged, or None for as long as the item is taken.
+    charged_years: Optional[float] = None
 
     def __post_init__(self) -> None:
         incident_fields = (
@@ -460,7 +458,7 @@ class InteractionRule:
     source: Optional[str] = None
     # As on ``HarmEffect``.
     guess: Optional[str] = None
-    charged_years: Optional[Tuple[float, Optional[float]]] = None
+    charged_years: Optional[float] = None
 
     def matches(self, tag_counts: Mapping[str, int]) -> int:
         """How many of these tags count toward the rule."""
@@ -569,22 +567,49 @@ def rule_active_years(
     return 0.0
 
 
-def covered_deaths(
-    members: Iterable[Tuple[str, Optional[str], Optional[float]]],
-) -> set[str]:
-    """The items whose effect on deaths another member of their group already brings.
+# An item, the group, the relative risk of its dose, and the years for which it's taken.
+SharedPart = Tuple[str, str, float, Optional[float]]
 
-    ``members`` are ``(item, group, years taken)``, with None for no group and for life.
-    A group's effect is that of its member who takes longest, or of the first by id. It
-    starts in the first year for all of them, so it leaves nothing for the others.
+
+def shared_parts(
+    item_id: str,
+    harms: Iterable[HarmEffect],
+    deaths_group: Optional[str],
+    years: Optional[float],
+) -> List[SharedPart]:
+    """An item's dose bands and its effect on deaths, as far as others may share them."""
+    parts = [
+        (item_id, harm.dose_band_group, harm.relative_risk.mean, years)
+        for harm in harms
+        if harm.dose_band_group is not None
+    ]
+    if deaths_group is not None:
+        # The items of a group have one ratio, so none of them comes first by it.
+        parts.append((item_id, deaths_group, 1.0, years))
+    return parts
+
+
+def shared_part_holders(parts: Iterable[SharedPart]) -> Dict[str, str]:
+    """By group, the one item whose part a stack counts. The others' add nothing.
+
+    A group is one exposure (``HarmEffect.dose_band_group``) or one effect on deaths
+    (``MortalityEffect.group``). The highest relative risk counts, and among equals the
+    first id. The items of a group have to be taken for the same years: no item in the
+    catalog needs what one of them would still bring after another has stopped.
     """
-    groups: Dict[str, List[Tuple[float, str]]] = {}
-    for item_id, group, years in members:
-        if group is not None:
-            groups.setdefault(group, []).append(
-                (-np.inf if years is None else -float(years), item_id)
+    groups: Dict[str, List[SharedPart]] = {}
+    for part in parts:
+        groups.setdefault(part[1], []).append(part)
+    for group, held in groups.items():
+        if len({years for *_, years in held}) > 1:
+            raise ValueError(
+                f"{', '.join(sorted(part[0] for part in held))} share {group}, so they "
+                "have to be taken for the same years"
             )
-    return {item_id for held in groups.values() for _, item_id in sorted(held)[1:]}
+    return {
+        group: min(held, key=lambda part: (-part[2], part[0]))[0]
+        for group, held in groups.items()
+    }
 
 
 @dataclass
@@ -620,9 +645,6 @@ class Intervention:
     mechanisms: List[MechanismEffect] = field(default_factory=list)
     mortality: Optional[MortalityEffect] = None
     harm_model: List[HarmEffect] = field(default_factory=list)
-    # For how many years it's taken, from now. None: for life. Its effect on deaths and
-    # its harms end then.
-    taken_years: Optional[float] = None
     interaction_tags: List[str] = field(default_factory=list)
     interaction_rules: List[InteractionRule] = field(default_factory=list)
 
@@ -643,10 +665,23 @@ class Intervention:
     # Fewer or more non-fatal heart attacks, beside the effect on deaths.
     heart_attacks: Optional[HeartAttackEffect] = None
 
+    # For how many years it's taken, from now. None: for life. Its effect on deaths and
+    # its harms end then.
+    taken_years: Optional[float] = None
+
     def __post_init__(self) -> None:
         groups = [harm.dose_band_group for harm in self.harm_model]
         if any(group and groups.count(group) > 1 for group in groups):
             raise ValueError(f"{self.id}: one item holds one dose of an exposure")
+
+    def shared_parts(self) -> List[SharedPart]:
+        """What it may share with other items (``shared_part_holders``)."""
+        return shared_parts(
+            self.id,
+            self.harm_model,
+            None if self.mortality is None else self.mortality.group,
+            self.taken_years,
+        )
 
     def require_all_cause(self, reader: str) -> None:
         """Stop ``reader``, which takes a hazard ratio for every death, if this isn't one.

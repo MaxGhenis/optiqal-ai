@@ -26,7 +26,7 @@ from optiqal.evidence import (
     number_appears,
     text_digest,
 )
-from optiqal.study_differences import LATER_TRIALS, POOLS_FROM_PAPERS
+from optiqal.study_differences import POOLS_FROM_PAPERS, PaperFigure
 from scripts import verify_evidence
 
 PYTHON_ROOT = Path(__file__).resolve().parents[1]
@@ -503,12 +503,19 @@ def test_every_committed_row_carries_its_verifier():
 
 def test_every_figure_from_a_paper_has_its_place_and_a_reader():
     """The script reads abstracts alone, so nothing else checks these."""
-    figures = [*POOLS_FROM_PAPERS.values(), *sum(LATER_TRIALS.values(), ())]
-    assert len(figures) == 3
-    for figure in figures:
+    reader = "Claude (Optiqal coordinating session), 2026-12-"
+    assert {i: figure.read_by for i, figure in POOLS_FROM_PAPERS.items()} == {
+        "laferriere2023_aspirin_mortality": f"{reader}25",
+        "khan2021_omega3_mortality": f"{reader}25",
+        "mirza2024_vitamin_d_mortality": f"{reader}26",
+        "ctt2019_statin_mortality": f"{reader}26",
+    }
+    for figure in POOLS_FROM_PAPERS.values():
         assert figure.ci_low < figure.value < figure.ci_high
         assert figure.where and figure.source.startswith("https://"), figure.name
-        assert figure.read_by == "Claude (Optiqal coordinating session), 2026-12-25"
+    # Whoever adds one says who read it.
+    with pytest.raises(TypeError, match="read_by"):
+        PaperFigure("x", "risk ratio", 0.9, 0.8, 1.0, "https://x", "Table 1")
     ids = {row.id for row in load_studies()}
     assert not ids & set(POOLS_FROM_PAPERS)
 
