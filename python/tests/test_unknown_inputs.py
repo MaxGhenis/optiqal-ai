@@ -48,6 +48,7 @@ from optiqal.protocol_ground_up import (
     resolve_hypertension_input,
     resolve_protocol_context,
 )
+from optiqal.simulate import population_average_profile
 from optiqal.sleep import (
     SleepMetrics,
     estimate_sleep_burden,
@@ -55,6 +56,46 @@ from optiqal.sleep import (
 )
 
 CATEGORIES = ("exercise", "diet", "sleep", "stress", "smoking", "supplement")
+
+
+# ---------------------------------------------------------------------------
+# Weight, smoking and activity
+# ---------------------------------------------------------------------------
+
+
+def test_nothing_known_changes_no_effect():
+    """Every reading of such a person works, and none changes an item's effect."""
+    unknown = population_average_profile(40, "male")
+    assert unknown.bmi_midpoint is None
+    for category in ("exercise", "diet", "sleep", "stress", "supplement"):
+        assert get_intervention_modifier(unknown, category) == 1.0
+        breakdown = get_intervention_modifier_breakdown(unknown, category)
+        assert breakdown["combined"] == 1.0
+
+
+def test_an_item_that_needs_the_weight_is_left_out_without_it():
+    """The other items have a value."""
+    known = resolve_protocol_context(None)
+    unknown = replace(known, profile=population_average_profile(40, "male"))
+    names = {}
+    for context in (known, unknown):
+        baseline = load_baseline(context)
+        context = apply_profile_inputs(context, baseline)
+        specs = {
+            **build_specs(baseline, context),
+            **pgu.build_additional_specs(baseline, context),
+        }
+        items = {item["id"]: item for item in pgu.load_protocol_items(context)}
+        assert set(items) <= set(specs)
+        names[context.profile.bmi_category] = set(items)
+        if context.profile.bmi_category is None:
+            assert "semaglutide" not in specs
+            for item_id in ("statin_5mg", "hiit_1x_week", "finasteride_1.25mg"):
+                value = pgu.estimate_item(
+                    items[item_id], specs[item_id], baseline, context
+                )
+                assert value["total_qaly"] > 0.0
+    assert names.pop(None) == set().union(*names.values()) - {"semaglutide"}
 
 
 def _profile(**changes) -> Profile:

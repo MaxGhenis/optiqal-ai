@@ -104,9 +104,10 @@ class Profile:
         return p == 1.0
 
     @property
-    def bmi_midpoint(self) -> float:
-        """Representative BMI value for category."""
+    def bmi_midpoint(self) -> Optional[float]:
+        """Representative BMI value for category. None if the weight isn't known."""
         return {
+            None: None,
             "normal": 22.0,
             "overweight": 27.5,
             "obese": 32.5,
@@ -231,6 +232,15 @@ BP_STATUSES_KNOWN = (
 # INTERVENTION EFFECT MODIFIERS
 # =============================================================================
 
+# The effect of an exercise item, by the activity that the person has already.
+EXERCISE_MODIFIER_BY_ACTIVITY: dict[Optional[str], float] = {
+    "sedentary": 1.20,  # Largest gains from starting exercise
+    "light": 1.00,  # Baseline effect
+    "moderate": 0.60,  # Already meeting guidelines, smaller marginal gain
+    "active": 0.30,  # Already exceeding guidelines, minimal additional benefit
+    None: 1.00,  # Not known
+}
+
 # Some interventions have modified effectiveness by profile
 # These are multiplicative adjustments to the intervention's hazard ratio effect
 
@@ -262,14 +272,7 @@ def get_intervention_modifier(profile: Profile, intervention_category: str) -> f
         # Exercise interventions show diminishing returns based on baseline activity
         # Sedentary → active: full effect
         # Already active → more active: much smaller marginal effect
-        activity_modifiers = {
-            "sedentary": 1.20,  # Largest gains from starting exercise
-            "light": 1.00,  # Baseline effect
-            "moderate": 0.60,  # Already meeting guidelines, smaller marginal gain
-            "active": 0.30,  # Already exceeding guidelines, minimal additional benefit
-            None: 1.00,  # Not known
-        }
-        modifier *= activity_modifiers[profile.activity_level]
+        modifier *= EXERCISE_MODIFIER_BY_ACTIVITY[profile.activity_level]
 
         # Obese individuals may see larger metabolic improvements
         if profile.bmi_category in ("obese", "severely_obese"):
@@ -349,12 +352,7 @@ def get_intervention_modifier_breakdown(
     modifier = 1.0
 
     if intervention_category == "exercise":
-        activity_mod = {
-            "sedentary": 1.20,
-            "light": 1.00,
-            "moderate": 0.60,
-            "active": 0.30,
-        }[profile.activity_level]
+        activity_mod = EXERCISE_MODIFIER_BY_ACTIVITY[profile.activity_level]
         components["activity_level"] = activity_mod
         modifier *= activity_mod
 

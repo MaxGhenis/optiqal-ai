@@ -2058,6 +2058,16 @@ def _listed_protocol_entries(path: Path) -> dict[str, dict[str, Any]]:
     }
 
 
+# What these do hangs on the person's weight. They are left out if it isn't known.
+ITEMS_THAT_NEED_THE_WEIGHT = frozenset({"semaglutide"})
+
+
+def _can_be_valued(item_id: str, profile: Profile) -> bool:
+    return profile.bmi_category is not None or (
+        item_id not in ITEMS_THAT_NEED_THE_WEIGHT
+    )
+
+
 def listed_item_ids(context: ProtocolContext) -> set[str]:
     """The items that the protocol file names; none if there is no file."""
     path = context.protocol_json
@@ -2086,7 +2096,7 @@ def load_protocol_items(context: ProtocolContext | None = None) -> list[dict[str
     takes its category's, and an entry for an item not in the catalog is ignored.
     Nothing else in the file is kept, so no other text in it can reach the output.
     An error about a status or a time names the item but does not repeat the value,
-    because errors get logged.
+    because errors get logged. An item that needs a weight that isn't known is left out.
     """
     context = resolve_protocol_context(context)
     path = context.protocol_json
@@ -2094,6 +2104,8 @@ def load_protocol_items(context: ProtocolContext | None = None) -> list[dict[str
 
     items = []
     for entry in CATALOG.values():
+        if not _can_be_valued(entry.id, context.profile):
+            continue
         prior = listed.get(entry.id, {})
         status = prior.get("status", status_for_category(entry.category))
         if status not in PROTOCOL_STATUSES:
@@ -4635,7 +4647,9 @@ def build_additional_specs(
     sleep_study = baseline["derived"].get("sleep_study") or {}
     stress_multiplier = 0.45 + 0.55 * sleep_need
     metabolic_multiplier = 0.10 + 0.35 * cardio_need
-    semaglutide_spec = build_semaglutide_spec(baseline, context.profile)
+    by_weight = {}
+    if _can_be_valued("semaglutide", context.profile):
+        by_weight["semaglutide"] = build_semaglutide_spec(baseline, context.profile)
     person = risk_factor_person(baseline, context)
     pressure = pressure_text(
         person, hypertension_input_for(baseline, context)["status"]
@@ -4719,7 +4733,7 @@ def build_additional_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/30221597/",
                 ),
             ),
-            "semaglutide": semaglutide_spec,
+            **by_weight,
             "rapamycin_5mg_wk": make_spec(
                 "rapamycin_5mg_wk",
                 observed_hr=1.0,
