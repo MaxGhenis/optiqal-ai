@@ -251,7 +251,7 @@ years. The catalog holds the ratios and spreads to four decimals: rosuvastatin's
 heart failure and in dialysis. For people without vascular disease alone, the trialists' [pool of
 2012](https://pubmed.ncbi.nlm.nih.gov/22607822/) has the same ratio with a wider interval, 0.91
 (0.85 to 0.97). So the choice moves the spread and hardly the value: for a made-up man of 40 it's
-28.6 days with a standard deviation of 19.4, and with the older pool 29.0 with one of 38.9. The
+28.5 days with a standard deviation of 19.4, and with the older pool 29.0 with one of 38.9. The
 new pool tended to smaller reductions at higher ages, and less clearly so without the trials in
 heart failure and dialysis.
 
