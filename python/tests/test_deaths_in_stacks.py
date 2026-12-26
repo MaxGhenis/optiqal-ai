@@ -543,6 +543,10 @@ def test_both_omega3_products_have_the_same_deaths_in_each_simulation(personal):
         rhythm = _part(personal, item_id, "dose_band_charges")
         assert np.mean(rhythm) < 0.0 < np.mean(deaths[0])
         np.testing.assert_array_equal(estimate["_total_draws"], rhythm + deaths[0])
+        # And nothing orders them again.
+        np.testing.assert_array_equal(
+            pg.latent_protocol_item_draws(item_id, estimate), estimate["_total_draws"]
+        )
 
 
 @MODES
