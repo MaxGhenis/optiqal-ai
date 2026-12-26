@@ -16,6 +16,7 @@ import sqlite3
 from dataclasses import replace
 from datetime import date, timedelta
 
+import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -30,7 +31,7 @@ from optiqal.catalog import (
     simulate_catalog_entry,
 )
 from optiqal.combination import combine_intervention_effects, simulate_combined_qaly
-from optiqal.intervention import Distribution, MortalityEffect
+from optiqal.intervention import Distribution, MortalityEffect, PairedDraws
 from optiqal.precompute import _simulate_single_profile
 from optiqal.profile import (
     Profile,
@@ -570,10 +571,16 @@ def test_the_hazard_that_a_personal_run_simulates_is_the_average(
         pass
 
     def simulate(intervention, profile, **settings):
+        ratio = intervention.mortality.hazard_ratio
+        modifier = get_intervention_modifier(profile, intervention.category)
+        # An item valued by its risk factors has a ratio per simulation.
+        own = (
+            tuple(ratio.draws)
+            if isinstance(ratio, PairedDraws)
+            else math.log(ratio.mean) * modifier
+        )
         raise SimulatedError(
-            math.log(intervention.mortality.hazard_ratio.mean)
-            * get_intervention_modifier(profile, intervention.category),
-            math.log(settings["global_intervention_hr_multiplier"]),
+            own, math.log(settings["global_intervention_hr_multiplier"])
         )
 
     monkeypatch.setattr(pgu, "simulate_qaly_profile_vectorized", simulate)
@@ -593,17 +600,31 @@ def test_the_hazard_that_a_personal_run_simulates_is_the_average(
                 hazards[item_id, part] = value
         return hazards
 
-    yes, no = log_hazards(has_hypertension=True), log_hazards(has_hypertension=False)
+    # An open answer is no "no", so this says it.
+    yes = log_hazards(has_hypertension=True)
+    no = log_hazards(hypertension_probability=0.0)
     mixed = log_hazards(hypertension_probability=p)
     assert yes.keys() == no.keys() == mixed.keys()
     moved = {key for key in yes if yes[key] != no[key]}
     if person == "lean":
-        assert {("statin_5mg", "own"), ("aspirin_81mg", "own")} <= moved
+        assert ("aspirin_81mg", "own") in moved
+        by_pressure = {"garlic_1200", "cocoa_flavanols_500", "magnesium_200"}
+        by_pressure.add("magnesium_citrate_150")
+        assert {(item_id, "own") for item_id in by_pressure} <= moved
+        # These two change LDL alone.
+        assert not {("statin_5mg", "own"), ("egcg_400", "own")} & moved
     else:
         assert ("semaglutide", "own") in moved
     if person == "overweight":
         assert ("semaglutide", "sleep") in moved
     for key, value in mixed.items():
+        if isinstance(value, tuple):
+            # Each simulation has hypertension or not, and this share of them has it.
+            has_it = np.array(value) == yes[key]
+            np.testing.assert_array_equal(value, np.where(has_it, yes[key], no[key]))
+            if key in moved:
+                assert has_it.mean() == pytest.approx(p, abs=1e-3), key
+            continue
         # Semaglutide's own hazard ratio is rounded to 6 decimals, and its sleep
         # relief to 4.
         rounding = 1e-5 if key[0] == "semaglutide" else 1e-12
@@ -630,19 +651,26 @@ def test_a_need_score_at_its_cap_is_not_read_as_a_diagnosis():
     assert no["observed_hr"] > unknown["observed_hr"] > yes["observed_hr"]
 
 
-def test_garlic_text_says_the_estimate_ignores_bp(db_with):
+def test_garlic_text_says_how_bp_counts(db_with):
+    """In the same words whether or not the answer is in the profile yet."""
     texts = {}
-    for name, pairs in (("unknown", []), ("measured", [(150, 95)] * 7)):
-        context = db_with(bp_rows=_bp_rows(pairs))
+    readings = {"unknown": [], "high": [(150, 95)] * 7, "normal": [(114, 72)] * 7}
+    for name, pairs in readings.items():
+        context = replace(
+            db_with(bp_rows=_bp_rows(pairs)),
+            self_reported_routine=pgu.SelfReportedRoutine(taking_bp_medication=False),
+        )
         baseline = load_baseline(context)
         for read in (context, apply_profile_inputs(context, baseline)):
             text = build_specs(baseline, read)["garlic_1200"].personalization
-            assert "lipid need (LDL/TG) only" in text
-            assert "not a term in this estimate" in text
-            assert "needs a BP input" not in text
+            assert "depends on your BP status" in text
             assert texts.setdefault(name, text) == text
     assert "not known" in texts["unknown"]
-    assert "measured hypertensive" in texts["measured"]
+    assert "% chance of hypertension" in texts["unknown"]
+    assert "measured hypertensive" in texts["high"]
+    assert "systolic pressure by 8.7 mm Hg" in texts["high"]
+    assert "what trials found in people without hypertension" in texts["normal"]
+    assert "systolic pressure by 1.5 mm Hg" in texts["normal"]
 
 
 _NO_MEDS = pgu.SelfReportedRoutine(taking_bp_medication=False)

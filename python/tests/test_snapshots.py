@@ -9,7 +9,12 @@ import pytest
 
 import optiqal.lifecycle as lifecycle
 from optiqal import snapshots
-from optiqal.data_build import cause_fractions, cdc_life_table, meps_quality_weights
+from optiqal.data_build import (
+    cause_fractions,
+    cdc_life_table,
+    meps_quality_weights,
+    vascular_death_shares,
+)
 
 
 def _snapshot(data: dict) -> dict:
@@ -333,7 +338,12 @@ def test_meps_check_mode_detects_drift(tmp_path):
 
 def test_generator_check_flags_are_parsed_not_ignored():
     """A silently swallowed --check once let a dry run rewrite the snapshot."""
-    for module in (cause_fractions, cdc_life_table, meps_quality_weights):
+    for module in (
+        cause_fractions,
+        cdc_life_table,
+        meps_quality_weights,
+        vascular_death_shares,
+    ):
         with pytest.raises(SystemExit):
             module.main(["--nonexistent-flag"])
 

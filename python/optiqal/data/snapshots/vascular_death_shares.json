@@ -1,0 +1,48 @@
+{
+  "provenance": {
+    "source": "CDC NCHS, AH Monthly Provisional Counts of Deaths by Age Group and HHS region for Select Causes of Death, 2019-2021",
+    "url": "https://data.cdc.gov/resource/ezfr-g6hf",
+    "table": "ezfr-g6hf; rows of hhsregion 'United States' for 2019, both sexes, added up over 12 months",
+    "retrieved": "2026-12-25",
+    "generator": "python -m optiqal.data_build.vascular_death_shares --source <file>",
+    "version": 1,
+    "query": "https://data.cdc.gov/resource/ezfr-g6hf.json?$select=agegroup,count(*) as months,sum(allcause) as allcause,sum(diseases_of_heart_i00_i09) as heart,sum(cerebrovascular_diseases) as stroke&$where=date_of_death_year=2019 and hhsregion='United States'&$group=agegroup",
+    "causes": "heart is heart disease (ICD-10 I00-I09, I11, I13, I20-I51) and stroke is cerebrovascular disease (I60-I69), as the underlying cause",
+    "status": "provisional counts, analysed by CDC on 2021-08-25",
+    "sha256_of_data": "7a4a4be2912f34221f689d05103ca0dfed364e9da318e14703b4c90789af7d0b"
+  },
+  "data": {
+    "deaths_2019": {
+      "all_causes": {
+        "15-24": 29977,
+        "25-34": 59543,
+        "35-44": 83470,
+        "45-54": 161210,
+        "55-64": 376409,
+        "65-74": 557070,
+        "75-84": 689086,
+        "85+": 874196
+      },
+      "heart": {
+        "15-24": 877,
+        "25-34": 3536,
+        "35-44": 10576,
+        "45-54": 31317,
+        "55-64": 81297,
+        "65-74": 122949,
+        "75-84": 158708,
+        "85+": 251041
+      },
+      "stroke": {
+        "15-24": 129,
+        "25-34": 594,
+        "35-44": 1754,
+        "45-54": 5172,
+        "55-64": 12980,
+        "65-74": 24133,
+        "75-84": 40672,
+        "85+": 64600
+      }
+    }
+  }
+}

@@ -199,7 +199,8 @@ class SleepStackEvaluator:
     """Fast, exact evaluation of protocol states that differ only in the universe.
 
     ``base_ids`` are held fixed in every state. A state is ``base_ids`` plus a
-    subset of ``universe_ids`` (given as indices into ``universe_ids``).
+    subset of ``universe_ids`` (given as indices into ``universe_ids``). An item that is
+    named twice counts once, as in ``evaluate_protocol_state``.
     """
 
     def __init__(
@@ -212,7 +213,7 @@ class SleepStackEvaluator:
         *,
         cost_overrides: Mapping[str, float] | None = None,
     ) -> None:
-        self.base_ids = list(base_ids)
+        self.base_ids = list(dict.fromkeys(base_ids))
         self.universe_ids = list(universe_ids)
         overlap = set(self.base_ids) & set(self.universe_ids)
         if overlap:
@@ -235,6 +236,7 @@ class SleepStackEvaluator:
             context.overlap_mode,
         )
         self.estimates_by_id = dict(estimates_by_id)
+        # Without the part through LDL and blood pressure, which counts once per state.
         self.draws = {item_id: self._item_draws(item_id) for item_id in all_ids}
         self.cost = {
             item_id: float(
@@ -247,24 +249,23 @@ class SleepStackEvaluator:
         # Averages without the dose-band charges, which depend on the state.
         self.base_mean = sum(self._rest_mean(item_id) for item_id in self.base_ids)
         self.base_cost = sum(self.cost[item_id] for item_id in self.base_ids)
-        self.universe_mean = [self._rest_mean(item_id) for item_id in self.universe_ids]
-        self.universe_cost = [self.cost[item_id] for item_id in self.universe_ids]
+        self.universe_mean = {i: self._rest_mean(i) for i in self.universe_ids}
         # An overridden cost is the whole cost, so its product is not added.
         priced = {i: estimates_by_id[i] for i in all_ids if i not in overrides}
         self.base_products = shared_product_costs(
             [i for i in self.base_ids if i in priced], priced, "modeled_total_cost"
         )
-        self.universe_products = [
-            shared_product_costs([i], priced, "modeled_total_cost")
+        self.universe_products = {
+            i: shared_product_costs([i], priced, "modeled_total_cost")
             if i in priced
             else {}
             for i in self.universe_ids
-        ]
+        }
 
     def _item_draws(
         self, item_id: str, covered_shares: Mapping[str, float] | None = None
     ) -> np.ndarray:
-        return pgu.latent_protocol_item_draws(
+        return pgu.item_draws_in_state(
             item_id,
             self.estimates_by_id[item_id],
             legacy_entry=self.interactions.legacy_entry(item_id),
@@ -277,28 +278,32 @@ class SleepStackEvaluator:
             np.mean(
                 self.draws[item_id]
                 if qaly_draws is None
-                else qaly_draws.without_dose_bands()
+                else qaly_draws.without_risk_factors().without_dose_bands()
             )
         )
 
+    def _searched_ids(self, subset: Sequence[int]) -> list[str]:
+        return list(dict.fromkeys(self.universe_ids[index] for index in subset))
+
     def state_ids(self, subset: Sequence[int]) -> list[str]:
-        return self.base_ids + [self.universe_ids[index] for index in subset]
+        return self.base_ids + self._searched_ids(subset)
 
     def mean_qaly(self, subset: Sequence[int]) -> float:
         return (
             self.base_mean
-            + sum(self.universe_mean[index] for index in subset)
+            + sum(self.universe_mean[i] for i in self._searched_ids(subset))
             + self.interactions.charged_qaly(self.state_ids(subset))
         )
 
     def total_cost(self, subset: Sequence[int]) -> float:
         products = dict(self.base_products)
-        for index in subset:
-            for name, cost in self.universe_products[index].items():
+        searched = self._searched_ids(subset)
+        for item_id in searched:
+            for name, cost in self.universe_products[item_id].items():
                 products[name] = max(products.get(name, 0.0), cost)
         return (
             self.base_cost
-            + sum(self.universe_cost[index] for index in subset)
+            + sum(self.cost[item_id] for item_id in searched)
             + sum(products.values())
         )
 
@@ -651,7 +656,8 @@ def optimize_sleep_stack(
             "(at most one item per exclusive group) is valued as a full protocol "
             "state with every other current item held fixed. State value = paired "
             "latent draws of all items, less any harm that another item already "
-            "bears, + expected_stack_interaction_qaly on the full id list, "
+            "bears and with one value for their combined change in cholesterol and "
+            "blood pressure, + expected_stack_interaction_qaly on the full id list, "
             "identical to evaluate_protocol_state."
         ),
         "perspective": perspective or _default_perspective(context, cost_overrides),

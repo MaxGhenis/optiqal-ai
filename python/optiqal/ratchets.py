@@ -155,12 +155,13 @@ def generate_known_unsourced_harms(
 ) -> list[RatchetEntry]:
     """List every harm term whose magnitude has no primary source.
 
-    Covers direct harms, stack interaction rules (once per rule id), and
-    negative quality-of-life claims, classified or not: an unclassified harm is
-    debt too. A harm reclassified as sourced leaves the list.
+    Covers direct harms, also those that only a ground-up spec charges, stack
+    interaction rules (once per rule id), and negative quality-of-life claims,
+    classified or not: an unclassified harm is debt too. A harm reclassified as sourced leaves the list.
     """
     from .harm_annotations import (
         NEGATIVE_QOL_EVIDENCE,
+        SPEC_HARM_EVIDENCE,
         direct_harm_evidence,
         interaction_rule_evidence,
         negative_qol_evidence,
@@ -185,6 +186,10 @@ def generate_known_unsourced_harms(
         rule_ids.update(rule.id for rule in entry.interaction_rules)
         if entry.claims_qol_loss:
             negative_ids.add(item_id)
+    for (item_id, harm_id), evidence in SPEC_HARM_EVIDENCE.items():
+        reason = _reason(evidence)
+        if item_id in live_catalog and reason is not None:
+            reasons[f"harm:{item_id}:{harm_id}"] = reason
     for rule_id in rule_ids:
         reason = _reason(interaction_rule_evidence(rule_id))
         if reason is not None:

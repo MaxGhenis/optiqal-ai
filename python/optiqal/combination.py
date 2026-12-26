@@ -122,6 +122,7 @@ def combine_intervention_effects(
     # Get base HRs with profile modifiers
     individual_hrs = {}
     for intervention in interventions:
+        intervention.require_all_cause("a combination")
         # The all-cause HR lives on the mortality effect; a no-mortality
         # intervention contributes a neutral 1.0.
         base_hr = (

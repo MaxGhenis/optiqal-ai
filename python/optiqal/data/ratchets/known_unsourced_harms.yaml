@@ -71,6 +71,16 @@
   reason: 'authored_guess: Authored annual GI loss charged for every active year; no cited source gives
     the modeled magnitude.'
   since: '2026-11-29'
+- id: harm:statin_5mg:muscle_symptoms
+  reason: 'registered_judgment: Myalgia in 3.1% on rosuvastatin 5 mg and in 1.3% on placebo (US label).
+    The loss is drawn from 0 to 0.01 QALYs: people stop or change the drug.'
+  since: '2026-12-25'
+- id: harm:statin_5mg:new_diabetes
+  reason: 'registered_judgment: Rate ratio 1.10 (1.04-1.16) from the CTT 2024 meta-analysis on the US
+    incidence of 6.0 per 1,000 a year (4.9-7.3). The yearly loss is drawn from zero up to the average
+    loss with diabetes: in the trials a small rise in HbA1c took people over a limit, and its effect on
+    blood vessels is in their vascular results already.'
+  since: '2026-12-25'
 - id: harm:suvorexant_10mg:next_day_somnolence
   reason: 'authored_guess: Authored annual loss for next-day somnolence; no cited source gives the modeled
     magnitude. Utility lineage anchors it to a fallback function weight.'

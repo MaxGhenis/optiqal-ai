@@ -11,6 +11,10 @@ Each harm is classified (``HarmEvidence.basis``):
 - ``primary_source_figure``: every magnitude comes from a primary source (trial
   adverse-event rate, label table, meta-analysis figure, utility catalogue).
   Sourced.
+- ``registered_judgment``: how often it happens comes from a primary source, and the
+  size of the loss is a stated range that starts from zero. That range already allows
+  for a guess that is too high, so the harm counts in full too. It has a class of its
+  own, ``registered``.
 - ``cited_not_quantified``: a source is cited, but it does not give the modeled
   magnitude. Unsourced.
 - ``fallback_disability_weight``: the magnitude is an authored fraction of a
@@ -51,12 +55,14 @@ from .qol_evidence import QolEvidence, stable_seed
 
 HarmBasis = Literal[
     "primary_source_figure",
+    "registered_judgment",
     "cited_not_quantified",
     "fallback_disability_weight",
     "authored_guess",
 ]
 HARM_BASES: Tuple[HarmBasis, ...] = (
     "primary_source_figure",
+    "registered_judgment",
     "cited_not_quantified",
     "fallback_disability_weight",
     "authored_guess",
@@ -86,15 +92,21 @@ class HarmEvidence:
             raise ValueError(f"Unknown harm evidence basis {self.basis!r}")
         if not self.note.strip():
             raise ValueError("HarmEvidence needs a note")
-        if self.basis == "primary_source_figure" and not self.sources:
-            raise ValueError("A sourced harm must name its primary sources")
+        if self.counts_in_full and not self.sources:
+            raise ValueError("A harm that counts in full must name its primary sources")
 
     @property
     def sourced(self) -> bool:
         return self.basis == "primary_source_figure"
 
     @property
+    def counts_in_full(self) -> bool:
+        return self.basis in ("primary_source_figure", "registered_judgment")
+
+    @property
     def classification(self) -> str:
+        if self.basis == "registered_judgment":
+            return "registered"
         return "sourced" if self.sourced else "unsourced"
 
 
@@ -309,8 +321,41 @@ NEGATIVE_QOL_EVIDENCE: Dict[str, HarmEvidence] = {
 }
 
 
+# --------------------------------------------------------------------------
+# Direct harms that only the ground-up spec of an item charges (``StackSpec``'s
+# ``harm_effects``), and not its catalog entry.
+# --------------------------------------------------------------------------
+SPEC_HARM_EVIDENCE: Dict[Tuple[str, str], HarmEvidence] = {
+    ("statin_5mg", "new_diabetes"): HarmEvidence(
+        basis="registered_judgment",
+        note=(
+            "Rate ratio 1.10 (1.04-1.16) from the CTT 2024 meta-analysis on the US "
+            "incidence of 6.0 per 1,000 a year (4.9-7.3). The yearly loss is drawn "
+            "from zero up to the average loss with diabetes: in the trials a small rise "
+            "in HbA1c took people over a limit, and its effect on blood vessels is in "
+            "their vascular results already."
+        ),
+        sources=(
+            "https://pubmed.ncbi.nlm.nih.gov/38554713/",
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC6557467/",
+        ),
+    ),
+    ("statin_5mg", "muscle_symptoms"): HarmEvidence(
+        basis="registered_judgment",
+        note=(
+            "Myalgia in 3.1% on rosuvastatin 5 mg and in 1.3% on placebo (US label). "
+            "The loss is drawn from 0 to 0.01 QALYs: people stop or change the drug."
+        ),
+        sources=(
+            "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=325a5d0e-9a72-4015-9fcd-1655fb504cee",
+        ),
+    ),
+}
+
+
 def direct_harm_evidence(item_id: str, harm_id: str) -> Optional[HarmEvidence]:
-    return DIRECT_HARM_EVIDENCE.get((item_id, harm_id))
+    key = (item_id, harm_id)
+    return DIRECT_HARM_EVIDENCE.get(key, SPEC_HARM_EVIDENCE.get(key))
 
 
 def interaction_rule_evidence(rule_id: str) -> Optional[HarmEvidence]:
@@ -327,7 +372,7 @@ def harm_guard(evidence: Optional[HarmEvidence]) -> Optional[QolEvidence]:
     Every path reads the rule here. An unclassified harm (``evidence`` None)
     counts in full; tests keep that set empty.
     """
-    if evidence is None or evidence.sourced:
+    if evidence is None or evidence.counts_in_full:
         return None
     return UNSOURCED_HARM_GUARD
 

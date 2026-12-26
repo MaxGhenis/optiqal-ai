@@ -4859,6 +4859,8 @@ def simulate_catalog_entry(
     )
     if intervention is None:
         intervention = entry.to_intervention(pub_bias_shrinkage, profile=profile)
+    # A row quotes the hazard ratio as one for all deaths.
+    intervention.require_all_cause("a catalog row")
     sleep_mortality_hr_multiplier = entry.sleep_mortality_hr_multiplier(sleep_estimate)
     sleep_mortality_relief_fraction = entry.sleep_mortality_relief_fraction(
         sleep_estimate

@@ -22,6 +22,7 @@ from optiqal.harm_annotations import (
     DIRECT_HARM_EVIDENCE,
     INTERACTION_RULE_EVIDENCE,
     NEGATIVE_QOL_EVIDENCE,
+    SPEC_HARM_EVIDENCE,
     UNSOURCED_HARM_GUARD,
     HarmEvidence,
     guard_harm_effect,
@@ -172,6 +173,26 @@ def test_classification_tables_have_no_stale_rows():
     }
     assert sorted(set(DIRECT_HARM_EVIDENCE) - live) == []
     assert sorted(set(NEGATIVE_QOL_EVIDENCE) - set(CATALOG)) == []
+
+
+def test_every_harm_that_only_a_spec_charges_is_classified():
+    """For someone without diabetes, who can get it."""
+    baseline = load_baseline()
+    baseline = {**baseline, "labs": {**baseline["labs"], "HbA1c": 5.3}}
+    specs = {**build_specs(baseline), **build_additional_specs(baseline)}
+    live = {(i, harm.id) for i, spec in specs.items() for harm in spec.harm_effects}
+    assert live == set(SPEC_HARM_EVIDENCE)
+    assert not live & set(DIRECT_HARM_EVIDENCE)
+
+
+def test_a_registered_harm_counts_in_full_and_stays_on_the_list():
+    for (item_id, harm_id), evidence in SPEC_HARM_EVIDENCE.items():
+        assert evidence.classification == "registered" and not evidence.sourced
+        assert harm_multiplier(evidence) == 1.0
+        reasons = {row.id: row.reason for row in generate_known_unsourced_harms()}
+        assert reasons[f"harm:{item_id}:{harm_id}"].startswith("registered_judgment")
+    with pytest.raises(ValueError, match="primary sources"):
+        HarmEvidence(basis="registered_judgment", note="x")
 
 
 def test_unsourced_harm_ratchet_exactly_matches_live_set():
