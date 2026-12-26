@@ -561,10 +561,10 @@ class TestAnalyze:
         for field in ("total_qaly", "p_benefit", "p_harm", "ci_low", "ci_high"):
             assert in_the_stack[field] == pytest.approx(alone[field], abs=1e-12), field
 
-    @pytest.mark.parametrize("effect", [0.0, 1e-25, -1e-25])
+    @pytest.mark.parametrize("effect", [0.0, 1e-25, -1e-25, 1e-6, -1e-6])
     @pytest.mark.parametrize("kind", ["add", "drop"])
     def test_the_sign_of_an_effect_beside_a_covered_harm(self, config, kind, effect):
-        """No effect is no chance of any, and the smallest effect counts in full.
+        """The smallest effect counts in full, but isn't a chance of benefit or harm.
 
         The stack also sets off a rule that the item has no part in. Its loss is far
         larger than the effect, so adding it and taking it off would hide the sign.
@@ -580,7 +580,9 @@ class TestAnalyze:
         )
         (row,) = result.decisions
         change = -effect if kind == "drop" else effect
-        assert (row["p_benefit"], row["p_harm"]) == (change > 0, change < 0)
+        counts = abs(change) > 1e-9
+        assert row["p_benefit"] == (counts and change > 0)
+        assert row["p_harm"] == (counts and change < 0)
         assert np.sign(row["total_qaly"]) == np.sign(change)
 
     def test_a_higher_dose_adds_its_draws_less_the_lower_ones(self, config):

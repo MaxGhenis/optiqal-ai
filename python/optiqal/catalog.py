@@ -60,7 +60,12 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_SLEEP_COMPONENT_RELIEF,
 )
 from .reference_case import get_public_health_utility_weight
-from .simulate import QalyDraws, SimulationResult
+from .simulate import (
+    QalyDraws,
+    SimulationResult,
+    chance_of_gain,
+    chance_of_loss,
+)
 from .sleep import (
     SLEEP_COMPONENT_BENEFIT_TAGS,
     SleepBurdenEstimate,
@@ -4724,7 +4729,7 @@ def _summarize_qaly_draws(draws: np.ndarray) -> Dict[str, float]:
         "mean_days": float(np.mean(draws) * 365.25),
         "ci95_days_low": float(np.percentile(draws, 2.5) * 365.25),
         "ci95_days_high": float(np.percentile(draws, 97.5) * 365.25),
-        "p_positive": float(np.mean(draws > 0)),
+        "p_positive": chance_of_gain(draws),
     }
 
 
@@ -4906,8 +4911,8 @@ def total_qaly_fields(total_qaly_draws: np.ndarray) -> Dict[str, Any]:
         ],
         "ci_low": ci95[0] * 365.25,
         "ci_high": ci95[1] * 365.25,
-        "p_benefit": float(np.mean(total_qaly_draws > 0)),
-        "p_harm": float(np.mean(total_qaly_draws < 0)),
+        "p_benefit": chance_of_gain(total_qaly_draws),
+        "p_harm": chance_of_loss(total_qaly_draws),
         "expected_upside_days": float(
             np.mean(np.clip(total_qaly_draws, 0, None)) * 365.25
         ),

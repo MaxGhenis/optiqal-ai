@@ -109,6 +109,8 @@ from .self_report import (
 )
 from .simulate import (
     QalyDraws,
+    chance_of_gain,
+    chance_of_loss,
     simulate_qaly_profile_vectorized,
     stable_random_seed,
 )
@@ -6058,8 +6060,8 @@ def estimate_item(
         qaly_draws = in_latent_order_beside_shared_parts(item["id"], qaly_draws)
     total_draws = qaly_draws.net()
     total_qaly = float(np.mean(total_draws))
-    p_benefit = float(np.mean(total_draws > 0))
-    p_harm = float(np.mean(total_draws < 0))
+    p_benefit = chance_of_gain(total_draws)
+    p_harm = chance_of_loss(total_draws)
     sticker_input, shared_product, price_is_estimate = item_price(
         item["id"], item.get("annual_cost"), baseline
     )
@@ -6400,7 +6402,7 @@ def evaluate_protocol_state(
         "shared_product_costs": {
             name: round(cost, 2) for name, cost in sorted(product_costs.items())
         },
-        "p_positive": round(float(np.mean(state_draws > 0)), 4),
+        "p_positive": round(chance_of_gain(state_draws), 4),
         "interaction_details": interaction_details,
         "draw_model": "paired_latent_rank_copula",
         "overlap_mode": context.overlap_mode,
@@ -6632,7 +6634,7 @@ def build_state_marginal_decision_table(
                 round(float(np.percentile(delta_draws, 10)), 4),
                 round(float(np.percentile(delta_draws, 90)), 4),
             ],
-            "p_positive": round(float(np.mean(delta_draws > 0)), 4),
+            "p_positive": round(chance_of_gain(delta_draws), 4),
             "delta_cost": round(delta_cost, 2),
             "price_is_estimate": any(
                 estimates_by_id[changed].get("price_is_estimate", False)
@@ -6897,7 +6899,7 @@ def build_optimizer_step(
         "drop_names": [estimates_by_id[item_id]["name"] for item_id in actions["drop"]],
         "delta_qaly": round(delta_qaly, 4),
         "delta_days": round(delta_qaly * 365.25, 1),
-        "p_positive": round(float(np.mean(delta_draws > 0)), 4),
+        "p_positive": round(chance_of_gain(delta_draws), 4),
         "delta_cost": round(delta_cost, 2),
         "cost_per_qaly": marginal_cost_per_qaly(delta_cost, delta_qaly),
         "delta_net_benefit": round(delta_qaly * wtp - delta_cost, 2),
@@ -7048,7 +7050,7 @@ def optimize_protocol_state(
         "recommended_state": public_state_payload(current_state),
         "delta_qaly": round(delta_qaly, 4),
         "delta_days": round(delta_qaly * 365.25, 1),
-        "p_positive_delta": round(float(np.mean(delta_draws > 0)), 4),
+        "p_positive_delta": round(chance_of_gain(delta_draws), 4),
         "delta_cost": round(delta_cost, 2),
         "cost_per_qaly": marginal_cost_per_qaly(delta_cost, delta_qaly),
         "delta_net_benefit": round(
