@@ -221,6 +221,7 @@ describe("baseline response value ranges", () => {
     // has to read both. This is what the older one says of the same person.
     const { meta, ...rest } = response as {
       meta: { scope: string; profile: Record<string, unknown> };
+      risk: Record<string, number>;
     };
     const { scope, ...olderMeta } = meta;
     const older = {
@@ -238,7 +239,7 @@ describe("baseline response value ranges", () => {
     expect(scope).toMatch(/heart disease/);
     expect(parseBaselineResponse(older)?.risk).toEqual(older.risk);
     // And the new one has the same fields.
-    expect(Object.keys(response.risk as object).sort()).toEqual(
+    expect(Object.keys(rest.risk).sort()).toEqual(
       Object.keys(older.risk).sort()
     );
   });
