@@ -55,10 +55,8 @@ docs/
 ├── references.bib        # Bibliography
 ├── myst.yml             # MyST configuration
 ├── pyproject.toml       # Python dependencies
-├── validation/          # Validation documentation
-│   └── pan-ukb-plan.md  # Pan-UKB validation plan
-├── precomputed-baselines.md    # Precomputed baseline documentation
-└── precomputed-quick-start.md  # Quick start for precomputed results
+└── validation/          # Validation documentation
+    └── pan-ukb-plan.md  # Pan-UKB validation plan
 ```
 
 ## Reproducing Calculations
