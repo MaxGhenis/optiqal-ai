@@ -669,7 +669,13 @@ def resolve_stack_spec(
     """Resolve a sparse StackSpec against the canonical catalog when available."""
     base_entry = base_entry or CATALOG.get(spec.item_id)
     fallback_notes = base_entry.notes if base_entry is not None else ""
-    fallback_sources = tuple(base_entry.sources) if base_entry is not None else ()
+    sources = tuple(base_entry.sources) if base_entry is not None else ()
+    if spec.sources is not None:
+        # The study behind a ratio of deaths is among the catalog's sources, so they stay.
+        # An item valued by its risk factors has no such ratio.
+        carried = base_entry is not None and base_entry.deaths_study is not None
+        kept = sources if carried and spec.risk_factors is None else ()
+        sources = tuple(dict.fromkeys((*kept, *spec.sources)))
     if spec.risk_factors is not None and spec.observed_hr != 1.0:
         raise ValueError(
             f"StackSpec {spec.item_id} is valued by its risk factors, so it can't "
@@ -728,7 +734,7 @@ def resolve_stack_spec(
         if spec.personalization is None
         else spec.personalization,
         rationale=fallback_notes if spec.rationale is None else spec.rationale,
-        sources=fallback_sources if spec.sources is None else tuple(spec.sources),
+        sources=sources,
         general_qol_utility_weight_ids=(
             ()
             if spec.general_qol_utility_weight_ids is None
@@ -3614,8 +3620,6 @@ def build_specs(
                     "shows that it prevents deaths."
                 ),
                 sources=(
-                    # The deaths (PCPT).
-                    "https://pubmed.ncbi.nlm.nih.gov/23944298/",
                     "https://pubmed.ncbi.nlm.nih.gov/21806672/",
                     "https://pubmed.ncbi.nlm.nih.gov/37605428/",
                     "https://pubmed.ncbi.nlm.nih.gov/28396101/",
@@ -3897,8 +3901,6 @@ def build_specs(
                     "The marginal benefit of low-dose cod liver oil looks small at your baseline risk."
                 ),
                 sources=(
-                    # The deaths (Shen 2022).
-                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/",
                     "https://pubmed.ncbi.nlm.nih.gov/32722395/",
                     "https://pubmed.ncbi.nlm.nih.gov/24638908/",
                     # Gencer 2021: the atrial-fibrillation harm.
@@ -3977,9 +3979,6 @@ def build_specs(
                     "Vitamin D looks more like a deficiency correction tool than an additional-optimization tool."
                 ),
                 sources=(
-                    # The deaths, and how they went with the level.
-                    "https://pubmed.ncbi.nlm.nih.gov/37111028/",
-                    "https://pubmed.ncbi.nlm.nih.gov/31405892/",
                     "https://pubmed.ncbi.nlm.nih.gov/37004841/",
                     "https://pubmed.ncbi.nlm.nih.gov/28096125/",
                 ),
@@ -4716,10 +4715,8 @@ def build_additional_specs(
                 high_qaly=0.01,
                 rationale="Low-dose aspirin is now mostly a narrow-risk tool, not a generic prevention default.",
                 sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/30221595/",
+                    # The bleeds.
                     "https://pubmed.ncbi.nlm.nih.gov/30221597/",
-                    # The deaths (14 trials, 2023).
-                    "https://pubmed.ncbi.nlm.nih.gov/38204851/",
                 ),
             ),
             "semaglutide": semaglutide_spec,
@@ -4835,14 +4832,8 @@ def build_additional_specs(
                 # VITAL (1 g, HR 0.92), Cochrane 2020 (all-cause RR 0.97), and
                 # Gencer 2021 (AF HR 1.49 above 1 g/d).
                 sources=(
-                    # The deaths (Shen 2022).
-                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/",
-                    "https://pubmed.ncbi.nlm.nih.gov/30415628/",
                     "https://pubmed.ncbi.nlm.nih.gov/33190147/",
-                    "https://pubmed.ncbi.nlm.nih.gov/30415637/",
-                    "https://pubmed.ncbi.nlm.nih.gov/32114706/",
                     "https://pubmed.ncbi.nlm.nih.gov/34612056/",
-                    "https://www.amazon.com/dp/B07DX89ZHN",
                 ),
             ),
             "taurine_500_topup": make_spec(

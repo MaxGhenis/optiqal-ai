@@ -1152,6 +1152,7 @@ _add(
             "older and took 5 mg a day, so only a share of it counts, drawn evenly from 0 "
             f"to 1. {FINASTERIDE_NOTE}"
         ),
+        sources=["https://pubmed.ncbi.nlm.nih.gov/23944298/"],
     )
 )
 _add(

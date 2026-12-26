@@ -547,6 +547,36 @@ def test_a_persons_need_scales_the_catalogs_ratio(item_id, monkeypatch):
     assert before != 0.0 != spread
 
 
+@pytest.mark.parametrize("labs", [{}, {"Vitamin D": None}], ids=["measured", "not"])
+def test_a_personal_report_shows_the_study_behind_each_ratio_of_deaths(labs):
+    context = replace(pg.resolve_protocol_context(None), profile=_man(40))
+    baseline = pg.load_baseline(context)
+    labs = {**baseline["labs"], **labs}
+    need = {"vitamin_d_need": pg.vitamin_d_need(labs)}
+    derived = {**baseline["derived"], **need}
+    baseline = {**baseline, "labs": labs, "derived": derived}
+    specs = dict(pg.build_specs(baseline, context))
+    specs.update(pg.build_additional_specs(baseline, context))
+    shown = {
+        item_id: pg.estimate_item(
+            {"id": item_id, "name": "x"}, specs[item_id], baseline, context
+        )["sources"]
+        for item_id in FROM_TRIALS
+    }
+    for item_id, sources in shown.items():
+        study = CATALOG[item_id].deaths_study
+        if study in POOLS_FROM_PAPERS:
+            link = POOLS_FROM_PAPERS[study].source
+        else:
+            link = f"https://pubmed.ncbi.nlm.nih.gov/{STUDIES[study].pmid}/"
+        # The statin's ratio here is another one, for vascular deaths.
+        assert (link in sources) is (item_id != "statin_5mg"), item_id
+        assert len(sources) == len(set(sources)), item_id
+    assert "https://pubmed.ncbi.nlm.nih.gov/22607822/" in shown["statin_5mg"]
+    # The older pool of vitamin D isn't the one that the model takes.
+    assert not any("37111028" in link for link in shown[VITAMIN_D])
+
+
 def test_both_omega3_products_take_one_scale(personal):
     """Else the second one would add, or take away, a rest of the deaths."""
     first, second = (personal[2][i] for i in ("omega3_clo", "omega3_epa_2g"))
