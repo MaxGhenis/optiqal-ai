@@ -545,11 +545,14 @@ items a ratio for deaths from any cause.
 | Magnesium, 365 mg or more | | −2.96 mm Hg (−5.53 to −0.38) | −0.59 mm Hg (−1.54 to 0.37) |
 | EGCG | −4.55 mg/dL (−6.31 to −2.80) | | |
 
-Where a paper prints the figure of a group, the model takes it with its interval, whether
-it is significant or not and whichever way it points. Garlic's LDL figures are the one
-exception, below. A smaller magnesium dose gets its part of 365 mg, the median dose of the
-trials. The doses of several magnesium items add up, and together they get the whole fall
-at most.
+Where a paper prints the figure of a group, the model takes it with its interval,
+whether it is significant or not and whichever way it points. Garlic's LDL figures are
+corrected, below. There are two groups for pressure, with and without hypertension. For
+cocoa the source has a third one in between, with a fall of 2.43 mm Hg (−0.17 to 5.02).
+The model counts hypertension from 130/80, so those people get the 4.00 of the group
+with it. A smaller magnesium dose gets its part of 365 mg, the median dose of the
+trials. The doses of several magnesium items add up, and together they get the whole
+fall at most.
 
 **Garlic and pressure.** Of the reviews we found with a figure for each group the model takes
 the newest, Ried 2016. Its table 3 prints a fall of 8.7 ± 2.2 mm Hg with hypertension (10
@@ -563,17 +566,20 @@ lists gives 1.45 (−0.40 to 3.30). The same table has Ried 2008 as 2.3 ± 2.3 f
 and that review prints 2.28 (−0.05 to 4.61), from six small trials. Reinhart 2008 found no
 significant fall in people without raised pressure.
 
-**Garlic and LDL.** Ried 2013 (table 4A) splits its trials by the average LDL they started
-from. It prints −9.05 mg/dL (−15.19 to −2.91) above 130 mg/dL and +3.51 (−2.57 to 9.59) at
-or below it. Its lower group holds one trial, Gardner 2007, that took only people with an
-LDL of 130 to 190. It has 46% of that group's weight. So the model counts it in the upper
-group, and pools the figures that the paper prints for each trial in the paper's way
-(random effects, DerSimonian and Laird). For the paper's own groups that gives the paper's
-own numbers. For ours it gives −8.09 with 19 trials and +0.48 with 7. We read the
-abstracts of 22 of the other 25 trials. Few say what LDL people started from, and none of
-those is in the wrong group. The paper prints +7.00 for Gardner's aged extract, and that
-trial's abstract has +0.2 against −3.9 with placebo, which is +4.1. With that the upper
-group has −8.24 (−14.30 to −2.17). The model keeps the paper's figure.
+**Garlic and LDL.** Ried 2013 (table 4A) splits its trials by the average LDL they
+started from. It prints −9.05 mg/dL (−15.19 to −2.91) above 130 mg/dL and +3.51 (−2.57
+to 9.59) at or below it. The table counts 17 trials in the upper group, but figure 4 has
+18 beside the 8 of the lower one. Of all sets of 8 trials only one gives the lower
+group's figures, so the groups are known, and the 18 give the printed −9.05. The lower
+group holds one trial, Gardner 2007, that took only people with an LDL of 130 to 190. It
+has 46% of that group's weight. So the model counts it in the upper group, and pools the
+figures that the paper prints for each trial in the paper's way (random effects,
+DerSimonian and Laird). For the paper's own groups that gives the paper's own numbers.
+For ours it gives −8.09 with 19 trials and +0.48 with 7. We read the abstracts of 22 of
+the other 25 trials. Few say what LDL people started from, and none of those is in the
+wrong group. The paper prints +7.00 for Gardner's aged extract, and that trial's
+abstract has +0.2 against −3.9 with placebo, which is +4.1. With that the upper group
+has −8.24 (−14.30 to −2.17). The model keeps the paper's figure.
 
 Gardner 2007 is also evidence against garlic: in six months none of raw garlic, garlic
 powder and aged extract lowered LDL in its 192 people. They could enter with 130 to 190
@@ -650,7 +656,9 @@ beside a statin at age 40 and 0.8 at 60, at about as much for omega-3, and at up
 
 **Uncertainty.** Ratios are drawn on the log scale, and falls on their own scale, so an
 uncertain effect can go either way. Items on the same slope share its draw. So an item
-that adds little to a stack adds little to its spread too.
+that another one covers in full, in every simulation, adds nothing to a stack's spread. A
+small gain on average can still be very uncertain. At a low LDL, for example, a statin's
+gain and its harms can nearly cancel, and both vary a lot.
 
 **One rule for all.** No item gets credit from an outcome trial of its own. COSMOS, a
 trial of a cocoa extract, found a hazard ratio of 0.90 (0.78 to 1.02) for cardiovascular

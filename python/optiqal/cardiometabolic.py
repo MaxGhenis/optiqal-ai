@@ -372,7 +372,9 @@ def ldl_without_items(measured: float, in_use: Sequence[RiskFactorEffect]) -> fl
         if now == above:
             break
         above = now
-    if not math.isclose(ldl_with_items(ldl, in_use), measured, rel_tol=1e-6):
+    if ldl == 0.0 or not math.isclose(
+        ldl_with_items(ldl, in_use), measured, rel_tol=1e-6, abs_tol=1e-6
+    ):
         raise ValueError("no LDL level without the items in use fits the measured one")
     return ldl
 
