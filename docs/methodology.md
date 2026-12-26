@@ -223,9 +223,9 @@ rule, with no threshold for significance. What the rule leaves out is listed bel
    the item's people or dose, the log ratio is also multiplied by a share drawn evenly from 0
    to 1, one draw for each simulation. On average that's half. That's so if no large trial
    had people like them or a dose within a factor of 2, or if the pool mixed people in whom
-   the effect should differ, by the way the item works, and nobody found out whether it does.
-   A higher average age isn't a reason by itself: the model multiplies the person's own
-   death rate, which goes by age and sex. The share is a judgment. It can't make an effect
+   the effect should differ, by the way the item works, unless a comparison of them found no
+   difference. A higher average age isn't a reason by itself: the model multiplies the person's
+   own death rate, which goes by age and sex. The share is a judgment. It can't make an effect
    larger or turn it around.
 4. **Only while it's taken.** The effect runs for the years in which the item is taken, like
    its other harms and its cost, alone and next to other items. In the catalog finasteride is
@@ -250,8 +250,10 @@ years. The catalog holds the ratios and spreads to four decimals: rosuvastatin's
 **The statin's pool holds more than the item's people.** It has trials in heart patients, in
 heart failure and in dialysis. For people without vascular disease alone, the trialists' [pool of
 2012](https://pubmed.ncbi.nlm.nih.gov/22607822/) has the same ratio with a wider interval, 0.91
-(0.85 to 0.97). The new pool tended to smaller reductions at higher ages, and less clearly so
-without the trials in heart failure and dialysis.
+(0.85 to 0.97). So the choice moves the spread and hardly the value: for a made-up man of 40 it's
+28.6 days with a standard deviation of 19.4, and with the older pool 29.0 with one of 38.9. The
+new pool tended to smaller reductions at higher ages, and less clearly so without the trials in
+heart failure and dialysis.
 
 **How far rosuvastatin 5 mg lowers LDL** has one figure for the public and the personal path:
 39.1% (37.1 to 41.1), from the 9 placebo-controlled trials of that dose in the
