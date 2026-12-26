@@ -552,7 +552,7 @@ def test_male_and_female_baseline_output_is_byte_identical(name):
 def test_the_interval_counts_only_years_that_were_lived():
     """By hand, at 110: a year is worth 0.75, and a later one 3% less each time.
 
-    One in ten has died by the start of the next year and nine in ten by that of the
+    One in ten has died by the end of the first year and nine in ten by the end of the
     sixth. So they lived one full year and six.
     """
     request = {"profile": {**HEALTHY, "age": 110, "sex": "male"}}

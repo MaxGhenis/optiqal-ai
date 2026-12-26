@@ -15,7 +15,7 @@ spec.loader.exec_module(ci)
 
 
 def test_the_parts_cover_every_test_file_exactly_once():
-    listed = Counter(name for part in ci.PARTS for name in ci.files_for(part))
+    listed = Counter(name for part in ci.FILE_PARTS for name in ci.files_for(part))
     tests = ROOT / "python" / "tests"
     every = {path.relative_to(tests).as_posix() for path in tests.rglob("test_*.py")}
     assert set(listed) | set(ci.LOCAL_ONLY) == every
@@ -29,6 +29,17 @@ def test_a_nested_file_runs_even_when_it_shares_a_name(tmp_path, monkeypatch):
         (tmp_path / name).touch()
     monkeypatch.setattr(ci, "TESTS", tmp_path)
     assert ci.files_for("rest") == ["subset/test_publishing.py", "test_a.py"]
+
+
+def test_a_test_with_its_own_part_is_left_out_of_its_files_part():
+    test = "tests/test_publishing.py::test_the_published_files_do_not_change_with_an_answer"
+    assert ci.arguments_for("publishing-answers") == [test]
+    assert ci.arguments_for("publishing") == [
+        "tests/test_publishing.py",
+        f"--deselect={test}[",
+    ]
+    every = [argument for part in ci.PARTS for argument in ci.arguments_for(part)]
+    assert sum(argument.startswith("--") for argument in every) == len(ci.SINGLE_TESTS)
 
 
 def test_the_workflow_runs_every_part():

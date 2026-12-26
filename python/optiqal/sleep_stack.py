@@ -262,7 +262,7 @@ class SleepStackEvaluator:
             for item_id in all_ids
         }
         self.base_mean = sum(self._own_mean(item_id) for item_id in self.base_ids)
-        self.base_cost = sum(self.cost[item_id] for item_id in self.base_ids)
+        self.base_costs = [self.cost[item_id] for item_id in self.base_ids]
         self.universe_mean = {i: self._own_mean(i) for i in self.universe_ids}
         # An overridden cost is the whole cost, so its product is not added.
         priced = {i: estimates_by_id[i] for i in all_ids if i not in overrides}
@@ -305,10 +305,13 @@ class SleepStackEvaluator:
         for item_id in searched:
             for name, cost in self.universe_products[item_id].items():
                 products[name] = max(products.get(name, 0.0), cost)
-        return (
-            self.base_cost
-            + sum(self.cost[item_id] for item_id in searched)
-            + sum(products.values())
+        # fsum: the order of the prices must not decide between two equal sums.
+        return math.fsum(
+            [
+                *self.base_costs,
+                *(self.cost[item_id] for item_id in searched),
+                *products.values(),
+            ]
         )
 
     def state_draws(self, subset: Sequence[int]) -> np.ndarray:

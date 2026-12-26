@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [protocol, publishing, frontier, hybrid, rest]
+        part: [protocol, publishing, publishing-answers, frontier, hybrid, rest]
     defaults:
       run:
         working-directory: python

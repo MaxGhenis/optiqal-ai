@@ -199,6 +199,66 @@ describe("FrontierWorkbench", () => {
     expect(badges.length).toBeGreaterThanOrEqual(2);
   });
 
+  const priced = { pricing_status: "priced", annual_cost: 120 } as const;
+  it.each<[string, Partial<FrontierItem>, string]>([
+    ["is free", { total_qaly: 0.02, days: 7.3 }, "No added cost"],
+    [
+      "costs money and gains",
+      { ...priced, total_cost: 900, total_qaly: 0.02, days: 7.3, cost_per_qaly: 45_000 },
+      "$45,000 / QALY",
+    ],
+    [
+      "costs money and gains nothing",
+      { ...priced, total_cost: 900, total_qaly: -0.001, days: -0.4 },
+      "Costs money, no expected gain",
+    ],
+    [
+      "has a price at an age without further years",
+      { ...priced, total_cost: 0, total_qaly: 0, days: 0 },
+      "Not estimated at this age",
+    ],
+  ])("says what an option costs that %s", async (_, fields, shown) => {
+    await runAndAwaitResults(makeResponse([makeItem({ name: "Capsule", ...fields })]));
+
+    fireEvent.click(screen.getByLabelText(/include options with a non-positive estimate/i));
+    fireEvent.click(within(getCatalogRow("Capsule")).getByText("Capsule"));
+    const detail = within(document.getElementById("intervention-detail")!);
+    expect(detail.getByText(shown)).toBeInTheDocument();
+  });
+
+  it("shows a ranked option's cost for what it adds, not for the option alone", async () => {
+    const item = makeItem({
+      ...priced,
+      id: "capsule",
+      name: "Capsule",
+      total_cost: 900,
+      cost_per_qaly: 45_000,
+      selected_in_frontier: true,
+    });
+    const step: FrontierStep = {
+      step: 1,
+      added_intervention: item.id,
+      added_name: item.name,
+      marginal_qaly: 0.01,
+      marginal_days: 3.7,
+      marginal_cost_per_qaly: 90_000,
+      marginal_cost_value: 900,
+      marginal_interaction_qaly: -0.01,
+      total_qaly: 0.01,
+      total_days: 3.7,
+      interaction_penalty_qaly: 0,
+      interaction_penalty_days: 0,
+      total_cost_value: 900,
+      total_annual_cost: 120,
+      selected_interventions: [item.id],
+    };
+    await runAndAwaitResults(makeResponse([item], [step]));
+
+    const detail = within(document.getElementById("intervention-detail")!);
+    expect(detail.getByText("$90,000 / QALY")).toBeInTheDocument();
+    expect(detail.queryByText("$45,000 / QALY")).toBeNull();
+  });
+
   it("reranks around an intervention the user already does", async () => {
     const item = makeItem({
       id: "hiit_2x_week",

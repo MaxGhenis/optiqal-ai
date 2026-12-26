@@ -28,7 +28,7 @@ LIVE = "https://optiqal.ai/api/frontier"
 OUT = Path(__file__).resolve().parents[2] / "src/lib/home-example.json"
 
 # Made up. The page describes the person with these words.
-PERSON = "A 60-year-old man with high blood pressure who is mostly sedentary"
+PERSON = "A mostly sedentary 60-year-old man with high blood pressure (92 kg, 176 cm)"
 REQUEST = {
     "profile": {
         "age": 60,

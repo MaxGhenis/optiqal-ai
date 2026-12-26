@@ -271,6 +271,19 @@ def test_current_state_and_deltas_are_paired(synthetic_inputs):
         assert shares == pytest.approx(1.0, abs=1e-3)
 
 
+def test_a_cost_does_not_depend_on_the_order_of_its_prices(synthetic_inputs):
+    """Added one after the other, these three give 60.6 or 60.599999999999994."""
+    _, estimates, specs, context = synthetic_inputs
+    prices = dict(zip([*SYNTHETIC_BASE, "magnesium_200"], (10.1, 20.2, 30.3)))
+    for searched in prices:
+        fixed = [item_id for item_id in prices if item_id != searched]
+        for base in (fixed, fixed[::-1]):
+            evaluator = SleepStackEvaluator(
+                base, [searched], estimates, specs, context, cost_overrides=prices
+            )
+            assert evaluator.total_cost((0,)) == 60.6
+
+
 def test_cost_overrides_move_costs_but_not_qaly(synthetic_inputs):
     cash = _small_result(synthetic_inputs)
     free = _small_result(

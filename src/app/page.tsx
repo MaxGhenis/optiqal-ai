@@ -60,7 +60,7 @@ function RankedResultPreview() {
 
       <div className="hidden grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,0.65fr))] gap-4 border-b border-border/60 px-7 py-3 text-[0.68rem] font-medium uppercase tracking-[0.14em] text-muted-foreground sm:grid">
         <span>Next move</span>
-        <span>Added quality-adjusted days</span>
+        <span>Quality-adjusted days</span>
         <span>Chance of net benefit</span>
         <span>Annual cost</span>
       </div>
@@ -94,7 +94,7 @@ function RankedResultPreview() {
             <dl className="mt-5 grid grid-cols-3 gap-3 sm:contents">
               <div>
                 <dt className="text-[0.64rem] font-medium uppercase tracking-[0.12em] text-muted-foreground sm:sr-only">
-                  Added quality-adjusted days
+                  Quality-adjusted days
                 </dt>
                 <dd className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground sm:mt-0 sm:text-base">
                   {result.days}
