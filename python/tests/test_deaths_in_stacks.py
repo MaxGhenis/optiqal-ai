@@ -40,7 +40,7 @@ from optiqal.simulate import (
     population_average_profile,
     simulate_qaly_profile_vectorized,
 )
-from optiqal.sleep_stack import SleepStackEvaluator
+from optiqal.sleep_stack import SleepStackEvaluator, optimize_sleep_stack
 from optiqal.stack_interactions import expected_stack_interaction_qaly
 
 FINASTERIDE = "finasteride_1.25mg"
@@ -518,7 +518,10 @@ BESIDE = pytest.mark.parametrize("others", [(), OTHERS], ids=["alone", "beside"]
 def _personal(profile, others, **labs):
     context = replace(pg.resolve_protocol_context(None), profile=profile)
     baseline = pg.load_baseline(context)
-    baseline = {**baseline, "labs": {**baseline["labs"], **labs}}
+    labs = {**baseline["labs"], **labs}
+    # The need that the omega-3 items go by follows from the labs.
+    derived = {**baseline["derived"], "cardio_need": round(pg.lipid_need(labs), 3)}
+    baseline = {**baseline, "labs": labs, "derived": derived}
     specs = dict(pg.build_specs(baseline, context))
     specs.update(pg.build_additional_specs(baseline, context))
     items = {item["id"]: item for item in pg.load_protocol_items(context)}
@@ -645,17 +648,24 @@ def test_the_sleep_search_gives_each_stack_the_same_simulations(others, mode, pe
             )
 
 
-@pytest.mark.parametrize("ldl", [116, 99])
-def test_rounding_is_no_chance_of_benefit(ldl):
-    """Semaglutide takes part of what omega-3 brings, whichever product holds that.
+def _beside_semaglutide(age, ldl):
+    """A made-up man with diabetes who takes semaglutide and the higher dose.
 
-    What it takes is worked out from a mean, which can differ in its last digit. So can
-    each of the draws, and none of them may count as a gain or a loss.
+    Semaglutide takes part of what omega-3 brings, whichever product holds that. What it
+    takes is worked out from a mean, which can differ in its last digit. So can each draw.
     """
-    man = replace(_man(40), activity_level="moderate", has_diabetes=True)
-    context, specs, estimates = _personal(
-        man, [SEMAGLUTIDE], HbA1c=6.5, LDL=ldl, Triglycerides=100
-    )
+    man = replace(_man(age), activity_level="moderate", has_diabetes=True)
+    return _personal(man, [SEMAGLUTIDE], HbA1c=6.5, LDL=ldl, Triglycerides=100)
+
+
+@pytest.mark.parametrize(
+    "age, ldl, scale", [(40, 116, 0.6528), (40, 99, 0.536), (45, 105, 0.5768)]
+)
+def test_rounding_is_no_chance_of_benefit(age, ldl, scale):
+    context, specs, estimates = _beside_semaglutide(age, ldl)
+    for item_id in OMEGA3:
+        ratio = specs[item_id].observed_hr
+        assert ratio == pytest.approx(CATALOG[item_id].hr_observed ** scale, abs=6e-5)
     beside = [SEMAGLUTIDE, HIGH]
     for mode in ("component", "legacy_rank_retention"):
         context = replace(context, overlap_mode=mode)
@@ -676,6 +686,31 @@ def test_rounding_is_no_chance_of_benefit(ldl):
         search = SleepStackEvaluator(beside, [LOW], estimates, specs, context)
         change = search.state_draws([0]) - search.state_draws([])
         assert chance_of_gain(change) == chance_of_loss(change) == 0.0
+
+
+@MODES
+@pytest.mark.parametrize("age, ldl", [(40, 96), (45, 105)])
+def test_the_sleep_search_never_buys_what_changes_nothing(age, ldl, mode):
+    """Both stacks are worth the same, so the cheaper one is best, in every simulation."""
+    context, specs, estimates = _beside_semaglutide(age, ldl)
+    context = replace(context, overlap_mode=mode)
+    for status in ("taking", "considering"):
+        items = [
+            {"id": SEMAGLUTIDE, "status": "taking"},
+            {"id": HIGH, "status": "taking"},
+            {"id": LOW, "status": status},
+        ]
+        found = optimize_sleep_stack(
+            items, estimates, specs, context, universe_ids=[LOW], wtps=(100_000,)
+        )
+        for block in (found["qaly"], *found["net_benefit"].values()):
+            assert block["optimum"]["item_ids"] == []
+            assert block["p_best"]["states"][0]["item_ids"] == []
+            assert block["p_best"]["optimum_p_best"] == 1.0
+        assert found["qaly"]["states_beating_current"] == 0
+        (row,) = found["qaly"]["single_flip_neighbours"]
+        assert row["marginal_cost"] > 0.0
+        assert row["p_marginal_positive"] == row["marginal_qaly"] == 0.0
 
 
 def test_a_draw_counts_beyond_a_billionth_of_a_year():

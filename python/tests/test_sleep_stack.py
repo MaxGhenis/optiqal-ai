@@ -30,6 +30,8 @@ from optiqal.sleep_stack import (
     render_sleep_stack_markdown,
     select_sleep_stack_universe,
     sleep_domain_reasons,
+    steps_below_the_best,
+    winners_by_draw,
 )
 
 # A synthetic universe over real catalog ids, so exclusive groups come from the
@@ -211,6 +213,20 @@ def test_optimum_is_the_best_state_by_brute_force(synthetic_inputs):
         )
     best_qaly = max(qaly for qaly, _ in values.values())
     assert result["qaly"]["optimum"]["state_qaly"] == pytest.approx(best_qaly, abs=1e-5)
+
+
+def test_a_difference_within_rounding_is_no_difference():
+    values = np.array([0.5, 0.7 - 1e-16, 0.7, 0.7 - 2e-9, 0.5 + 1e-17])
+    assert steps_below_the_best(values, 1e-9).tolist() == [2, 0, 0, 1, 2]
+    # Each column is one simulation. The first row is the one ranked first.
+    draws = np.array(
+        [
+            [0.0, 1.0, 1.0, -3.0],
+            [1e-17, 1.0 + 2e-9, 1.0 - 1e-17, -3.0 + 1e-10],
+            [-1.0, 0.0, 1.0, -3.0 + 5e-10],
+        ]
+    )
+    assert winners_by_draw(draws, 1e-9).tolist() == [0, 1, 0, 0]
 
 
 def test_output_is_deterministic(synthetic_inputs):

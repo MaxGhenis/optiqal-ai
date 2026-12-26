@@ -36,7 +36,7 @@ from . import protocol_ground_up as pgu
 from .bundles import shared_product_costs
 from .catalog import CATALOG
 from .protocol_overlap import ProtocolInteractionEvaluator
-from .simulate import chance_of_gain
+from .simulate import ROUNDING_QALY, chance_of_gain
 
 SLEEP_DOMAIN_EXCLUSIVE_GROUPS = frozenset({"insomnia_rx", "osa_primary_therapy"})
 SLEEP_DOMAIN_TIMES_OF_DAY = frozenset({"before_bed", "bedtime"})
@@ -48,6 +48,20 @@ SLEEP_STACK_CI_PERCENTILES = (10.0, 90.0)
 # catalog's sleep items alone stay under it.
 SLEEP_STACK_MAX_STATES = 1_000_000
 DAYS_PER_YEAR = 365.25
+
+
+def steps_below_the_best(values: np.ndarray, tolerance: float) -> np.ndarray:
+    """How many steps below the best each value is. A gap within the tolerance is none."""
+    order = np.argsort(-values, kind="stable")
+    gaps = -np.diff(values[order])
+    steps = np.empty(len(values), dtype=int)
+    steps[order] = np.concatenate([[0], np.cumsum(gaps > tolerance)])
+    return steps
+
+
+def winners_by_draw(values: np.ndarray, tolerance: float) -> np.ndarray:
+    """In each column, the first row that is within the tolerance of the best."""
+    return np.argmax(values >= values.max(axis=0) - tolerance, axis=0)
 
 
 def _exclusive_group(item_id: str) -> str | None:
@@ -479,10 +493,16 @@ def optimize_sleep_stack(
         ids = {universe[index] for index in changed} - set(cost_overrides or {})
         return any(estimates_by_id[i].get("price_is_estimate", False) for i in ids)
 
-    def rank_order(objective: np.ndarray) -> list[int]:
+    def tolerance(wtp: float | None) -> float:
+        """What counts as rounding in an objective: QALYs, or dollars at this price."""
+        return ROUNDING_QALY * (1.0 if wtp is None else wtp)
+
+    def rank_order(objective: np.ndarray, wtp: float | None) -> list[int]:
+        """The best first. Among stacks worth the same, the cheaper and smaller one."""
+        steps = steps_below_the_best(objective, tolerance(wtp))
         return sorted(
             range(len(subsets)),
-            key=lambda s: (-objective[s], cost[s], len(subsets[s]), ids_of(subsets[s])),
+            key=lambda s: (steps[s], cost[s], len(subsets[s]), ids_of(subsets[s])),
         )
 
     def state_row(position: int, rank: int, wtp: float | None) -> dict[str, Any]:
@@ -577,7 +597,7 @@ def optimize_sleep_stack(
         stacked = np.vstack([draws_for(subsets[position]) for position in top])
         if wtp is not None:
             stacked = stacked * wtp - cost[top][:, None]
-        winners = np.argmax(stacked, axis=0)
+        winners = winners_by_draw(stacked, tolerance(wtp))
         shares = np.bincount(winners, minlength=len(top)) / stacked.shape[1]
         rows = [
             {
@@ -598,7 +618,7 @@ def optimize_sleep_stack(
     position_of = {subset: position for position, subset in enumerate(subsets)}
 
     def objective_result(objective: np.ndarray, wtp: float | None) -> dict[str, Any]:
-        order = rank_order(objective)
+        order = rank_order(objective, wtp)
         best = order[0]
         current_position = position_of.get(current_subset)
         current_objective = (
@@ -611,7 +631,7 @@ def optimize_sleep_stack(
                 None if current_position is None else 1 + order.index(current_position)
             ),
             "states_beating_current": int(
-                np.sum(objective > current_objective + 1e-12)
+                np.sum(objective > current_objective + tolerance(wtp))
             ),
             "top": [
                 state_row(position, rank + 1, wtp)
