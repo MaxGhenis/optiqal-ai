@@ -75,8 +75,9 @@ snapshots without regenerating them.
   the six decimals that it prints.
 - **From 100 on.** The tables end with one row for everybody of 100 and older, in which
   all die. The web baseline goes to 110. So from 100 on, the engine takes one chance for
-  every year, such that the years left at 100 are those of the tables (2.02 and 2.28):
-  0.397 for men and 0.360 for women. That is a judgment.
+  every year, such that the years left at 100 are those of the tables (2.02 and 2.28) if
+  the year of death counts half: 0.397 for men and 0.360 for women. That is a judgment. The
+  web page counts in full every year that a person starts, so it shows half a year more.
 - **What it replaced.** Until December 2026 the engine used values for 22 ages without a
   source. Between 20 and 95 they were 0.78 to 1.25 times those of 2024: mostly too high
   from 45 to 80, and too low from 85 on.
@@ -93,7 +94,8 @@ snapshots without regenerating them.
   100 cigarettes, stopped, or smokes now; and minutes of activity a week in leisure and
   getting about, with vigorous ones counted twice: none, under 150, 150 to 300, and 300
   or more. That makes 48 groups for each sex. Underweight counts as normal weight,
-  because the engine has no ratio for it. Activity at work isn't in it.
+  because the engine has no ratio for it. Activity at work isn't in it. How long people sit
+  isn't either: "sedentary" means no activity in leisure or in getting about.
 - **Weights.** Each round's examination weights count in proportion to its years.
 - **Ages.** The file has every fifth age from 20 to 85, and the engine goes straight
   between them. At each age people of about the same age count too, with a weight that
@@ -106,6 +108,15 @@ snapshots without regenerating them.
 - **Consumer and determinism.** `population.average_ratio` works out the average ratio
   that a person's own ratio is divided by. The average isn't stored: it follows when a
   ratio in `profile.py` changes.
+- **The average of the ratio for sleep hours.** The engine doesn't use this number: it shows
+  what is left out by not dividing by it. It is 1.016 in 2011-2012 and in 2013-2014, and
+  1.010 in 2015-2016 and in 2017-March 2020, for people of 25 and older. We took the hours
+  from the sleep questionnaire of the same rounds (`SLQ_G`, `SLQ_H`, `SLQ_I` and `P_SLQ`):
+  hours at night on weekdays or workdays (`SLD010H` in the first two rounds, `SLD012` in the
+  others), and in the last round five parts of these to two of the weekend's (`SLD013`).
+  People without an answer don't count. Each person's ratio is the engine's own for hours
+  alone, `exp(ln 1.5 × 0.30 × 0.40 × duration_burden(hours))` with the values in `sleep.py`,
+  which is 1.05 at most. The average is weighted by the examination weights.
 
 ## Cause-of-death fractions
 

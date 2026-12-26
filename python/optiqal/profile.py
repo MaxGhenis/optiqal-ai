@@ -152,26 +152,29 @@ class Profile:
 BMI_MORTALITY_RR = {
     "normal": 1.0,
     "overweight": 1.11,  # BMI 25-30: RR 1.11 (1.10-1.11)
-    "obese": 1.44,  # BMI 30-35: RR 1.44 (1.38-1.50)
-    "severely_obese": 2.06,  # BMI 35+: RR 2.06 (1.90-2.23)
+    "obese": 1.44,  # BMI 30-35: RR 1.44 (1.41-1.47)
+    # Our own choice for all above 35. The source has 1.92 for 35-40 and 2.71 for 40-60.
+    "severely_obese": 2.06,
 }
 
-# Smoking relative mortality risks (vs never smokers)
-# Source: Jha et al 2013, NEJM; CDC mortality data
+# Smoking relative mortality risks (vs never smokers). One ratio for both sexes and all
+# ages is our own choice.
 SMOKING_MORTALITY_RR = {
     "never": 1.0,
-    "former": 1.34,  # Former smokers retain ~34% excess risk
-    "current": 2.80,  # Current smokers: 2.8x all-cause mortality
+    # Gellert et al. 2012, Arch Intern Med: 1.34 (1.28-1.40) in people of 60 and older
+    "former": 1.34,
+    # Jha et al. 2013, NEJM: 2.8 for men and 3.0 for women
+    "current": 2.80,
 }
 
-# Physical activity relative mortality risk (vs moderate activity)
-# Source: Lear et al 2017, Lancet (PURE study); Ekelund et al 2016
-# Sedentary lifestyle substantially increases mortality
+# Physical activity relative mortality risk (vs moderate activity). The values and the
+# limits are our own choice, with Lear et al. 2017 (Lancet, PURE) and Ekelund et al. 2016
+# (Lancet) in view. Neither has these four groups: see docs/methodology.md.
 ACTIVITY_MORTALITY_RR = {
-    "sedentary": 1.40,  # Sitting >8h/day with no exercise: RR ~1.4
-    "light": 1.15,  # Some walking but <150 min/week
-    "moderate": 1.00,  # Meets guidelines (150 min/week)
-    "active": 0.90,  # Exceeds guidelines (300+ min/week)
+    "sedentary": 1.40,  # No activity in leisure or getting about. We don't ask about sitting
+    "light": 1.15,  # Under 150 minutes a week
+    "moderate": 1.00,  # 150 to 300 minutes a week
+    "active": 0.90,  # 300 minutes a week or more
 }
 
 

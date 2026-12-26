@@ -46,6 +46,10 @@ COLORS = {
 }
 ```
 
+```{note}
+**The results in this paper are historical.** The QALYs and life years in the abstract, the reference case, the results and the conclusion are typed in. They come from an earlier engine in TypeScript, which was removed on 4 September 2026. They were made before the comparison with the average described under "Comparing a person with the average", and nothing in the repository makes them again.
+```
+
 ## Abstract
 
 Lifestyle interventions show heterogeneous effects across individuals, yet existing tools provide population-average estimates without personalization. I present Optiqal, a state-based framework for estimating quality-adjusted life year (QALY) impacts of lifestyle changes. The framework models individuals as complete *states*—comprising demographics, biomarkers, behaviors, and conditions—and computes intervention effects as differences between states. Using imputation-based causal inference with a directed acyclic graph (DAG) of downstream effects, the framework isolates causal impacts from confounding. For the reference case—a {eval}`r.reference.description`—exercise at 150 min/week yields {eval}`r.exercise.life_years_fmt` additional life years ({eval}`r.exercise.months_fmt` months), followed by Mediterranean diet ({eval}`r.mediterranean_diet.life_years_fmt` years) and improved sleep ({eval}`r.sleep.life_years_fmt` years). For a current smoker, cessation yields {eval}`r.quit_smoking.life_years_fmt` years. Across {eval}`r.intervention_count` precomputed interventions spanning {eval}`r.category_count` categories, QALY impacts range from {eval}`r.qaly_range`.
@@ -115,7 +119,7 @@ All estimates use a reference case representing an average American adult:
 | Sleep | {eval}`r.reference.sleep_hours` hours | Suboptimal |
 | Smoking | {eval}`r.reference.smoking` | Non-smoker |
 
-This profile has {eval}`f"{r.baseline_qalys:.1f}"` expected remaining QALYs. Estimates differ for other profiles—a current smoker sees larger benefits from cessation; someone exercising 150 min/week sees no additional benefit from that intervention.
+This profile has {eval}`f"{r.baseline_qalys:.1f}"` expected remaining QALYs (historical, by the earlier engine). Estimates differ for other profiles—a current smoker sees larger benefits from cessation; someone exercising 150 min/week sees no additional benefit from that intervention.
 
 ### Risk Factor Database
 
@@ -310,13 +314,21 @@ $$\bar{R}(\text{age}, \text{sex}) = \frac{\sum_g w_g \times S_g(\text{age}) \tim
 
 where $w_g$ is the group's share at the person's current age and $S_g$ is its survival since then.
 
-**A person's death rate** is the life table's rate times $R_g / \bar{R}$. Weighted by who is still alive, the rates of all groups average the life table in every year of age. People with high ratios die sooner, so the average falls as a cohort ages.
+**A person's death rate** is
 
-For men and women of 25 to 65 the average is between 2.0 and 2.3. So a person who never smoked, has a normal weight and gets 150 to 300 active minutes a week has a bit less than half the death rate of the life table, and a smoker is above it.
+$$q(\text{age}) = \min\left(0.99,\; q_{\text{table}}(\text{age}) \times \frac{R}{\bar{R}(\text{age}, \text{sex})}\right)$$
+
+times a ratio for poor sleep if something is known of it. At the oldest ages some groups reach the limit of 99%. Then $\bar{R}$ is a little lower than the average, so that the deaths of all groups still add up to those of the life table.
+
+Weighted by who is still alive, the rates of the 48 groups average the life table in every year of age, before sleep. For the answers of the web form that is an approximation, because it doesn't ask people who don't smoke whether they ever did. People with high ratios die sooner, so the average falls as a cohort ages, while a person's own ratio stays the same.
+
+For men and women of 25 to 65 the average is between 2.0 and 2.3. So a person of that age who never smoked, has a normal weight and gets 150 to 300 active minutes a week has about half the death rate of the life table today, and a smoker is above it. With age the healthy person comes closer to the table.
 
 **Limitations**: NHANES records every age from 80 on as 80, so the shares at older ages rest on one group. Diabetes, high blood pressure and known heart disease are not in the ratio.
 
 ## Results
+
+All numbers in this section are historical: they come from the TypeScript engine removed on 4 September 2026, and not from the present one.
 
 ### Key Interventions
 

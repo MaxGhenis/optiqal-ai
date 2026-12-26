@@ -38,7 +38,7 @@ def _life_table(sex: str) -> dict[int, float]:
 
     The published table ends with one row for everybody of 100 and older, in which all
     die. Judgment: from 100 on the chance is the same in every year, and such that the
-    years left at 100 are those of the table.
+    years left at 100 are those of the table if the year of death counts half.
     """
     table = _LIFE_TABLE_SNAPSHOT.age_table(
         "life_table", sex, ages=LIFE_TABLE_AGES, maximum=1.0
@@ -193,12 +193,13 @@ def annual_death_rates(
     (``profile.get_baseline_mortality_multiplier``). The life table is the average of
     everybody, so its rate is multiplied by this ratio over the average of the same ratio
     among the people of the person's sex and age who are still alive. Weighted by who is
-    still alive, the rates of all people then average the life table's in every year.
-    ``None`` is a person of whom nothing is known: the life table itself.
+    still alive, the rates of the 48 groups then average the life table's in every year.
+    For a form that doesn't tell people who stopped smoking from those who never did, that
+    is an approximation. ``None`` is a person of whom nothing is known: the life table.
 
     ``hazard_multiplier`` is any extra risk, such as poor sleep. It isn't divided by an
-    average: for sleep hours that would be 1.01 to 1.02 (NHANES 2011 to 2020), and for
-    the other signs of poor sleep it isn't known.
+    average: for sleep hours that would be 1.01 to 1.02 (docs/DATA_PROVENANCE.md says how
+    we worked it out), and for the other signs of poor sleep it isn't known.
 
     The total is capped. Keep it and the share as they are: adding the parts back or
     dividing to recover the share can change the last bit, and the share also matters in

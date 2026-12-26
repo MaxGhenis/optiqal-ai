@@ -26,7 +26,8 @@ where:
 - $S(t)$ is the survival probability at time $t$ years from baseline
 - $Q(t)$ is the quality-of-life weight at age $\text{age}_0 + t$
 - $D(t) = (1 + r)^{-t}$ is the discount factor with rate $r$ (default 3% for QALYs)
-- $T_{\max} = 100$ is the maximum age in the life table
+- $T_{\max} = 99$ is the last age at which a year counts for an item. The web page's baseline
+  goes on to 110, or ten years past today's age for someone older than 100
 
 ### Survival Probability
 
@@ -42,20 +43,22 @@ death rate](#a-persons-own-death-rate).
 
 ### Quality-of-Life Weights
 
-Age-specific quality weights $Q(t)$ are based on Sullivan et al. (2006) and Global Burden of Disease (GBD) 2019 estimates:
+Age-specific quality weights $Q(t)$ come from the Medical Expenditure Panel Survey (MEPS), 2019
+to 2022. The value at 95 has no survey behind it: it is our own choice. The [provenance
+file](DATA_PROVENANCE.md#meps-quality-weights-sf-12--eq-5d) has the method.
 
 | Age | Quality Weight |
 |-----|----------------|
-| 25  | 0.92           |
-| 35  | 0.90           |
-| 45  | 0.88           |
-| 55  | 0.85           |
-| 65  | 0.82           |
-| 75  | 0.78           |
-| 85  | 0.72           |
-| 95  | 0.65           |
+| 25  | 0.935          |
+| 35  | 0.922          |
+| 45  | 0.904          |
+| 55  | 0.878          |
+| 65  | 0.865          |
+| 75  | 0.847          |
+| 85  | 0.792          |
+| 95  | 0.750          |
 
-Values are linearly interpolated between age points.
+Values are linearly interpolated between age points. They stay the same below 25 and above 95.
 
 ### Discount Rate
 
@@ -419,7 +422,7 @@ for the average person. That average has smokers and people who never smoked, li
 heavy people, active and inactive ones. A person's own chance is
 
 $$
-q_a = q_a^{\text{table}} \times \frac{R}{\bar{R}_a}
+q_a = \min\left(0.99,\; q_a^{\text{table}} \times \frac{R}{\bar{R}_a} \times H\right)
 $$
 
 - $R$ compares him with a healthy person: someone with a body-mass index under 25 who
@@ -431,24 +434,46 @@ $$
   2020) says how common each of the 48 groups of weight, smoking and activity is. The
   average is 2.3 for a man of 40 today, and falls over his life, because people with a
   high ratio die sooner.
+- $H$ is the ratio for poor sleep, and 1 if nothing is known of his sleep.
 
-Weighted by who is still alive, the death rates of all groups then average the life table
-in every year. A healthy person is below the table, and a smoker above it. Without the
-division a healthy person would have the average death rate, and most others more than
-that.
+No chance is above 99%. Where a group reaches that, the average is a little lower, so that
+the others make up for it. So $\bar{R}_a$ is the number that solves
+
+$$
+\sum_g n_{g,a} \times \min\left(0.99,\; q_a^{\text{table}} \times \frac{R_g}{\bar{R}_a}\right)
+= q_a^{\text{table}} \times \sum_g n_{g,a}
+$$
+
+where $n_{g,a}$ is how many people of group $g$ are still alive at age $a$. As long as no
+group reaches the limit, that is the plain average.
+
+**What this guarantees.** Weighted by who is still alive, the death rates of the 48 groups
+average the life table in every year. That is exact for these groups, before sleep. For the
+answers of the public forms it is an approximation. They ask only whether someone smokes now,
+so a no stands for people who never did and people who stopped, in the proportion of that sex
+and age. For men of 40 with such answers the average is 0.998 times the table today, 1.008
+times at 80 and 1.065 times at 99.
+
+**What it means for one person.** His own ratio stays the same for life, while the average
+falls. A healthy person of 25 to 65 has about half the death rate of the table today. With age
+he comes closer to it, and after 100 he can be above it, because most people who are still
+alive then are healthy too. Without the division he would have the average death rate from the
+start, and most others more than that.
 
 - A person of whom nothing is known has the life table's rate.
-- The public forms ask only whether someone smokes now. A no stands for people who never
-  did and people who stopped, in the proportion of that sex and age.
-- Poor sleep multiplies the rate too, and isn't divided by an average. For sleep hours
-  the average in the survey is between 1.01 and 1.02. For the other signs of poor sleep
-  it isn't known.
+- Poor sleep is in the rate on every path, so the same person has the same rate on the
+  baseline page and in every item. It isn't divided by an average. For sleep hours alone the
+  average in the survey is between 1.01 and 1.02 (the [provenance
+  file](DATA_PROVENANCE.md#shares-of-weight-smoking-and-activity) says how we worked it out).
+  For the other signs of poor sleep it isn't known. So people of whom we know only the hours
+  are on average one or two percent above the table.
 - Diabetes, high blood pressure and cholesterol aren't in the death rate, and neither is
   known heart disease or a past stroke. The results aren't for people who have one of the
   last two.
-- No chance is above 99%. Where a group reaches that, the average is a little lower, so
-  that the others make up for it. From 100 on the chance stays the same (0.40 for men and
-  0.36 for women), so that the years left at 100 are the table's.
+- From 100 on the table's chance stays the same: 0.40 for men and 0.36 for women. With it the
+  years left at 100 are those of the table (2.02 and 2.28) if the year of death counts half.
+  The web page counts in full every year that a person starts. So the years left that it shows
+  are about half a year too high, at every age.
 
 The three ratios are multiplied. That may give too high a rate to someone with several
 risks at once.
@@ -461,32 +486,43 @@ risks at once.
 |--------------------|-----------|---------------|---------------|
 | Normal             | under 25  | 1.00          | Reference     |
 | Overweight         | 25-30     | 1.11          | 1.10-1.11     |
-| Obese              | 30-35     | 1.44          | 1.38-1.50     |
-| Severely obese     | 35+       | 2.06          | 1.90-2.23     |
+| Obese              | 30-35     | 1.44          | 1.41-1.47     |
+| Severely obese     | 35+       | 2.06          | our own choice |
 
 The reference of the source is 18.5 to 25. The model has no ratio for people under 18.5
-and counts them as normal.
+and counts them as normal. The source has two groups above 35: 1.92 (1.86-1.98) from 35 to
+40, and 2.71 (2.55-2.86) from 40 to 60. One value for both, 2.06, is our own choice.
 
 ### Smoking Relative Risks
 
-**Source**: Jha et al. 2013 (NEJM); CDC mortality data
+**Source**: Jha et al. 2013 (NEJM) for smokers; Gellert et al. 2012 for people who stopped
 
-| Smoking Status | Relative Risk | Description                              |
-|----------------|---------------|------------------------------------------|
-| Never          | 1.00          | Reference                                |
-| Former         | 1.34          | Former smokers retain ~34% excess risk   |
-| Current        | 2.80          | Current smokers: 2.8× all-cause mortality|
+| Smoking Status | Relative Risk | Source's value                                        |
+|----------------|---------------|-------------------------------------------------------|
+| Never          | 1.00          | Reference                                             |
+| Former         | 1.34          | 1.34 (1.28-1.40), people of 60 and older, 17 studies  |
+| Current        | 2.80          | men 2.8 (99% CI 2.4-3.1), women 3.0 (99% CI 2.7-3.3)  |
+
+One ratio for both sexes and all ages is our own choice. So is using the ratio for people who
+stopped at every age, and whenever they stopped.
 
 ### Physical Activity Relative Risks
 
-**Source**: Lear et al. 2017 (PURE study); Ekelund et al. 2016
+**Source**: our own choice, with Lear et al. 2017 (PURE study) and Ekelund et al. 2016 in view
 
-| Activity Level | Relative Risk | Description                    |
+| Activity Level | Relative Risk | Minutes of activity a week     |
 |----------------|---------------|--------------------------------|
-| Sedentary      | 1.40          | Sitting >8h/day, no exercise   |
-| Light          | 1.15          | Some walking, <150 min/week    |
-| Moderate       | 1.00          | Meets guidelines (150 min/week)|
-| Active         | 0.90          | Exceeds guidelines (300+ min)  |
+| Sedentary      | 1.40          | None                           |
+| Light          | 1.15          | Under 150                      |
+| Moderate       | 1.00          | 150 to 300                     |
+| Active         | 0.90          | 300 or more                    |
+
+Neither study has these four groups. In Lear, people with 150 to 750 minutes had 0.80 times
+(0.74-0.87) the death rate of those with fewer, and people with more than 750 minutes 0.65
+times (0.60-0.71). In Ekelund, the least active had 1.27 times (1.22-1.31) the rate of the most
+active if both sat under four hours a day, and 1.59 times (1.52-1.66) if they themselves sat
+over eight. We don't ask how long someone sits. "Sedentary" only means no activity in leisure
+or in getting about.
 
 ### Profile Grid
 
@@ -992,6 +1028,8 @@ Emerging Risk Factors Collaboration. Diabetes mellitus, fasting blood glucose co
 
 Estruch R, et al. Primary prevention of cardiovascular disease with a Mediterranean diet supplemented with extra-virgin olive oil or nuts. NEJM. 2018;378:e34.
 
+Gellert C, et al. Smoking and all-cause mortality in older people: systematic review and meta-analysis. Arch Intern Med. 2012;172(11):837-844.
+
 Global BMI Mortality Collaboration. Body-mass index and all-cause mortality. Lancet. 2016;388:776-786.
 
 Goyal M, et al. Meditation programs for psychological stress and well-being. JAMA Intern Med. 2014;174(3):357-368.
@@ -1015,8 +1053,6 @@ Lewington S, et al. Age-specific relevance of usual blood pressure to vascular m
 Sanders GD, et al. Recommendations for conduct, methodological practices, and reporting of cost-effectiveness analyses: Second Panel on Cost-Effectiveness in Health and Medicine. JAMA. 2016;316(10):1093-1103.
 
 Sofi F, et al. Adherence to Mediterranean diet and health status: meta-analysis. BMJ. 2008;337:a1344.
-
-Sullivan PW, et al. Catalog of preference scores from published cost-utility analyses. Med Decis Making. 2006;26(4):342-362.
 
 Taylor FC, et al. Mortality reductions in patients receiving exercise-based cardiac rehabilitation: how much can be attributed to cardiovascular risk factor improvements? Eur J Cardiovasc Prev Rehabil. 2014;13(3):369-374.
 
