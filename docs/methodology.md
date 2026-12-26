@@ -287,8 +287,8 @@ it's [D-Health](https://pubmed.ncbi.nlm.nih.gov/35026158/), in Australians of 60
   [2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9333496/), 0.97 (0.92 to 1.03), came out later
   than the one the model takes, but searched only up to September 2020. One of
   [2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/), 0.97 (0.93 to 1.02), searched up to
-  June 2021, and the model's up to October 2021. With that 0.97, a made-up man of 40 would get
-  14.5 days from cod liver oil instead of 10.9.
+  June 2021, and the model's up to October 2021. With that 0.97, a made-up healthy man of 40
+  who never smoked would get 10.9 days from cod liver oil instead of 8.5.
 - **Vitamin D.** Reviews of [2025](https://pubmed.ncbi.nlm.nih.gov/40685646/) and
   [2026](https://pubmed.ncbi.nlm.nih.gov/41183312/) give no ratio for deaths from any cause in
   their abstracts, and we couldn't read them in full.
