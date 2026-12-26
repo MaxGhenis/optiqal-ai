@@ -683,3 +683,87 @@
   verified: 2026-09-04
   verified_by: claude-opus-5 review lane 2026-09-04; europepmc refresh 2026-09-04
   notes: 'We identified 11 observational studies, reporting a mean 16% reduction in all-cause mortality (hazard ratio [HR] 0.84, 95% CI: 0.81-0.87) with glucosamine use, as well as significant reductions in cancer incidence and other major diseases including cardiovascular, respiratory and diabetes.'
+
+- id: mahmoud2019_aspirin_primary_mortality
+  pmid: '30561620'
+  design: meta_analysis_rcts
+  population: 157,248 adults without established atherosclerotic disease in 11 randomized trials
+  exposure: aspirin
+  comparator: placebo or control
+  endpoint: all_cause_mortality
+  estimate: {type: RR, value: 0.98, ci_low: 0.93, ci_high: 1.02}
+  role: transport
+  extracted_by: claude-opus-5.6 death ratios 2026-12-25
+  verified: 2026-12-25
+  verified_by: gpt-6.3-astra review lane 2026-12-25; europepmc refetch 2026-12-25
+  notes: 'At a mean follow-up of 6.6 years, aspirin was not associated with a lower incidence of all-cause mortality [risk ratio (RR) 0.98, 95% confidence interval (CI) 0.93-1.02; P = 0.30];'
+
+- id: ctt2012_ldl_low_risk_mortality
+  pmid: '22607822'
+  design: meta_analysis_rcts
+  population: participants without a history of vascular disease in 27 randomized statin trials
+  exposure: 1 mmol/L LDL-cholesterol reduction
+  comparator: higher LDL cholesterol
+  endpoint: all_cause_mortality
+  estimate: {type: RR, value: 0.91, ci_low: 0.85, ci_high: 0.97}
+  role: transport
+  extracted_by: claude-opus-5.6 death ratios 2026-12-25
+  verified: 2026-12-25
+  verified_by: gpt-6.3-astra review lane 2026-12-25; europepmc refetch 2026-12-25
+  notes: 'In participants without a history of vascular disease, statins reduced the risks of vascular (RR per 1·0 mmol/L LDL cholesterol reduction 0·85, 95% CI 0·77-0·95) and all-cause mortality (RR 0·91, 95% CI 0·85-0·97), and the proportional reductions were similar by baseline risk.'
+
+- id: manson2019_vital_vitamin_d_mortality
+  pmid: '30415629'
+  design: rct_preregistered_hard_endpoint
+  population: 25,871 US adults in VITAL, men of 50 or older and women of 55 or older
+  exposure: 2,000 IU daily vitamin D3
+  comparator: placebo
+  endpoint: all_cause_mortality
+  estimate: {type: HR, value: 0.99, ci_low: 0.87, ci_high: 1.12}
+  role: direct
+  extracted_by: claude-opus-5.6 death ratios 2026-12-25
+  verified: 2026-12-25
+  verified_by: Claude (Optiqal coordinating session), 2026-12-25; europepmc refetch 2026-12-25
+  notes: 'In the analysis of death from any cause (978 deaths), the hazard ratio was 0.99 (95% CI, 0.87 to 1.12).'
+
+- id: neale2022_dhealth_mortality
+  pmid: '35026158'
+  design: rct_preregistered_hard_endpoint
+  population: 21,315 Australians of 60 or older, not screened for vitamin D
+  exposure: 60,000 IU monthly vitamin D3
+  comparator: placebo
+  endpoint: all_cause_mortality
+  estimate: {type: HR, value: 1.04, ci_low: 0.93, ci_high: 1.18}
+  role: transport
+  extracted_by: claude-opus-5.6 death ratios 2026-12-25
+  verified: 2026-12-25
+  verified_by: Claude (Optiqal coordinating session), 2026-12-25; europepmc refetch 2026-12-25
+  notes: 'The HR of vitamin D 3 effect on all-cause mortality was 1.04 [95% CI 0·93 to 1·18]; p=0·47)and the HR of vitamin D 3 effect on cardiovascular disease mortality was 0·96 (95% CI 0·72 to 1·28; p=0·77).'
+
+- id: manson2019_vital_omega3_mortality
+  pmid: '30415637'
+  design: rct_preregistered_hard_endpoint
+  population: 25,871 US adults in VITAL, men of 50 or older and women of 55 or older
+  exposure: 1 g daily marine omega-3 fatty acids
+  comparator: placebo
+  endpoint: all_cause_mortality
+  estimate: {type: HR, value: 1.02, ci_low: 0.9, ci_high: 1.15}
+  role: direct
+  extracted_by: claude-opus-5.6 death ratios 2026-12-25
+  verified: 2026-12-25
+  verified_by: Claude (Optiqal coordinating session), 2026-12-25; europepmc refetch 2026-12-25
+  notes: 'In the analysis of death from any cause (978 deaths overall), the hazard ratio was 1.02 (95% CI, 0.90 to 1.15).'
+
+- id: ruizgarcia2023_vitamin_d_mortality
+  pmid: '37111028'
+  design: meta_analysis_rcts
+  population: 163,131 adults in 80 randomized trials of more than a year, mean age 66, 69% women
+  exposure: vitamin D supplementation
+  comparator: placebo or no treatment
+  endpoint: all_cause_mortality
+  estimate: {type: OR, value: 0.95, ci_low: 0.91, ci_high: 0.99}
+  role: transport
+  extracted_by: claude-opus-5.6 death ratios 2026-12-25
+  verified: 2026-12-25
+  verified_by: gpt-6.3-astra review lane 2026-12-25; europepmc refetch 2026-12-25
+  notes: 'Vitamin D supplementation was associated with a lower risk of ACM (OR: 0.95 [95%CI 0.91-0.99] p = 0.013), was close to statistical significance for a lower risk of non-CVM (OR: 0.94 [95%CI 0.87-1.00] p = 0.055), and was not statistically associated with a lower risk of any cardiovascular morbi-mortality outcome.'

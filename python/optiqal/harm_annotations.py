@@ -180,9 +180,10 @@ DIRECT_HARM_EVIDENCE: Dict[Tuple[str, str], HarmEvidence] = {
         "Authored annual loss for skin irritation or sleep fragmentation; no "
         "cited source."
     ),
-    ("aspirin_81mg", "bleeding"): _authored(
-        "Calibrated event probability has no cited source in the code and the "
-        "per-event QALY loss is authored."
+    ("aspirin_81mg", "bleeding"): _cited(
+        "ASPREE gives the rate: 8.6 major bleeds a year for every 1,000 on aspirin, 6.2 "
+        "on placebo, at about 70 and older. The loss per bleed (0.06 QALYs) is authored.",
+        "https://pubmed.ncbi.nlm.nih.gov/30221597/",
     ),
     ("semaglutide", "ongoing_gi_side_effects"): _authored(
         "Authored annual GI loss charged for every active year; no cited "

@@ -64,6 +64,11 @@ def test_committed_ratchet_exactly_matches_live_debt(filename, generated_ratchet
         f"{filename} has new debt {sorted(generated_ids - committed_ids)} and "
         f"fixed debt still in the snapshot {sorted(committed_ids - generated_ids)}"
     )
+    # The numbers of a difference from a study, and its reason, are today's too.
+    committed = {row.id: row.payload() for row in read_ratchet(snapshot_path)}
+    for entry in generated_ratchets[filename]:
+        shown = committed[entry.id].get("differences")
+        assert shown == entry.payload().get("differences"), entry.id
 
 
 def test_unsourced_claim_requires_a_verified_link():
@@ -257,6 +262,7 @@ def test_judgment_generator_uses_category_fallback_and_emits_all_knobs():
             conf_alpha=2.0,
             conf_beta=3.0,
             hr_observed=1.0,
+            has_direct_mortality_effect=False,
             study_ids=[],
         ),
         "fallback_match": SimpleNamespace(
@@ -264,6 +270,7 @@ def test_judgment_generator_uses_category_fallback_and_emits_all_knobs():
             conf_alpha=1.0,
             conf_beta=4.0,
             hr_observed=1.0,
+            has_direct_mortality_effect=False,
             study_ids=[],
         ),
         "different": SimpleNamespace(
@@ -271,17 +278,20 @@ def test_judgment_generator_uses_category_fallback_and_emits_all_knobs():
             conf_alpha=2.0,
             conf_beta=4.0,
             hr_observed=0.9,
+            # It has a study of heart events alone, so it can't claim this for deaths.
+            has_direct_mortality_effect=False,
             study_ids=["smith2020_trial"],
         ),
     }
 
     entries = generate_known_judgment_atoms(
         catalog,
-        [_study(value=0.8)],
+        [_study(value=0.8, endpoint="major_cardiovascular_event")],
         category_priors=priors,
         overlap_matrix={("a", "b"): 0.5},
         study_quality_shrinkage={"rct_standard": 0.2},
         evidence_effect_multipliers={"high": 1.0},
+        difference_reasons={("different", "smith2020_trial"): "Made up."},
         since="2026-09-04",
     )
     by_id = {entry.id: entry.reason for entry in entries}
@@ -293,10 +303,8 @@ def test_judgment_generator_uses_category_fallback_and_emits_all_knobs():
         "study_quality_shrinkage:rct_standard",
         "evidence_effect_multiplier:high",
     }
-    assert (
-        by_id["catalog:different:typed_value_differs"]
-        == "typed value differs from study row"
-    )
+    (difference,) = next(entry.differences for entry in entries if entry.differences)
+    assert difference["reason"] == "Made up."
 
 
 def test_typed_mismatch_keeps_cross_endpoint_transport_as_judgment():
@@ -499,10 +507,25 @@ def test_lint_prints_sorted_items_then_exactly_three_counts():
     assert len(lines) == len(catalog) + 3
 
 
-def test_ratchet_entry_serializes_as_exact_three_field_mapping():
-    entry = RatchetEntry("atom", "reason", "2026-09-04")
-    assert json.loads(json.dumps(entry.__dict__)) == {
-        "id": "atom",
-        "reason": "reason",
-        "since": "2026-09-04",
+def test_ratchet_entry_serializes_as_three_fields_and_its_differences():
+    plain = {"id": "atom", "reason": "reason", "since": "2026-09-04"}
+    entry = RatchetEntry(**plain)
+    assert json.loads(json.dumps(entry.payload())) == plain
+    difference = {"study": "x", "reason": "y"}
+    entry = RatchetEntry(**plain, differences=(difference,))
+    assert json.loads(json.dumps(entry.payload())) == {
+        **plain,
+        "differences": [difference],
     }
+
+
+def test_a_difference_without_a_reason_is_refused(tmp_path):
+    row = {"id": "atom", "reason": "reason", "since": "2026-09-04"}
+    path = tmp_path / "x.yaml"
+    for differences in ([{"study": "x"}], [{"study": "x", "reason": " "}], ["x"], {}):
+        path.write_text(yaml.safe_dump([{**row, "differences": differences}]))
+        if differences:
+            with pytest.raises(ValueError, match="needs a reason"):
+                read_ratchet(path)
+        else:
+            assert read_ratchet(path)[0].differences == ()

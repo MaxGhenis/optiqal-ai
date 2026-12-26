@@ -59,13 +59,13 @@ MAX_MODELED_AGE = 100
 
 @dataclass(frozen=True)
 class QalyDraws:
-    """An item's QALY draws, with the charges that a stack may leave out kept apart.
+    """An item's QALY draws, with the parts that a stack may leave out kept apart.
 
-    A stack pays for one exposure once, so part of a dose band's charge can be covered
-    by another item. And it isn't charged what only a start brings
-    (``HarmEffect.only_when_starting``) for an item that the person already takes. Such
-    a part is left out here. Adding it and giving it back would leave rounding errors,
-    and those would count as chances of benefit and harm.
+    A stack counts one exposure once, and one effect on deaths, when several of its items
+    share it (``intervention.shared_part_holders``). And it isn't charged what only a
+    start brings (``HarmEffect.only_when_starting``) for an item that the person already
+    takes. Such a part is left out here. Adding it and giving it back would leave rounding
+    errors, and those would count as chances of benefit and harm.
     """
 
     rest: np.ndarray
@@ -77,6 +77,8 @@ class QalyDraws:
     # without such effects. A stack counts this part once for all its items together, so
     # each item brings only the rest of its draws.
     risk_factor_gain: Optional[np.ndarray] = None
+    # By ``MortalityEffect.group``: the gain or loss through deaths.
+    shared_deaths: Mapping[str, np.ndarray] = field(default_factory=dict)
 
     def plus(self, qaly: Union[float, np.ndarray]) -> "QalyDraws":
         return replace(self, rest=self.rest + qaly)
@@ -85,24 +87,26 @@ class QalyDraws:
         """The draws of a person who already takes the item."""
         return replace(self, starting_charge=None)
 
-    def without_risk_factors(self) -> "QalyDraws":
-        """What the item brings to a stack that counts its risk factors' part itself."""
-        return replace(self, risk_factor_gain=None)
+    @property
+    def shared(self) -> Mapping[str, np.ndarray]:
+        """The parts by group: its dose bands' charges, and an effect on deaths."""
+        return {**self.dose_band_charges, **self.shared_deaths}
 
-    def without_dose_bands(self) -> np.ndarray:
-        """The draws without any dose band's charge."""
-        return replace(self, dose_band_charges={}).net()
+    @property
+    def has_shared_parts(self) -> bool:
+        return bool(self.shared) or self.risk_factor_gain is not None
 
-    def net(self, covered_shares: Optional[Mapping[str, float]] = None) -> np.ndarray:
-        """The draws, charged the uncovered share (default: all) of each dose band.
+    def own(self) -> "QalyDraws":
+        """What the item brings to a stack beside the parts that a stack counts once."""
+        return QalyDraws(self.rest, starting_charge=self.starting_charge)
 
-        The risk factors' part comes last, as a stack adds it.
-        """
+    def net(self) -> np.ndarray:
+        """All of it. What a stack counts once comes last, as a stack adds it."""
         draws = self.rest.view()
         if self.starting_charge is not None:
             draws = draws + self.starting_charge
-        for group, charge in self.dose_band_charges.items():
-            draws = draws + (1.0 - (covered_shares or {}).get(group, 0.0)) * charge
+        for part in self.shared.values():
+            draws = draws + part
         if self.risk_factor_gain is not None:
             draws = draws + self.risk_factor_gain
         return draws
@@ -118,6 +122,7 @@ class QalyDraws:
             {group: change(part) for group, part in self.dose_band_charges.items()},
             changed(self.starting_charge),
             changed(self.risk_factor_gain),
+            {group: change(part) for group, part in self.shared_deaths.items()},
         )
 
     def immutable(self) -> "QalyDraws":
@@ -196,14 +201,29 @@ class SimulationResult:
     expected_heart_attack_qalys: float = 0.0
 
 
+# A draw is a gain or a loss only beyond this: 0.03 seconds of health. Less counts as no
+# change, be it the rounding of sums or an effect too small to matter.
+ROUNDING_QALY = 1e-9
+
+
+def chance_of_gain(draws: np.ndarray) -> float:
+    """The share of draws that are a gain. Every chance in the model counts by this."""
+    return float(np.mean(draws > ROUNDING_QALY))
+
+
+def chance_of_loss(draws: np.ndarray) -> float:
+    """The share of draws that are a loss, by the same rule."""
+    return float(np.mean(draws < -ROUNDING_QALY))
+
+
 def _posterior_decision_metrics(qaly_gains: np.ndarray) -> dict[str, float]:
     """Compute decision-relevant posterior summaries from simulation draws."""
-    positive = qaly_gains[qaly_gains > 0]
-    negative = qaly_gains[qaly_gains < 0]
+    positive = qaly_gains[qaly_gains > ROUNDING_QALY]
+    negative = qaly_gains[qaly_gains < -ROUNDING_QALY]
 
     return {
-        "prob_positive": float(np.mean(qaly_gains > 0)),
-        "prob_negative": float(np.mean(qaly_gains < 0)),
+        "prob_positive": chance_of_gain(qaly_gains),
+        "prob_negative": chance_of_loss(qaly_gains),
         "prob_more_than_one_year": float(np.mean(qaly_gains > 1)),
         "expected_upside": float(np.mean(np.clip(qaly_gains, 0, None))),
         "expected_downside": float(np.mean(np.clip(qaly_gains, None, 0))),
@@ -578,9 +598,10 @@ def _simulate_reversible_policy(
     """Simulate a reversible intervention under an adherence policy.
 
     The all-cause hazard ratio ``policy_hr`` (one per simulation) is applied
-    flat to baseline mortality. It can also have one column per model year, as the
-    ratio of a vascular effect does, because the share of deaths that is vascular
-    changes with age. In model year ``t`` the hazard multiplier is
+    flat to baseline mortality. It can also have one column per model year. A vascular
+    effect's has, because the share of deaths that is vascular changes with age, and so
+    has that of a stack whose items stop at different times. In model year ``t`` the
+    hazard multiplier is
     ``1 + exposure_curve[t] * effect_fraction[t] * (policy_hr - 1)``: the
     adherence/active-duration curve times the share of the effect the declared
     onset, ramp-up and decay allow (see :func:`mortality_effect_fraction`).
@@ -955,6 +976,8 @@ class _SampledHarm:
     event_qaly_loss: Optional[np.ndarray]
     max_events: Optional[int]
     only_when_starting: bool = False
+    # As on ``HarmEffect``.
+    charged_years: Optional[float] = None
     # Incident-condition harms: per-draw relative risk and post-onset annual
     # loss, and the baseline incidence at each model year's age, by draw if uncertain.
     relative_risk: Optional[np.ndarray] = None
@@ -1033,6 +1056,7 @@ def _sample_harm_parameters(
                 event_qaly_loss=event_qaly_loss,
                 max_events=getattr(harm, "max_events", 1),
                 only_when_starting=getattr(harm, "only_when_starting", False),
+                charged_years=harm.charged_years,
                 relative_risk=relative_risk,
                 chronic_annual_qaly_loss=chronic_loss,
                 baseline_incidence=incidence,
@@ -1171,12 +1195,16 @@ def _harm_draws_for_policy(
     if not sampled_harms:
         return harm_draws
 
-    exposure_factor = np.sum(
-        policy_survival * exposure_curve[None, :] * qaly_discount[None, :],
-        axis=1,
-    )
+    policy_curve = exposure_curve
     for harm in sampled_harms:
+        exposure_curve = policy_curve * active_years_curve(
+            len(policy_curve), harm.charged_years
+        )
         if harm.annual_qaly_loss is not None:
+            exposure_factor = np.sum(
+                policy_survival * exposure_curve[None, :] * qaly_discount[None, :],
+                axis=1,
+            )
             harm_draws -= harm.annual_qaly_loss * exposure_factor
         if harm.event_probability is not None:
             harm_draws -= expected_event_loss(
@@ -1261,9 +1289,10 @@ def simulate_qaly_profile_vectorized(
         annual_persistence: Probability of renewing the intervention each year
             after the current year. Used to compute continuation-adjusted and
             one-year-only policy views for reversible interventions.
-        active_years: Optional hard active-duration window for the primary policy.
-            When provided, benefits, harms, and costs are only applied over this
-            many years, with a prorated final year. A condition that starts in
+        active_years: Optional hard active-duration window for the primary policy,
+            by default the intervention's own ``taken_years``. When there is one,
+            benefits, harms, and costs are only applied over this many years, with a
+            prorated final year. A condition that starts in
             that time goes on costing QALYs after it, and a harm that only a start
             brings is charged in full.
         apply_intervention_modifier: Whether to apply the profile's intervention
@@ -1290,9 +1319,11 @@ def simulate_qaly_profile_vectorized(
     that draw's parameters (see :func:`expected_event_loss`).
     """
     discount_rate = validate_qaly_discount_rate(discount_rate)
+    if active_years is None:
+        active_years = intervention.taken_years
     # The first streams stay the same however many follow.
-    quality_rng, hr_rng, causal_rng, harm_rng, attack_rng = _spawn_generators(
-        random_state, 5
+    quality_rng, hr_rng, causal_rng, harm_rng, attack_rng, carry_rng = (
+        _spawn_generators(random_state, 6)
     )
     persistence = float(np.clip(annual_persistence, 0.0, 1.0))
 
@@ -1354,7 +1385,14 @@ def simulate_qaly_profile_vectorized(
     # Sample HRs and causal fractions (n_simulations,)
     has_direct_mortality_effect = _has_direct_mortality_effect(intervention)
     if has_direct_mortality_effect:
-        hr_samples = intervention.mortality.hazard_ratio.sample(n_simulations, hr_rng)
+        # A stack's ratio changes in the year in which one of its items stops, and has
+        # one column a year then (``combination._StackHazard``).
+        ratio = intervention.mortality.hazard_ratio
+        hr_samples = (
+            ratio.sample_by_year(n_simulations, hr_rng, n_years)
+            if getattr(ratio, "changes_by_year", False)
+            else ratio.sample(n_simulations, hr_rng)
+        )
 
         if intervention_effect_modifier != 1.0:
             hr_samples = np.exp(np.log(hr_samples) * intervention_effect_modifier)
@@ -1370,10 +1408,19 @@ def simulate_qaly_profile_vectorized(
             causal_fraction_mean = None
             causal_fraction_ci = None
 
+        # A study of other people or another dose holds here in part. The reported
+        # causal fraction is the prior's, without this share.
+        if intervention.mortality.carry_over is not None:
+            causal_samples = causal_samples * _sample_distribution(
+                intervention.mortality.carry_over, n_simulations, carry_rng
+            )
+
         # Adjust HRs for confounding: log(adjusted_hr) = causal_fraction * log(observed_hr).
         # An all-cause HR is applied flat to mortality (see _simulate_reversible_policy);
         # the 1.3/0.8/0.6 pathway exponents below feed only the reported decomposition.
-        own_hrs = np.exp(causal_samples * np.log(hr_samples))  # (n_simulations,)
+        if hr_samples.ndim > 1:
+            causal_samples = causal_samples[:, None]
+        own_hrs = np.exp(causal_samples * np.log(hr_samples))
         adjusted_hrs = own_hrs
         if global_intervention_hr_multiplier != 1.0:
             adjusted_hrs = np.clip(
@@ -1544,19 +1591,28 @@ def simulate_qaly_profile_vectorized(
             other_harms.append(harm)
     other_harm_draws = _charge(other_harms)
     starting_charge = _charge(starting_harms) if starting_harms else None
-    if _has_risk_factor_gain(intervention):
-        qaly_draws = QalyDraws(
-            other_harm_draws + interaction_harm_draws,
-            dose_band_charges,
-            starting_charge,
-            risk_factor_gain=gains,
+    group = intervention.mortality.group if has_direct_mortality_effect else None
+    has_risk_factor_gain = _has_risk_factor_gain(intervention)
+    if group is not None and has_risk_factor_gain:
+        raise ValueError(
+            f"{intervention.id}: a stack counts either its vascular part once or an "
+            "effect on all deaths that it shares, and not both"
         )
-    else:
-        qaly_draws = QalyDraws(
-            gains + other_harm_draws + interaction_harm_draws,
-            dose_band_charges,
-            starting_charge,
+    if group is not None and global_intervention_hr_multiplier != 1.0:
+        raise ValueError(
+            f"{intervention.id}: deaths that better sleep prevents aren't part of the "
+            "effect that it shares with other items"
         )
+    rest = other_harm_draws + interaction_harm_draws
+    if group is None and not has_risk_factor_gain:
+        rest = gains + other_harm_draws + interaction_harm_draws
+    qaly_draws = QalyDraws(
+        rest,
+        dose_band_charges,
+        starting_charge,
+        risk_factor_gain=gains if has_risk_factor_gain else None,
+        shared_deaths={} if group is None else {group: gains},
+    )
     qaly_gains = qaly_draws.net()
 
     continuation_direct, continuation_interaction = _view_harms(
@@ -1578,6 +1634,10 @@ def simulate_qaly_profile_vectorized(
         + one_year_direct
         + one_year_interaction
     )
+
+    # In a stack whose items stop at different times, the first year's ratio.
+    if adjusted_hrs.ndim > 1:
+        adjusted_hrs = adjusted_hrs[:, 0]
 
     # Pathway contributions (approximate - using median HR)
     median_hr = np.median(adjusted_hrs)

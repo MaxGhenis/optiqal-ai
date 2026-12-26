@@ -19,6 +19,7 @@ from optiqal.confounding import (
     EVIDENCE_ADJUSTMENTS,
     INTERVENTION_PRIORS,
     PROTOCOL_INTERVENTION_PRIORS,
+    SAME_EFFECT_AS,
     STUDY_QUALITY_SHRINKAGE,
     ConfoundingPrior,
 )
@@ -96,14 +97,22 @@ PROTOCOL_ROWS_DELETED_SINCE_FREEZE = frozenset(RISK_FACTOR_EFFECTS) - {
     "magnesium_citrate_150"  # It never had a row.
 }
 
+# Personal rows deleted after the freeze: the item takes the catalog's own prior.
+# Finasteride's, a mean share of 0.11 without a source, dates from when its ratio was 1.0.
+DELETED_PERSONAL_SINCE_FREEZE = frozenset({"finasteride_1.25mg"})
+
+# Rows deleted after the freeze, from both item tables: the item has another one's effect
+# on deaths, and so its prior.
+TAKES_THE_PRIOR_OF = {"omega3_epa_2g": "omega3_clo"}
+
 
 def _frozen_priors() -> dict:
     """The frozen rows, less the declared deletions."""
     priors = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
     for section in ("interventions", "protocol_interventions"):
-        for key in DELETED_SINCE_FREEZE:
+        for key in (*DELETED_SINCE_FREEZE, *TAKES_THE_PRIOR_OF):
             del priors["confounding"][section][key]
-    for key in PROTOCOL_ROWS_DELETED_SINCE_FREEZE:
+    for key in PROTOCOL_ROWS_DELETED_SINCE_FREEZE | DELETED_PERSONAL_SINCE_FREEZE:
         del priors["confounding"]["protocol_interventions"][key]
     return priors
 
@@ -128,6 +137,10 @@ def test_loaded_priors_equal_frozen_fixture() -> None:
 def test_runtime_tables_equal_frozen_fixture() -> None:
     expected = _literal_projection(_frozen_priors())
     confounding = expected["confounding"]
+    assert SAME_EFFECT_AS == TAKES_THE_PRIOR_OF
+    for section in ("interventions", "protocol_interventions"):
+        for key, other in TAKES_THE_PRIOR_OF.items():
+            confounding[section][key] = confounding[section][other]
     assert _runtime_beta_values(CATEGORY_PRIORS) == confounding["categories"]
     assert {
         key: value
@@ -164,7 +177,7 @@ def test_runtime_prior_metadata_comes_from_registry() -> None:
         ("interventions", INTERVENTION_PRIORS),
     ):
         for key, prior in runtime.items():
-            row = priors["confounding"][section][key]
+            row = priors["confounding"][section][TAKES_THE_PRIOR_OF.get(key, key)]
             assert prior.rationale == row.get("rationale", "")
             assert prior.calibration_sources == row.get("calibration_sources", [])
 

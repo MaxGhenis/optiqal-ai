@@ -11,6 +11,7 @@ from optiqal.catalog import CATALOG
 from optiqal.confounding import ConfoundingPrior
 from optiqal.intervention import (
     Distribution,
+    HeartAttackEffect,
     Intervention,
     MortalityEffect,
     packaged_intervention_path,
@@ -223,6 +224,32 @@ def test_simulator_quality_and_log_hr_streams_are_independent(
     assert abs(quality_versus_log_hr) < 0.05
     assert abs(quality_versus_causal) < 0.05
     assert abs(log_hr_versus_causal) < 0.05
+
+
+def test_heart_attacks_take_the_fifth_stream_and_a_share_the_sixth(
+    default_profile: Profile, monkeypatch: pytest.MonkeyPatch
+):
+    """A new part comes last, so that the values which don't have it stay the same."""
+    ratio, attacks, share = (
+        Distribution("uniform", {"min": low, "max": 1.0}) for low in (0.7, 0.8, 0.0)
+    )
+    loss = Distribution("point", {"value": 0.05})
+    item = Intervention(
+        id="made_up",
+        name="Made up",
+        category="medical",
+        mortality=MortalityEffect(hazard_ratio=ratio, carry_over=share),
+        heart_attacks=HeartAttackEffect(attacks, attacks, loss),
+    )
+    spy = SimulatorSpy().install(monkeypatch)
+    simulate_qaly_profile_vectorized(
+        item, default_profile, n_simulations=50, random_state=3
+    )
+    fifth, sixth = map(np.random.default_rng, np.random.SeedSequence(3).spawn(6)[4:])
+    first = next(call for call in spy.distribution_calls if call.source is attacks)
+    np.testing.assert_array_equal(first.values, fifth.uniform(0.8, 1.0, 50))
+    drawn = spy.only_call_from(spy.distribution_calls, share)
+    np.testing.assert_array_equal(drawn.values, sixth.uniform(0.0, 1.0, 50))
 
 
 def test_simulator_streams_are_distinct_arrays(

@@ -93,6 +93,10 @@ PROTOCOL_INTERVENTION_PRIORS = {
     key: _prior_from_row(row)
     for key, row in _CONFOUNDING_DATA["protocol_interventions"].items()
 }
+# Two products with one effect on deaths have one prior for it: that of the first.
+SAME_EFFECT_AS = {"omega3_epa_2g": "omega3_clo"}
+for _table in (INTERVENTION_PRIORS, PROTOCOL_INTERVENTION_PRIORS):
+    _table.update({key: _table[other] for key, other in SAME_EFFECT_AS.items()})
 EVIDENCE_ADJUSTMENTS = {
     key: row["alpha_multiplier"]
     for key, row in _PRIOR_DATA["evidence_adjustments"].items()

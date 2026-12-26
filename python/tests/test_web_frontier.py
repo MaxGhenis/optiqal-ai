@@ -336,19 +336,19 @@ def test_frontier_ranker_receives_hazard_aware_combination(monkeypatch):
 
 def test_overlap_shrinks_gains_and_never_refunds_a_harm(monkeypatch):
     """The stack rule must see each item's gain, not its gain net of harm."""
-    import optiqal.web_api as web_api
+    from optiqal import analyzer, web_api
 
     seen: dict = {}
-    for name in (
-        "build_stack_interaction_penalty_fn",
-        "rank_interventions_by_marginal_cost_per_qaly",
+    for module, name in (
+        (analyzer, "build_stack_interaction_penalty_fn"),
+        (web_api, "rank_interventions_by_marginal_cost_per_qaly"),
     ):
 
-        def spy(*args, _original=getattr(web_api, name), **kwargs):
+        def spy(*args, _original=getattr(module, name), **kwargs):
             seen.update(kwargs)
             return _original(*args, **kwargs)
 
-        monkeypatch.setattr(web_api, name, spy)
+        monkeypatch.setattr(module, name, spy)
     # Made up: a current item that raises mortality.
     current = "hiit_2x_week"
     entry = replace(
@@ -376,11 +376,12 @@ def test_overlap_shrinks_gains_and_never_refunds_a_harm(monkeypatch):
     # A mortality loss has no hazard ratio below 1 to carry it, so it adds here.
     assert seen["item_mortality_hrs"][current] == 1.0
     assert seen["item_qol_qalys"][current] == seen["single_qalys"][current] < 0.0
-    charges = seen["item_dose_band_harms"]
-    assert charges.keys() == seen["item_qalys"].keys()
-    assert sorted(i for i, by_group in charges.items() if by_group) == omega3
+    shared = seen["item_shared_parts"]
+    assert shared.keys() == seen["item_qalys"].keys()
+    assert sorted(i for i, by_group in shared.items() if by_group) == omega3
     for item_id in omega3:
-        assert charges[item_id][OMEGA3_AF_DOSE_BAND_GROUP] < 0.0
+        assert shared[item_id][OMEGA3_AF_DOSE_BAND_GROUP] < 0.0
+        assert shared[item_id][CATALOG[item_id].deaths_group] > 0.0
     harm = {
         item_id: gain - seen["single_qalys"][item_id]
         for item_id, gain in seen["item_qalys"].items()

@@ -39,6 +39,8 @@ from .intervention import (
     InterventionLineage,
     MortalityEffect,
     item_interaction_rules,
+    shared_part_holders,
+    shared_parts,
 )
 from .priors import load_priors
 from .profile import Profile
@@ -58,7 +60,12 @@ from .provisional_params import (
     L_THEANINE_BEDTIME_SLEEP_COMPONENT_RELIEF,
 )
 from .reference_case import get_public_health_utility_weight
-from .simulate import QalyDraws, SimulationResult
+from .simulate import (
+    QalyDraws,
+    SimulationResult,
+    chance_of_gain,
+    chance_of_loss,
+)
 from .sleep import (
     SLEEP_COMPONENT_BENEFIT_TAGS,
     SleepBurdenEstimate,
@@ -646,6 +653,19 @@ class CatalogEntry:
     public_lane: PublicRecommendationLane = "personal_only"
     public_condition: Optional[PublicCondition] = None
     public_display_category_override: Optional[PublicDisplayCategory] = None
+    # The study whose ratio of deaths ``hr_observed`` is: one in ``study_ids``, or one of
+    # ``study_differences.POOLS_FROM_PAPERS``.
+    deaths_study: Optional[str] = None
+    # Why that study can't say whether its ratio holds for the item's people or dose.
+    # Then only a share of its log ratio holds here, drawn evenly from 0 to 1.
+    study_of_others: Optional[str] = None
+    # Whether the cost, the harms and the effect on deaths end after ``qol_years`` too, as
+    # they do in a personal run. Else they go on for life.
+    stops_after_qol_years: bool = False
+    # Items with the same group have one effect on deaths between them, measured against
+    # none of them: a stack counts it once (``MortalityEffect.group``). They have one
+    # ratio and one prior.
+    deaths_group: Optional[str] = None
 
     def profile_effect_multiplier(self, profile: Optional[Profile]) -> float:
         """Transport-study effects into the user profile with explicit shrinkage rules.
@@ -758,6 +778,17 @@ class CatalogEntry:
             self.profile_effect_multiplier(profile) * self.evidence_effect_multiplier()
         )
         return _profile_adjusted_hr(hr, combined_multiplier)
+
+    def carry_over(self) -> Optional[Distribution]:
+        """The share of the study's log ratio that holds here, if not all of it does."""
+        if self.study_of_others is None:
+            return None
+        return Distribution(type="uniform", params={"min": 0.0, "max": 1.0})
+
+    @property
+    def taken_years(self) -> Optional[float]:
+        """For how many years it's taken, or None for life."""
+        return self.qol_years if self.stops_after_qol_years else None
 
     def effective_annual_cost(
         self,
@@ -883,6 +914,8 @@ class CatalogEntry:
                     type="lognormal",
                     params={"hr": hr, "log_sd": self.log_sd},
                 ),
+                carry_over=self.carry_over(),
+                group=self.deaths_group,
             )
             confounding_prior = ConfoundingPrior(
                 alpha=self.conf_alpha,
@@ -902,6 +935,7 @@ class CatalogEntry:
             interaction_tags=list(self.interaction_tags),
             interaction_rules=guarded_interaction_rules(self.interaction_rules),
             confounding_prior=confounding_prior,
+            taken_years=self.taken_years,
             evidence_quality=self.evidence_quality,
             lineage=InterventionLineage(
                 estimand="Lifetime net QALY delta versus not doing the intervention",
@@ -971,6 +1005,12 @@ SEDATION_STACK_RULE = InteractionRule(
     annual_qaly_loss=Distribution(type="point", params={"value": 0.0015}),
 )
 
+# Major bleeding in ASPREE (McNeil 2018, PMID 30221597), people of about 70 and older: 8.6
+# a year for every 1,000 on aspirin, 6.2 on placebo. In 13 trials, with a median age of
+# 62, the difference was 0.7 (Zheng and Roddick 2019, PMID 30667501). The model has one
+# rate for all ages, so it takes the higher one.
+ASPIRIN_EXTRA_BLEEDS_A_YEAR = round((8.6 - 6.2) / 1000, 4)
+
 BLEEDING_STACK_RULE = InteractionRule(
     id="bleeding_stack",
     requires_tags=["bleeding_stack"],
@@ -1035,6 +1075,12 @@ FINASTERIDE_PERSISTENT_MAX_CHANCE = 0.003
 SEXUAL_SIDE_EFFECT_YEARLY_LOSS = get_public_health_utility_weight(
     "erectile_dysfunction_tto_utility_gain_stolk_2000"
 ).utility_decrement
+# What keeping the hair is worth a year, and for how many years a person takes the drug.
+# Its cost, its harms and its effect on deaths end with them. Both paths use both. The
+# weight is mapped from mild alopecia areata (``mild_alopecia_areata_tto_proxy_2024``),
+# which is another disease.
+FINASTERIDE_HAIR_QOL_ANNUAL = 0.0024
+FINASTERIDE_YEARS = 15
 FINASTERIDE_NOTE = (
     "The value counts the sexual side effects that some men have in the first year "
     "and get over. A stack that has finasteride already isn't charged for those: the "
@@ -1050,10 +1096,18 @@ _add(
         "finasteride_1.25mg",
         "Finasteride 1.25mg",
         "rx_current",
-        hr_observed=0.93,
-        log_sd=0.10,
+        # Deaths in PCPT, against placebo: 1.02 (0.97 to 1.08).
+        hr_observed=1.02,
+        log_sd=0.0274,
+        deaths_study="thompson2013_pcpt_survival",
+        study_of_others=(
+            "The trial's men were 55 or older and took 5 mg a day. The model means "
+            "1.25 mg, at any age."
+        ),
         annual_cost=171,  # $14.99 / (8*4 doses) * 365 = $171/yr
-        qol_annual=0.015,
+        qol_annual=FINASTERIDE_HAIR_QOL_ANNUAL,
+        qol_years=FINASTERIDE_YEARS,
+        stops_after_qol_years=True,
         harm_effects=[
             HarmEffect(
                 id="first_year_sexual_side_effects",
@@ -1093,10 +1147,12 @@ _add(
             ),
         ],
         notes=(
-            "Hair preservation. The value also starts from a hazard ratio for death of "
-            "0.93, which is an assumption. The trial that the item cites (PCPT, 18,880 "
-            f"men) found 1.02 (0.97 to 1.08). {FINASTERIDE_NOTE}"
+            "Hair preservation, for 15 years. Its hazard ratio for death is that of the "
+            "largest trial (PCPT, 18,880 men), 1.02 (0.97 to 1.08). Those men were 55 or "
+            "older and took 5 mg a day, so only a share of it counts, drawn evenly from 0 "
+            f"to 1. {FINASTERIDE_NOTE}"
         ),
+        sources=["https://pubmed.ncbi.nlm.nih.gov/23944298/"],
     )
 )
 _add(
@@ -1117,7 +1173,12 @@ _add(
             ),
         ],
         interaction_tags=["vasodilator"],
-        notes="Anderson 2016 obs HR 0.67. Endothelial RCTs.",
+        notes=(
+            "The effect on deaths is a guess. In a cohort of men with type 2 diabetes, "
+            "those who used a drug of this class on demand had an adjusted hazard ratio "
+            "for death of 0.54 (Anderson 2016). That says nothing about a low dose every "
+            "day, and the model claims less. Endothelial RCTs."
+        ),
     )
 )
 _add(
@@ -1952,22 +2013,41 @@ _add(
         "aspirin_81mg",
         "Low-dose aspirin 81mg",
         "rx_candidate",
-        hr_observed=0.94,
-        log_sd=0.06,
+        # Deaths in 14 pooled trials: 0.97 (0.93 to 1.01).
+        hr_observed=0.97,
+        log_sd=0.0211,
+        deaths_study="laferriere2023_aspirin_mortality",
         annual_cost=15,
         qol_annual=-0.001,
         harm_effects=[
             HarmEffect(
                 id="bleeding",
-                description="Clinically meaningful bleeding risk.",
-                event_probability=Distribution(type="point", params={"value": 0.004}),
-                event_qaly_loss=Distribution(type="point", params={"value": 0.05}),
+                description="Major bleeding, beyond what happens without aspirin.",
+                event_probability=Distribution(
+                    type="point", params={"value": ASPIRIN_EXTRA_BLEEDS_A_YEAR}
+                ),
+                event_qaly_loss=Distribution(type="point", params={"value": 0.06}),
+                source="https://pubmed.ncbi.nlm.nih.gov/30221597/",
             ),
         ],
         interaction_tags=["bleeding_stack"],
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
-        notes="ASPREE (>70yr): no benefit, more bleeding.",
+        notes=(
+            "For people without vascular disease. Its risk ratio for death is that of 14 "
+            "pooled trials with 167,587 people, 0.97 (0.93 to 1.01). Each trial had to report "
+            "ischemic heart or vascular events, or major bleeding. No difference by age, sex "
+            "or diabetes was found. One of the trials, ASPREE, in 19,114 people of about 70 "
+            "and older, found 1.14 (1.01 to 1.29). Its authors didn't expect that and ask "
+            "for caution, and over a longer follow-up it was 1.06 (0.99 to 1.14). The "
+            "bleeding rate is ASPREE's, which may be too high for a younger person. Heart "
+            "attacks and strokes count through deaths alone."
+        ),
+        sources=[
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC10774080/",
+            "https://pubmed.ncbi.nlm.nih.gov/30221595/",
+            "https://pubmed.ncbi.nlm.nih.gov/41043446/",
+        ],
     )
 )
 _add(
@@ -2054,12 +2134,26 @@ _add(
         "statin_5mg",
         "Statin (rosuvastatin 5mg)",
         "rx_candidate",
-        hr_observed=0.88,
-        log_sd=0.08,
+        # Deaths for each mmol/L less LDL in 28 pooled trials: 0.91 (0.88 to 0.93). 5 mg
+        # takes off 1.29 (``study_differences.STEPS``). A personal run doesn't take this
+        # ratio (``cardiometabolic``).
+        hr_observed=0.8854,
+        log_sd=0.0182,
+        deaths_study="ctt2019_statin_mortality",
         annual_cost=120,
         qol_annual=-0.002,
         benefit_tags=["cardiometabolic_support"],
-        notes="CTT meta: 21% CVD reduction per mmol/L LDL.",
+        notes=(
+            "For people without vascular disease. Its rate ratio for death is that of 28 "
+            "pooled trials, 0.91 (0.88 to 0.93) for each 1 mmol/L less LDL. Each had at "
+            "least 1,000 people and was planned for two years or more. The pool also holds "
+            "heart patients, and people with heart failure or on dialysis. An older pool "
+            "found the same ratio in people without vascular disease alone, 0.91 (0.85 to "
+            "0.97). The reductions tended to be smaller at higher ages, less clearly so "
+            "without the trials in heart failure and dialysis. 5 mg takes off about 1.29 "
+            "mmol/L from a level of 3.3 (39.1%), which makes 0.89."
+        ),
+        sources=["https://pmc.ncbi.nlm.nih.gov/articles/PMC6429627/"],
     )
 )
 
@@ -2092,10 +2186,8 @@ OMEGA3_AF_RR_OVER_1G = _lognormal_ratio_from_ci(1.49, 1.04, 2.15)
 # Each omega-3 item carries its own dose band's full relative risk against no
 # omega-3: <=1 g/d for omega3_clo, >1 g/d for omega3_epa_2g. A stack holding
 # both is in the >1 g/d band, so it is charged that band once, not the sum: the
-# harms share ``dose_band_group``, and the stack covers the lower band's charge
-# (``stack_interactions.shared_dose_bands``). If the lower dose goes on after the
-# higher one stops, only the share for the years together is covered. That share is
-# worked out at the mean relative risks.
+# harms share ``dose_band_group``, and the stack counts the higher band's charge alone
+# (``intervention.shared_part_holders``). Both have to be taken for the same years.
 OMEGA3_AF_DOSE_BAND_GROUP = "omega3_atrial_fibrillation"
 
 # Baseline incidence: Kjerpeseth et al. 2021, Heart 107:201 (PMID 32820014),
@@ -2128,6 +2220,31 @@ OMEGA3_AF_SOURCES = (
 )
 
 
+# Deaths with omega-3 capsules, against placebo or none: 0.98 (0.95 to 1.02) in 14 pooled
+# trials, of people with and without heart disease (Shen 2022, PMID 35187035).
+# Cochrane found no difference by dose or heart disease (Abdelhamid 2020, PMID 32114706). So both
+# products have this one effect, with one prior (``confounding.SAME_EFFECT_AS``), and a
+# stack with both counts it once.
+OMEGA3_DEATHS: Dict[str, Any] = {
+    "hr_observed": 0.98,
+    "log_sd": 0.0181,
+    "deaths_study": "shen2022_omega3_mortality",
+    "deaths_group": "omega3_deaths",
+}
+OMEGA3_DEATHS_NOTE = (
+    "Its risk ratio for death is that of 14 pooled trials with 135,291 people, 0.98 (0.95 "
+    "to 1.02), against placebo or no omega-3. Each had more than 1,000 people and had to "
+    "count deaths, heart events, strokes or procedures to open arteries. Most of the "
+    "people had heart disease or a high risk of it. The largest trial, VITAL, was in "
+    "adults at usual risk and found 1.02 (0.90 to 1.15) at 1 g a day. A higher dose hasn't "
+    "been shown to prevent more deaths."
+)
+OMEGA3_DEATHS_SOURCES = [
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8850984/",
+    "https://pubmed.ncbi.nlm.nih.gov/32114706/",
+]
+
+
 def omega3_atrial_fibrillation_harm(relative_risk: Distribution) -> HarmEffect:
     """Excess incident AF from omega-3 at the item's EPA+DHA dose band."""
     return HarmEffect(
@@ -2152,8 +2269,7 @@ _add(
         "omega3_clo",
         "Omega-3 CLO ~500mg",
         "supplement_current",
-        hr_observed=0.92,
-        log_sd=0.10,
+        **OMEGA3_DEATHS,
         annual_cost=180,
         qol_annual=0.001,
         # ~500 mg/d EPA+DHA: Gencer 2021's <=1 g/d band.
@@ -2161,7 +2277,11 @@ _add(
         interaction_tags=["bleeding_stack"],
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
-        notes="Aung 2018 meta. VITAL.",
+        notes=(
+            f"{OMEGA3_DEATHS_NOTE} So next to another omega-3 product it adds no effect on "
+            "deaths."
+        ),
+        sources=OMEGA3_DEATHS_SOURCES,
     )
 )
 _add(
@@ -2169,8 +2289,16 @@ _add(
         "vitamin_d_2000",
         "Vitamin D 2000 IU",
         "supplement_current",
-        hr_observed=0.94,
-        log_sd=0.08,
+        # Deaths in 15 pooled trials, WHI, VITAL and D-Health among them: 0.96 (0.92 to
+        # 1.00).
+        hr_observed=0.96,
+        log_sd=0.0213,
+        deaths_study="mirza2024_vitamin_d_mortality",
+        study_of_others=(
+            "The effect may depend on a person's blood level of vitamin D. The pool didn't "
+            "compare its trials by it, and the model means an adult whose level nobody has "
+            "measured."
+        ),
         # Supplied by Blueprint Essential Capsules (2000 IU/serving), not a
         # standalone bottle — see BUNDLE_ALLOCATIONS. A standalone annual_cost
         # here made dropping it look like it saved money, which it does not
@@ -2179,7 +2307,20 @@ _add(
         qol_annual=0.000,
         interaction_tags=["vitamin_d"],
         interaction_rules=[DUPLICATE_VITAMIN_D_RULE],
-        notes="VITAL NS. Bolland meta D3 HR 0.97.",
+        notes=(
+            "Its risk ratio for death is that of 15 pooled trials, 0.96 (0.92 to 1.00). "
+            "They ran for a year or more and looked at heart disease too. The largest, WHI, "
+            "gave calcium as well. Only a share of the ratio counts, drawn evenly from 0 to "
+            "1, because the effect may "
+            "depend on a person's blood level: another review found 0.95 (0.90 to 1.01) in "
+            "trials of people below 50 nmol/L (20 ng/mL) and 1.04 (0.97 to 1.12) above. Two "
+            "large trials inside the pool found 0.99 (0.87 to 1.12, VITAL, at this dose) and "
+            "1.04 (0.93 to 1.18, D-Health)."
+        ),
+        sources=[
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC11543226/",
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC6689821/",
+        ],
     )
 )
 _add(
@@ -2360,13 +2501,18 @@ _add(
         "vitamin_k2",
         "Vitamin K2 MK-7+MK-4",
         "supplement_current",
-        hr_observed=0.92,
-        log_sd=0.15,
+        hr_observed=1.0,
+        log_sd=0.05,
+        has_direct_mortality_effect=False,
         # Supplied by Blueprint Advanced Antioxidants (MK-4 5mg + MK-7 0.6mg
         # per serving), not a standalone bottle — see BUNDLE_ALLOCATIONS.
         annual_cost=0,
         qol_annual=0.000,
-        notes="Rotterdam obs. Calcification RCTs.",
+        notes=(
+            "No effect on deaths. In a cohort, people who ate more K2 died less often "
+            "(Rotterdam Study), but that was K2 in food, and this is a capsule. "
+            "Calcification RCTs."
+        ),
     )
 )
 _add(
@@ -2753,8 +2899,7 @@ _add(
         "omega3_epa_2g",
         "High-EPA Omega-3 +2g",
         "supplement_bought",
-        hr_observed=0.955,
-        log_sd=0.10,
+        **OMEGA3_DEATHS,
         annual_cost=227,  # $27.95 / 90 softgels * 2/day = 45 days, * 365/45
         qol_annual=0.002,
         # 2 g/d (product label, not verified here): Gencer 2021's >1 g/d band.
@@ -2763,9 +2908,9 @@ _add(
         interaction_rules=[BLEEDING_STACK_RULE],
         benefit_tags=["cardiometabolic_support"],
         notes=(
-            "Mortality and quality-of-life figures are the gain over cod liver oil. "
-            "The atrial fibrillation risk is against no omega-3; a stack with both "
-            "is charged it once. VITAL/REDUCE-IT."
+            f"{OMEGA3_DEATHS_NOTE} So next to cod liver oil it adds no effect on deaths. "
+            "The quality-of-life figure is the gain over cod liver oil. The atrial "
+            "fibrillation risk is against no omega-3; a stack with both is charged it once."
         ),
         # Trial evidence. REDUCE-IT, VITAL and Cochrane are cited through
         # verified study rows (STUDY_IDS_BY_ID); STRENGTH and Gencer have no
@@ -2785,15 +2930,13 @@ _add(
         #   (1.04-2.15) at >1 g/d and 1.12 (1.03-1.22) at <=1 g/d. The harm
         #   above is the full >1 g/d band; a stack that also holds omega3_clo
         #   takes the lower band's harm back out.
-        # The benefit HR (0.955) is left as authored: only REDUCE-IT (4 g/d
-        # pure EPA against a mineral-oil comparator) shows a large effect;
-        # STRENGTH and VITAL are null and the Cochrane mortality estimate is
-        # 0.97.
+        # Only REDUCE-IT (4 g/d pure EPA against a mineral-oil comparator)
+        # shows a large effect, on heart events; STRENGTH and VITAL are null.
         sources=[
             "https://www.amazon.com/dp/B07DX89ZHN",
             "https://pubmed.ncbi.nlm.nih.gov/30415628/",
             "https://pubmed.ncbi.nlm.nih.gov/30415637/",
-            "https://pubmed.ncbi.nlm.nih.gov/32114706/",
+            *OMEGA3_DEATHS_SOURCES,
         ],
     )
 )
@@ -3484,6 +3627,20 @@ if missing_public_policy_items:
     )
 
 
+def check_shared_parts(catalog: Mapping[str, CatalogEntry]) -> None:
+    """Stop if items that share an exposure or an effect on deaths have other years."""
+    shared_part_holders(
+        part
+        for entry in catalog.values()
+        for part in shared_parts(
+            entry.id, entry.harm_effects, entry.deaths_group, entry.taken_years
+        )
+    )
+
+
+check_shared_parts(CATALOG)
+
+
 # =============================================================================
 # POST-HOC ANNOTATIONS
 # =============================================================================
@@ -3507,7 +3664,6 @@ STUDY_QUALITY_BY_ID: Dict[str, str] = {
     "statin_5mg": "rct_preregistered_hard_endpoint",
     "semaglutide": "rct_preregistered_hard_endpoint",
     "empagliflozin": "rct_preregistered_hard_endpoint",
-    "aspirin_81mg": "rct_preregistered_hard_endpoint",
     "daridorexant_25mg": "rct_preregistered_hard_endpoint",
     "lemborexant_5mg": "rct_preregistered_hard_endpoint",
     # Standard RCTs / surrogate endpoints.
@@ -3517,11 +3673,12 @@ STUDY_QUALITY_BY_ID: Dict[str, str] = {
     "trazodone_50mg": "rct_standard",
     "doxepin_3mg": "rct_standard",
     "suvorexant_10mg": "rct_standard",
-    "omega3_epa_2g": "rct_standard",
     "metformin_500mg": "rct_standard",
-    "vitamin_d_2000": "rct_standard",
     # Meta-analyses of RCTs.
     "omega3_clo": "meta_analysis_rcts",
+    "omega3_epa_2g": "meta_analysis_rcts",
+    "aspirin_81mg": "meta_analysis_rcts",
+    "vitamin_d_2000": "meta_analysis_rcts",
     # Large cohort / observational (Ioannidis baseline).
     "garlic_1200": "cohort_large",
     "cocoa_flavanols_500": "cohort_large",
@@ -3595,18 +3752,32 @@ STUDY_QUALITY_BY_ID: Dict[str, str] = {
 STUDY_IDS_BY_ID: Dict[str, List[str]] = {
     "finasteride_1.25mg": ["thompson2013_pcpt_survival"],
     "tadalafil_2.5mg": ["anderson2016_pde5_mortality"],
-    "aspirin_81mg": ["mcneil2018_aspree_mortality"],
+    "aspirin_81mg": [
+        "mcneil2018_aspree_mortality",
+        "mahmoud2019_aspirin_primary_mortality",
+    ],
     "semaglutide": ["lincoff2023_select_mace"],
     "empagliflozin": ["zinman2015_empareg_mace"],
-    "statin_5mg": ["ctt2010_ldl_vascular"],
+    "statin_5mg": ["ctt2010_ldl_vascular", "ctt2012_ldl_low_risk_mortality"],
     "cocoa_flavanols_500": ["sesso2022_cosmos_cvd"],
-    "omega3_clo": ["manson2019_vital_cvd", "aung2018_omega3_vascular"],
+    "omega3_clo": [
+        "manson2019_vital_cvd",
+        "aung2018_omega3_vascular",
+        "abdelhamid2020_omega3_mortality",
+        "manson2019_vital_omega3_mortality",
+    ],
     "omega3_epa_2g": [
         "manson2019_vital_cvd",
         "bhatt2019_reduceit_primary",
         "abdelhamid2020_omega3_mortality",
+        "manson2019_vital_omega3_mortality",
     ],
-    "vitamin_d_2000": ["bjelakovic2014_vitamin_d3_mortality"],
+    "vitamin_d_2000": [
+        "ruizgarcia2023_vitamin_d_mortality",
+        "bjelakovic2014_vitamin_d3_mortality",
+        "manson2019_vital_vitamin_d_mortality",
+        "neale2022_dhealth_mortality",
+    ],
     "vitamin_k2": ["geleijnse2004_k2_mortality"],
     "melatonin_300mcg": ["ferraciolioda2013_melatonin_sleep_quality"],
     "glucosamine_sulfate_750": [
@@ -3765,47 +3936,11 @@ def _apply_annotations() -> None:
     for item_id, quality in EVIDENCE_OVERRIDES.items():
         _replace_entry(item_id, evidence_quality=quality)
 
-    # 6. Individual calibrations:
-    #
-    # Aspirin primary-prevention calibration: raise the bleeding event
-    # probability and add a low-risk-profile transport adjustment.
-    aspirin = CATALOG.get("aspirin_81mg")
-    if aspirin is not None:
-        new_harms: List[HarmEffect] = []
-        for harm in aspirin.harm_effects:
-            if harm.id == "bleeding":
-                new_harms.append(
-                    HarmEffect(
-                        id="bleeding",
-                        description="Clinically meaningful bleeding risk in primary prevention.",
-                        event_probability=Distribution(
-                            type="point", params={"value": 0.008}
-                        ),
-                        event_qaly_loss=Distribution(
-                            type="point", params={"value": 0.06}
-                        ),
-                    )
-                )
-            else:
-                new_harms.append(harm)
-        _replace_entry(
-            "aspirin_81mg",
-            harm_effects=new_harms,
-            profile_effect_rules=list(aspirin.profile_effect_rules)
-            + [
-                ProfileEffectRule(
-                    multiplier=0.30,
-                    bmi_categories=("normal",),
-                    has_diabetes=False,
-                    has_hypertension=False,
-                ),
-            ],
-        )
-
-    # Statin at low risk. CTT's per-mmol/L slope is derived from trials starting
-    # at higher LDL; extrapolating to primary prevention in healthy adults is
-    # aggressive. So a person of normal weight without diabetes or hypertension
-    # gets a smaller expected benefit. The rule doesn't see their lipids.
+    # 6. An individual calibration: the statin at low risk. CTT's per-mmol/L slope
+    # is derived from trials starting at higher LDL; extrapolating to primary
+    # prevention in healthy adults is aggressive. So a person of normal weight without
+    # diabetes or hypertension gets a smaller expected benefit. The rule doesn't see
+    # their lipids.
     statin = CATALOG.get("statin_5mg")
     if statin is not None:
         _replace_entry(
@@ -4597,7 +4732,7 @@ def _summarize_qaly_draws(draws: np.ndarray) -> Dict[str, float]:
         "mean_days": float(np.mean(draws) * 365.25),
         "ci95_days_low": float(np.percentile(draws, 2.5) * 365.25),
         "ci95_days_high": float(np.percentile(draws, 97.5) * 365.25),
-        "p_positive": float(np.mean(draws > 0)),
+        "p_positive": chance_of_gain(draws),
     }
 
 
@@ -4779,8 +4914,8 @@ def total_qaly_fields(total_qaly_draws: np.ndarray) -> Dict[str, Any]:
         ],
         "ci_low": ci95[0] * 365.25,
         "ci_high": ci95[1] * 365.25,
-        "p_benefit": float(np.mean(total_qaly_draws > 0)),
-        "p_harm": float(np.mean(total_qaly_draws < 0)),
+        "p_benefit": chance_of_gain(total_qaly_draws),
+        "p_harm": chance_of_loss(total_qaly_draws),
         "expected_upside_days": float(
             np.mean(np.clip(total_qaly_draws, 0, None)) * 365.25
         ),
@@ -5027,6 +5162,10 @@ def simulate_catalog_entry(
         "dose_band_harm_qaly": {
             group: float(np.mean(charge))
             for group, charge in draws.dose_band_charges.items()
+        },
+        "shared_deaths_qaly": {
+            group: float(np.mean(deaths))
+            for group, deaths in draws.shared_deaths.items()
         },
         "raw_qol_qaly": raw_qol_qaly,
         "qol_qaly": qol_qaly,

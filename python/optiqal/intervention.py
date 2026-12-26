@@ -9,7 +9,17 @@ import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Union
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Tuple,
+    Union,
+)
 
 import numpy as np
 import yaml
@@ -111,6 +121,8 @@ class Distribution:
 
         dist_type = match.group(1).lower()
         args = [float(x.strip()) for x in match.group(2).split(",")]
+        if len(args) != (1 if dist_type == "point" else 2):
+            raise ValueError(f"Wrong number of values in distribution shorthand: {s}")
 
         if dist_type == "normal":
             return cls(type="normal", params={"mean": args[0], "sd": args[1]})
@@ -255,6 +267,10 @@ class MortalityEffect:
     default to 0, i.e. the full effect from the first day, so only declared
     timing changes results.
 
+    ``carry_over`` is for a study of clearly different people or of another dose: the
+    share of its log ratio that holds here. One draw of it per simulation multiplies the
+    log ratio, beside the causal share of ``Intervention.confounding_prior``.
+
     ``applies_to`` says which deaths the ratio is for. ``"all_cause"`` multiplies the
     whole death rate. ``"vascular"`` multiplies the part of it that heart disease and
     stroke cause (``lifecycle.get_vascular_share``) and leaves the rest as it is. Code
@@ -266,6 +282,10 @@ class MortalityEffect:
     ramp_up: float = 0
     decay_rate: float = 0
     applies_to: Literal["all_cause", "vascular"] = "all_cause"
+    carry_over: Optional[Distribution] = None
+    # Items with the same group have one effect on deaths between them, each measured
+    # against none of them. A stack counts it once (``shared_part_holders``).
+    group: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.applies_to not in ("all_cause", "vascular"):
@@ -377,7 +397,7 @@ class HarmEffect:
     chronic_annual_qaly_loss: Optional[Distribution] = None
     # Incident-condition harms with the same group are dose bands of one
     # exposure: a stack takes the highest band, not the sum
-    # (``stack_interactions.shared_dose_bands``).
+    # (``shared_part_holders``).
     dose_band_group: Optional[str] = None
     only_when_starting: bool = False
     # Set by the harm guard where the losses are a guess: the name of its random
@@ -385,6 +405,9 @@ class HarmEffect:
     # ``harm_annotations.guess_multipliers`` gives the spread.
     guess: Optional[str] = None
     incidence_multiplier: Optional[Distribution] = None
+    # Set by a combination (``combination.simulate_combined_qaly``): for how many years
+    # this harm is charged, or None for as long as the item is taken.
+    charged_years: Optional[float] = None
 
     def __post_init__(self) -> None:
         incident_fields = (
@@ -435,6 +458,7 @@ class InteractionRule:
     source: Optional[str] = None
     # As on ``HarmEffect``.
     guess: Optional[str] = None
+    charged_years: Optional[float] = None
 
     def matches(self, tag_counts: Mapping[str, int]) -> int:
         """How many of these tags count toward the rule."""
@@ -519,6 +543,75 @@ def item_interaction_rules(
     ]
 
 
+def rule_active_years(
+    rule: InteractionRule,
+    members: Iterable[Tuple[Optional[float], Iterable[str]]],
+    outside: Optional[Mapping[str, int]] = None,
+) -> Optional[float]:
+    """How long the members keep a rule set off, or None for life.
+
+    ``members`` are the years for which each one is taken (None for life) and its tags.
+    ``outside`` counts tags from outside the stack: they last as long as the members do.
+    """
+    stops = [
+        (np.inf if years is None else float(years), list(tags))
+        for years, tags in members
+    ]
+    for stop in sorted({years for years, _ in stops}, reverse=True):
+        counts = Counter(outside or {})
+        for years, tags in stops:
+            if years >= stop:
+                counts.update(tags)
+        if rule.is_set_off_by(counts):
+            return None if stop == np.inf else stop
+    return 0.0
+
+
+# An item, the group, the relative risk of its dose, and the years for which it's taken.
+SharedPart = Tuple[str, str, float, Optional[float]]
+
+
+def shared_parts(
+    item_id: str,
+    harms: Iterable[HarmEffect],
+    deaths_group: Optional[str],
+    years: Optional[float],
+) -> List[SharedPart]:
+    """An item's dose bands and its effect on deaths, as far as others may share them."""
+    parts = [
+        (item_id, harm.dose_band_group, harm.relative_risk.mean, years)
+        for harm in harms
+        if harm.dose_band_group is not None
+    ]
+    if deaths_group is not None:
+        # The items of a group have one ratio, so none of them comes first by it.
+        parts.append((item_id, deaths_group, 1.0, years))
+    return parts
+
+
+def shared_part_holders(parts: Iterable[SharedPart]) -> Dict[str, str]:
+    """By group, the one item whose part a stack counts. The others' add nothing.
+
+    A group is one exposure (``HarmEffect.dose_band_group``) or one effect on deaths
+    (``MortalityEffect.group``). The highest relative risk counts, and among equals the
+    first id. The items of a group have to be taken for the same years: no item in the
+    catalog needs what one of them would still bring after another has stopped.
+    """
+    groups: Dict[str, List[SharedPart]] = {}
+    for part in parts:
+        groups.setdefault(part[1], []).append(part)
+    for group, held in groups.items():
+        if len({years for *_, years in held}) > 1:
+            raise ValueError(
+                f"{', '.join(sorted(part[0] for part in held))} share {group}, so they "
+                "have to be taken for the same years"
+            )
+    return {
+        group: min(held, key=lambda part: (-part[2], part[0]))[0]
+        for group, held in groups.items()
+    }
+
+
 @dataclass
 class InterventionLineage:
     """Study- and prior-level provenance for an intervention estimate."""
@@ -572,10 +665,23 @@ class Intervention:
     # Fewer or more non-fatal heart attacks, beside the effect on deaths.
     heart_attacks: Optional[HeartAttackEffect] = None
 
+    # For how many years it's taken, from now. None: for life. Its effect on deaths and the
+    # risk of its harms end then. An illness that it caused goes on.
+    taken_years: Optional[float] = None
+
     def __post_init__(self) -> None:
         groups = [harm.dose_band_group for harm in self.harm_model]
         if any(group and groups.count(group) > 1 for group in groups):
             raise ValueError(f"{self.id}: one item holds one dose of an exposure")
+
+    def shared_parts(self) -> List[SharedPart]:
+        """What it may share with other items (``shared_part_holders``)."""
+        return shared_parts(
+            self.id,
+            self.harm_model,
+            None if self.mortality is None else self.mortality.group,
+            self.taken_years,
+        )
 
     def require_all_cause(self, reader: str) -> None:
         """Stop ``reader``, which takes a hazard ratio for every death, if this isn't one.

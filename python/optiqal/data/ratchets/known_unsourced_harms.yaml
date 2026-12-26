@@ -16,8 +16,8 @@
     loss are authored.'
   since: '2026-11-29'
 - id: harm:aspirin_81mg:bleeding
-  reason: 'authored_guess: Calibrated event probability has no cited source in the code and the per-event
-    QALY loss is authored.'
+  reason: 'cited_not_quantified: ASPREE gives the rate: 8.6 major bleeds a year for every 1,000 on aspirin,
+    6.2 on placebo, at about 70 and older. The loss per bleed (0.06 QALYs) is authored.'
   since: '2026-11-29'
 - id: harm:bpc157_cycle:gray_market_peptide_quality_risk
   reason: 'authored_guess: Authored annual loss for gray-market product quality; no cited source.'

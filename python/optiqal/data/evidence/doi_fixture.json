@@ -131,6 +131,18 @@
     "title": "Minimum amount of physical activity for reduced mortality and extended life expectancy: a prospective cohort study.",
     "year": 2011
   },
+  "22607822": {
+    "abstract_sha256": "c5425c103af2f49a503798e78dc3096d8ce265a12cdfebcd73cb3fba0eab4fe5",
+    "doi": "10.1016/s0140-6736(12)60367-5",
+    "journal": "Lancet (London, England)",
+    "pmid": "22607822",
+    "quotes": {
+      "ctt2012_ldl_low_risk_mortality": "46463fe79c10103b14d95c853d47ede69074ed99380ee9b34159570982930448"
+    },
+    "resolved_at": "2026-12-25",
+    "title": "The effects of lowering LDL cholesterol with statin therapy in people at low risk of vascular disease: meta-analysis of individual data from 27 randomised trials.",
+    "year": 2012
+  },
   "23107252": {
     "abstract_sha256": "822e00d0f2911659cc438bafefcd1e972566ab9c3f9d6972cf7e69755b006ec7",
     "doi": "10.1016/s0140-6736(12)61720-6",
@@ -445,16 +457,41 @@
     "title": "Cardiovascular Risk Reduction with Icosapent Ethyl for Hypertriglyceridemia.",
     "year": 2019
   },
+  "30415629": {
+    "abstract_sha256": "423ee7de5ea02d3307d0d607bcb10de14526a45f8c68819cd2039ea8639979b5",
+    "doi": "10.1056/nejmoa1809944",
+    "journal": "The New England journal of medicine",
+    "pmid": "30415629",
+    "quotes": {
+      "manson2019_vital_vitamin_d_mortality": "9b6be59fbc2f0a297d8353fd8d6146ebd6450db1d4d14df045c7aafa9be0aff9"
+    },
+    "resolved_at": "2026-12-25",
+    "title": "Vitamin D Supplements and Prevention of Cancer and Cardiovascular Disease.",
+    "year": 2019
+  },
   "30415637": {
     "abstract_sha256": "6484ed5727e30c6bbe12661adc16877f23dcc06b8724a9aee870565a502595df",
     "doi": "10.1056/nejmoa1811403",
     "journal": "The New England journal of medicine",
     "pmid": "30415637",
     "quotes": {
-      "manson2019_vital_cvd": "589a4a9c85308a37c2b76c47f777429a5fd52b23fd6a4ed39c18f40b5532ef70"
+      "manson2019_vital_cvd": "589a4a9c85308a37c2b76c47f777429a5fd52b23fd6a4ed39c18f40b5532ef70",
+      "manson2019_vital_omega3_mortality": "338ad92b07786f5e5ab2d37adcbf93d881c366ea8b04606c897d6cfed1b06d33"
     },
-    "resolved_at": "2026-09-04",
+    "resolved_at": "2026-12-25",
     "title": "Marine n-3 Fatty Acids and Prevention of Cardiovascular Disease and Cancer.",
+    "year": 2019
+  },
+  "30561620": {
+    "abstract_sha256": "1b740807d364619825fea57d3edbb14bd23d6397be707f63ea414bd0186b8af9",
+    "doi": "10.1093/eurheartj/ehy813",
+    "journal": "European heart journal",
+    "pmid": "30561620",
+    "quotes": {
+      "mahmoud2019_aspirin_primary_mortality": "5ac468c4d2a21eb941f9b6d4a4cfc69a83c6414baab08bc48644d4752c4cd477"
+    },
+    "resolved_at": "2026-12-25",
+    "title": "Efficacy and safety of aspirin for primary prevention of cardiovascular events: a meta-analysis and trial sequential analysis of randomized controlled trials.",
     "year": 2019
   },
   "30955975": {
@@ -517,6 +554,18 @@
     "title": "Associations of regular glucosamine use with all-cause and cause-specific mortality: a large prospective cohort study.",
     "year": 2020
   },
+  "35026158": {
+    "abstract_sha256": "00e8d25101245b27285a21ca61abb7f94fd6fc771ee7de5f51c5b45b2f4c69cb",
+    "doi": "10.1016/s2213-8587(21)00345-4",
+    "journal": "The lancet. Diabetes & endocrinology",
+    "pmid": "35026158",
+    "quotes": {
+      "neale2022_dhealth_mortality": "ed0d1d5d9bcd754dc4e844a579fef5572c1e6e52e726a4cfdd16daa9d4c17cf4"
+    },
+    "resolved_at": "2026-12-25",
+    "title": "The D-Health Trial: a randomised controlled trial of the effect of vitamin D on mortality.",
+    "year": 2022
+  },
   "35294962": {
     "abstract_sha256": "7faabfb62a3ca615da57062fb2ea38243c3f7b533dfb7c6048b5bcbe79d24f9e",
     "doi": "10.1093/ajcn/nqac055",
@@ -552,6 +601,18 @@
     "resolved_at": "2026-09-04",
     "title": "Glucosamine and lower mortality and cancer incidence: Selection bias in the observational studies.",
     "year": 2022
+  },
+  "37111028": {
+    "abstract_sha256": "8851896527a828cf4f65bb5c53633b7e90debd5a7604c8f1c0a873f8b17fd033",
+    "doi": "10.3390/nu15081810",
+    "journal": "Nutrients",
+    "pmid": "37111028",
+    "quotes": {
+      "ruizgarcia2023_vitamin_d_mortality": "784e6a5baf396823d2d829012f13b62c70ff89a6aacd2e6156038d74b89a7e00"
+    },
+    "resolved_at": "2026-12-25",
+    "title": "Vitamin D Supplementation and Its Impact on Mortality and Cardiovascular Outcomes: Systematic Review and Meta-Analysis of 80 Randomized Clinical Trials.",
+    "year": 2023
   },
   "37952131": {
     "abstract_sha256": "1633842f3e382cd005abe8024b211e5c381ca7081e34b92911ee095503bf3443",
