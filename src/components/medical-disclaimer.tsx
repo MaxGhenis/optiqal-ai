@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
  * message reads the same regardless of where a user lands.
  */
 export const MEDICAL_DISCLAIMER_TEXT =
-  "Statistical estimates, not medical advice. Prescription items require a clinician. Consult a healthcare professional before acting.";
+  "Statistical estimates, not medical advice. They aren't for people who have heart disease or have had a stroke. Prescription items require a clinician. Consult a healthcare professional before acting.";
 
 interface MedicalDisclaimerProps {
   /**

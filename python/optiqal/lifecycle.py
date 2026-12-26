@@ -14,52 +14,41 @@ from typing import Literal, Optional
 import numpy as np
 
 from .defaults import validate_qaly_discount_rate
+from .population import average_ratio
+from .profile import lifestyle_ratios
 from .snapshots import load_snapshot
 
-# The exact anchor ages the interpolators expect. Pinned so a snapshot that has
-# lost or gained an age fails at import instead of being silently interpolated
-# across the hole. `data_build.cdc_life_table.EXPECTED_AGES` and
+# The exact ages the lookups expect. Pinned so a snapshot that has lost or gained an
+# age fails at import instead of being silently interpolated across the hole.
+# `data_build.cdc_life_table.EXPECTED_AGES` and
 # `data_build.cause_fractions.EXPECTED_AGES` repeat the life-table and
 # cause-fraction sets for standalone validation; test_snapshots.py holds each
 # pair equal.
-LIFE_TABLE_AGES = (
-    0,
-    1,
-    5,
-    10,
-    15,
-    20,
-    25,
-    30,
-    35,
-    40,
-    45,
-    50,
-    55,
-    60,
-    65,
-    70,
-    75,
-    80,
-    85,
-    90,
-    95,
-    100,
-)
+LIFE_TABLE_AGES = tuple(range(101))
 QUALITY_WEIGHT_AGES = (25, 35, 45, 55, 65, 75, 85, 95)
 CAUSE_FRACTION_AGES = (40, 50, 60, 70, 80, 90)
 
 # Runtime data is loaded and validated at import. The snapshot provenance records
 # which values are derived, authored, or only transcribed from the legacy engine.
 _LIFE_TABLE_SNAPSHOT = load_snapshot("cdc_life_table")
-CDC_LIFE_TABLE = {
-    "male": _LIFE_TABLE_SNAPSHOT.age_table(
-        "life_table", "male", ages=LIFE_TABLE_AGES, maximum=1.0
-    ),
-    "female": _LIFE_TABLE_SNAPSHOT.age_table(
-        "life_table", "female", ages=LIFE_TABLE_AGES, maximum=1.0
-    ),
-}
+
+
+def _life_table(sex: str) -> dict[int, float]:
+    """The chance of dying within a year by age, for people of one sex.
+
+    The published table ends with one row for everybody of 100 and older, in which all
+    die. Judgment: from 100 on the chance is the same in every year, and such that the
+    years left at 100 are those of the table.
+    """
+    table = _LIFE_TABLE_SNAPSHOT.age_table(
+        "life_table", sex, ages=LIFE_TABLE_AGES, maximum=1.0
+    )
+    years_left = _LIFE_TABLE_SNAPSHOT.value("life_expectancy_at_100", sex)
+    # With a constant chance q, people live 1/q - 1/2 years more on average.
+    return {**table, 100: 1 / (years_left + 0.5)}
+
+
+CDC_LIFE_TABLE = {sex: _life_table(sex) for sex in ("male", "female")}
 
 _CAUSE_FRACTION_SNAPSHOT = load_snapshot("cause_fractions")
 CAUSE_FRACTIONS = _CAUSE_FRACTION_SNAPSHOT.age_rows(
@@ -88,11 +77,11 @@ CONDITION_DECREMENTS = _QUALITY_WEIGHT_SNAPSHOT.named_table(
     maximum=1.0,
 )
 
-# Deaths in the United States in 2019, of both sexes: of every cause, of heart disease
-# and of cerebrovascular disease. Each age group stands at its middle. Judgment: the
-# open one stands at 90.
+# Deaths in the United States in 2024 by sex: of every cause, of heart disease and of
+# cerebrovascular disease. Each age group stands at its middle. Judgment: the open one
+# stands at 90, and people under 30 have the youngest group's share. The report doesn't
+# list strokes for everybody under 25.
 VASCULAR_AGE_GROUPS = {
-    "15-24": 20,
     "25-34": 30,
     "35-44": 40,
     "45-54": 50,
@@ -104,18 +93,21 @@ VASCULAR_AGE_GROUPS = {
 _VASCULAR_SNAPSHOT = load_snapshot("vascular_death_shares")
 
 
-def _deaths_2019(cause: str) -> dict[str, float]:
-    return _VASCULAR_SNAPSHOT.named_table(
-        "deaths_2019", cause, keys=tuple(VASCULAR_AGE_GROUPS)
+def _vascular_shares(sex: str) -> dict[int, float]:
+    every, heart, stroke = (
+        _VASCULAR_SNAPSHOT.named_table(
+            "deaths_2024", sex, cause, keys=tuple(VASCULAR_AGE_GROUPS)
+        )
+        for cause in ("all_causes", "heart", "stroke")
     )
+    return {
+        age: (heart[group] + stroke[group]) / every[group]
+        for group, age in VASCULAR_AGE_GROUPS.items()
+    }
 
 
-# The part of all deaths that is vascular, by age.
-VASCULAR_DEATH_SHARES = {
-    age: (_deaths_2019("heart")[group] + _deaths_2019("stroke")[group])
-    / _deaths_2019("all_causes")[group]
-    for group, age in VASCULAR_AGE_GROUPS.items()
-}
+# The part of all deaths that is vascular, by sex and age.
+VASCULAR_DEATH_SHARES = {sex: _vascular_shares(sex) for sex in ("male", "female")}
 
 # Heart attacks that people survive, for each vascular death: 1.33% against 1.47% a year
 # in the control groups of CTT 2012 (PMC3437972, appendix, webfigures 3 and 8). Those are
@@ -129,38 +121,9 @@ NONFATAL_ATTACKS_PER_VASCULAR_DEATH = 1.33 / 1.47
 LOW_VASCULAR_DEATH_RATE = 0.003
 
 
-def interpolate_table(table: dict, age: float) -> float:
-    """Log-linear interpolation for mortality rates."""
-    ages = sorted(table.keys())
-
-    if age <= ages[0]:
-        return table[ages[0]]
-    if age >= ages[-1]:
-        return table[ages[-1]]
-
-    for i in range(len(ages) - 1):
-        if ages[i] <= age < ages[i + 1]:
-            lower_age, upper_age = ages[i], ages[i + 1]
-            break
-    else:
-        return table[ages[-1]]
-
-    lower_val = table[lower_age]
-    upper_val = table[upper_age]
-    fraction = (age - lower_age) / (upper_age - lower_age)
-
-    # Log-linear for mortality rates
-    if lower_val > 0 and upper_val > 0:
-        return np.exp(
-            np.log(lower_val) + fraction * (np.log(upper_val) - np.log(lower_val))
-        )
-    else:
-        return lower_val + fraction * (upper_val - lower_val)
-
-
-def get_mortality_rate(age: float, sex: Literal["male", "female"]) -> float:
-    """The life table's annual chance of death before personal adjustments."""
-    return interpolate_table(CDC_LIFE_TABLE[sex], age)
+def get_mortality_rate(age: int, sex: Literal["male", "female"]) -> float:
+    """The life table's chance of dying within a year, before personal adjustments."""
+    return CDC_LIFE_TABLE[sex][min(age, 100)]
 
 
 def get_cause_fraction(age: float) -> dict:
@@ -190,13 +153,10 @@ def get_cause_fraction(age: float) -> dict:
     }
 
 
-def get_vascular_share(age: float) -> float:
+def get_vascular_share(age: float, sex: Literal["male", "female"]) -> float:
     """The part of deaths at this age that heart disease and stroke cause."""
-    return float(
-        np.interp(
-            age, list(VASCULAR_DEATH_SHARES), list(VASCULAR_DEATH_SHARES.values())
-        )
-    )
+    shares = VASCULAR_DEATH_SHARES[sex]
+    return float(np.interp(age, list(shares), list(shares.values())))
 
 
 # Both baseline and treatment rates leave some chance of surviving the year.
@@ -215,30 +175,49 @@ class DeathRates:
     other: np.ndarray
     total: np.ndarray
     vascular_share: np.ndarray
+    # What the person's ratio was divided by in each year. ``None`` if he had none.
+    average_ratio: Optional[np.ndarray] = None
 
 
 def annual_death_rates(
     age: int,
     sex: Literal["male", "female"],
-    mortality_multiplier: float = 1.0,
+    mortality_multiplier: Optional[float] = None,
     hazard_multiplier: float = 1.0,
     *,
-    last_age: int = LAST_SIMULATION_AGE,
+    last_age: Optional[int] = None,
 ) -> DeathRates:
-    """One person's death rates from age through last_age, inclusive.
+    """One person's death rates from age through last_age (99 if not given).
 
-    Apply the person's multiplier and then any extra risk, such as poor sleep,
-    before capping the total. Keep the original total and share. Adding the
-    parts back or dividing to recover the share can change the last bit, and
-    the share also matters in years with a zero rate.
+    ``mortality_multiplier`` compares the person with a healthy one
+    (``profile.get_baseline_mortality_multiplier``). The life table is the average of
+    everybody, so its rate is multiplied by this ratio over the average of the same ratio
+    among the people of the person's sex and age who are still alive. Weighted by who is
+    still alive, the rates of all people then average the life table's in every year.
+    ``None`` is a person of whom nothing is known: the life table itself.
+
+    ``hazard_multiplier`` is any extra risk, such as poor sleep. It isn't divided by an
+    average: for sleep hours that would be 1.01 to 1.02 (NHANES 2011 to 2020), and for
+    the other signs of poor sleep it isn't known.
+
+    The total is capped. Keep it and the share as they are: adding the parts back or
+    dividing to recover the share can change the last bit, and the share also matters in
+    years with a zero rate.
     """
+    last_age = LAST_SIMULATION_AGE if last_age is None else last_age
     ages = np.arange(age, last_age + 1)
     table = np.array([get_mortality_rate(int(a), sex) for a in ages])
+    relative, average = 1.0, None
+    if mortality_multiplier is not None:
+        average = average_ratio(
+            lifestyle_ratios(), age, sex, table, MAX_ANNUAL_MORTALITY
+        )
+        relative = mortality_multiplier / average
     total = np.minimum(
-        table * mortality_multiplier * float(max(hazard_multiplier, 0.0)),
+        table * relative * float(max(hazard_multiplier, 0.0)),
         MAX_ANNUAL_MORTALITY,
     )
-    share = np.array([get_vascular_share(int(a)) for a in ages])
+    share = np.array([get_vascular_share(int(a), sex) for a in ages])
     vascular = total * share
     return DeathRates(
         ages=ages,
@@ -246,6 +225,7 @@ def annual_death_rates(
         other=total - vascular,
         total=total,
         vascular_share=share,
+        average_ratio=average,
     )
 
 
@@ -396,14 +376,15 @@ class LifecycleModel:
     discount over ages ``start_age`` to ``max_age - 1`` (no years when
     ``max_age <= start_age``). Baseline and intervention accumulate in one loop
     over the same years, so every pathway HR equal to 1 gives a gain of exactly
-    zero. Baseline annual mortality is the life-table rate times
-    ``baseline_mortality_multiplier``; the intervention rate scales that by the
-    cause-fraction-weighted pathway HR. Both are capped at
+    zero. Baseline annual mortality is that of :func:`annual_death_rates` for a
+    person with the ratio ``baseline_mortality_multiplier``, or the life table's
+    without one; the intervention rate scales that by the cause-fraction-weighted
+    pathway HR. Both are capped at
     ``MAX_ANNUAL_MORTALITY``. The loop stops early once both survival curves are
     below ``SURVIVAL_TRUNCATION``.
 
     ``discount_rate`` must lie in the supported 0-10% range and
-    ``baseline_mortality_multiplier`` must be finite and nonnegative; otherwise
+    a ``baseline_mortality_multiplier`` must be finite and nonnegative; otherwise
     the constructor raises ``ValueError``.
 
     ``use_precomputed`` is accepted for backward compatibility and has no
@@ -418,13 +399,14 @@ class LifecycleModel:
         discount_rate: float = 0.03,
         max_age: int = 100,
         use_precomputed: bool = True,
-        baseline_mortality_multiplier: float = 1.0,
+        baseline_mortality_multiplier: Optional[float] = None,
     ):
         if not math.isfinite(discount_rate):
             raise ValueError(f"discount_rate must be finite, got {discount_rate!r}.")
-        _require_nonnegative_finite(
-            "baseline_mortality_multiplier", baseline_mortality_multiplier
-        )
+        if baseline_mortality_multiplier is not None:
+            _require_nonnegative_finite(
+                "baseline_mortality_multiplier", baseline_mortality_multiplier
+            )
         self.start_age = start_age
         self.sex = sex
         self.discount_rate = validate_qaly_discount_rate(discount_rate)
@@ -463,7 +445,7 @@ class LifecycleModel:
         baseline_survival = 1.0
         intervention_survival = 1.0
 
-        # The caller supplies the whole multiplier and the first age to exclude.
+        # The caller supplies the person's ratio and the first age to exclude.
         # Stop only when both curves are below the cutoff, so they cover the same years.
         rates = annual_death_rates(
             self.start_age,

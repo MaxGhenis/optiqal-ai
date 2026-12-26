@@ -530,18 +530,16 @@ export function BaselineWorkbench() {
                 <CardContent className="p-6 space-y-4">
                   <div className="space-y-1">
                     <p className="text-xs uppercase tracking-[0.22em] text-primary">
-                      Risk decomposition
+                      Chance of dying
                     </p>
-                    <h2 className="font-serif text-2xl">Baseline hazard path</h2>
+                    <h2 className="font-serif text-2xl">You against the average</h2>
                   </div>
                   <div className="grid sm:grid-cols-2 gap-3">
                     {[
-                      ["Lifestyle multiplier", results.risk.lifestyle_multiplier],
-                      ["Condition multiplier", results.risk.condition_multiplier],
-                      ["Sleep multiplier", results.risk.sleep_multiplier],
-                      ["Raw multiplier", results.risk.raw_multiplier],
-                      ["Calibration factor", results.risk.calibration_factor],
-                      ["Calibrated multiplier", results.risk.calibrated_multiplier],
+                      ["Your weight, smoking and activity", results.risk.lifestyle_multiplier],
+                      ["The average of your age and sex", results.risk.average_multiplier],
+                      ["Your sleep", results.risk.sleep_multiplier],
+                      ["You against the average", results.risk.relative_to_average],
                     ].map(([label, value]) => (
                       <div key={label} className="surface-panel-soft rounded-2xl px-4 py-4">
                         <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">
@@ -553,6 +551,12 @@ export function BaselineWorkbench() {
                       </div>
                     ))}
                   </div>
+                  <p className="text-sm text-muted-foreground">
+                    The first two compare with a healthy person: normal weight, never smoked,
+                    150 to 300 active minutes a week. The last one is this year&apos;s chance
+                    of dying, where 1 is the average. Diabetes and hypertension count in your
+                    quality of life and not here.
+                  </p>
                 </CardContent>
               </Card>
 

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from population_reference import person_rate
 
 from optiqal import cardiometabolic, harm_annotations, lifecycle, simulate
 from optiqal import protocol_ground_up as pgu
@@ -20,9 +21,9 @@ from optiqal.harm_annotations import (
     guess_multipliers,
 )
 from optiqal.intervention import Distribution, HarmEffect, Intervention
+from optiqal.profile import Profile
 from optiqal.protocol_overlap import RISK_FACTOR_POOL, ProtocolInteractionEvaluator
 from optiqal.protocol_personalization import protocol_metadata_from_specs
-from optiqal.simulate import population_average_profile
 from optiqal.sleep_stack import SleepStackEvaluator, optimize_sleep_stack
 
 ITEMS = sorted(RISK_FACTOR_EFFECTS)
@@ -38,9 +39,19 @@ def few_simulations(monkeypatch):
     monkeypatch.setattr(pgu, "N_SIMULATIONS", 2000)
 
 
+HEALTHY = Profile(
+    age=40,
+    sex="male",
+    bmi_category="normal",
+    smoking_status="never",
+    has_diabetes=False,
+    activity_level="moderate",
+)
+
+
 @pytest.fixture
 def person(tmp_path):
-    """A made-up man of 40 with average US death rates, and what he takes."""
+    """A made-up healthy man of 40, and what he takes."""
 
     def build(hypertension=0.0, taking=(), considering=ITEMS, **labs):
         path = tmp_path / f"protocol-{len(list(tmp_path.iterdir()))}.json"
@@ -56,7 +67,7 @@ def person(tmp_path):
             protocol_json=path,
             home_sleep_study=None,
             profile=replace(
-                population_average_profile(40, "male"),
+                HEALTHY,
                 hypertension_probability=hypertension,
                 alcohol_drinks_per_week=0,
             ),
@@ -413,8 +424,8 @@ def by_hand(ids, stack, ldl, hypertension):
     free, free_without = np.ones(n), 1.0
     gain = np.zeros(n)
     for year in range(60):
-        rate = lifecycle.get_mortality_rate(40 + year, "male") * sleep
-        share = lifecycle.get_vascular_share(40 + year)
+        rate = person_rate(40, "male", year, ratio=1.0, sleep=sleep)
+        share = lifecycle.get_vascular_share(40 + year, "male")
         taken = [RISK_FACTOR_EFFECTS[i] for i, last in years.items() if year < last]
         ratios = cardiometabolic.ratio_draws(ldl, hypertension, taken, n)
         vascular = rate * share
@@ -477,7 +488,7 @@ def statin_harm_draws(estimates, hba1c=5.3):
             heart_attacks=plan.heart_attacks(n),
             harm_model=list(cardiometabolic.statin_harms(person)),
         ),
-        population_average_profile(40, "male"),
+        HEALTHY,
         n_simulations=n,
         discount_rate=0.03,
         baseline_hazard_multiplier=known["hazard_multiplier"],

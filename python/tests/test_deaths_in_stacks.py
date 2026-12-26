@@ -32,7 +32,10 @@ from optiqal.intervention import (
 )
 from optiqal.lifecycle import get_mortality_rate
 from optiqal.profile import Profile
-from optiqal.simulate import simulate_qaly_profile_vectorized
+from optiqal.simulate import (
+    population_average_profile,
+    simulate_qaly_profile_vectorized,
+)
 
 FINASTERIDE = "finasteride_1.25mg"
 VITAMIN_D = "vitamin_d_2000"
@@ -45,8 +48,8 @@ def _man(age: int = 60) -> Profile:
     return Profile(age, "male", "normal", "never", False)
 
 
-# A moderately active one has the life table's own death rates.
-AVERAGE = replace(_man(), activity_level="moderate")
+# Nothing is known of him, so he has the life table's own death rates.
+AVERAGE = population_average_profile(60, "male")
 
 
 def _built(item_id: str, **changes) -> Intervention:

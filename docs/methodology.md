@@ -36,7 +36,44 @@ $$
 S(t) = \prod_{i=0}^{t-1} \left(1 - q_{\text{age}_0 + i}\right)
 $$
 
-where $q_a$ is the annual mortality rate (probability of death) for age $a$, obtained from CDC National Vital Statistics Life Tables (2021) with log-linear interpolation.
+where $q_a$ is the person's chance of dying within a year at age $a$.
+
+### A person's own death rate
+
+The US life table of 2024 (CDC, by sex and single year of age) gives the chance of dying
+for the average person. That average has smokers and people who never smoked, light and
+heavy people, active and inactive ones. A person's own chance is
+
+$$
+q_a = q_a^{\text{table}} \times \frac{R}{\bar{R}_a}
+$$
+
+- $R$ compares him with a healthy person: someone with a body-mass index under 25 who
+  never smoked and gets 150 to 300 minutes of activity a week. It is the product of three
+  ratios, one each for weight (1, 1.11, 1.44 or 2.06), smoking (1, 1.34 for people who
+  stopped, 2.80 for smokers) and activity (1.40, 1.15, 1 or 0.90).
+- $\bar{R}_a$ is the average of the same ratio over the people of his sex who are as old
+  as he is and still alive at age $a$. The national health survey (NHANES, 2011 to March
+  2020) says how common each of the 48 groups of weight, smoking and activity is. The
+  average is 2.3 for a man of 40 today, and falls over his life, because people with a
+  high ratio die sooner.
+
+Weighted by who is still alive, the death rates of all groups then average the life table
+in every year. A healthy person is below the table, and a smoker above it. Without the
+division a healthy person would have the average death rate, and most others more than
+that.
+
+- A person of whom nothing is known has the life table's rate.
+- The public forms ask only whether someone smokes now. A no stands for people who never
+  did and people who stopped, in the proportion of that sex and age.
+- Poor sleep multiplies the rate too, and isn't divided by an average. For sleep hours
+  the average in the survey is between 1.01 and 1.02. For the other signs of poor sleep it isn't known.
+- Diabetes, high blood pressure and cholesterol aren't in the death rate, and neither is
+  known heart disease or a past stroke. The results aren't for people who have one of the
+  last two.
+- No chance is above 99%. Where a group reaches that, the average is a little lower, so
+  that the others make up for it. From 100 on the chance stays the same (0.40 for men and
+  0.36 for women), so that the years left at 100 are the table's.
 
 ### Quality-of-Life Weights
 
@@ -599,7 +636,7 @@ $$
 $$
 
 Only vascular deaths change. With $v(a)$ the vascular share of deaths at age $a$
-(CDC, United States, 2019: 15% at 40, 29% at 80), the death rate of each year is
+(CDC, United States, 2024: 14% at 40 and 29% at 80 for men, 14% and 27% for women), the death rate of each year is
 multiplied by $1 + v(a)\,(\text{RR} - 1)$.
 
 **Non-fatal heart attacks.** Their yearly rate is 0.90 times the vascular death rate:
@@ -675,9 +712,8 @@ How far the total is off for one person, and which way, isn't known.
 - The person's death rate follows age, sex, weight, smoking and activity, and not LDL,
   hypertension or diabetes. By itself that makes these items worth more than the model says
   for people at high risk, and less for people at low risk.
-- The death rates are the model's own life table and not a published one. At 40 a man has
-  0.26% a year here and 0.38% in the published US table of 2021.
-- The shares of deaths are those of both sexes together.
+- The vascular share is that of everybody of the same sex and age. Smoking and weight
+  change vascular deaths and other deaths by the same ratio here.
 
 **Judgments.** These are ours and not from a source: the spread of the statin's LDL share
 (1.0 points come from the interval of the trials, the rest stands for differences between
@@ -861,7 +897,7 @@ A harm can also be a lasting condition the intervention makes more likely, such 
 
 2. **Pathway independence**: CVD, cancer, and other mortality pathways are assumed to be conditionally independent given the intervention. Shared biological mechanisms may induce correlations.
 
-3. **Life table limitations**: CDC life tables represent population averages and may not fully capture heterogeneity within demographic groups.
+3. **Life table limitations**: Beyond sex and age, a person's death rate follows weight, smoking, activity and sleep only. The ratios come from other people than the survey that says how common each group is, and some of them are higher than follow-up of the survey itself finds. Someone with several risks at once may get too high a rate.
 
 ### Causal Inference
 

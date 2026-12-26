@@ -6,10 +6,10 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from population_reference import person_rate
 
 from optiqal import protocol_ground_up as pgu
 from optiqal.catalog import CATALOG
-from optiqal.lifecycle import get_mortality_rate
 from optiqal.profile import Profile, get_baseline_mortality_multiplier
 from optiqal.protocol_overlap import ProtocolInteractionEvaluator
 from optiqal.simulate import QalyDraws
@@ -220,8 +220,8 @@ def test_survival_follows_the_life_table(age, sex):
     alive, expected = 1.0, []
     for year in range(age, 100):
         expected.append(alive)
-        risk = get_mortality_rate(year, sex) * get_baseline_mortality_multiplier(person)
-        alive *= 1 - min(risk, 0.99)
+        ratio = get_baseline_mortality_multiplier(person)
+        alive *= 1 - person_rate(age, sex, year - age, ratio)
     assert _baseline_survival(person) == pytest.approx(expected)
 
 

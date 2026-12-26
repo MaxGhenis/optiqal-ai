@@ -7,6 +7,7 @@ from functools import partial
 
 import numpy as np
 import pytest
+from population_reference import person_rate
 
 import optiqal.protocol_ground_up as pg
 from optiqal import AnalysisConfig, Decision, analyze
@@ -15,14 +16,13 @@ from optiqal.catalog import CATALOG, FINASTERIDE_NOTE, simulate_catalog_entry
 from optiqal.combination import simulate_combined_qaly
 from optiqal.harm_annotations import DIRECT_HARM_EVIDENCE
 from optiqal.intervention import Distribution, HarmEffect, Intervention
-from optiqal.lifecycle import get_mortality_rate
 from optiqal.profile import Profile
 from optiqal.simulate import simulate_qaly_profile_vectorized
 from optiqal.sleep_stack import optimize_sleep_stack
 
 FINASTERIDE = "finasteride_1.25mg"
 FIRST_YEAR, PERSISTENT = CATALOG[FINASTERIDE].harm_effects
-# Made up. These answers leave the life table's death rates as they are.
+# Made up: a healthy man.
 PROFILE = Profile(
     age=40,
     sex="male",
@@ -50,7 +50,7 @@ def _years(n_years, rate=0.03):
     alive, total = 1.0, 0.0
     for year in range(n_years):
         total += alive / (1.0 + rate) ** year
-        alive *= 1.0 - get_mortality_rate(40 + year, "male")
+        alive *= 1.0 - person_rate(40, "male", year, ratio=1.0)
     return total
 
 

@@ -1,9 +1,9 @@
 """Invariants of the web API's baseline and frontier responses.
 
 The baseline checks compare ``build_baseline_response`` with an independent
-oracle: a from-scratch life-table recurrence written here, which takes only
-data (the CDC life table, the quality-weight table, the risk tables and the
-calibration table) as input. They run over an exhaustive age grid for every
+oracle: a from-scratch life-table recurrence written here and in
+``population_reference``, which takes only data (the CDC life table, the
+quality-weight table, the risk tables and the shares of the population) as input. They run over an exhaustive age grid for every
 sex value and over Hypothesis-generated profiles. The sleep checks require
 both endpoints to read a request's sleep inputs identically, with the
 profile's nightly hours standing in for a missing sleep duration.
@@ -13,21 +13,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from dataclasses import dataclass
 
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from population_reference import average_ratios, group_share, person_rate
 
 from optiqal import web_api
 from optiqal.analyzer import AnalysisConfig
-from optiqal.lifecycle import CDC_LIFE_TABLE, CONDITION_DECREMENTS, QUALITY_WEIGHTS
+from optiqal.lifecycle import CONDITION_DECREMENTS, QUALITY_WEIGHTS
 from optiqal.profile import (
     ACTIVITY_MORTALITY_RR,
     BMI_MORTALITY_RR,
-    DIABETES_MORTALITY_RR,
-    HYPERTENSION_MORTALITY_RR,
     SMOKING_MORTALITY_RR,
 )
 from optiqal.sleep import (
@@ -38,12 +36,7 @@ from optiqal.sleep import (
     estimate_sleep_burden,
     sleep_baseline_mortality_multiplier,
 )
-from optiqal.web_api import (
-    AGE_GROUP_BOUNDS,
-    CALIBRATION_BY_AGE_SEX,
-    CALIBRATION_BY_SEX,
-    build_baseline_response,
-)
+from optiqal.web_api import build_baseline_response
 
 # The projection contract the oracle implements. Survival is tracked to the
 # start of each year up to HORIZON_END_AGE, the projection stops once under
@@ -55,7 +48,6 @@ HORIZON_END_AGE = 110
 PROJECTION_FLOOR = 0.001
 CURVE_TAIL_SURVIVAL = 0.02
 QALY_DISCOUNT_RATE = 0.03
-MAX_ANNUAL_DEATH_PROBABILITY = 0.99
 COHORT_SEXES = {"male": ("male",), "female": ("female",), "other": ("male", "female")}
 
 HEALTHY = {
@@ -82,8 +74,8 @@ HIGH_RISK = {
 # ---------------------------------------------------------------------------
 
 
-def _interpolate(table: dict, age: float, *, log_scale: bool) -> float:
-    """Piecewise interpolation of an age table, clamped at both ends."""
+def _interpolate(table: dict, age: float) -> float:
+    """Piecewise linear interpolation of an age table, clamped at both ends."""
     ages = sorted(table)
     if age <= ages[0]:
         return float(table[ages[0]])
@@ -93,22 +85,27 @@ def _interpolate(table: dict, age: float, *, log_scale: bool) -> float:
     lower = max(a for a in ages if a <= age)
     fraction = (age - lower) / (upper - lower)
     low_value, high_value = float(table[lower]), float(table[upper])
-    if log_scale and low_value > 0 and high_value > 0:
-        return math.exp(
-            math.log(low_value)
-            + fraction * (math.log(high_value) - math.log(low_value))
-        )
     return low_value + fraction * (high_value - low_value)
 
 
-def _calibration(age: int, sex: str) -> float:
-    for low, high, label in AGE_GROUP_BOUNDS:
-        if low <= age <= high:
-            return CALIBRATION_BY_AGE_SEX[label][sex]
-    return CALIBRATION_BY_SEX[sex]
+def _smoking_ratio(profile: dict, sex: str) -> float:
+    """A no to smoking stands for people who never did and people who stopped."""
+    if profile.get("smoker"):
+        return SMOKING_MORTALITY_RR["current"]
+    never, former = (
+        sum(
+            group_share(int(profile["age"]), sex, f"{weight}/{status}/{activity}")
+            for weight in BMI_MORTALITY_RR
+            for activity in ACTIVITY_MORTALITY_RR
+        )
+        for status in ("never", "former")
+    )
+    return (
+        never * SMOKING_MORTALITY_RR["never"] + former * SMOKING_MORTALITY_RR["former"]
+    ) / (never + former)
 
 
-def _raw_multiplier(profile: dict) -> float:
+def _lifestyle_ratio(profile: dict, sex: str) -> float:
     bmi = profile["weight_kg"] / (profile["height_cm"] / 100.0) ** 2
     if bmi < 25:
         category = "normal"
@@ -118,21 +115,20 @@ def _raw_multiplier(profile: dict) -> float:
         category = "obese"
     else:
         category = "severely_obese"
-    multiplier = (
+    return (
         BMI_MORTALITY_RR[category]
-        * SMOKING_MORTALITY_RR["current" if profile.get("smoker") else "never"]
+        * _smoking_ratio(profile, sex)
         * ACTIVITY_MORTALITY_RR[profile.get("activity_level", "light")]
     )
-    if profile.get("has_diabetes"):
-        multiplier *= DIABETES_MORTALITY_RR
-    if profile.get("has_hypertension"):
-        multiplier *= HYPERTENSION_MORTALITY_RR
+
+
+def _sleep_multiplier(profile: dict) -> float:
     hours = profile.get("sleep_hours_per_night")
-    if hours is not None:
-        multiplier *= sleep_baseline_mortality_multiplier(
-            estimate_sleep_burden(SleepMetrics(duration_hours=float(hours)))
-        )
-    return multiplier
+    if hours is None:
+        return 1.0
+    return sleep_baseline_mortality_multiplier(
+        estimate_sleep_burden(SleepMetrics(duration_hours=float(hours)))
+    )
 
 
 @dataclass
@@ -148,20 +144,14 @@ class Oracle:
 def oracle_projection(profile: dict) -> Oracle:
     """Project the profile's cohort from the data tables alone."""
     age = int(profile["age"])
-    raw = _raw_multiplier(profile)
     years = range(max(0, HORIZON_END_AGE - age + 1))
     per_sex = []
     for sex in COHORT_SEXES[profile.get("sex", "male")]:
-        multiplier = raw / _calibration(age, sex)
+        ratio, sleep = _lifestyle_ratio(profile, sex), _sleep_multiplier(profile)
         alive, series = 1.0, []
         for year in years:
             series.append(alive)
-            death = min(
-                _interpolate(CDC_LIFE_TABLE[sex], age + year, log_scale=True)
-                * multiplier,
-                MAX_ANNUAL_DEATH_PROBABILITY,
-            )
-            alive *= 1.0 - death
+            alive *= 1.0 - person_rate(age, sex, year, ratio, sleep)
         per_sex.append(series)
     mixed = [sum(values) / len(values) for values in zip(*per_sex)]
     survival = []
@@ -173,7 +163,7 @@ def oracle_projection(profile: dict) -> Oracle:
         CONDITION_DECREMENTS["diabetes"] if profile.get("has_diabetes") else 0
     ) + (CONDITION_DECREMENTS["hypertension"] if profile.get("has_hypertension") else 0)
     quality = [
-        max(0.0, _interpolate(QUALITY_WEIGHTS, age + year, log_scale=False) - decrement)
+        max(0.0, _interpolate(QUALITY_WEIGHTS, age + year) - decrement)
         for year in range(len(survival))
     ]
     discount = [(1.0 + QALY_DISCOUNT_RATE) ** -year for year in range(len(survival))]
@@ -252,7 +242,25 @@ def assert_baseline_invariants(profile: dict, response: dict) -> None:
         assert 0.0 <= low <= high, f"{field} unordered or negative: {[low, high]}"
 
 
+def assert_risk_is_that_of_the_oracle(profile: dict, response: dict) -> None:
+    age = int(profile["age"])
+    sexes = COHORT_SEXES[profile.get("sex", "male")]
+    ratios = [_lifestyle_ratio(profile, sex) for sex in sexes]
+    averages = [average_ratios(age, sex)[0] for sex in sexes]
+    sleep = _sleep_multiplier(profile)
+    expected = {
+        "lifestyle_multiplier": sum(ratios) / len(sexes),
+        "average_multiplier": sum(averages) / len(sexes),
+        "sleep_multiplier": sleep,
+        "relative_to_average": sleep
+        * sum(own / average for own, average in zip(ratios, averages))
+        / len(sexes),
+    }
+    assert response["risk"] == pytest.approx(expected, abs=ROUNDING_4DP)
+
+
 def assert_matches_oracle(profile: dict, response: dict) -> None:
+    assert_risk_is_that_of_the_oracle(profile, response)
     oracle = oracle_projection(profile)
     curve = response["survival_curve"]
     assert [point["age"] for point in curve] == [row[0] for row in oracle.curve]
@@ -285,21 +293,19 @@ def assert_matches_oracle(profile: dict, response: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_other_sex_survival_minimized_audit_input_is_the_mixed_cohort():
-    """Audit 2026-09-25 minimized input: survival read 0.0176 at 109 and
-    0.0223 at 110, because age 109 carried only the male curve's point while
-    age 110 averaged both sexes."""
+def test_other_sex_survival_never_rises_at_the_end():
+    """The audit of 2026-09-25 found survival that rose from 109 to 110: one point had
+    only the men, and the next one both sexes."""
     profile = {**HEALTHY, "age": 18, "sex": "other"}
     response = build_baseline_response({"profile": profile})
     by_age = {p["age"]: p["survival_probability"] for p in response["survival_curve"]}
 
     oracle = oracle_projection(profile)
-    mixed_109, mixed_110 = oracle.survival[109 - 18], oracle.survival[110 - 18]
-    assert mixed_109 > mixed_110 > CURVE_TAIL_SURVIVAL
-    # 109 is neither a fifth age nor under the tail threshold for the mixture,
-    # so it is not published; 110 is the mixed cohort's survival.
-    assert 109 not in by_age
-    assert by_age[110] == round(mixed_110, 4) == 0.0223
+    last = max(by_age)
+    assert oracle.survival[last - 18] < CURVE_TAIL_SURVIVAL
+    for age in (last - 1, last):
+        assert by_age[age] == round(oracle.survival[age - 18], 4)
+    assert by_age[last - 1] > by_age[last]
     assert_baseline_invariants(profile, response)
     assert_matches_oracle(profile, response)
 
@@ -311,9 +317,9 @@ def test_other_sex_high_risk_survival_matches_mixed_cohort():
     by_age = {p["age"]: p["survival_probability"] for p in response["survival_curve"]}
 
     oracle = oracle_projection(profile)
-    assert oracle.survival[69 - 18] > CURVE_TAIL_SURVIVAL
-    assert 69 not in by_age
-    assert by_age[70] == round(oracle.survival[70 - 18], 4)
+    assert oracle.survival[74 - 18] > CURVE_TAIL_SURVIVAL
+    assert 74 not in by_age
+    assert by_age[75] == round(oracle.survival[75 - 18], 4)
     assert_baseline_invariants(profile, response)
     assert_matches_oracle(profile, response)
 
@@ -327,6 +333,33 @@ def test_baseline_invariants_hold_for_every_age(sex, risk):
         response = build_baseline_response({"profile": profile})
         assert_baseline_invariants(profile, response)
         assert_matches_oracle(profile, response)
+
+
+def test_diabetes_and_high_blood_pressure_change_quality_and_not_survival():
+    """No path counts them in the chance of dying yet."""
+    people = [
+        {**HEALTHY, "age": 60, "has_diabetes": both, "has_hypertension": both}
+        for both in (False, True)
+    ]
+    without, with_both = (build_baseline_response({"profile": p}) for p in people)
+    assert without["risk"] == with_both["risk"]
+    for field, falls in (
+        ("remaining_life_expectancy", False),
+        ("remaining_qalys", True),
+    ):
+        before, after = (r["point_estimate"][field] for r in (without, with_both))
+        assert (after < before) if falls else (after == before)
+
+
+def test_a_no_to_smoking_is_not_a_never():
+    """Both endpoints read the form's answer the same way."""
+    request = {"profile": {**HEALTHY, "age": 60, "sex": "female"}}
+    baseline = build_baseline_response(request)
+    assert baseline["meta"]["profile"]["smoking_status"] == "not_current"
+    assert 1.15 < baseline["risk"]["lifestyle_multiplier"] < 1.15 * 1.34
+    profile = frontier_analysis_config(request).profile
+    assert profile.smoking_status == "not_current"
+    assert "heart disease" in baseline["meta"]["scope"]
 
 
 @pytest.mark.parametrize("risk", [HEALTHY, HIGH_RISK], ids=["healthy", "high_risk"])

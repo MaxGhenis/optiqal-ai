@@ -130,7 +130,7 @@ def test_all_cause_hr_applied_without_pathway_attenuation():
     mortality (which already folds in the baseline multiplier and any
     age-dependent intervention modifier).
     """
-    from optiqal.lifecycle import get_mortality_rate
+    from optiqal.lifecycle import annual_death_rates
     from optiqal.profile import get_baseline_mortality_multiplier
 
     hr = 0.80
@@ -145,7 +145,6 @@ def test_all_cause_hr_applied_without_pathway_attenuation():
             )
         ),
     )
-    max_age = 100  # must match simulate.py's modeled horizon
     for age in (40, 60, 75):
         profile = Profile(
             age=age,
@@ -161,12 +160,9 @@ def test_all_cause_hr_applied_without_pathway_attenuation():
             apply_confounding=False,
             random_state=7,
         )
-        mult = get_baseline_mortality_multiplier(profile)
-        base_qx = np.minimum(
-            np.array([get_mortality_rate(int(a), "male") for a in range(age, max_age)])
-            * mult,
-            0.99,
-        )
+        base_qx = annual_death_rates(
+            age, "male", get_baseline_mortality_multiplier(profile)
+        ).total
         expected = _flat_hr_life_years_gained(base_qx, result.posterior_hr_mean)
         assert result.life_years_gained == pytest.approx(expected, rel=0.01), (
             f"age {age}: life_years_gained {result.life_years_gained:.4f} != flat "

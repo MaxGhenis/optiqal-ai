@@ -2,10 +2,7 @@
 Tests for the profile-level baseline mortality multiplier.
 
 `profile.get_baseline_mortality_multiplier` combines the BMI, smoking and
-activity relative risks. It deliberately leaves out diabetes and hypertension:
-`web_api.build_baseline_response` applies `DIABETES_MORTALITY_RR` and
-`HYPERTENSION_MORTALITY_RR` itself, on top of its own lifestyle product, so the
-condition risks must not also appear in the profile multiplier.
+activity relative risks. Diabetes and hypertension aren't in it, on any path.
 
 These four tests survived rebuild PR B, which deleted the Markov simulator the
 rest of the original file exercised. They cover only surviving code.
@@ -42,8 +39,7 @@ class TestMortalityMultiplierArchitecture:
         mult_diabetes = get_baseline_mortality_multiplier(profile_diabetes)
 
         assert mult_healthy == mult_diabetes, (
-            "Diabetes should not affect the profile multiplier "
-            "(web_api.build_baseline_response applies the condition RRs)"
+            "Diabetes should not affect the profile multiplier"
         )
 
 

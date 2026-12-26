@@ -1679,29 +1679,19 @@ def population_average_profile(
     age: int,
     sex: Literal["male", "female"],
 ) -> Profile:
-    """Profile whose baseline mortality is the unadjusted life table.
+    """The average person of an age and sex, whose death rate is the life table's.
 
-    Normal BMI, never smoker, no diabetes or hypertension and moderate
-    activity each carry relative risk 1.0, so the baseline mortality
-    multiplier is exactly 1.0. :func:`simulate_qaly` uses this profile for
-    its population-average baseline.
+    His weight, smoking and activity aren't known. :func:`simulate_qaly` uses this
+    profile.
     """
-    profile = Profile(
+    return Profile(
         age=age,
         sex=sex,
-        bmi_category="normal",
-        smoking_status="never",
+        bmi_category=None,
+        smoking_status=None,
         has_diabetes=False,
-        has_hypertension=False,
-        activity_level="moderate",
+        activity_level=None,
     )
-    multiplier = get_baseline_mortality_multiplier(profile)
-    if multiplier != 1.0:
-        raise RuntimeError(
-            "population-average profile must have baseline mortality multiplier "
-            f"1.0, got {multiplier!r}; the profile relative-risk tables changed"
-        )
-    return profile
 
 
 def simulate_qaly(

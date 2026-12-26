@@ -8,12 +8,13 @@ incomplete. Every entry below was verified against the file it describes.
 
 | Asset | Source | Location | Consumed by | Provenance |
 | --- | --- | --- | --- | --- |
-| Legacy life-table anchors | Transcribed from the pre-snapshot engine; historically attributed to CDC 2021, but not a match for NVSR 72-12 | `python/optiqal/data/snapshots/cdc_life_table.json` plus source comparison | lifecycle / analyzer / web API | Runtime gap closed; source mismatch recorded |
+| Life table | CDC NCHS, *United States Life Tables, 2024*, NVSR 75(5), Tables 2 and 3 | `python/optiqal/data/snapshots/cdc_life_table.json` | lifecycle | Generated from the published spreadsheets |
+| Shares of weight, smoking and activity | CDC NCHS, NHANES 2011 to March 2020, public files | `python/optiqal/data/snapshots/lifestyle_shares.json` | `python/optiqal/population.py` | Generated from the public files |
 | Cause fractions | Transcribed approximation attributed to CDC WONDER 2021; no saved query or export | `python/optiqal/data/snapshots/cause_fractions.json` | lifecycle / analyzer / web API | Runtime gap closed; historical query absent |
-| Vascular death counts | CDC NCHS, data.cdc.gov dataset ezfr-g6hf: US deaths of 2019 by age group, provisional counts analysed on 2021-08-25 | `python/optiqal/data/snapshots/vascular_death_shares.json` | lifecycle; the cholesterol and blood-pressure items of the personal protocol | Generated from a saved answer of a recorded query |
+| Vascular death counts | CDC NCHS, *Deaths: Leading Causes for 2024*, NVSR 75(7), Table 1 | `python/optiqal/data/snapshots/vascular_death_shares.json` | lifecycle; the cholesterol and blood-pressure items | Generated from the report's text |
 | MEPS quality weights | Committed AHRQ MEPS 2019–2022 calibration, SF-12→EQ-5D (Franks 2004), plus an authored age-95 anchor | `python/optiqal/data/snapshots/meps_quality_weights.json`; calibration artifact in `python/optiqal/data/meps/` | lifecycle | Generated from calibration; authored value labeled |
 | Disability weights | Haagsma et al. (GBD-style), ECDC PDF | `python/optiqal/reference_case.py` | reference-case utilities | Documented in code |
-| `baselines.json` | Derived from the legacy life-table and quality-weight values now held in snapshots | `python/optiqal/data/baselines.json` | lifecycle, `scripts/precompute_baselines.py` | Derived; historical CDC label is not source validation |
+| `baselines.json` | Derived from the life-table and quality-weight snapshots | `python/optiqal/data/baselines.json` | lifecycle, `scripts/precompute_baselines.py` | Derived |
 | `condition_joint_distribution.json` | Comment said "from MEPS"; no embedded source | Removed at `9bbbabaa` | nothing (its only reader, `markov.py`, was deleted) | Gap closed by removal |
 | Raw MEPS parquet (5 files) | AHRQ MEPS Full-Year Consolidated | Removed at `9bbbabaa`; `fetch_meps.py` re-downloads on demand | nothing at runtime | Gap closed by removal |
 
@@ -22,10 +23,11 @@ incomplete. Every entry below was verified against the file it describes.
 ## Runtime snapshot pattern
 
 `python/optiqal/lifecycle.py` contains no lifecycle data tables. It loads four
-committed JSON snapshots through `python/optiqal/snapshots.py` at import. Three of them
+committed JSON snapshots through `python/optiqal/snapshots.py` at import, and
+`python/optiqal/population.py` loads a fifth. Three of them
 retain the public names `CDC_LIFE_TABLE`, `CAUSE_FRACTIONS`, `QUALITY_WEIGHTS`,
 `QUALITY_WEIGHT_STD`, and `CONDITION_DECREMENTS`. The fourth gives
-`VASCULAR_DEATH_SHARES` (see "Vascular death counts").
+`VASCULAR_DEATH_SHARES`, and the fifth `LIFESTYLE_SHARES`.
 
 Every snapshot has a `provenance` block (`source`, `url`, `table`, `retrieved`,
 `generator`, and schema `version`) and a `data` block. It also carries the sha256
@@ -36,57 +38,74 @@ at import for a missing or malformed file, incomplete provenance, checksum drift
 NaN/Infinity, a float literal that overflows to infinity during parsing, a
 negative or out-of-range runtime value, non-monotone age keys, or an age table
 or age-row table that has lost or gained an anchor. `lifecycle.py` pins all three
-anchor sets explicitly as `LIFE_TABLE_AGES` (22 ages), `QUALITY_WEIGHT_AGES`
+age sets explicitly as `LIFE_TABLE_AGES` (0 to 100), `QUALITY_WEIGHT_AGES`
 (8 ages), and `CAUSE_FRACTION_AGES` (6 ages), so a snapshot that drops a row fails
 at import rather than being clamped or interpolated across the hole. The
 cause-fraction pin is not redundant with the row-sum check: dropping a whole age
 leaves every remaining row summing to 1.0. The dated fixture
-`python/tests/fixtures/lifecycle_constants_2026-09-04.json` proves every loaded
-numeric leaf equals the former literal at absolute tolerance `1e-12`.
+`python/tests/fixtures/lifecycle_constants_2026-09-04.json` proves that the cause
+fractions and quality weights equal the former literals at absolute tolerance `1e-12`.
 
 Run the commands from `python/` after `uv sync`:
 
 ```bash
 uv run python -m optiqal.data_build.meps_quality_weights
-uv run python -m optiqal.data_build.cdc_life_table
 uv run python -m optiqal.data_build.cause_fractions
+uv run python -m optiqal.data_build.cdc_life_table --check
 uv run python -m optiqal.data_build.vascular_death_shares --check
+uv run python -m optiqal.data_build.lifestyle_shares --check
 ```
 
 The MEPS command rewrites its snapshot from the committed calibration artifact.
-The other two commands validate independently pinned checksums and print manual
-source-refresh steps; they do not claim an automatic fetch or rewrite values
-whose derivations are absent. Each snapshot repeats its command in
-`provenance.generator`.
+The cause-fraction command validates a pinned checksum and prints manual
+source-refresh steps; it does not claim an automatic fetch or rewrite values
+whose derivation is absent. The last three rebuild their snapshots from files that
+one downloads first (`--source`); each module says which. Each snapshot repeats its
+command in `provenance.generator`.
 
-All four accept `--check`, which writes nothing and exits non-zero on drift; for
+All five accept `--check`, which writes nothing and exits non-zero on drift; for
 MEPS that compares the committed bytes against a rebuild. Use it to audit the
 snapshots without regenerating them.
 
-## Legacy life-table anchors and the CDC comparison
+## Life table
 
-- **Runtime source.** The values are transcribed verbatim from the legacy
-  `CDC_LIFE_TABLE` introduced in Optiqal commit `5e472e22` on 2025-12-21. That
-  commit cited the generic CDC life-table landing page but included no raw table,
-  extraction code, or intermediate artifact.
-- **Published source checked.** Arias, Xu, and Kochanek, *United States Life
-  Tables, 2021*, NVSR 72(12), DOI `10.15620/cdc:132418`, Table 2 (males) and
-  Table 3 (females), `qx` column. The report and its Table02/Table03 spreadsheet
-  URLs are recorded in the snapshot comparison provenance.
-- **They do not match.** The committed
-  `cdc_life_table_2021_source_comparison.json` contains the published value,
-  production value, delta, and ratio for every one of the 44 anchors. There are
-  zero exact matches. Excluding age 100, production/published ratios range from
-  `0.632411067194` (female age 35) to `1.309523809524` (male age 10). At age 100,
-  the CDC tables use `qx = 1.000000` for the open-ended “100 and older” interval;
-  production uses `0.275` for males and `0.255` for females as annual rates.
-- **Status.** The runtime transcription gap is closed: one committed snapshot is
-  loaded and checksum-validated. The empirical attribution is not repaired.
-  Production is **not** using the CDC 2021 life table the old docs cited.
-  Replacing the values from Tables 2–3 is a behavior-changing follow-up PR.
-- **Consumer and determinism.** `get_mortality_rate` performs deterministic
-  lookup/interpolation over the snapshot; it feeds the analyzer, web API, and
-  baseline calculations.
+- **Source.** Arias, Xu and Tejada-Vera, *United States Life Tables, 2024*, NVSR 75(5),
+  25 August 2026, final data: Table 2 (males) and Table 3 (females), the column `qx` by
+  single year of age. The values come from the report's spreadsheets and are rounded to
+  the six decimals that it prints.
+- **From 100 on.** The tables end with one row for everybody of 100 and older, in which
+  all die. The web baseline goes to 110. So from 100 on, the engine takes one chance for
+  every year, such that the years left at 100 are those of the tables (2.02 and 2.28):
+  0.397 for men and 0.360 for women. That is a judgment.
+- **What it replaced.** Until December 2026 the engine used values for 22 ages without a
+  source. Between 20 and 95 they were 0.78 to 1.25 times those of 2024: mostly too high
+  from 45 to 80, and too low from 85 on.
+- **Consumer and determinism.** `lifecycle.annual_death_rates` reads one value for each
+  whole age. Nothing is interpolated.
+
+## Shares of weight, smoking and activity
+
+- **Source.** CDC NCHS, National Health and Nutrition Examination Survey, rounds
+  2011-2012, 2013-2014, 2015-2016 and 2017-March 2020: the public files on demographics,
+  body measures, smoking and physical activity. People of 20 and older count if they have
+  an examination weight and all three answers.
+- **Groups.** Body-mass index under 25, 25 to 30, 30 to 35, and 35 or more; never smoked
+  100 cigarettes, stopped, or smokes now; and minutes of activity a week in leisure and
+  getting about, with vigorous ones counted twice: none, under 150, 150 to 300, and 300
+  or more. That makes 48 groups for each sex. Underweight counts as normal weight,
+  because the engine has no ratio for it. Activity at work isn't in it.
+- **Weights.** Each round's examination weights count in proportion to its years.
+- **Ages.** The file has every fifth age from 20 to 85, and the engine goes straight
+  between them. At each age people of about the same age count too, with a weight that
+  falls like a bell curve with a standard deviation of 4 years. NHANES gives every age
+  from 80 on as 80, so these people stand at the mean age of the living over 80, and the
+  engine takes the shares of 85 for everybody older. These are judgments.
+- **How it is made.** `python/optiqal/data_build/lifestyle_shares.py` lists the files and
+  builds the snapshot from a folder that holds them (`--source`). No person's row is in
+  the repository, only shares.
+- **Consumer and determinism.** `population.average_ratio` works out the average ratio
+  that a person's own ratio is divided by. The average isn't stored: it follows when a
+  ratio in `profile.py` changes.
 
 ## Cause-of-death fractions
 
@@ -116,20 +135,20 @@ snapshots without regenerating them.
 
 ## Vascular death counts
 
-- **Source.** CDC NCHS, *AH Monthly Provisional Counts of Deaths by Age Group and HHS
-  region for Select Causes of Death, 2019-2021*, data.cdc.gov dataset `ezfr-g6hf`: the
-  national rows of 2019, both sexes, added up over the twelve months. Heart disease is
-  ICD-10 I00-I09, I11, I13 and I20-I51, and stroke is I60-I69, as the underlying cause.
-  The counts are provisional, as CDC analysed them on 2021-08-25.
-- **How it is made.** `python/optiqal/data_build/vascular_death_shares.py` holds the full
-  query, which the snapshot repeats. It builds the snapshot from a saved answer
-  (`--source <file>`, retrieved 2026-12-25) and stops when an age group doesn't have
-  twelve months. The answer itself isn't committed. `--check` compares the committed
-  counts with their pinned checksum.
+- **Source.** Tejada-Vera, Bastian and Miniño, *Deaths: Leading Causes for 2024*,
+  NVSR 75(7), 22 September 2026, final data: Table 1, all races and origins, by sex and
+  age group. Heart disease is ICD-10 I00-I09, I11, I13 and I20-I51, and stroke is
+  I60-I69, as the underlying cause.
+- **How it is made.** `python/optiqal/data_build/vascular_death_shares.py` builds the
+  snapshot from the report's text, as `pdftotext -layout` gives it (`--source <file>`),
+  and stops when a table or a cause is missing. `--check` compares the committed counts
+  with their pinned checksum.
 - **Consumer and determinism.** `lifecycle.VASCULAR_DEATH_SHARES` is heart disease plus
-  stroke over all deaths in each of eight age groups, set at the middle of the group.
-  `get_vascular_share` runs straight between those ages. It isn't the CVD column of the
-  cause fractions above, which still serves the public analysis.
+  stroke over all deaths, for each sex in seven age groups, set at the middle of the
+  group. `get_vascular_share` runs straight between those ages. People under 30 have the
+  share of the group of 25 to 34, because the report doesn't list strokes for everybody
+  under 25. It isn't the CVD column of the cause fractions above, which still serves the
+  public analysis.
 
 ## MEPS quality weights (SF-12 → EQ-5D)
 
@@ -196,10 +215,8 @@ snapshots without regenerating them.
   lookups.
 - **Source / generator.** Derived data, **not** a primary source. Generated by
   `scripts/precompute_baselines.py`, which imports `python/optiqal/lifecycle.py`
-  (now backed by the snapshots above) and writes the JSON. The current file's
-  embedded `"source": "CDC National Vital Statistics Life Tables (2021)"` is a
-  historical label inherited from the legacy attribution; it is not evidence
-  that the input anchors match NVSR 72-12.
+  (now backed by the snapshots above) and writes the JSON. Nobody's
+  weight, smoking or activity is in it: it is for the average person.
 - **Location.** `python/optiqal/data/baselines.json`, written by the generator.
   `scripts/prepare-model-deploy.mjs` copies the whole `python/optiqal` tree into
   `.model-service/optiqal/`, so the deployed model service reads the same file.
@@ -207,12 +224,9 @@ snapshots without regenerating them.
   went with the TypeScript engine in rebuild PR B.
 - **Consumers.** `python/optiqal/lifecycle.py` and
   `scripts/precompute_baselines.py`.
-- **Determinism.** Pure life-table arithmetic, no RNG. PR E did not regenerate
-  this derived artifact because its inputs are numerically unchanged; its values
-  continue to come from the same anchors now stored in snapshots.
+- **Determinism.** Pure life-table arithmetic, no RNG.
 - **Provenance status.** Reproducible as derived output from the committed
-  snapshots. Its historical source label is superseded by the life-table
-  snapshot and comparison evidence above.
+  snapshots.
 
 ---
 

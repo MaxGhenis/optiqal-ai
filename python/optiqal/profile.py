@@ -7,6 +7,7 @@ Defines demographic profiles for precomputation with relative mortality adjustme
 from dataclasses import dataclass
 from typing import Any, Iterator, Literal, Optional
 
+from .population import LIFESTYLE_GROUPS, share_that_stopped
 from .self_report import optional_bool, optional_number
 
 
@@ -21,11 +22,16 @@ class Profile:
 
     age: int
     sex: Literal["male", "female"]
-    bmi_category: Literal["normal", "overweight", "obese", "severely_obese"]
-    smoking_status: Literal["never", "former", "current"]
+    # Weight, smoking and activity. All three are ``None`` for a person of whom they
+    # aren't known: his death rate is the life table's. "not_current" is a person who
+    # doesn't smoke and may have stopped.
+    bmi_category: Optional[Literal["normal", "overweight", "obese", "severely_obese"]]
+    smoking_status: Optional[Literal["never", "former", "current", "not_current"]]
     has_diabetes: bool
     has_hypertension: bool = False
-    activity_level: Literal["sedentary", "light", "moderate", "active"] = "light"
+    activity_level: Optional[Literal["sedentary", "light", "moderate", "active"]] = (
+        "light"
+    )
     # Optional genotype-derived decision inputs. Attached privately — never
     # serialized into public protocol-data.json. When present, catalog
     # entries' GeneticEffectRules can reweight per-item HRs.
@@ -57,6 +63,9 @@ class Profile:
         # error doesn't repeat the answer.
         if type(self.has_hypertension) is not bool:
             raise ValueError("has_hypertension must be true or false")
+        lifestyle = (self.bmi_category, self.smoking_status, self.activity_level)
+        if None in lifestyle and any(lifestyle):
+            raise ValueError("weight, smoking and activity: give all three or none")
         p, drinks = self.hypertension_probability, self.alcohol_drinks_per_week
         for name, value in {
             "hypertension_probability": optional_number(
@@ -154,18 +163,6 @@ SMOKING_MORTALITY_RR = {
     "current": 2.80,  # Current smokers: 2.8x all-cause mortality
 }
 
-# Diabetes relative mortality risk (vs non-diabetic)
-# Source: Emerging Risk Factors Collaboration 2011, NEJM
-# Adjusted for age, sex, smoking, BMI
-DIABETES_MORTALITY_RR = 1.80  # HR 1.80 (1.71-1.90)
-
-# Hypertension relative mortality risk (vs normotensive)
-# Source: Lewington et al 2002, Lancet (Prospective Studies Collaboration)
-# ~40-69yo: each 20 mmHg SBP doubles CVD mortality
-# Using ~1.5x all-cause for treated hypertension
-# Untreated/uncontrolled would be higher (~2.0x)
-HYPERTENSION_MORTALITY_RR = 1.50  # Conservative for "has hypertension" (may be treated)
-
 # Physical activity relative mortality risk (vs moderate activity)
 # Source: Lear et al 2017, Lancet (PURE study); Ekelund et al 2016
 # Sedentary lifestyle substantially increases mortality
@@ -177,35 +174,43 @@ ACTIVITY_MORTALITY_RR = {
 }
 
 
-def get_baseline_mortality_multiplier(profile: Profile) -> float:
+def lifestyle_ratios() -> tuple[float, ...]:
+    """The ratio of each of ``population.LIFESTYLE_GROUPS``, in their order."""
+    return tuple(
+        BMI_MORTALITY_RR[weight]
+        * SMOKING_MORTALITY_RR[smoking]
+        * ACTIVITY_MORTALITY_RR[activity]
+        for weight, smoking, activity in LIFESTYLE_GROUPS
+    )
+
+
+def get_baseline_mortality_multiplier(profile: Profile) -> Optional[float]:
+    """The person's death rate over that of a healthy one of the same age and sex.
+
+    The product of the ratios for weight, smoking and activity. It is a ratio to a
+    person of normal weight who never smoked and is moderately active, and not to the
+    life table: ``lifecycle.annual_death_rates`` divides it by the population's average.
+    ``None`` if nothing is known of the person.
+
+    A person who doesn't smoke and may have stopped has the average of both ratios, in
+    the proportion of his age and sex.
+
+    Diabetes and high blood pressure aren't in it, on any path.
     """
-    Calculate multiplicative adjustment to baseline mortality.
-
-    Combines relative risks from BMI, smoking, and physical activity level.
-
-    NOTE: Diabetes and hypertension are NOT included here. The rationale used
-    to be that markov.HealthState applied them; that module is gone. Today the
-    only caller that applies DIABETES_MORTALITY_RR and HYPERTENSION_MORTALITY_RR
-    is web_api.build_baseline_response, which multiplies them onto the same
-    BMI/smoking/activity product it builds itself. The simulate.py and
-    stack_interactions.py callers of this function apply neither condition;
-    neither module reads profile.has_diabetes or profile.has_hypertension at
-    all. That gap is recorded here rather than silently closed, because closing
-    it moves served numbers.
-
-    Args:
-        profile: Demographic profile
-
-    Returns:
-        Mortality rate multiplier (1.0 = no adjustment)
-    """
-    bmi_rr = BMI_MORTALITY_RR[profile.bmi_category]
-    smoking_rr = SMOKING_MORTALITY_RR[profile.smoking_status]
-    activity_rr = ACTIVITY_MORTALITY_RR[profile.activity_level]
-
-    # Multiplicative model for lifestyle factors only; see the NOTE above for
-    # why the condition relative risks are not applied here.
-    return bmi_rr * smoking_rr * activity_rr
+    if profile.smoking_status is None:
+        return None
+    if profile.smoking_status == "not_current":
+        stopped = share_that_stopped(profile.age, profile.sex)
+        smoking = (1.0 - stopped) * SMOKING_MORTALITY_RR["never"] + stopped * (
+            SMOKING_MORTALITY_RR["former"]
+        )
+    else:
+        smoking = SMOKING_MORTALITY_RR[profile.smoking_status]
+    return (
+        BMI_MORTALITY_RR[profile.bmi_category]
+        * smoking
+        * ACTIVITY_MORTALITY_RR[profile.activity_level]
+    )
 
 
 # Settled hypertension statuses (``resolve_hypertension_input``): nothing is
@@ -262,6 +267,7 @@ def get_intervention_modifier(profile: Profile, intervention_category: str) -> f
             "light": 1.00,  # Baseline effect
             "moderate": 0.60,  # Already meeting guidelines, smaller marginal gain
             "active": 0.30,  # Already exceeding guidelines, minimal additional benefit
+            None: 1.00,  # Not known
         }
         modifier *= activity_modifiers[profile.activity_level]
 

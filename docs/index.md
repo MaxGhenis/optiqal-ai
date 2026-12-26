@@ -300,56 +300,21 @@ We propagate mortality and quality effects through a lifecycle model:
 - Condition-based quality weights (see above)
 - 3% annual discounting (for ICER calculations)
 
-### Population Calibration Using NHANES
+### Comparing a person with the average
 
-A fundamental challenge arises when applying hazard ratios to life table estimates: published life expectancy figures already reflect the population distribution of risk factors. The CDC life tables report mortality for the *average* American, who already has some probability of smoking, being obese, being sedentary, etc. Naive application of hazard ratios to these population averages leads to double-counting—we compare individuals against a baseline that already incorporates the very conditions we are adjusting for.
+A hazard ratio can't be applied to a life table directly. The CDC life tables report mortality for the *average* American, who already has some probability of smoking, being obese or being inactive. Multiplying the table by a smoker's ratio against a never-smoker counts the smokers in the average twice, and leaves a healthy person with the average death rate.
 
-**The calibration problem**: Consider a sedentary individual. The life table expectancy already includes sedentary people in the population average. If we apply a sedentary penalty (HR > 1) to this already-reduced baseline, we overestimate mortality. Conversely, for an active individual, we should credit them with *better* than population-average life expectancy, not merely the average itself.
+**The average of the ratio.** We use four rounds of the National Health and Nutrition Examination Survey (NHANES), 2011 to March 2020 {cite:p}`nhanes2020`, to estimate how common each combination of weight (four groups), smoking (never, former, current) and physical activity (four groups) is by sex and age. For each of these 48 groups the model has a hazard ratio against a healthy reference person, the product of the ratios for weight, smoking and activity. The weighted average of that ratio is
 
-**Solution using NHANES microdata**: We use the National Health and Nutrition Examination Survey (NHANES) 2017-2020 data (combining the 2017-2018 and 2019-March 2020 cycles) to compute the population-average hazard ratio by age and sex {cite:p}`nhanes2020`. NHANES provides nationally representative health data with sample weights (WTMEC2YR) enabling estimation of population-level statistics.
+$$\bar{R}(\text{age}, \text{sex}) = \frac{\sum_g w_g \times S_g(\text{age}) \times R_g}{\sum_g w_g \times S_g(\text{age})}$$
 
-**Variables extracted**:
-- BMI (BMXBMI from examination data)
-- Smoking status (SMQ020 ever smoked, SMQ040 current smoking)
-- Physical activity (PAQ605/PAQ610 moderate/vigorous activity)
-- Sleep duration (SLD012 from sleep questionnaire)
-- Diabetes (DIQ010 diagnosed diabetes)
-- Hypertension (BPQ020 ever told high blood pressure)
+where $w_g$ is the group's share at the person's current age and $S_g$ is its survival since then.
 
-**Calibration procedure**: For each survey respondent *i* with sample weight *w_i*, we compute the combined hazard ratio across all risk factors:
+**A person's death rate** is the life table's rate times $R_g / \bar{R}$. Weighted by who is still alive, the rates of all groups average the life table in every year of age. People with high ratios die sooner, so the average falls as a cohort ages.
 
-$$\text{HR}_{\text{combined}}(i) = \text{HR}_{\text{BMI}}(i) \times \text{HR}_{\text{smoking}}(i) \times \text{HR}_{\text{exercise}}(i) \times \text{HR}_{\text{sleep}}(i) \times \text{HR}_{\text{diabetes}}(i) \times \text{HR}_{\text{hypertension}}(i)$$
+For men and women of 25 to 65 the average is between 2.0 and 2.3. So a person who never smoked, has a normal weight and gets 150 to 300 active minutes a week has a bit less than half the death rate of the life table, and a smoker is above it.
 
-The population-average hazard ratio for a given age-sex stratum is then:
-
-$$\text{calibration\_factor}(\text{age}, \text{sex}) = \mathbb{E}[\text{HR} \mid \text{age}, \text{sex}] = \frac{\sum_i w_i \times \text{HR}_{\text{combined}}(i)}{\sum_i w_i}$$
-
-where the sums are over respondents in that age-sex group.
-
-**Adjusting individual hazard ratios**: Rather than adjusting the baseline life expectancy, we divide the individual's combined HR by the population-average HR:
-
-$$\text{calibrated\_HR} = \frac{\text{HR}_{\text{individual}}}{\text{calibration\_factor}(\text{age}, \text{sex})}$$
-
-**Key insight**: This adjustment ensures proper calibration in both directions:
-- Individuals with *no* risk factors (never-smokers, healthy BMI, active, optimal sleep, no chronic conditions) have *higher* baseline life expectancy than the population average—correctly reflecting their advantaged position
-- Individuals with *multiple* risk factors have *lower* life expectancy than naive estimates would suggest, because the comparison baseline is now the life expectancy of someone with zero risk factors rather than the population average
-
-**Capturing correlations**: Because NHANES provides joint observations of all risk factors at the individual level, this approach automatically captures the population correlation structure. People who smoke are more likely to have other risk factors; the weighted average HR reflects these real-world clustering patterns rather than assuming independence.
-
-**Worked example**: Consider a 45-year-old male. From NHANES 2017-2020, the population-average HR for this demographic is 2.79 (the typical American male age 45-54 has elevated mortality risk due to prevalent smoking, obesity, sedentary behavior, etc.).
-
-| Individual Profile | Raw Combined HR | Calibrated HR | Effect on LE |
-|-------------------|-----------------|---------------|--------------|
-| All risk factors at reference (HR=1.0) | 1.0 | 1.0 / 2.79 = 0.36 | +64% above life table |
-| Population average profile | 2.79 | 2.79 / 2.79 = 1.0 | Matches life table exactly |
-| Current smoker, obese, sedentary | 5.5 | 5.5 / 2.79 = 1.97 | -49% below life table |
-
-The calibrated HR is computed as: calibrated_HR = individual_HR / population_HR. This ensures:
-- Zero-risk individuals (calibrated HR < 1) have *better* than life table expectancy
-- Population-average individuals (calibrated HR ≈ 1) match the life table
-- High-risk individuals (calibrated HR > 1) have *worse* than life table expectancy
-
-**Limitation**: NHANES sample sizes are insufficient for 85+ age groups, so calibration falls back to sex-only estimates for the oldest adults.
+**Limitations**: NHANES records every age from 80 on as 80, so the shares at older ages rest on one group. Diabetes, high blood pressure and known heart disease are not in the ratio.
 
 ## Results
 

@@ -12,6 +12,7 @@ from optiqal import snapshots
 from optiqal.data_build import (
     cause_fractions,
     cdc_life_table,
+    lifestyle_shares,
     meps_quality_weights,
     vascular_death_shares,
 )
@@ -241,7 +242,7 @@ def test_runtime_age_pins_match_the_committed_snapshots():
     assert tuple(lifecycle.CDC_LIFE_TABLE["female"]) == lifecycle.LIFE_TABLE_AGES
     assert tuple(lifecycle.QUALITY_WEIGHTS) == lifecycle.QUALITY_WEIGHT_AGES
     assert tuple(lifecycle.CAUSE_FRACTIONS) == lifecycle.CAUSE_FRACTION_AGES
-    assert len(lifecycle.LIFE_TABLE_AGES) == 22
+    assert lifecycle.LIFE_TABLE_AGES == tuple(range(101))
     assert len(lifecycle.QUALITY_WEIGHT_AGES) == 8
     assert len(lifecycle.CAUSE_FRACTION_AGES) == 6
 
@@ -341,6 +342,7 @@ def test_generator_check_flags_are_parsed_not_ignored():
     for module in (
         cause_fractions,
         cdc_life_table,
+        lifestyle_shares,
         meps_quality_weights,
         vascular_death_shares,
     ):
@@ -348,8 +350,31 @@ def test_generator_check_flags_are_parsed_not_ignored():
             module.main(["--nonexistent-flag"])
 
 
-def test_cdc_life_table_snapshot_and_source_comparison_are_pinned():
-    cdc_life_table.validate_committed_artifacts()
+def test_the_life_table_is_that_of_the_report():
+    """Some rows as the report prints them, males and then females."""
+    cdc_life_table.validate_committed_snapshot()
+    data = snapshots.load_snapshot("cdc_life_table").data
+    printed = {
+        "male": {"0": 0.005886, "40": 0.002855, "99": 0.343262, "100": 1.0},
+        "female": {"0": 0.005161, "40": 0.001512, "99": 0.301068, "100": 1.0},
+    }
+    for sex, rows in printed.items():
+        assert {age: data["life_table"][sex][age] for age in rows} == rows
+    # The years left at 100 are those of the report too: 2.02 and 2.28.
+    for sex, years in (("male", 2.02), ("female", 2.28)):
+        alive, left = 1.0, 0.0
+        for _ in range(200):
+            dying = alive * lifecycle.get_mortality_rate(100, sex)
+            left += alive - dying / 2
+            alive -= dying
+        assert left == pytest.approx(years, abs=1e-9)
+        assert lifecycle.get_mortality_rate(107, sex) == (
+            lifecycle.get_mortality_rate(100, sex)
+        )
+
+
+def test_the_shares_of_weight_smoking_and_activity_are_pinned():
+    lifestyle_shares.validate_committed_snapshot()
 
 
 def test_cause_fraction_snapshot_is_pinned():
@@ -376,7 +401,6 @@ def test_loaded_lifecycle_values_match_pre_refactor_literals():
     )
     expected = json.loads(fixture_path.read_text(encoding="utf-8"))
     actual = {
-        "CDC_LIFE_TABLE": lifecycle.CDC_LIFE_TABLE,
         "CAUSE_FRACTIONS": lifecycle.CAUSE_FRACTIONS,
         "QUALITY_WEIGHTS": lifecycle.QUALITY_WEIGHTS,
         "QUALITY_WEIGHT_STD": lifecycle.QUALITY_WEIGHT_STD,

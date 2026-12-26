@@ -58,12 +58,13 @@ export interface BaselineResponse {
     remaining_qalys_ci?: [number, number];
   };
   risk: {
+    /** The chance of dying against a healthy person of the same age and sex. */
     lifestyle_multiplier: number;
-    condition_multiplier: number;
+    /** The average of that ratio over everybody of the same age and sex. */
+    average_multiplier: number;
     sleep_multiplier: number;
-    raw_multiplier: number;
-    calibration_factor: number;
-    calibrated_multiplier: number;
+    /** The chance of dying this year against the average. */
+    relative_to_average: number;
   };
   survival_curve: Array<{
     age: number;

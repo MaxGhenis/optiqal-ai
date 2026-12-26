@@ -19,7 +19,7 @@ function makeResponse(
         age: 39,
         sex: "male",
         bmi_category: "normal",
-        smoking_status: "never",
+        smoking_status: "not_current",
         has_diabetes: false,
         has_hypertension: false,
         activity_level: "active",
@@ -34,11 +34,9 @@ function makeResponse(
     },
     risk: {
       lifestyle_multiplier: 0.92,
-      condition_multiplier: 1,
+      average_multiplier: 2.25,
       sleep_multiplier: 1.03,
-      raw_multiplier: 0.95,
-      calibration_factor: 1.01,
-      calibrated_multiplier: 0.96,
+      relative_to_average: 0.42,
     },
     survival_curve: [
       { age: 39, survival_probability: 1, quality_weight: 0.96, expected_qaly: 0.96 },
