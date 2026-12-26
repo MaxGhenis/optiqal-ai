@@ -74,17 +74,21 @@ def _baseline_survival(profile: Profile) -> np.ndarray:
     stack has no exposure, and no interaction penalty, without a modeled year.
     """
     # A copy, because what a caller does with it must not change the kept curve.
-    return _survival_curve(
+    # Interaction penalties use lifestyle alone, without sleep or either condition.
+    rates = annual_death_rates(
         profile.age, profile.sex, get_baseline_mortality_multiplier(profile)
-    ).copy()
+    )
+    return _survival_curve(tuple(rates.total.tolist())).copy()
 
 
 @lru_cache(maxsize=256)
-def _survival_curve(age: int, sex: str, mortality_multiplier: float) -> np.ndarray:
-    """One read-only curve per person: a search asks for it in every state."""
-    # Interaction penalties use lifestyle alone, without sleep or either condition.
-    rates = annual_death_rates(age, sex, mortality_multiplier)
-    survival = np.concatenate([[1.0], np.cumprod(1 - rates.total)])[: len(rates.ages)]
+def _survival_curve(yearly_deaths: tuple[float, ...]) -> np.ndarray:
+    """One read-only curve for each course of yearly chances of dying.
+
+    A search asks for it in every state. Nothing else is in the key, so a curve can't be
+    kept from another life table, another population or other ratios.
+    """
+    survival = np.concatenate([[1.0], np.cumprod(1 - np.array(yearly_deaths))])[:-1]
     survival.setflags(write=False)
     return survival
 

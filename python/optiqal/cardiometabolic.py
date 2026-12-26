@@ -590,8 +590,8 @@ class RiskSetting:
     hypertension: float
     age: int
     sex: str
-    # The person's own multiplier on the life table, and the one for bad sleep.
-    mortality_multiplier: float
+    # The person's ratio to a healthy one (None: not known), and the one for bad sleep.
+    mortality_multiplier: Optional[float]
     hazard_multiplier: float
     discount_rate: float
     n_draws: int

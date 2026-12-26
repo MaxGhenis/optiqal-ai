@@ -53,9 +53,11 @@ def test_web_baseline_activity_changes_are_monotonic_and_bounded_for_healthy_pro
     moderate_death_age = moderate["point_estimate"]["expected_death_age"]
     active_death_age = active["point_estimate"]["expected_death_age"]
 
-    assert 88.0 <= light_death_age <= 96.0
-    assert 88.0 <= moderate_death_age <= 97.0
-    assert 88.0 <= active_death_age <= 98.0
+    # The average woman of 35 reaches 82.7 in the life table of 2024. These three don't
+    # smoke and have a normal weight.
+    assert 84.0 <= light_death_age <= 92.0
+    assert 84.0 <= moderate_death_age <= 93.0
+    assert 84.0 <= active_death_age <= 94.0
 
     assert light_expectancy < moderate_expectancy < active_expectancy
     assert light_death_age < moderate_death_age < active_death_age

@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from population_reference import person_rate
 
 import optiqal.protocol_ground_up as pg
 import optiqal.study_differences as study_differences_module
@@ -21,7 +22,7 @@ from optiqal.catalog import (
 from optiqal.combination import simulate_combined_qaly
 from optiqal.evidence import StudyEstimate, load_studies
 from optiqal.intervention import Distribution, Intervention, MortalityEffect
-from optiqal.lifecycle import get_mortality_rate, get_quality_weight
+from optiqal.lifecycle import get_quality_weight
 from optiqal.profile import Profile
 from optiqal.ratchets import generate_known_judgment_atoms, write_ratchets
 from optiqal.simulate import simulate_qaly_profile_vectorized
@@ -349,7 +350,7 @@ def _loss_by_hand(age, ratio, years):
     for year in range(100 - age):
         now = age + year
         lost += (alive - treated) * get_quality_weight(now) / 1.03**year
-        chance = get_mortality_rate(now, "male")
+        chance = person_rate(age, "male", year, ratio=1.0)
         alive *= 1.0 - chance
         treated *= 1.0 - min(chance * (ratio if year < years else 1.0), 0.99)
     return lost
@@ -363,13 +364,13 @@ def _deaths_alone(entry, age, n=20_000):
 
 @pytest.mark.parametrize("age", [40, 60])
 def test_finasterides_deaths_by_hand(age):
-    """Half of a discounted 1.02, for 15 years, in a man of average risk."""
+    """Half of a discounted 1.02, for 15 years, in a healthy man."""
     entry = CATALOG[FINASTERIDE]
     prior = entry.conf_alpha / (entry.conf_alpha + entry.conf_beta)
     corrected = entry.corrected_hr_observed(0.3, _man(age))
     ratio = math.exp(math.log(corrected) * prior * 0.5)
     row = _deaths_alone(entry, age)
-    # This man's risk isn't quite average, and 20,000 draws leave some noise.
+    # 20,000 draws leave some noise.
     assert row["mort_qaly"] == pytest.approx(-_loss_by_hand(age, ratio, 15), rel=0.25)
     assert row["mort_qaly"] < 0.0
     whole = _deaths_alone(replace(entry, study_of_others=None), age)
@@ -585,15 +586,15 @@ def test_both_omega3_products_take_one_scale(personal):
 
 
 def test_what_finasteride_is_made_of_at_60(personal):
-    """Its text says that the deaths take back about two thirds of the hair's value."""
+    """Its text says that the deaths take back about a third of the hair's value."""
     context, baseline, specs = personal
     spec = specs[FINASTERIDE]
-    assert "of 60 they take back about two thirds" in spec.personalization
+    assert "healthy man of 60 they take back about a third" in spec.personalization
     at_60 = replace(context, profile=_man(60))
     item = {"id": FINASTERIDE, "name": "x"}
     estimate = pg.estimate_item(item, spec, baseline, at_60)
     share = -estimate["mortality_qaly"] / estimate["general_qol_qaly"]
-    assert share == pytest.approx(2 / 3, abs=0.05)
+    assert share == pytest.approx(1 / 3, abs=0.05)
 
 
 def test_finasteride_is_worth_about_the_same_on_both_paths(personal):

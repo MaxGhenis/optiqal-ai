@@ -1,11 +1,12 @@
 """Invariants of LifecycleModel, checked against an independent recurrence.
 
-The reference recurrence below takes only the packaged data tables (life
-table, quality weights, cause fractions) and re-derives the annual
+The reference recurrence below takes only the packaged data tables (life table,
+shares of the population, quality weights, cause fractions) and re-derives the annual
 survival x quality x discount sum from scratch, with its own interpolation, so
 an error in ``optiqal.lifecycle``'s interpolators or HR mixing cannot cancel
 out. It follows the model's documented semantics: start-of-year survival,
-baseline mortality = life-table rate x multiplier capped at 0.99, intervention
+baseline mortality = life-table rate x the person's ratio over the average ratio of
+the living (``population_reference``), capped at 0.99, intervention
 mortality = that capped baseline x the cause-weighted HR, capped again at 0.99,
 and a joint stop once both survival curves are below 0.001.
 
@@ -19,6 +20,7 @@ from dataclasses import dataclass
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from population_reference import person_rate
 
 import optiqal.simulate as simulate
 from optiqal.intervention import Distribution, Intervention, MortalityEffect
@@ -46,7 +48,7 @@ TRUNCATION = 0.001
 # ---------------------------------------------------------------------------
 
 
-def _interpolate(table: dict, age: float, *, log: bool) -> float:
+def _interpolate(table: dict, age: float) -> float:
     """Piecewise interpolation between anchor ages, flat beyond both ends."""
     anchors = sorted(table)
     if age <= anchors[0]:
@@ -57,15 +59,12 @@ def _interpolate(table: dict, age: float, *, log: bool) -> float:
     lower = anchors[anchors.index(upper) - 1]
     weight = (age - lower) / (upper - lower)
     low, high = table[lower], table[upper]
-    if log:
-        # Geometric interpolation, i.e. linear in log mortality.
-        return low * (high / low) ** weight
     return low + weight * (high - low)
 
 
 def _cause_fraction(age: float, pathway: str) -> float:
     column = {anchor: row[pathway] for anchor, row in CAUSE_FRACTIONS.items()}
-    return _interpolate(column, age, log=False)
+    return _interpolate(column, age)
 
 
 @dataclass
@@ -91,7 +90,7 @@ def reference_lifecycle(
     *,
     max_age: int = 100,
     discount_rate: float = 0.03,
-    multiplier: float = 1.0,
+    multiplier: float | None = None,
 ) -> Reference:
     """From-scratch lifecycle recurrence.
 
@@ -103,10 +102,7 @@ def reference_lifecycle(
     reference = Reference(0.0, 0.0, 0.0, 0.0)
     for year in range(max(0, max_age - start_age)):
         age = start_age + year
-        base_qx = min(
-            _interpolate(CDC_LIFE_TABLE[sex], age, log=True) * multiplier,
-            MORTALITY_CAP,
-        )
+        base_qx = person_rate(start_age, sex, year, multiplier)
         if isinstance(hrs, tuple):
             scale = sum(
                 _cause_fraction(age, pathway) * hr for pathway, hr in zip(PATHWAYS, hrs)
@@ -114,9 +110,7 @@ def reference_lifecycle(
         else:
             scale = hrs
         intervention_qx = min(base_qx * scale, MORTALITY_CAP)
-        weight = _interpolate(QUALITY_WEIGHTS, age, log=False) * (
-            1 + discount_rate
-        ) ** (-year)
+        weight = _interpolate(QUALITY_WEIGHTS, age) * (1 + discount_rate) ** (-year)
 
         reference.baseline_qalys += baseline_survival * weight
         reference.intervention_qalys += intervention_survival * weight
@@ -146,7 +140,7 @@ max_ages = st.integers(min_value=0, max_value=130)
 # The defaults (3%, multiplier 1) are the most-used configuration and the one
 # the retired precomputed-baseline cache keyed on, so draw them often.
 discount_rates = st.just(0.03) | st.floats(min_value=0.0, max_value=0.10)
-multipliers = st.just(1.0) | st.floats(min_value=0.0, max_value=10.0)
+multipliers = st.none() | st.just(1.0) | st.floats(min_value=0.0, max_value=10.0)
 protective_hr = st.floats(min_value=0.0, max_value=1.0)
 harmful_hr = st.floats(min_value=1.0, max_value=100.0)
 any_hr = st.floats(min_value=0.0, max_value=100.0)
@@ -269,8 +263,7 @@ def test_zero_hr_is_accepted_and_bounded():
     """HR 0 removes the pathway entirely; survival then stays at 1."""
     result = _run(90, "male", 0.0, max_age=95)
     everyone_survives = sum(
-        _interpolate(QUALITY_WEIGHTS, 90 + year, log=False) * 1.03**-year
-        for year in range(5)
+        _interpolate(QUALITY_WEIGHTS, 90 + year) * 1.03**-year for year in range(5)
     )
     assert result.intervention_qalys == pytest.approx(everyone_survives, rel=1e-12)
     assert result.life_years_gained == pytest.approx(
@@ -564,9 +557,8 @@ def _reference_profile(age: int, sex: str) -> Profile:
 def test_reference_profile_never_triggers_lifecycle_truncation():
     """Precondition for the tight tolerance below.
 
-    A normal-BMI never-smoker at moderate activity has multiplier 1, and baseline
-    survival from any start age to 100 stays above 0.001 (it bottoms out near
-    0.023), so LifecycleModel's early stop, which needs both curves below
+    A normal-BMI never-smoker at moderate activity is healthier than the average, and
+    even the average person's survival from any start age to 100 stays above 0.001, so LifecycleModel's early stop, which needs both curves below
     0.001, never fires before 100. Both engines then sum the same years.
     """
     for sex in ("male", "female"):
@@ -574,7 +566,7 @@ def test_reference_profile_never_triggers_lifecycle_truncation():
         assert get_intervention_modifier(_reference_profile(40, sex), "other") == 1.0
         survival = 1.0
         for age in range(0, 100):
-            survival *= 1 - _interpolate(CDC_LIFE_TABLE[sex], age, log=True)
+            survival *= 1 - CDC_LIFE_TABLE[sex][age]
         assert survival > 10 * TRUNCATION
 
 

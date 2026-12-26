@@ -26,48 +26,49 @@
       "has_diabetes": false,
       "has_hypertension": false,
       "sex": "male",
-      "smoking_status": "never"
+      "smoking_status": "not_current"
      },
-     "qaly_discount_rate": 0.03
+     "qaly_discount_rate": 0.03,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke."
     },
     "point_estimate": {
      "current_quality_weight": 0.922,
-     "expected_death_age": 88.4,
+     "expected_death_age": 83.1,
      "expected_death_age_ci": [
-      68.0,
-      106.0
+      65.0,
+      96.0
      ],
-     "remaining_life_expectancy": 53.4,
+     "remaining_life_expectancy": 48.1,
      "remaining_life_expectancy_ci": [
-      33.0,
-      71.0
+      30.0,
+      61.0
      ],
-     "remaining_qalys": 23.3,
+     "remaining_qalys": 22.4,
      "remaining_qalys_ci": [
-      19.5,
-      26.3
+      18.1,
+      25.1
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.4415,
-     "calibration_factor": 2.605,
+     "calibrated_multiplier": 0.5689,
+     "calibration_factor": 2.2307,
      "condition_multiplier": 1.0,
-     "lifestyle_multiplier": 1.15,
-     "raw_multiplier": 1.15,
-     "sleep_multiplier": 1.0
+     "lifestyle_multiplier": 1.2644,
+     "raw_multiplier": 1.2691,
+     "sleep_multiplier": 1.0037
     },
     "sleep_estimate": {
-     "annual_qaly_loss": 0.0,
-     "baseline_hazard_multiplier": 1.0,
+     "annual_qaly_loss": 0.0004,
+     "baseline_hazard_multiplier": 1.003743,
      "component_losses": {
       "breathing": 0.0,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 0.0,
+      "duration": 0.0004,
       "quality": 0.0,
       "regularity": 0.0
      },
-     "mortality_signal": 0.0
+     "mortality_signal": 0.0307
     },
     "survival_curve": [
      {
@@ -78,93 +79,105 @@
      },
      {
       "age": 40,
-      "expected_qaly": 0.7836,
+      "expected_qaly": 0.7821,
       "quality_weight": 0.913,
-      "survival_probability": 0.995
+      "survival_probability": 0.993
      },
      {
       "age": 45,
-      "expected_qaly": 0.6648,
+      "expected_qaly": 0.662,
       "quality_weight": 0.904,
-      "survival_probability": 0.9884
+      "survival_probability": 0.9841
      },
      {
       "age": 50,
-      "expected_qaly": 0.5598,
+      "expected_qaly": 0.5564,
       "quality_weight": 0.891,
-      "survival_probability": 0.9789
+      "survival_probability": 0.9729
      },
      {
       "age": 55,
-      "expected_qaly": 0.4691,
+      "expected_qaly": 0.4651,
       "quality_weight": 0.878,
-      "survival_probability": 0.9649
+      "survival_probability": 0.9568
      },
      {
       "age": 60,
-      "expected_qaly": 0.3931,
+      "expected_qaly": 0.3885,
       "quality_weight": 0.8715,
-      "survival_probability": 0.9444
+      "survival_probability": 0.9333
      },
      {
       "age": 65,
-      "expected_qaly": 0.3264,
+      "expected_qaly": 0.32,
       "quality_weight": 0.865,
-      "survival_probability": 0.9158
+      "survival_probability": 0.898
      },
      {
       "age": 70,
-      "expected_qaly": 0.2666,
+      "expected_qaly": 0.2581,
       "quality_weight": 0.856,
-      "survival_probability": 0.8764
+      "survival_probability": 0.8483
      },
      {
       "age": 75,
-      "expected_qaly": 0.2133,
+      "expected_qaly": 0.2024,
       "quality_weight": 0.847,
-      "survival_probability": 0.8213
+      "survival_probability": 0.7794
      },
      {
       "age": 80,
-      "expected_qaly": 0.1613,
+      "expected_qaly": 0.1471,
       "quality_weight": 0.8195,
-      "survival_probability": 0.7443
+      "survival_probability": 0.6787
      },
      {
       "age": 85,
-      "expected_qaly": 0.1155,
+      "expected_qaly": 0.0949,
       "quality_weight": 0.792,
-      "survival_probability": 0.6395
+      "survival_probability": 0.5251
      },
      {
       "age": 90,
-      "expected_qaly": 0.0765,
+      "expected_qaly": 0.0482,
       "quality_weight": 0.771,
-      "survival_probability": 0.5046
+      "survival_probability": 0.3174
      },
      {
       "age": 95,
-      "expected_qaly": 0.0447,
+      "expected_qaly": 0.0142,
       "quality_weight": 0.75,
-      "survival_probability": 0.351
+      "survival_probability": 0.1118
      },
      {
       "age": 100,
-      "expected_qaly": 0.0227,
+      "expected_qaly": 0.0016,
       "quality_weight": 0.75,
-      "survival_probability": 0.2069
+      "survival_probability": 0.0146
      },
      {
-      "age": 105,
-      "expected_qaly": 0.0103,
+      "age": 101,
+      "expected_qaly": 0.0008,
       "quality_weight": 0.75,
-      "survival_probability": 0.1083
+      "survival_probability": 0.0077
      },
      {
-      "age": 110,
-      "expected_qaly": 0.0046,
+      "age": 102,
+      "expected_qaly": 0.0004,
       "quality_weight": 0.75,
-      "survival_probability": 0.0567
+      "survival_probability": 0.004
+     },
+     {
+      "age": 103,
+      "expected_qaly": 0.0002,
+      "quality_weight": 0.75,
+      "survival_probability": 0.002
+     },
+     {
+      "age": 104,
+      "expected_qaly": 0.0001,
+      "quality_weight": 0.75,
+      "survival_probability": 0.001
      }
     ]
    }
@@ -195,48 +208,49 @@
       "has_diabetes": false,
       "has_hypertension": false,
       "sex": "female",
-      "smoking_status": "never"
+      "smoking_status": "not_current"
      },
-     "qaly_discount_rate": 0.03
+     "qaly_discount_rate": 0.03,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke."
     },
     "point_estimate": {
      "current_quality_weight": 0.922,
-     "expected_death_age": 92.0,
+     "expected_death_age": 86.7,
      "expected_death_age_ci": [
-      74.0,
-      109.0
+      71.0,
+      98.0
      ],
-     "remaining_life_expectancy": 57.0,
+     "remaining_life_expectancy": 51.7,
      "remaining_life_expectancy_ci": [
-      39.0,
-      74.0
+      36.0,
+      63.0
      ],
-     "remaining_qalys": 24.0,
+     "remaining_qalys": 23.2,
      "remaining_qalys_ci": [
-      21.2,
-      26.6
+      20.1,
+      25.4
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.4445,
-     "calibration_factor": 2.5871,
+     "calibrated_multiplier": 0.5695,
+     "calibration_factor": 2.1662,
      "condition_multiplier": 1.0,
-     "lifestyle_multiplier": 1.15,
-     "raw_multiplier": 1.15,
-     "sleep_multiplier": 1.0
+     "lifestyle_multiplier": 1.229,
+     "raw_multiplier": 1.2336,
+     "sleep_multiplier": 1.0037
     },
     "sleep_estimate": {
-     "annual_qaly_loss": 0.0,
-     "baseline_hazard_multiplier": 1.0,
+     "annual_qaly_loss": 0.0004,
+     "baseline_hazard_multiplier": 1.003743,
      "component_losses": {
       "breathing": 0.0,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 0.0,
+      "duration": 0.0004,
       "quality": 0.0,
       "regularity": 0.0
      },
-     "mortality_signal": 0.0
+     "mortality_signal": 0.0307
     },
     "survival_curve": [
      {
@@ -247,93 +261,111 @@
      },
      {
       "age": 40,
-      "expected_qaly": 0.7856,
+      "expected_qaly": 0.7848,
       "quality_weight": 0.913,
-      "survival_probability": 0.9975
+      "survival_probability": 0.9965
      },
      {
       "age": 45,
-      "expected_qaly": 0.6686,
+      "expected_qaly": 0.667,
       "quality_weight": 0.904,
-      "survival_probability": 0.994
+      "survival_probability": 0.9916
      },
      {
       "age": 50,
-      "expected_qaly": 0.5654,
+      "expected_qaly": 0.5632,
       "quality_weight": 0.891,
-      "survival_probability": 0.9886
+      "survival_probability": 0.9849
      },
      {
       "age": 55,
-      "expected_qaly": 0.4767,
+      "expected_qaly": 0.4741,
       "quality_weight": 0.878,
-      "survival_probability": 0.9806
+      "survival_probability": 0.9752
      },
      {
       "age": 60,
-      "expected_qaly": 0.4032,
+      "expected_qaly": 0.3998,
       "quality_weight": 0.8715,
-      "survival_probability": 0.9686
+      "survival_probability": 0.9606
      },
      {
       "age": 65,
-      "expected_qaly": 0.339,
+      "expected_qaly": 0.3343,
       "quality_weight": 0.865,
-      "survival_probability": 0.9512
+      "survival_probability": 0.9381
      },
      {
       "age": 70,
-      "expected_qaly": 0.2816,
+      "expected_qaly": 0.2754,
       "quality_weight": 0.856,
-      "survival_probability": 0.9258
+      "survival_probability": 0.9052
      },
      {
       "age": 75,
-      "expected_qaly": 0.2304,
+      "expected_qaly": 0.2225,
       "quality_weight": 0.847,
-      "survival_probability": 0.8874
+      "survival_probability": 0.857
      },
      {
       "age": 80,
-      "expected_qaly": 0.1795,
+      "expected_qaly": 0.1687,
       "quality_weight": 0.8195,
-      "survival_probability": 0.8284
+      "survival_probability": 0.7786
      },
      {
       "age": 85,
-      "expected_qaly": 0.1335,
+      "expected_qaly": 0.1171,
       "quality_weight": 0.792,
-      "survival_probability": 0.7391
+      "survival_probability": 0.648
      },
      {
       "age": 90,
-      "expected_qaly": 0.0926,
+      "expected_qaly": 0.0678,
       "quality_weight": 0.771,
-      "survival_probability": 0.6104
+      "survival_probability": 0.4468
      },
      {
       "age": 95,
-      "expected_qaly": 0.0569,
+      "expected_qaly": 0.026,
       "quality_weight": 0.75,
-      "survival_probability": 0.4467
+      "survival_probability": 0.2046
      },
      {
       "age": 100,
-      "expected_qaly": 0.0304,
+      "expected_qaly": 0.0047,
       "quality_weight": 0.75,
-      "survival_probability": 0.2766
+      "survival_probability": 0.0427
+     },
+     {
+      "age": 102,
+      "expected_qaly": 0.0015,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0149
+     },
+     {
+      "age": 103,
+      "expected_qaly": 0.0009,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0086
+     },
+     {
+      "age": 104,
+      "expected_qaly": 0.0005,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0049
      },
      {
       "age": 105,
-      "expected_qaly": 0.0144,
+      "expected_qaly": 0.0003,
       "quality_weight": 0.75,
-      "survival_probability": 0.1516
+      "survival_probability": 0.0027
      },
      {
-      "age": 110,
-      "expected_qaly": 0.0068,
+      "age": 106,
+      "expected_qaly": 0.0001,
       "quality_weight": 0.75,
-      "survival_probability": 0.0831
+      "survival_probability": 0.0015
      }
     ]
    }
@@ -364,48 +396,49 @@
       "has_diabetes": false,
       "has_hypertension": false,
       "sex": "other",
-      "smoking_status": "never"
+      "smoking_status": "not_current"
      },
-     "qaly_discount_rate": 0.03
+     "qaly_discount_rate": 0.03,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke."
     },
     "point_estimate": {
      "current_quality_weight": 0.922,
-     "expected_death_age": 90.2,
+     "expected_death_age": 84.9,
      "expected_death_age_ci": [
-      71.0,
-      108.0
+      68.0,
+      97.0
      ],
-     "remaining_life_expectancy": 55.2,
+     "remaining_life_expectancy": 49.9,
      "remaining_life_expectancy_ci": [
-      36.0,
-      73.0
+      33.0,
+      62.0
      ],
-     "remaining_qalys": 23.6,
+     "remaining_qalys": 22.8,
      "remaining_qalys_ci": [
-      20.4,
-      26.5
+      19.2,
+      25.2
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.443,
-     "calibration_factor": 2.596,
+     "calibrated_multiplier": 0.5691,
+     "calibration_factor": 2.1985,
      "condition_multiplier": 1.0,
-     "lifestyle_multiplier": 1.15,
-     "raw_multiplier": 1.15,
-     "sleep_multiplier": 1.0
+     "lifestyle_multiplier": 1.2467,
+     "raw_multiplier": 1.2514,
+     "sleep_multiplier": 1.0037
     },
     "sleep_estimate": {
-     "annual_qaly_loss": 0.0,
-     "baseline_hazard_multiplier": 1.0,
+     "annual_qaly_loss": 0.0004,
+     "baseline_hazard_multiplier": 1.003743,
      "component_losses": {
       "breathing": 0.0,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 0.0,
+      "duration": 0.0004,
       "quality": 0.0,
       "regularity": 0.0
      },
-     "mortality_signal": 0.0
+     "mortality_signal": 0.0307
     },
     "survival_curve": [
      {
@@ -416,93 +449,111 @@
      },
      {
       "age": 40,
-      "expected_qaly": 0.7846,
+      "expected_qaly": 0.7834,
       "quality_weight": 0.913,
-      "survival_probability": 0.9962
+      "survival_probability": 0.9947
      },
      {
       "age": 45,
-      "expected_qaly": 0.6667,
+      "expected_qaly": 0.6645,
       "quality_weight": 0.904,
-      "survival_probability": 0.9912
+      "survival_probability": 0.9878
      },
      {
       "age": 50,
-      "expected_qaly": 0.5626,
+      "expected_qaly": 0.5598,
       "quality_weight": 0.891,
-      "survival_probability": 0.9838
+      "survival_probability": 0.9789
      },
      {
       "age": 55,
-      "expected_qaly": 0.4729,
+      "expected_qaly": 0.4696,
       "quality_weight": 0.878,
-      "survival_probability": 0.9727
+      "survival_probability": 0.966
      },
      {
       "age": 60,
-      "expected_qaly": 0.3981,
+      "expected_qaly": 0.3941,
       "quality_weight": 0.8715,
-      "survival_probability": 0.9565
+      "survival_probability": 0.9469
      },
      {
       "age": 65,
-      "expected_qaly": 0.3327,
+      "expected_qaly": 0.3272,
       "quality_weight": 0.865,
-      "survival_probability": 0.9335
+      "survival_probability": 0.9181
      },
      {
       "age": 70,
-      "expected_qaly": 0.2741,
+      "expected_qaly": 0.2667,
       "quality_weight": 0.856,
-      "survival_probability": 0.9011
+      "survival_probability": 0.8768
      },
      {
       "age": 75,
-      "expected_qaly": 0.2218,
+      "expected_qaly": 0.2124,
       "quality_weight": 0.847,
-      "survival_probability": 0.8544
+      "survival_probability": 0.8182
      },
      {
       "age": 80,
-      "expected_qaly": 0.1704,
+      "expected_qaly": 0.1579,
       "quality_weight": 0.8195,
-      "survival_probability": 0.7863
+      "survival_probability": 0.7287
      },
      {
       "age": 85,
-      "expected_qaly": 0.1245,
+      "expected_qaly": 0.106,
       "quality_weight": 0.792,
-      "survival_probability": 0.6893
+      "survival_probability": 0.5866
      },
      {
       "age": 90,
-      "expected_qaly": 0.0846,
+      "expected_qaly": 0.058,
       "quality_weight": 0.771,
-      "survival_probability": 0.5575
+      "survival_probability": 0.3821
      },
      {
       "age": 95,
-      "expected_qaly": 0.0508,
+      "expected_qaly": 0.0201,
       "quality_weight": 0.75,
-      "survival_probability": 0.3989
+      "survival_probability": 0.1582
      },
      {
       "age": 100,
-      "expected_qaly": 0.0265,
+      "expected_qaly": 0.0031,
       "quality_weight": 0.75,
-      "survival_probability": 0.2418
+      "survival_probability": 0.0286
+     },
+     {
+      "age": 101,
+      "expected_qaly": 0.0018,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0166
+     },
+     {
+      "age": 102,
+      "expected_qaly": 0.001,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0094
+     },
+     {
+      "age": 103,
+      "expected_qaly": 0.0005,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0053
+     },
+     {
+      "age": 104,
+      "expected_qaly": 0.0003,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0029
      },
      {
       "age": 105,
-      "expected_qaly": 0.0123,
+      "expected_qaly": 0.0002,
       "quality_weight": 0.75,
-      "survival_probability": 0.13
-     },
-     {
-      "age": 110,
-      "expected_qaly": 0.0057,
-      "quality_weight": 0.75,
-      "survival_probability": 0.0699
+      "survival_probability": 0.0016
      }
     ]
    }
@@ -533,48 +584,49 @@
       "has_diabetes": false,
       "has_hypertension": false,
       "sex": "other",
-      "smoking_status": "never"
+      "smoking_status": "not_current"
      },
-     "qaly_discount_rate": 0.03
+     "qaly_discount_rate": 0.03,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke."
     },
     "point_estimate": {
      "current_quality_weight": 0.935,
-     "expected_death_age": 85.6,
+     "expected_death_age": 83.3,
      "expected_death_age_ci": [
       65.0,
-      102.0
+      96.0
      ],
-     "remaining_life_expectancy": 67.6,
+     "remaining_life_expectancy": 65.3,
      "remaining_life_expectancy_ci": [
       47.0,
-      84.0
+      78.0
      ],
-     "remaining_qalys": 26.3,
+     "remaining_qalys": 26.1,
      "remaining_qalys_ci": [
-      23.8,
-      28.3
+      23.6,
+      27.8
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.6238,
-     "calibration_factor": 1.8441,
+     "calibrated_multiplier": 0.6406,
+     "calibration_factor": 1.9001,
      "condition_multiplier": 1.0,
-     "lifestyle_multiplier": 1.15,
-     "raw_multiplier": 1.15,
-     "sleep_multiplier": 1.0
+     "lifestyle_multiplier": 1.2047,
+     "raw_multiplier": 1.2092,
+     "sleep_multiplier": 1.0037
     },
     "sleep_estimate": {
-     "annual_qaly_loss": 0.0,
-     "baseline_hazard_multiplier": 1.0,
+     "annual_qaly_loss": 0.0004,
+     "baseline_hazard_multiplier": 1.003743,
      "component_losses": {
       "breathing": 0.0,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 0.0,
+      "duration": 0.0004,
       "quality": 0.0,
       "regularity": 0.0
      },
-     "mortality_signal": 0.0
+     "mortality_signal": 0.0307
     },
     "survival_curve": [
      {
@@ -587,115 +639,133 @@
       "age": 20,
       "expected_qaly": 0.8806,
       "quality_weight": 0.935,
-      "survival_probability": 0.9991
+      "survival_probability": 0.9992
      },
      {
       "age": 25,
-      "expected_qaly": 0.7573,
+      "expected_qaly": 0.7577,
       "quality_weight": 0.935,
-      "survival_probability": 0.9961
+      "survival_probability": 0.9966
      },
      {
       "age": 30,
-      "expected_qaly": 0.6464,
+      "expected_qaly": 0.6469,
       "quality_weight": 0.9285,
-      "survival_probability": 0.9926
+      "survival_probability": 0.9933
      },
      {
       "age": 35,
-      "expected_qaly": 0.5514,
+      "expected_qaly": 0.5515,
       "quality_weight": 0.922,
-      "survival_probability": 0.9884
+      "survival_probability": 0.9887
      },
      {
       "age": 40,
-      "expected_qaly": 0.4685,
+      "expected_qaly": 0.4683,
       "quality_weight": 0.913,
-      "survival_probability": 0.9832
+      "survival_probability": 0.9829
      },
      {
       "age": 45,
-      "expected_qaly": 0.3972,
+      "expected_qaly": 0.3969,
       "quality_weight": 0.904,
-      "survival_probability": 0.9761
+      "survival_probability": 0.9752
      },
      {
       "age": 50,
-      "expected_qaly": 0.3342,
+      "expected_qaly": 0.334,
       "quality_weight": 0.891,
-      "survival_probability": 0.9658
+      "survival_probability": 0.9652
      },
      {
       "age": 55,
-      "expected_qaly": 0.2796,
+      "expected_qaly": 0.2797,
       "quality_weight": 0.878,
-      "survival_probability": 0.9505
+      "survival_probability": 0.9509
      },
      {
       "age": 60,
-      "expected_qaly": 0.2337,
+      "expected_qaly": 0.2341,
       "quality_weight": 0.8715,
-      "survival_probability": 0.9282
+      "survival_probability": 0.9297
      },
      {
       "age": 65,
-      "expected_qaly": 0.1934,
+      "expected_qaly": 0.1936,
       "quality_weight": 0.865,
-      "survival_probability": 0.8969
+      "survival_probability": 0.8979
      },
      {
       "age": 70,
-      "expected_qaly": 0.157,
+      "expected_qaly": 0.1569,
       "quality_weight": 0.856,
-      "survival_probability": 0.8533
+      "survival_probability": 0.8526
      },
      {
       "age": 75,
-      "expected_qaly": 0.1243,
+      "expected_qaly": 0.124,
       "quality_weight": 0.847,
-      "survival_probability": 0.7915
+      "survival_probability": 0.7891
      },
      {
       "age": 80,
-      "expected_qaly": 0.0923,
+      "expected_qaly": 0.0909,
       "quality_weight": 0.8195,
-      "survival_probability": 0.7042
+      "survival_probability": 0.6934
      },
      {
       "age": 85,
-      "expected_qaly": 0.0639,
+      "expected_qaly": 0.0596,
       "quality_weight": 0.792,
-      "survival_probability": 0.5849
+      "survival_probability": 0.5451
      },
      {
       "age": 90,
-      "expected_qaly": 0.0398,
+      "expected_qaly": 0.0312,
       "quality_weight": 0.771,
-      "survival_probability": 0.4334
+      "survival_probability": 0.34
      },
      {
       "age": 95,
-      "expected_qaly": 0.0208,
+      "expected_qaly": 0.01,
       "quality_weight": 0.75,
-      "survival_probability": 0.2696
+      "survival_probability": 0.1304
      },
      {
       "age": 100,
-      "expected_qaly": 0.0088,
+      "expected_qaly": 0.0014,
       "quality_weight": 0.75,
-      "survival_probability": 0.132
+      "survival_probability": 0.0213
+     },
+     {
+      "age": 101,
+      "expected_qaly": 0.0008,
+      "quality_weight": 0.75,
+      "survival_probability": 0.012
+     },
+     {
+      "age": 102,
+      "expected_qaly": 0.0004,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0067
+     },
+     {
+      "age": 103,
+      "expected_qaly": 0.0002,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0037
+     },
+     {
+      "age": 104,
+      "expected_qaly": 0.0001,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0021
      },
      {
       "age": 105,
-      "expected_qaly": 0.0031,
+      "expected_qaly": 0.0001,
       "quality_weight": 0.75,
-      "survival_probability": 0.0542
-     },
-     {
-      "age": 110,
-      "expected_qaly": 0.0011,
-      "quality_weight": 0.75,
-      "survival_probability": 0.0223
+      "survival_probability": 0.0011
      }
     ]
    }
@@ -734,32 +804,33 @@
       "sex": "male",
       "smoking_status": "current"
      },
-     "qaly_discount_rate": 0.03
+     "qaly_discount_rate": 0.03,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke."
     },
     "point_estimate": {
      "current_quality_weight": 0.674,
-     "expected_death_age": 77.9,
+     "expected_death_age": 80.1,
      "expected_death_age_ci": [
       76.0,
-      81.0
+      85.0
      ],
-     "remaining_life_expectancy": 2.9,
+     "remaining_life_expectancy": 5.1,
      "remaining_life_expectancy_ci": [
       1.0,
-      6.0
+      10.0
      ],
-     "remaining_qalys": 1.8,
+     "remaining_qalys": 3.1,
      "remaining_qalys_ci": [
-      1.3,
-      4.2
+      0.7,
+      5.7
      ]
     },
     "risk": {
-     "calibrated_multiplier": 8.0993,
-     "calibration_factor": 2.8262,
-     "condition_multiplier": 2.7,
+     "calibrated_multiplier": 4.1127,
+     "calibration_factor": 2.0614,
+     "condition_multiplier": 1.0,
      "lifestyle_multiplier": 8.0752,
-     "raw_multiplier": 22.8901,
+     "raw_multiplier": 8.4778,
      "sleep_multiplier": 1.0499
     },
     "sleep_estimate": {
@@ -784,33 +855,39 @@
      },
      {
       "age": 80,
-      "expected_qaly": 0.0602,
+      "expected_qaly": 0.2229,
       "quality_weight": 0.6465,
-      "survival_probability": 0.108
-     },
-     {
-      "age": 83,
-      "expected_qaly": 0.0067,
-      "quality_weight": 0.63,
-      "survival_probability": 0.0134
-     },
-     {
-      "age": 84,
-      "expected_qaly": 0.0026,
-      "quality_weight": 0.6245,
-      "survival_probability": 0.0054
+      "survival_probability": 0.3997
      },
      {
       "age": 85,
-      "expected_qaly": 0.0009,
+      "expected_qaly": 0.0305,
       "quality_weight": 0.619,
-      "survival_probability": 0.0019
+      "survival_probability": 0.0662
+     },
+     {
+      "age": 87,
+      "expected_qaly": 0.0085,
+      "quality_weight": 0.6106,
+      "survival_probability": 0.0199
+     },
+     {
+      "age": 88,
+      "expected_qaly": 0.0037,
+      "quality_weight": 0.6064,
+      "survival_probability": 0.009
+     },
+     {
+      "age": 89,
+      "expected_qaly": 0.0013,
+      "quality_weight": 0.6022,
+      "survival_probability": 0.0033
      }
     ]
    }
   },
   {
-   "name": "age_110_horizon_end",
+   "name": "age_110",
    "request": {
     "profile": {
      "activity_level": "light",
@@ -835,48 +912,49 @@
       "has_diabetes": false,
       "has_hypertension": false,
       "sex": "male",
-      "smoking_status": "never"
+      "smoking_status": "not_current"
      },
-     "qaly_discount_rate": 0.03
+     "qaly_discount_rate": 0.03,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke."
     },
     "point_estimate": {
      "current_quality_weight": 0.75,
-     "expected_death_age": 111.0,
+     "expected_death_age": 112.9,
      "expected_death_age_ci": [
-      110.0,
-      110.0
+      111.0,
+      116.0
      ],
-     "remaining_life_expectancy": 1.0,
+     "remaining_life_expectancy": 2.9,
      "remaining_life_expectancy_ci": [
-      0.0,
-      0.0
+      1.0,
+      6.0
      ],
-     "remaining_qalys": 0.8,
+     "remaining_qalys": 2.1,
      "remaining_qalys_ci": [
       0.8,
-      0.8
+      4.2
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.4354,
-     "calibration_factor": 2.6415,
+     "calibrated_multiplier": 0.7442,
+     "calibration_factor": 1.8627,
      "condition_multiplier": 1.0,
-     "lifestyle_multiplier": 1.15,
-     "raw_multiplier": 1.15,
-     "sleep_multiplier": 1.0
+     "lifestyle_multiplier": 1.381,
+     "raw_multiplier": 1.3862,
+     "sleep_multiplier": 1.0037
     },
     "sleep_estimate": {
-     "annual_qaly_loss": 0.0,
-     "baseline_hazard_multiplier": 1.0,
+     "annual_qaly_loss": 0.0004,
+     "baseline_hazard_multiplier": 1.003743,
      "component_losses": {
       "breathing": 0.0,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 0.0,
+      "duration": 0.0004,
       "quality": 0.0,
       "regularity": 0.0
      },
-     "mortality_signal": 0.0
+     "mortality_signal": 0.0307
     },
     "survival_curve": [
      {
@@ -884,12 +962,30 @@
       "expected_qaly": 0.75,
       "quality_weight": 0.75,
       "survival_probability": 1.0
+     },
+     {
+      "age": 115,
+      "expected_qaly": 0.0753,
+      "quality_weight": 0.75,
+      "survival_probability": 0.1164
+     },
+     {
+      "age": 119,
+      "expected_qaly": 0.0067,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0117
+     },
+     {
+      "age": 120,
+      "expected_qaly": 0.0034,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0061
      }
     ]
    }
   },
   {
-   "name": "age_120_past_horizon",
+   "name": "age_120",
    "request": {
     "profile": {
      "activity_level": "light",
@@ -914,50 +1010,76 @@
       "has_diabetes": false,
       "has_hypertension": false,
       "sex": "male",
-      "smoking_status": "never"
+      "smoking_status": "not_current"
      },
-     "qaly_discount_rate": 0.03
+     "qaly_discount_rate": 0.03,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke."
     },
     "point_estimate": {
      "current_quality_weight": 0.75,
-     "expected_death_age": 120.0,
+     "expected_death_age": 122.9,
      "expected_death_age_ci": [
-      120.0,
-      120.0
+      121.0,
+      126.0
      ],
-     "remaining_life_expectancy": 0.0,
+     "remaining_life_expectancy": 2.9,
      "remaining_life_expectancy_ci": [
-      0.0,
-      0.0
+      1.0,
+      6.0
      ],
-     "remaining_qalys": 0.0,
+     "remaining_qalys": 2.1,
      "remaining_qalys_ci": [
-      0.0,
-      0.0
+      0.8,
+      4.2
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.4354,
-     "calibration_factor": 2.6415,
+     "calibrated_multiplier": 0.7442,
+     "calibration_factor": 1.8627,
      "condition_multiplier": 1.0,
-     "lifestyle_multiplier": 1.15,
-     "raw_multiplier": 1.15,
-     "sleep_multiplier": 1.0
+     "lifestyle_multiplier": 1.381,
+     "raw_multiplier": 1.3862,
+     "sleep_multiplier": 1.0037
     },
     "sleep_estimate": {
-     "annual_qaly_loss": 0.0,
-     "baseline_hazard_multiplier": 1.0,
+     "annual_qaly_loss": 0.0004,
+     "baseline_hazard_multiplier": 1.003743,
      "component_losses": {
       "breathing": 0.0,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 0.0,
+      "duration": 0.0004,
       "quality": 0.0,
       "regularity": 0.0
      },
-     "mortality_signal": 0.0
+     "mortality_signal": 0.0307
     },
-    "survival_curve": []
+    "survival_curve": [
+     {
+      "age": 120,
+      "expected_qaly": 0.75,
+      "quality_weight": 0.75,
+      "survival_probability": 1.0
+     },
+     {
+      "age": 125,
+      "expected_qaly": 0.0753,
+      "quality_weight": 0.75,
+      "survival_probability": 0.1164
+     },
+     {
+      "age": 129,
+      "expected_qaly": 0.0067,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0117
+     },
+     {
+      "age": 130,
+      "expected_qaly": 0.0034,
+      "quality_weight": 0.75,
+      "survival_probability": 0.0061
+     }
+    ]
    }
   }
  ],
@@ -983,43 +1105,43 @@
     "decision_states": [],
     "frontier": [
      {
-      "added_intervention": "hiit_2x_week",
-      "added_name": "HIIT 2x/week",
-      "interaction_penalty_days": 0.0,
-      "interaction_penalty_qaly": 0.0,
-      "marginal_cost_per_qaly": 0.0,
-      "marginal_cost_value": 0.0,
-      "marginal_days": 5.8,
-      "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0157,
-      "selected_interventions": [
-       "hiit_2x_week"
-      ],
-      "step": 1,
-      "total_annual_cost": 0.0,
-      "total_cost_value": 0.0,
-      "total_days": 5.8,
-      "total_qaly": 0.0157
-     },
-     {
       "added_intervention": "strength_maintenance",
       "added_name": "Strength maintenance",
       "interaction_penalty_days": 0.0,
       "interaction_penalty_qaly": 0.0,
       "marginal_cost_per_qaly": 0.0,
       "marginal_cost_value": 0.0,
-      "marginal_days": 0.8,
+      "marginal_days": 14.4,
       "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0022,
+      "marginal_qaly": 0.0394,
       "selected_interventions": [
-       "hiit_2x_week",
        "strength_maintenance"
+      ],
+      "step": 1,
+      "total_annual_cost": 0.0,
+      "total_cost_value": 0.0,
+      "total_days": 14.4,
+      "total_qaly": 0.0394
+     },
+     {
+      "added_intervention": "hiit_2x_week",
+      "added_name": "HIIT 2x/week",
+      "interaction_penalty_days": 0.0,
+      "interaction_penalty_qaly": 0.0,
+      "marginal_cost_per_qaly": 0.0,
+      "marginal_cost_value": 0.0,
+      "marginal_days": 10.3,
+      "marginal_interaction_qaly": 0.0,
+      "marginal_qaly": 0.0281,
+      "selected_interventions": [
+       "strength_maintenance",
+       "hiit_2x_week"
       ],
       "step": 2,
       "total_annual_cost": 0.0,
       "total_cost_value": 0.0,
-      "total_days": 6.5,
-      "total_qaly": 0.0179
+      "total_days": 24.7,
+      "total_qaly": 0.0676
      }
     ],
     "items": [
@@ -1035,259 +1157,23 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 5.8,
-      "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
-      "harm_qaly": 0.0,
-      "id": "hiit_2x_week",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "HIIT 2x/week",
-      "net_days_ci": [
-       4.2,
-       6.8
-      ],
-      "net_qaly_ci": [
-       0.0116,
-       0.0186
-      ],
-      "notes": "Structured interval training twice weekly, assumed to replace easier cardio. Modeled as a somewhat larger CRF stimulus with diminishing marginal return.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0157,
-      "rankability_reason": null,
-      "selected_in_frontier": true,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-       "https://pubmed.ncbi.nlm.nih.gov/40976973/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0157
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 4.6,
-      "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
-      "harm_qaly": 0.0,
-      "id": "hiit_3x_week",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "HIIT 3x/week",
-      "net_days_ci": [
-       3.4,
-       5.7
-      ],
-      "net_qaly_ci": [
-       0.0094,
-       0.0156
-      ],
-      "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0127,
-      "rankability_reason": null,
-      "selected_in_frontier": false,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-       "https://pubmed.ncbi.nlm.nih.gov/40976973/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0127
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 4.1,
-      "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
-      "harm_qaly": 0.0,
-      "id": "tempo_run_1x_week",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "Tempo run 1x/week",
-      "net_days_ci": [
-       2.9,
-       4.7
-      ],
-      "net_qaly_ci": [
-       0.008,
-       0.013
-      ],
-      "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. Modeled as intermediate between easy cardio and HIIT for CRF benefit.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0112,
-      "rankability_reason": null,
-      "selected_in_frontier": false,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0112
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 3.5,
-      "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
-      "harm_qaly": 0.0,
-      "id": "hiit_1x_week",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "HIIT 1x/week",
-      "net_days_ci": [
-       2.5,
-       4.2
-      ],
-      "net_qaly_ci": [
-       0.0068,
-       0.0114
-      ],
-      "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. Modeled through modest CRF/VO2max utility, not a direct mortality claim.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0095,
-      "rankability_reason": null,
-      "selected_in_frontier": false,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0095
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 2.4,
-      "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
-      "harm_qaly": 0.0,
-      "id": "zone2_cardio_2x_week",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "Zone 2 cardio 2x/week",
-      "net_days_ci": [
-       2.0,
-       2.8
-      ],
-      "net_qaly_ci": [
-       0.0055,
-       0.0078
-      ],
-      "notes": "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace unstructured easier running. Modeled as a small CRF and recovery-positive intervention.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0067,
-      "rankability_reason": null,
-      "selected_in_frontier": false,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0067
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 0.8,
+      "days": 14.4,
       "display_category": "exercise",
       "exclusive_group": "strength_mode",
       "harm_qaly": 0.0,
       "id": "strength_maintenance",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
+      "mort_qaly": 0.0373,
       "name": "Strength maintenance",
       "net_days_ci": [
-       0.6,
-       0.9
+       1.5,
+       33.7
       ],
       "net_qaly_ci": [
-       0.0017,
-       0.0025
+       0.004,
+       0.0922
       ],
-      "notes": "Structured resistance training intended to preserve strength. Modeled conservatively because its marginal value depends heavily on the training already in your routine.",
+      "notes": "Structured resistance training intended to preserve strength. Its gain in quality of life is kept small, because it depends heavily on the training already in your routine. Its effect on mortality comes from cohort studies of any resistance training against none, cut for confounding.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
@@ -1300,10 +1186,244 @@
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
       "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/35599175/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0394
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 10.3,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "hiit_2x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0124,
+      "name": "HIIT 2x/week",
+      "net_days_ci": [
+       -2.4,
+       26.7
+      ],
+      "net_qaly_ci": [
+       -0.0066,
+       0.0732
+      ],
+      "notes": "Structured interval training twice weekly, assumed to replace easier cardio. The second session adds less quality of life than the first. The gain in fitness counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.81,
+      "p_harm": 0.19,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0159,
+      "rankability_reason": null,
+      "selected_in_frontier": true,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+       "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+       "https://pubmed.ncbi.nlm.nih.gov/40976973/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0282
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 9.4,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "hiit_3x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0129,
+      "name": "HIIT 3x/week",
+      "net_days_ci": [
+       -4.9,
+       26.3
+      ],
+      "net_qaly_ci": [
+       -0.0135,
+       0.072
+      ],
+      "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners. It raises fitness no more than two sessions do, so it has the same observed mortality ratio, with more uncertainty around it.",
+      "p_benefit": 0.78,
+      "p_harm": 0.22,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0128,
+      "rankability_reason": null,
+      "selected_in_frontier": false,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+       "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+       "https://pubmed.ncbi.nlm.nih.gov/40976973/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0257
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 6.1,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "hiit_1x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0071,
+      "name": "HIIT 1x/week",
+      "net_days_ci": [
+       -4.1,
+       18.2
+      ],
+      "net_qaly_ci": [
+       -0.0111,
+       0.0497
+      ],
+      "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. It raises fitness (VO2max) more than easy work does. That gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.72,
+      "p_harm": 0.28,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0096,
+      "rankability_reason": null,
+      "selected_in_frontier": false,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
        "https://pubmed.ncbi.nlm.nih.gov/38599681/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0022
+      "total_qaly": 0.0167
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 5.9,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "tempo_run_1x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0048,
+      "name": "Tempo run 1x/week",
+      "net_days_ci": [
+       -4.2,
+       16.9
+      ],
+      "net_qaly_ci": [
+       -0.0114,
+       0.0462
+      ],
+      "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. It raises fitness more than easy cardio and less than an interval session does. The gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.72,
+      "p_harm": 0.28,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0113,
+      "rankability_reason": null,
+      "selected_in_frontier": false,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0162
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 2.5,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "zone2_cardio_2x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0,
+      "name": "Zone 2 cardio 2x/week",
+      "net_days_ci": [
+       2.0,
+       2.9
+      ],
+      "net_qaly_ci": [
+       0.0055,
+       0.0079
+      ],
+      "notes": "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace the same amount of unstructured easy running. Neither the amount nor the effort changes much, so it counts no effect on mortality, only a small gain in quality of life.",
+      "p_benefit": 1.0,
+      "p_harm": 0.0,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0067,
+      "rankability_reason": null,
+      "selected_in_frontier": false,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [],
+      "total_cost": 0.0,
+      "total_qaly": 0.0067
      }
     ],
     "meta": {
@@ -1318,10 +1438,11 @@
       "has_diabetes": false,
       "has_hypertension": false,
       "sex": "male",
-      "smoking_status": "never"
+      "smoking_status": "not_current"
      },
      "qaly_discount_rate": 0.03,
      "rankable_count": 6,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke.",
      "selection_mode": "ordered_by_marginal_cost_per_qaly"
     },
     "public_policy": {
@@ -2476,12 +2597,12 @@
       "response_signal": 0.0,
       "upper_airway_probability": 0.08
      },
-     "annual_qaly_loss": 0.0,
+     "annual_qaly_loss": 0.0004,
      "component_burdens": {
       "breathing": 0.0,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 0.0,
+      "duration": 0.077,
       "quality": 0.0,
       "regularity": 0.0
      },
@@ -2489,11 +2610,11 @@
       "breathing": 0.0,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 0.0,
+      "duration": 0.0004,
       "quality": 0.0,
       "regularity": 0.0
      },
-     "mortality_signal": 0.0
+     "mortality_signal": 0.0307
     }
    }
   },
@@ -2603,7 +2724,7 @@
           },
           "annual_cost": 0.0,
           "cost_per_qaly": null,
-          "days": 2.5,
+          "days": 3.5,
           "id": "head_elevation_nightly",
           "name": "Head elevation nightly",
           "p_benefit": 1.0,
@@ -2617,8 +2738,8 @@
            "tier": "otc"
           },
           "annual_cost": 180.0,
-          "cost_per_qaly": 147823.0,
-          "days": 4.9,
+          "cost_per_qaly": 147879.0,
+          "days": 6.7,
           "id": "nasal_strips_nightly",
           "name": "Nasal strips nightly",
           "p_benefit": 1.0,
@@ -2632,8 +2753,8 @@
            "tier": "otc"
           },
           "annual_cost": 120.0,
-          "cost_per_qaly": 69927.0,
-          "days": 6.9,
+          "cost_per_qaly": 69954.0,
+          "days": 9.5,
           "id": "nasacort_nightly",
           "name": "Nasacort nightly",
           "p_benefit": 1.0,
@@ -2647,8 +2768,8 @@
            "tier": "cash_pay"
           },
           "annual_cost": 80.0,
-          "cost_per_qaly": 663984.0,
-          "days": 0.5,
+          "cost_per_qaly": 664237.0,
+          "days": 0.7,
           "id": "humidifier_nightly",
           "name": "Humidifier nightly",
           "p_benefit": 1.0,
@@ -2658,17 +2779,17 @@
         "id": "combined_airway_support",
         "label": "Combine elevation, strips, Nasacort, and humidifier",
         "marginal_annual_cost": 380,
-        "marginal_cost_per_qaly": 137096,
-        "marginal_cost_value": 4154,
-        "marginal_days": 11.1,
-        "marginal_qaly": 0.0303,
+        "marginal_cost_per_qaly": 137238,
+        "marginal_cost_value": 5764,
+        "marginal_days": 15.3,
+        "marginal_qaly": 0.042,
         "stack": {
-         "adjusted_days": 11.1,
-         "adjusted_qaly": 0.0303,
-         "base_days": 14.7,
-         "base_qaly": 0.0403,
-         "interaction_penalty_days": -3.7,
-         "interaction_penalty_qaly": -0.01,
+         "adjusted_days": 15.3,
+         "adjusted_qaly": 0.042,
+         "base_days": 20.4,
+         "base_qaly": 0.0559,
+         "interaction_penalty_days": -5.1,
+         "interaction_penalty_qaly": -0.0139,
          "item_ids": [
           "head_elevation_nightly",
           "nasal_strips_nightly",
@@ -2676,7 +2797,7 @@
           "humidifier_nightly"
          ],
          "total_annual_cost": 380,
-         "total_cost_value": 4154
+         "total_cost_value": 5764
         }
        },
        {
@@ -2706,8 +2827,8 @@
            "tier": "otc"
           },
           "annual_cost": 120.0,
-          "cost_per_qaly": 69927.0,
-          "days": 6.9,
+          "cost_per_qaly": 69954.0,
+          "days": 9.5,
           "id": "nasacort_nightly",
           "name": "Nasacort nightly",
           "p_benefit": 1.0,
@@ -2717,22 +2838,22 @@
         "id": "nasacort_nightly",
         "label": "Use Nasacort",
         "marginal_annual_cost": 120,
-        "marginal_cost_per_qaly": 69787,
-        "marginal_cost_value": 1312,
-        "marginal_days": 6.9,
-        "marginal_qaly": 0.0188,
+        "marginal_cost_per_qaly": 70000,
+        "marginal_cost_value": 1820,
+        "marginal_days": 9.5,
+        "marginal_qaly": 0.026,
         "stack": {
-         "adjusted_days": 6.9,
-         "adjusted_qaly": 0.0188,
-         "base_days": 6.9,
-         "base_qaly": 0.0188,
+         "adjusted_days": 9.5,
+         "adjusted_qaly": 0.026,
+         "base_days": 9.5,
+         "base_qaly": 0.026,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "nasacort_nightly"
          ],
          "total_annual_cost": 120,
-         "total_cost_value": 1312
+         "total_cost_value": 1820
         }
        },
        {
@@ -2762,8 +2883,8 @@
            "tier": "otc"
           },
           "annual_cost": 180.0,
-          "cost_per_qaly": 147823.0,
-          "days": 4.9,
+          "cost_per_qaly": 147879.0,
+          "days": 6.7,
           "id": "nasal_strips_nightly",
           "name": "Nasal strips nightly",
           "p_benefit": 1.0,
@@ -2773,22 +2894,22 @@
         "id": "nasal_strips_nightly",
         "label": "Use nasal strips",
         "marginal_annual_cost": 180,
-        "marginal_cost_per_qaly": 147970,
-        "marginal_cost_value": 1968,
-        "marginal_days": 4.9,
-        "marginal_qaly": 0.0133,
+        "marginal_cost_per_qaly": 147568,
+        "marginal_cost_value": 2730,
+        "marginal_days": 6.8,
+        "marginal_qaly": 0.0185,
         "stack": {
-         "adjusted_days": 4.9,
-         "adjusted_qaly": 0.0133,
-         "base_days": 4.9,
-         "base_qaly": 0.0133,
+         "adjusted_days": 6.7,
+         "adjusted_qaly": 0.0185,
+         "base_days": 6.7,
+         "base_qaly": 0.0185,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "nasal_strips_nightly"
          ],
          "total_annual_cost": 180,
-         "total_cost_value": 1968
+         "total_cost_value": 2730
         }
        },
        {
@@ -2819,7 +2940,7 @@
           },
           "annual_cost": 0.0,
           "cost_per_qaly": null,
-          "days": 2.5,
+          "days": 3.5,
           "id": "head_elevation_nightly",
           "name": "Head elevation nightly",
           "p_benefit": 1.0,
@@ -2831,13 +2952,13 @@
         "marginal_annual_cost": 0,
         "marginal_cost_per_qaly": 0,
         "marginal_cost_value": 0,
-        "marginal_days": 2.5,
-        "marginal_qaly": 0.0069,
+        "marginal_days": 3.5,
+        "marginal_qaly": 0.0096,
         "stack": {
-         "adjusted_days": 2.5,
-         "adjusted_qaly": 0.0069,
-         "base_days": 2.5,
-         "base_qaly": 0.0069,
+         "adjusted_days": 3.5,
+         "adjusted_qaly": 0.0096,
+         "base_days": 3.5,
+         "base_qaly": 0.0096,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
@@ -2874,8 +2995,8 @@
            "tier": "cash_pay"
           },
           "annual_cost": 80.0,
-          "cost_per_qaly": 663984.0,
-          "days": 0.5,
+          "cost_per_qaly": 664237.0,
+          "days": 0.7,
           "id": "humidifier_nightly",
           "name": "Humidifier nightly",
           "p_benefit": 1.0,
@@ -2885,22 +3006,22 @@
         "id": "humidifier_nightly",
         "label": "Use humidifier",
         "marginal_annual_cost": 80,
-        "marginal_cost_per_qaly": 672308,
-        "marginal_cost_value": 874,
-        "marginal_days": 0.5,
-        "marginal_qaly": 0.0013,
+        "marginal_cost_per_qaly": 674444,
+        "marginal_cost_value": 1214,
+        "marginal_days": 0.7,
+        "marginal_qaly": 0.0018,
         "stack": {
-         "adjusted_days": 0.5,
-         "adjusted_qaly": 0.0013,
-         "base_days": 0.5,
-         "base_qaly": 0.0013,
+         "adjusted_days": 0.7,
+         "adjusted_qaly": 0.0018,
+         "base_days": 0.7,
+         "base_qaly": 0.0018,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "humidifier_nightly"
          ],
          "total_annual_cost": 80,
-         "total_cost_value": 874
+         "total_cost_value": 1214
         }
        },
        {
@@ -2980,8 +3101,8 @@
            "tier": "dme_rx"
           },
           "annual_cost": 400.0,
-          "cost_per_qaly": 74285.0,
-          "days": 21.5,
+          "cost_per_qaly": 74313.0,
+          "days": 29.8,
           "id": "apap_nightly",
           "name": "APAP nightly",
           "p_benefit": 1.0,
@@ -2991,22 +3112,22 @@
         "id": "apap_nightly",
         "label": "Start APAP",
         "marginal_annual_cost": 400,
-        "marginal_cost_per_qaly": 74228,
-        "marginal_cost_value": 4372,
-        "marginal_days": 21.5,
-        "marginal_qaly": 0.0589,
+        "marginal_cost_per_qaly": 74272,
+        "marginal_cost_value": 6068,
+        "marginal_days": 29.8,
+        "marginal_qaly": 0.0817,
         "stack": {
-         "adjusted_days": 21.5,
-         "adjusted_qaly": 0.0589,
-         "base_days": 21.5,
-         "base_qaly": 0.0589,
+         "adjusted_days": 29.8,
+         "adjusted_qaly": 0.0817,
+         "base_days": 29.8,
+         "base_qaly": 0.0817,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "apap_nightly"
          ],
          "total_annual_cost": 400,
-         "total_cost_value": 4372
+         "total_cost_value": 6068
         }
        },
        {
@@ -3036,8 +3157,8 @@
            "tier": "specialist_device"
           },
           "annual_cost": 500.0,
-          "cost_per_qaly": 139848.0,
-          "days": 14.3,
+          "cost_per_qaly": 139902.0,
+          "days": 19.8,
           "id": "oral_appliance_custom",
           "name": "Custom oral appliance",
           "p_benefit": 1.0,
@@ -3047,22 +3168,22 @@
         "id": "oral_appliance_custom",
         "label": "Start custom oral appliance",
         "marginal_annual_cost": 500,
-        "marginal_cost_per_qaly": 139770,
-        "marginal_cost_value": 5465,
-        "marginal_days": 14.3,
-        "marginal_qaly": 0.0391,
+        "marginal_cost_per_qaly": 139945,
+        "marginal_cost_value": 7585,
+        "marginal_days": 19.8,
+        "marginal_qaly": 0.0542,
         "stack": {
-         "adjusted_days": 14.3,
-         "adjusted_qaly": 0.0391,
-         "base_days": 14.3,
-         "base_qaly": 0.0391,
+         "adjusted_days": 19.8,
+         "adjusted_qaly": 0.0542,
+         "base_days": 19.8,
+         "base_qaly": 0.0542,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "oral_appliance_custom"
          ],
          "total_annual_cost": 500,
-         "total_cost_value": 5465
+         "total_cost_value": 7585
         }
        },
        {
@@ -3099,23 +3220,43 @@
     ],
     "frontier": [
      {
+      "added_intervention": "strength_maintenance",
+      "added_name": "Strength maintenance",
+      "interaction_penalty_days": 0.0,
+      "interaction_penalty_qaly": 0.0,
+      "marginal_cost_per_qaly": 0.0,
+      "marginal_cost_value": 0.0,
+      "marginal_days": 39.0,
+      "marginal_interaction_qaly": 0.0,
+      "marginal_qaly": 0.1067,
+      "selected_interventions": [
+       "strength_maintenance"
+      ],
+      "step": 1,
+      "total_annual_cost": 0.0,
+      "total_cost_value": 0.0,
+      "total_days": 39.0,
+      "total_qaly": 0.1067
+     },
+     {
       "added_intervention": "hiit_2x_week",
       "added_name": "HIIT 2x/week",
       "interaction_penalty_days": 0.0,
       "interaction_penalty_qaly": 0.0,
       "marginal_cost_per_qaly": 0.0,
       "marginal_cost_value": 0.0,
-      "marginal_days": 4.7,
+      "marginal_days": 16.2,
       "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0129,
+      "marginal_qaly": 0.0444,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week"
       ],
-      "step": 1,
+      "step": 2,
       "total_annual_cost": 0.0,
       "total_cost_value": 0.0,
-      "total_days": 4.7,
-      "total_qaly": 0.0129
+      "total_days": 55.2,
+      "total_qaly": 0.151
      },
      {
       "added_intervention": "head_elevation_nightly",
@@ -3124,214 +3265,194 @@
       "interaction_penalty_qaly": 0.0,
       "marginal_cost_per_qaly": 0.0,
       "marginal_cost_value": 0.0,
-      "marginal_days": 2.5,
+      "marginal_days": 3.5,
       "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0069,
+      "marginal_qaly": 0.0096,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly"
-      ],
-      "step": 2,
-      "total_annual_cost": 0.0,
-      "total_cost_value": 0.0,
-      "total_days": 7.3,
-      "total_qaly": 0.0199
-     },
-     {
-      "added_intervention": "strength_maintenance",
-      "added_name": "Strength maintenance",
-      "interaction_penalty_days": 0.0,
-      "interaction_penalty_qaly": 0.0,
-      "marginal_cost_per_qaly": 0.0,
-      "marginal_cost_value": 0.0,
-      "marginal_days": 0.6,
-      "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0018,
-      "selected_interventions": [
-       "hiit_2x_week",
-       "head_elevation_nightly",
-       "strength_maintenance"
       ],
       "step": 3,
       "total_annual_cost": 0.0,
       "total_cost_value": 0.0,
-      "total_days": 7.9,
-      "total_qaly": 0.0216
+      "total_days": 58.7,
+      "total_qaly": 0.1607
      },
      {
       "added_intervention": "metformin_500mg",
       "added_name": "Metformin",
       "interaction_penalty_days": 0.0,
       "interaction_penalty_qaly": 0.0,
-      "marginal_cost_per_qaly": 2565.0,
-      "marginal_cost_value": 536.41,
-      "marginal_days": 76.4,
+      "marginal_cost_per_qaly": 3734.0,
+      "marginal_cost_value": 739.42,
+      "marginal_days": 72.3,
       "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.2091,
+      "marginal_qaly": 0.198,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly",
-       "strength_maintenance",
        "metformin_500mg"
       ],
       "step": 4,
       "total_annual_cost": 48.0,
-      "total_cost_value": 536.41,
-      "total_days": 84.3,
-      "total_qaly": 0.2307
+      "total_cost_value": 739.42,
+      "total_days": 131.0,
+      "total_qaly": 0.3587
      },
      {
       "added_intervention": "statin_5mg",
       "added_name": "Statin",
-      "interaction_penalty_days": -22.9,
-      "interaction_penalty_qaly": -0.0627,
-      "marginal_cost_per_qaly": 3065.0,
-      "marginal_cost_value": 1386.02,
-      "marginal_days": 165.2,
-      "marginal_interaction_qaly": -0.0627,
-      "marginal_qaly": 0.4522,
+      "interaction_penalty_days": -21.8,
+      "interaction_penalty_qaly": -0.0596,
+      "marginal_cost_per_qaly": 4819.0,
+      "marginal_cost_value": 1886.64,
+      "marginal_days": 143.0,
+      "marginal_interaction_qaly": -0.0596,
+      "marginal_qaly": 0.3915,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly",
-       "strength_maintenance",
        "metformin_500mg",
        "statin_5mg"
       ],
       "step": 5,
       "total_annual_cost": 168.0,
-      "total_cost_value": 1922.43,
-      "total_days": 249.4,
-      "total_qaly": 0.6829
+      "total_cost_value": 2626.06,
+      "total_days": 274.0,
+      "total_qaly": 0.7502
      },
      {
       "added_intervention": "apap_nightly",
       "added_name": "APAP nightly",
-      "interaction_penalty_days": -24.1,
-      "interaction_penalty_qaly": -0.0658,
-      "marginal_cost_per_qaly": 78442.0,
-      "marginal_cost_value": 4372.37,
-      "marginal_days": 20.4,
-      "marginal_interaction_qaly": -0.0031,
-      "marginal_qaly": 0.0557,
+      "interaction_penalty_days": -23.4,
+      "interaction_penalty_qaly": -0.064,
+      "marginal_cost_per_qaly": 78471.0,
+      "marginal_cost_value": 6067.65,
+      "marginal_days": 28.2,
+      "marginal_interaction_qaly": -0.0043,
+      "marginal_qaly": 0.0773,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly",
-       "strength_maintenance",
        "metformin_500mg",
        "statin_5mg",
        "apap_nightly"
       ],
       "step": 6,
       "total_annual_cost": 568.0,
-      "total_cost_value": 6294.8,
-      "total_days": 269.8,
-      "total_qaly": 0.7387
-     },
-     {
-      "added_intervention": "semaglutide",
-      "added_name": "GLP-1 RA",
-      "interaction_penalty_days": -95.5,
-      "interaction_penalty_qaly": -0.2615,
-      "marginal_cost_per_qaly": 120024.0,
-      "marginal_cost_value": 71114.74,
-      "marginal_days": 216.4,
-      "marginal_interaction_qaly": -0.1957,
-      "marginal_qaly": 0.5925,
-      "selected_interventions": [
-       "hiit_2x_week",
-       "head_elevation_nightly",
-       "strength_maintenance",
-       "metformin_500mg",
-       "statin_5mg",
-       "apap_nightly",
-       "semaglutide"
-      ],
-      "step": 7,
-      "total_annual_cost": 6568.0,
-      "total_cost_value": 77409.54,
-      "total_days": 486.2,
-      "total_qaly": 1.3312
+      "total_cost_value": 8693.71,
+      "total_days": 302.3,
+      "total_qaly": 0.8276
      },
      {
       "added_intervention": "nasacort_nightly",
       "added_name": "Nasacort nightly",
-      "interaction_penalty_days": -99.2,
-      "interaction_penalty_qaly": -0.2717,
-      "marginal_cost_per_qaly": 152808.0,
-      "marginal_cost_value": 1311.71,
-      "marginal_days": 3.1,
-      "marginal_interaction_qaly": -0.0102,
-      "marginal_qaly": 0.0086,
+      "interaction_penalty_days": -28.5,
+      "interaction_penalty_qaly": -0.0781,
+      "marginal_cost_per_qaly": 152866.0,
+      "marginal_cost_value": 1820.3,
+      "marginal_days": 4.3,
+      "marginal_interaction_qaly": -0.0141,
+      "marginal_qaly": 0.0119,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly",
-       "strength_maintenance",
        "metformin_500mg",
        "statin_5mg",
        "apap_nightly",
-       "semaglutide",
        "nasacort_nightly"
+      ],
+      "step": 7,
+      "total_annual_cost": 688.0,
+      "total_cost_value": 10514.01,
+      "total_days": 306.6,
+      "total_qaly": 0.8395
+     },
+     {
+      "added_intervention": "semaglutide",
+      "added_name": "GLP-1 RA",
+      "interaction_penalty_days": -95.4,
+      "interaction_penalty_qaly": -0.2611,
+      "marginal_cost_per_qaly": 177048.0,
+      "marginal_cost_value": 96294.02,
+      "marginal_days": 198.7,
+      "marginal_interaction_qaly": -0.183,
+      "marginal_qaly": 0.5439,
+      "selected_interventions": [
+       "strength_maintenance",
+       "hiit_2x_week",
+       "head_elevation_nightly",
+       "metformin_500mg",
+       "statin_5mg",
+       "apap_nightly",
+       "nasacort_nightly",
+       "semaglutide"
       ],
       "step": 8,
       "total_annual_cost": 6688.0,
-      "total_cost_value": 78721.25,
-      "total_days": 489.3,
-      "total_qaly": 1.3398
+      "total_cost_value": 106808.03,
+      "total_days": 505.3,
+      "total_qaly": 1.3834
      },
      {
       "added_intervention": "nasal_strips_nightly",
       "added_name": "Nasal strips nightly",
-      "interaction_penalty_days": -102.6,
-      "interaction_penalty_qaly": -0.281,
-      "marginal_cost_per_qaly": 492742.0,
-      "marginal_cost_value": 1967.57,
-      "marginal_days": 1.5,
-      "marginal_interaction_qaly": -0.0093,
-      "marginal_qaly": 0.004,
+      "interaction_penalty_days": -100.1,
+      "interaction_penalty_qaly": -0.274,
+      "marginal_cost_per_qaly": 492929.0,
+      "marginal_cost_value": 2730.44,
+      "marginal_days": 2.0,
+      "marginal_interaction_qaly": -0.0129,
+      "marginal_qaly": 0.0055,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly",
-       "strength_maintenance",
        "metformin_500mg",
        "statin_5mg",
        "apap_nightly",
-       "semaglutide",
        "nasacort_nightly",
+       "semaglutide",
        "nasal_strips_nightly"
       ],
       "step": 9,
       "total_annual_cost": 6868.0,
-      "total_cost_value": 80688.82,
-      "total_days": 490.8,
-      "total_qaly": 1.3437
+      "total_cost_value": 109538.47,
+      "total_days": 507.3,
+      "total_qaly": 1.3889
      },
      {
       "added_intervention": "humidifier_nightly",
       "added_name": "Humidifier nightly",
-      "interaction_penalty_days": -103.0,
-      "interaction_penalty_qaly": -0.2821,
-      "marginal_cost_per_qaly": 4426563.0,
-      "marginal_cost_value": 874.47,
+      "interaction_penalty_days": -100.6,
+      "interaction_penalty_qaly": -0.2755,
+      "marginal_cost_per_qaly": 4428246.0,
+      "marginal_cost_value": 1213.53,
       "marginal_days": 0.1,
-      "marginal_interaction_qaly": -0.0011,
-      "marginal_qaly": 0.0002,
+      "marginal_interaction_qaly": -0.0016,
+      "marginal_qaly": 0.0003,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly",
-       "strength_maintenance",
        "metformin_500mg",
        "statin_5mg",
        "apap_nightly",
-       "semaglutide",
        "nasacort_nightly",
+       "semaglutide",
        "nasal_strips_nightly",
        "humidifier_nightly"
       ],
       "step": 10,
       "total_annual_cost": 6948.0,
-      "total_cost_value": 81563.3,
-      "total_days": 490.9,
-      "total_qaly": 1.3439
+      "total_cost_value": 110752.0,
+      "total_days": 507.4,
+      "total_qaly": 1.3892
      }
     ],
     "items": [
@@ -3347,29 +3468,75 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 4.7,
+      "days": 39.0,
       "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
+      "exclusive_group": "strength_mode",
       "harm_qaly": 0.0,
-      "id": "hiit_2x_week",
+      "id": "strength_maintenance",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "HIIT 2x/week",
+      "mort_qaly": 0.1047,
+      "name": "Strength maintenance",
       "net_days_ci": [
-       3.5,
-       5.6
+       2.6,
+       87.2
       ],
       "net_qaly_ci": [
-       0.0096,
-       0.0154
+       0.007,
+       0.2387
       ],
-      "notes": "Structured interval training twice weekly, assumed to replace easier cardio. Modeled as a somewhat larger CRF stimulus with diminishing marginal return.",
+      "notes": "Structured resistance training intended to preserve strength. Its gain in quality of life is kept small, because it depends heavily on the training already in your routine. Its effect on mortality comes from cohort studies of any resistance training against none, cut for confounding.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0129,
+      "qol_qaly": 0.002,
+      "rankability_reason": null,
+      "selected_in_frontier": true,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/35599175/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.1067
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 16.2,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "hiit_2x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0299,
+      "name": "HIIT 2x/week",
+      "net_days_ci": [
+       -26.3,
+       67.6
+      ],
+      "net_qaly_ci": [
+       -0.0721,
+       0.1851
+      ],
+      "notes": "Structured interval training twice weekly, assumed to replace easier cardio. The second session adds less quality of life than the first. The gain in fitness counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.7,
+      "p_harm": 0.3,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0146,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
@@ -3381,7 +3548,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/40976973/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0129
+      "total_qaly": 0.0445
      },
      {
       "access": {
@@ -3395,29 +3562,29 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 3.9,
+      "days": 15.6,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
       "id": "hiit_3x_week",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
+      "mort_qaly": 0.0308,
       "name": "HIIT 3x/week",
       "net_days_ci": [
-       2.6,
-       4.7
+       -31.6,
+       70.8
       ],
       "net_qaly_ci": [
-       0.007,
-       0.0129
+       -0.0866,
+       0.1939
       ],
-      "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
+      "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners. It raises fitness no more than two sessions do, so it has the same observed mortality ratio, with more uncertainty around it.",
+      "p_benefit": 0.68,
+      "p_harm": 0.33,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0105,
+      "qol_qaly": 0.0119,
       "rankability_reason": null,
       "selected_in_frontier": false,
       "sleep_mortality_hr_multiplier": 1.0,
@@ -3429,7 +3596,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/40976973/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0105
+      "total_qaly": 0.0426
      },
      {
       "access": {
@@ -3443,76 +3610,29 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 3.4,
-      "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
-      "harm_qaly": 0.0,
-      "id": "tempo_run_1x_week",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "Tempo run 1x/week",
-      "net_days_ci": [
-       2.4,
-       4.0
-      ],
-      "net_qaly_ci": [
-       0.0066,
-       0.0109
-      ],
-      "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. Modeled as intermediate between easy cardio and HIIT for CRF benefit.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0093,
-      "rankability_reason": null,
-      "selected_in_frontier": false,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0093
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 2.9,
+      "days": 9.1,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
       "id": "hiit_1x_week",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
+      "mort_qaly": 0.0159,
       "name": "HIIT 1x/week",
       "net_days_ci": [
-       2.1,
-       3.5
+       -24.3,
+       46.9
       ],
       "net_qaly_ci": [
-       0.0058,
-       0.0095
+       -0.0665,
+       0.1284
       ],
-      "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. Modeled through modest CRF/VO2max utility, not a direct mortality claim.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
+      "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. It raises fitness (VO2max) more than easy work does. That gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.68,
+      "p_harm": 0.33,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0079,
+      "qol_qaly": 0.0089,
       "rankability_reason": null,
       "selected_in_frontier": false,
       "sleep_mortality_hr_multiplier": 1.0,
@@ -3523,7 +3643,54 @@
        "https://pubmed.ncbi.nlm.nih.gov/38599681/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0079
+      "total_qaly": 0.0248
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 7.2,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "tempo_run_1x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0094,
+      "name": "Tempo run 1x/week",
+      "net_days_ci": [
+       -24.8,
+       41.7
+      ],
+      "net_qaly_ci": [
+       -0.068,
+       0.1142
+      ],
+      "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. It raises fitness more than easy cardio and less than an interval session does. The gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.68,
+      "p_harm": 0.33,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0104,
+      "rankability_reason": null,
+      "selected_in_frontier": false,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0198
      },
      {
       "access": {
@@ -3540,7 +3707,7 @@
       ],
       "category": "sleep_current",
       "cost_per_qaly": null,
-      "days": 2.5,
+      "days": 3.5,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -3549,12 +3716,12 @@
       "mort_qaly": 0.0,
       "name": "Head elevation nightly",
       "net_days_ci": [
-       2.5,
-       2.6
+       3.5,
+       3.5
       ],
       "net_qaly_ci": [
-       0.0069,
-       0.007
+       0.0095,
+       0.0097
       ],
       "notes": "Behavioral airway aid. Most plausible in positional or upper-airway-predominant sleep-disordered breathing.",
       "p_benefit": 1.0,
@@ -3562,17 +3729,17 @@
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0002,
+      "qol_qaly": 0.0003,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0067,
+      "sleep_qol_qaly": 0.0093,
       "sources": [
        "https://pubmed.ncbi.nlm.nih.gov/39347559/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0069
+      "total_qaly": 0.0096
      },
      {
       "access": {
@@ -3586,7 +3753,7 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 2.1,
+      "days": 2.3,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
@@ -3595,76 +3762,28 @@
       "mort_qaly": 0.0,
       "name": "Zone 2 cardio 2x/week",
       "net_days_ci": [
-       1.7,
-       2.4
+       1.9,
+       2.7
       ],
       "net_qaly_ci": [
-       0.0046,
-       0.0066
+       0.0051,
+       0.0074
       ],
-      "notes": "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace unstructured easier running. Modeled as a small CRF and recovery-positive intervention.",
+      "notes": "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace the same amount of unstructured easy running. Neither the amount nor the effort changes much, so it counts no effect on mortality, only a small gain in quality of life.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0057,
+      "qol_qaly": 0.0064,
       "rankability_reason": null,
       "selected_in_frontier": false,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
+      "sources": [],
       "total_cost": 0.0,
-      "total_qaly": 0.0057
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 0.6,
-      "display_category": "exercise",
-      "exclusive_group": "strength_mode",
-      "harm_qaly": 0.0,
-      "id": "strength_maintenance",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "Strength maintenance",
-      "net_days_ci": [
-       0.5,
-       0.8
-      ],
-      "net_qaly_ci": [
-       0.0013,
-       0.0021
-      ],
-      "notes": "Structured resistance training intended to preserve strength. Modeled conservatively because its marginal value depends heavily on the training already in your routine.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0018,
-      "rankability_reason": null,
-      "selected_in_frontier": true,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0018
+      "total_qaly": 0.0064
      },
      {
       "access": {
@@ -3679,22 +3798,22 @@
        "cardiometabolic_support"
       ],
       "category": "rx_candidate",
-      "cost_per_qaly": 2565.0,
-      "days": 76.4,
+      "cost_per_qaly": 3719.0,
+      "days": 72.6,
       "display_category": "rx",
       "exclusive_group": null,
       "harm_qaly": 0.0,
       "id": "metformin_500mg",
       "interaction_tags": [],
-      "mort_qaly": 0.2091,
+      "mort_qaly": 0.1988,
       "name": "Metformin",
       "net_days_ci": [
-       -87.3,
-       216.9
+       -85.4,
+       208.3
       ],
       "net_qaly_ci": [
-       -0.2391,
-       0.5938
+       -0.2339,
+       0.5702
       ],
       "notes": "Bannister 2014: diabetics on metformin outlived controls. TAME pending.",
       "p_benefit": 0.68,
@@ -3709,8 +3828,8 @@
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
       "sources": [],
-      "total_cost": 536.41,
-      "total_qaly": 0.2091
+      "total_cost": 739.42,
+      "total_qaly": 0.1988
      },
      {
       "access": {
@@ -3725,38 +3844,40 @@
        "cardiometabolic_support"
       ],
       "category": "rx_candidate",
-      "cost_per_qaly": 2703.0,
-      "days": 187.3,
+      "cost_per_qaly": 4136.0,
+      "days": 166.6,
       "display_category": "rx",
       "exclusive_group": null,
       "harm_qaly": 0.0,
       "id": "statin_5mg",
       "interaction_tags": [],
-      "mort_qaly": 0.5347,
+      "mort_qaly": 0.4774,
       "name": "Statin",
       "net_days_ci": [
-       -4.1,
-       400.4
+       81.7,
+       233.2
       ],
       "net_qaly_ci": [
-       -0.0113,
-       1.0962
+       0.2236,
+       0.6386
       ],
-      "notes": "CTT meta: 21% CVD reduction per mmol/L LDL.",
-      "p_benefit": 0.88,
-      "p_harm": 0.12,
+      "notes": "For people without vascular disease. Its rate ratio for death is that of 28 pooled trials, 0.91 (0.88 to 0.93) for each 1 mmol/L less LDL. Each had at least 1,000 people and was planned for two years or more. The pool also holds heart patients, and people with heart failure or on dialysis. An older pool found the same ratio in people without vascular disease alone, 0.91 (0.85 to 0.97). The reductions tended to be smaller at higher ages, less clearly so without the trials in heart failure and dialysis. 5 mg takes off about 1.29 mmol/L from a level of 3.3 (39.1%), which makes 0.89.",
+      "p_benefit": 1.0,
+      "p_harm": 0.0,
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": -0.0219,
+      "qol_qaly": -0.0212,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
-      "sources": [],
-      "total_cost": 1386.02,
-      "total_qaly": 0.5128
+      "sources": [
+       "https://pmc.ncbi.nlm.nih.gov/articles/PMC6429627/"
+      ],
+      "total_cost": 1886.64,
+      "total_qaly": 0.4562
      },
      {
       "access": {
@@ -3773,8 +3894,8 @@
        "sleep_quality_support"
       ],
       "category": "sleep_current",
-      "cost_per_qaly": 69927.0,
-      "days": 6.9,
+      "cost_per_qaly": 69954.0,
+      "days": 9.5,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -3783,32 +3904,32 @@
       "mort_qaly": 0.0,
       "name": "Nasacort nightly",
       "net_days_ci": [
-       6.7,
-       6.9
+       9.3,
+       9.6
       ],
       "net_qaly_ci": [
-       0.0183,
-       0.019
+       0.0254,
+       0.0264
       ],
-      "notes": "Best-supported for congestion-mediated sleep disturbance and as an adjunct in nasal-obstruction OSA phenotypes. Main benefit is upper-airway, not general prevention.",
+      "notes": "Best-supported for congestion-mediated sleep disturbance and as an adjunct in nasal-obstruction OSA phenotypes. Main benefit is upper-airway, not general prevention. The treatment trials enrolled people with rhinitis: the effect transports only to congestion-driven snoring or OSA.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0013,
+      "qol_qaly": 0.0018,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0175,
+      "sleep_qol_qaly": 0.0242,
       "sources": [
        "https://pubmed.ncbi.nlm.nih.gov/9042068/",
        "https://pubmed.ncbi.nlm.nih.gov/30154874/",
        "https://pubmed.ncbi.nlm.nih.gov/15124166/"
       ],
-      "total_cost": 1311.71,
-      "total_qaly": 0.0188
+      "total_cost": 1820.3,
+      "total_qaly": 0.026
      },
      {
       "access": {
@@ -3826,8 +3947,8 @@
        "sleep_daytime_support"
       ],
       "category": "sleep_candidate",
-      "cost_per_qaly": 74285.0,
-      "days": 21.5,
+      "cost_per_qaly": 74313.0,
+      "days": 29.8,
       "display_category": "sleep",
       "exclusive_group": "osa_primary_therapy",
       "harm_qaly": 0.0,
@@ -3836,12 +3957,12 @@
       "mort_qaly": 0.0,
       "name": "APAP nightly",
       "net_days_ci": [
-       21.3,
-       21.6
+       29.6,
+       30.0
       ],
       "net_qaly_ci": [
-       0.0584,
-       0.0592
+       0.081,
+       0.0821
       ],
       "notes": "Modeled as the strongest pre-diagnosis airway intervention candidate. No direct mortality term; benefit comes through sleep-burden and sleep-mortality relief.",
       "p_benefit": 1.0,
@@ -3849,18 +3970,18 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0015,
+      "qol_qaly": 0.0021,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0574,
+      "sleep_qol_qaly": 0.0796,
       "sources": [
        "https://aasm.org/wp-content/uploads/2019/11/Treatment-OSA-with-PAP-Patient-Guide.pdf",
        "https://pubmed.ncbi.nlm.nih.gov/30736887/"
       ],
-      "total_cost": 4372.37,
-      "total_qaly": 0.0589
+      "total_cost": 6067.65,
+      "total_qaly": 0.0817
      },
      {
       "access": {
@@ -3875,22 +3996,22 @@
        "cardiometabolic_support"
       ],
       "category": "rx_candidate",
-      "cost_per_qaly": 91223.0,
-      "days": 284.7,
+      "cost_per_qaly": 128631.0,
+      "days": 273.4,
       "display_category": "rx",
       "exclusive_group": null,
-      "harm_qaly": -0.049,
+      "harm_qaly": -0.0443,
       "id": "semaglutide",
       "interaction_tags": [],
-      "mort_qaly": 0.7991,
+      "mort_qaly": 0.753,
       "name": "GLP-1 RA",
       "net_days_ci": [
-       25.2,
-       572.1
+       32.9,
+       550.1
       ],
       "net_qaly_ci": [
-       0.0689,
-       1.5663
+       0.09,
+       1.5061
       ],
       "notes": "SELECT trial: HR 0.80 MACE in overweight/obesity with established CVD. Strong transport shrinkage applied for lean, low-risk profiles plus GI/gallbladder harms.",
       "p_benefit": 0.97,
@@ -3898,15 +4019,15 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0295,
+      "qol_qaly": 0.0399,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
       "sources": [],
-      "total_cost": 71114.74,
-      "total_qaly": 0.7796
+      "total_cost": 96294.02,
+      "total_qaly": 0.7486
      },
      {
       "access": {
@@ -3924,8 +4045,8 @@
        "sleep_daytime_support"
       ],
       "category": "sleep_candidate",
-      "cost_per_qaly": 139848.0,
-      "days": 14.3,
+      "cost_per_qaly": 139902.0,
+      "days": 19.8,
       "display_category": "sleep",
       "exclusive_group": "osa_primary_therapy",
       "harm_qaly": 0.0,
@@ -3934,12 +4055,12 @@
       "mort_qaly": 0.0,
       "name": "Custom oral appliance",
       "net_days_ci": [
-       14.2,
-       14.4
+       19.7,
+       19.9
       ],
       "net_qaly_ci": [
-       0.0388,
-       0.0394
+       0.0538,
+       0.0546
       ],
       "notes": "Custom mandibular advancement device, annualized over replacement and follow-up. Typically less effective than PAP but often easier to tolerate.",
       "p_benefit": 1.0,
@@ -3947,18 +4068,18 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0013,
+      "qol_qaly": 0.0018,
       "rankability_reason": null,
       "selected_in_frontier": false,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0378,
+      "sleep_qol_qaly": 0.0524,
       "sources": [
        "https://aasm.org/aasm-and-aadsm-issue-new-joint-clinical-practice-guideline-for-oral-appliance-therapy/",
        "https://pubmed.ncbi.nlm.nih.gov/26094920/"
       ],
-      "total_cost": 5465.46,
-      "total_qaly": 0.0391
+      "total_cost": 7584.56,
+      "total_qaly": 0.0542
      },
      {
       "access": {
@@ -3974,8 +4095,8 @@
        "sleep_quality_support"
       ],
       "category": "sleep_current",
-      "cost_per_qaly": 147823.0,
-      "days": 4.9,
+      "cost_per_qaly": 147879.0,
+      "days": 6.7,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -3984,12 +4105,12 @@
       "mort_qaly": 0.0,
       "name": "Nasal strips nightly",
       "net_days_ci": [
-       4.8,
-       4.9
+       6.7,
+       6.8
       ],
       "net_qaly_ci": [
-       0.0132,
-       0.0134
+       0.0183,
+       0.0187
       ],
       "notes": "Primarily a subjective nasal-congestion and snoring aid. Helps when the problem is upper-airway narrowing, but usually not a large standalone OSA treatment.",
       "p_benefit": 1.0,
@@ -3997,17 +4118,17 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0007,
+      "qol_qaly": 0.0009,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0126,
+      "sleep_qol_qaly": 0.0175,
       "sources": [
        "https://pubmed.ncbi.nlm.nih.gov/30154874/"
       ],
-      "total_cost": 1967.57,
-      "total_qaly": 0.0133
+      "total_cost": 2730.44,
+      "total_qaly": 0.0185
      },
      {
       "access": {
@@ -4024,8 +4145,8 @@
        "sleep_quality_support"
       ],
       "category": "sleep_candidate",
-      "cost_per_qaly": 663984.0,
-      "days": 0.5,
+      "cost_per_qaly": 664237.0,
+      "days": 0.7,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -4034,12 +4155,12 @@
       "mort_qaly": 0.0,
       "name": "Humidifier nightly",
       "net_days_ci": [
-       0.5,
-       0.5
+       0.7,
+       0.7
       ],
       "net_qaly_ci": [
-       0.0013,
-       0.0014
+       0.0018,
+       0.0019
       ],
       "notes": "Modeled as a small dryness / nasal-comfort intervention, not a meaningful standalone OSA treatment. Best case is low ambient humidity or waking with dry irritated nasal passages.",
       "p_benefit": 1.0,
@@ -4047,19 +4168,19 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0001,
+      "qol_qaly": 0.0002,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0012,
+      "sleep_qol_qaly": 0.0017,
       "sources": [
        "https://www.aaaai.org/tools-for-the-public/conditions-library/allergies/humidifiers-and-indoor-allergies",
        "https://www.epa.gov/mold/mold-course-chapter-2",
        "https://pubmed.ncbi.nlm.nih.gov/3348500/"
       ],
-      "total_cost": 874.47,
-      "total_qaly": 0.0013
+      "total_cost": 1213.53,
+      "total_qaly": 0.0018
      }
     ],
     "meta": {
@@ -4078,6 +4199,7 @@
      },
      "qaly_discount_rate": 0.03,
      "rankable_count": 15,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke.",
      "selection_mode": "ordered_by_marginal_cost_per_qaly"
     },
     "public_policy": {
@@ -5357,7 +5479,7 @@
           },
           "annual_cost": 0.0,
           "cost_per_qaly": null,
-          "days": 0.8,
+          "days": 0.9,
           "id": "head_elevation_nightly",
           "name": "Head elevation nightly",
           "p_benefit": 1.0,
@@ -5372,7 +5494,7 @@
           },
           "annual_cost": 180.0,
           "cost_per_qaly": 310762.0,
-          "days": 1.5,
+          "days": 1.8,
           "id": "nasal_strips_nightly",
           "name": "Nasal strips nightly",
           "p_benefit": 1.0,
@@ -5387,7 +5509,7 @@
           },
           "annual_cost": 120.0,
           "cost_per_qaly": 136540.0,
-          "days": 2.3,
+          "days": 2.7,
           "id": "nasacort_nightly",
           "name": "Nasacort nightly",
           "p_benefit": 1.0,
@@ -5412,17 +5534,17 @@
         "id": "combined_airway_support",
         "label": "Combine elevation, strips, Nasacort, and humidifier",
         "marginal_annual_cost": 380,
-        "marginal_cost_per_qaly": 275800,
-        "marginal_cost_value": 2758,
-        "marginal_days": 3.7,
-        "marginal_qaly": 0.01,
+        "marginal_cost_per_qaly": 275983,
+        "marginal_cost_value": 3229,
+        "marginal_days": 4.3,
+        "marginal_qaly": 0.0117,
         "stack": {
-         "adjusted_days": 3.6,
-         "adjusted_qaly": 0.01,
-         "base_days": 4.8,
-         "base_qaly": 0.0131,
-         "interaction_penalty_days": -1.2,
-         "interaction_penalty_qaly": -0.0032,
+         "adjusted_days": 4.3,
+         "adjusted_qaly": 0.0117,
+         "base_days": 5.6,
+         "base_qaly": 0.0154,
+         "interaction_penalty_days": -1.4,
+         "interaction_penalty_qaly": -0.0037,
          "item_ids": [
           "head_elevation_nightly",
           "nasal_strips_nightly",
@@ -5430,7 +5552,7 @@
           "humidifier_nightly"
          ],
          "total_annual_cost": 380,
-         "total_cost_value": 2758
+         "total_cost_value": 3229
         }
        },
        {
@@ -5461,7 +5583,7 @@
           },
           "annual_cost": 120.0,
           "cost_per_qaly": 136540.0,
-          "days": 2.3,
+          "days": 2.7,
           "id": "nasacort_nightly",
           "name": "Nasacort nightly",
           "p_benefit": 1.0,
@@ -5471,22 +5593,22 @@
         "id": "nasacort_nightly",
         "label": "Use Nasacort",
         "marginal_annual_cost": 120,
-        "marginal_cost_per_qaly": 136094,
-        "marginal_cost_value": 871,
-        "marginal_days": 2.3,
-        "marginal_qaly": 0.0064,
+        "marginal_cost_per_qaly": 136000,
+        "marginal_cost_value": 1020,
+        "marginal_days": 2.7,
+        "marginal_qaly": 0.0075,
         "stack": {
-         "adjusted_days": 2.3,
-         "adjusted_qaly": 0.0064,
-         "base_days": 2.3,
-         "base_qaly": 0.0064,
+         "adjusted_days": 2.7,
+         "adjusted_qaly": 0.0075,
+         "base_days": 2.7,
+         "base_qaly": 0.0075,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "nasacort_nightly"
          ],
          "total_annual_cost": 120,
-         "total_cost_value": 871
+         "total_cost_value": 1020
         }
        },
        {
@@ -5517,7 +5639,7 @@
           },
           "annual_cost": 180.0,
           "cost_per_qaly": 310762.0,
-          "days": 1.5,
+          "days": 1.8,
           "id": "nasal_strips_nightly",
           "name": "Nasal strips nightly",
           "p_benefit": 1.0,
@@ -5527,22 +5649,22 @@
         "id": "nasal_strips_nightly",
         "label": "Use nasal strips",
         "marginal_annual_cost": 180,
-        "marginal_cost_per_qaly": 310952,
-        "marginal_cost_value": 1306,
-        "marginal_days": 1.5,
-        "marginal_qaly": 0.0042,
+        "marginal_cost_per_qaly": 312041,
+        "marginal_cost_value": 1529,
+        "marginal_days": 1.8,
+        "marginal_qaly": 0.0049,
         "stack": {
-         "adjusted_days": 1.5,
-         "adjusted_qaly": 0.0042,
-         "base_days": 1.5,
-         "base_qaly": 0.0042,
+         "adjusted_days": 1.8,
+         "adjusted_qaly": 0.0049,
+         "base_days": 1.8,
+         "base_qaly": 0.0049,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "nasal_strips_nightly"
          ],
          "total_annual_cost": 180,
-         "total_cost_value": 1306
+         "total_cost_value": 1529
         }
        },
        {
@@ -5573,7 +5695,7 @@
           },
           "annual_cost": 0.0,
           "cost_per_qaly": null,
-          "days": 0.8,
+          "days": 0.9,
           "id": "head_elevation_nightly",
           "name": "Head elevation nightly",
           "p_benefit": 1.0,
@@ -5585,13 +5707,13 @@
         "marginal_annual_cost": 0,
         "marginal_cost_per_qaly": 0,
         "marginal_cost_value": 0,
-        "marginal_days": 0.8,
-        "marginal_qaly": 0.0021,
+        "marginal_days": 0.9,
+        "marginal_qaly": 0.0025,
         "stack": {
-         "adjusted_days": 0.8,
-         "adjusted_qaly": 0.0021,
-         "base_days": 0.8,
-         "base_qaly": 0.0021,
+         "adjusted_days": 0.9,
+         "adjusted_qaly": 0.0025,
+         "base_days": 0.9,
+         "base_qaly": 0.0025,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
@@ -5639,8 +5761,8 @@
         "id": "humidifier_nightly",
         "label": "Use humidifier",
         "marginal_annual_cost": 80,
-        "marginal_cost_per_qaly": 1162000,
-        "marginal_cost_value": 581,
+        "marginal_cost_per_qaly": 1360000,
+        "marginal_cost_value": 680,
         "marginal_days": 0.2,
         "marginal_qaly": 0.0005,
         "stack": {
@@ -5654,7 +5776,7 @@
           "humidifier_nightly"
          ],
          "total_annual_cost": 80,
-         "total_cost_value": 581
+         "total_cost_value": 680
         }
        },
        {
@@ -5735,7 +5857,7 @@
           },
           "annual_cost": 400.0,
           "cost_per_qaly": 161508.0,
-          "days": 6.6,
+          "days": 7.7,
           "id": "apap_nightly",
           "name": "APAP nightly",
           "p_benefit": 1.0,
@@ -5745,22 +5867,22 @@
         "id": "apap_nightly",
         "label": "Start APAP",
         "marginal_annual_cost": 400,
-        "marginal_cost_per_qaly": 161278,
-        "marginal_cost_value": 2903,
-        "marginal_days": 6.6,
-        "marginal_qaly": 0.018,
+        "marginal_cost_per_qaly": 161857,
+        "marginal_cost_value": 3399,
+        "marginal_days": 7.7,
+        "marginal_qaly": 0.021,
         "stack": {
-         "adjusted_days": 6.6,
-         "adjusted_qaly": 0.018,
-         "base_days": 6.6,
-         "base_qaly": 0.018,
+         "adjusted_days": 7.7,
+         "adjusted_qaly": 0.021,
+         "base_days": 7.7,
+         "base_qaly": 0.021,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "apap_nightly"
          ],
          "total_annual_cost": 400,
-         "total_cost_value": 2903
+         "total_cost_value": 3399
         }
        },
        {
@@ -5791,7 +5913,7 @@
           },
           "annual_cost": 500.0,
           "cost_per_qaly": 301563.0,
-          "days": 4.4,
+          "days": 5.1,
           "id": "oral_appliance_custom",
           "name": "Custom oral appliance",
           "p_benefit": 1.0,
@@ -5801,22 +5923,22 @@
         "id": "oral_appliance_custom",
         "label": "Start custom oral appliance",
         "marginal_annual_cost": 500,
-        "marginal_cost_per_qaly": 302333,
-        "marginal_cost_value": 3628,
-        "marginal_days": 4.4,
-        "marginal_qaly": 0.012,
+        "marginal_cost_per_qaly": 301277,
+        "marginal_cost_value": 4248,
+        "marginal_days": 5.2,
+        "marginal_qaly": 0.0141,
         "stack": {
-         "adjusted_days": 4.4,
-         "adjusted_qaly": 0.012,
-         "base_days": 4.4,
-         "base_qaly": 0.012,
+         "adjusted_days": 5.1,
+         "adjusted_qaly": 0.0141,
+         "base_days": 5.1,
+         "base_qaly": 0.0141,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "oral_appliance_custom"
          ],
          "total_annual_cost": 500,
-         "total_cost_value": 3628
+         "total_cost_value": 4248
         }
        },
        {
@@ -5853,23 +5975,43 @@
     ],
     "frontier": [
      {
+      "added_intervention": "strength_maintenance",
+      "added_name": "Strength maintenance",
+      "interaction_penalty_days": 0.0,
+      "interaction_penalty_qaly": 0.0,
+      "marginal_cost_per_qaly": 0.0,
+      "marginal_cost_value": 0.0,
+      "marginal_days": 16.7,
+      "marginal_interaction_qaly": 0.0,
+      "marginal_qaly": 0.0458,
+      "selected_interventions": [
+       "strength_maintenance"
+      ],
+      "step": 1,
+      "total_annual_cost": 0.0,
+      "total_cost_value": 0.0,
+      "total_days": 16.7,
+      "total_qaly": 0.0458
+     },
+     {
       "added_intervention": "hiit_2x_week",
       "added_name": "HIIT 2x/week",
       "interaction_penalty_days": 0.0,
       "interaction_penalty_qaly": 0.0,
       "marginal_cost_per_qaly": 0.0,
       "marginal_cost_value": 0.0,
-      "marginal_days": 3.8,
+      "marginal_days": 9.7,
       "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0104,
+      "marginal_qaly": 0.0265,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week"
       ],
-      "step": 1,
+      "step": 2,
       "total_annual_cost": 0.0,
       "total_cost_value": 0.0,
-      "total_days": 3.8,
-      "total_qaly": 0.0104
+      "total_days": 26.4,
+      "total_qaly": 0.0723
      },
      {
       "added_intervention": "head_elevation_nightly",
@@ -5878,123 +6020,103 @@
       "interaction_penalty_qaly": 0.0,
       "marginal_cost_per_qaly": 0.0,
       "marginal_cost_value": 0.0,
-      "marginal_days": 0.8,
+      "marginal_days": 0.9,
       "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0021,
+      "marginal_qaly": 0.0025,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly"
-      ],
-      "step": 2,
-      "total_annual_cost": 0.0,
-      "total_cost_value": 0.0,
-      "total_days": 4.6,
-      "total_qaly": 0.0125
-     },
-     {
-      "added_intervention": "strength_maintenance",
-      "added_name": "Strength maintenance",
-      "interaction_penalty_days": 0.0,
-      "interaction_penalty_qaly": 0.0,
-      "marginal_cost_per_qaly": 0.0,
-      "marginal_cost_value": 0.0,
-      "marginal_days": 0.5,
-      "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0014,
-      "selected_interventions": [
-       "hiit_2x_week",
-       "head_elevation_nightly",
-       "strength_maintenance"
       ],
       "step": 3,
       "total_annual_cost": 0.0,
       "total_cost_value": 0.0,
-      "total_days": 5.1,
-      "total_qaly": 0.0139
+      "total_days": 27.3,
+      "total_qaly": 0.0748
      },
      {
       "added_intervention": "nasacort_nightly",
       "added_name": "Nasacort nightly",
-      "interaction_penalty_days": -0.3,
-      "interaction_penalty_qaly": -0.0009,
+      "interaction_penalty_days": -0.4,
+      "interaction_penalty_qaly": -0.0011,
       "marginal_cost_per_qaly": 160399.0,
-      "marginal_cost_value": 870.82,
-      "marginal_days": 2.0,
-      "marginal_interaction_qaly": -0.0009,
-      "marginal_qaly": 0.0054,
+      "marginal_cost_value": 1019.58,
+      "marginal_days": 2.3,
+      "marginal_interaction_qaly": -0.0011,
+      "marginal_qaly": 0.0064,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly",
-       "strength_maintenance",
        "nasacort_nightly"
       ],
       "step": 4,
       "total_annual_cost": 120.0,
-      "total_cost_value": 870.82,
-      "total_days": 7.1,
-      "total_qaly": 0.0193
+      "total_cost_value": 1019.58,
+      "total_days": 29.6,
+      "total_qaly": 0.0812
      },
      {
       "added_intervention": "apap_nightly",
       "added_name": "APAP nightly",
-      "interaction_penalty_days": -1.6,
-      "interaction_penalty_qaly": -0.0043,
+      "interaction_penalty_days": -1.9,
+      "interaction_penalty_qaly": -0.0051,
       "marginal_cost_per_qaly": 199150.0,
-      "marginal_cost_value": 2902.75,
-      "marginal_days": 5.3,
-      "marginal_interaction_qaly": -0.0034,
-      "marginal_qaly": 0.0146,
+      "marginal_cost_value": 3398.59,
+      "marginal_days": 6.2,
+      "marginal_interaction_qaly": -0.004,
+      "marginal_qaly": 0.0171,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly",
-       "strength_maintenance",
        "nasacort_nightly",
        "apap_nightly"
       ],
       "step": 5,
       "total_annual_cost": 520.0,
-      "total_cost_value": 3773.57,
-      "total_days": 12.4,
-      "total_qaly": 0.0339
+      "total_cost_value": 4418.17,
+      "total_days": 35.9,
+      "total_qaly": 0.0982
      },
      {
       "added_intervention": "nasal_strips_nightly",
       "added_name": "Nasal strips nightly",
-      "interaction_penalty_days": -2.7,
-      "interaction_penalty_qaly": -0.0073,
+      "interaction_penalty_days": -3.1,
+      "interaction_penalty_qaly": -0.0085,
       "marginal_cost_per_qaly": 1035873.0,
-      "marginal_cost_value": 1306.24,
+      "marginal_cost_value": 1529.37,
       "marginal_days": 0.5,
-      "marginal_interaction_qaly": -0.0029,
-      "marginal_qaly": 0.0013,
+      "marginal_interaction_qaly": -0.0034,
+      "marginal_qaly": 0.0015,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly",
-       "strength_maintenance",
        "nasacort_nightly",
        "apap_nightly",
        "nasal_strips_nightly"
       ],
       "step": 6,
       "total_annual_cost": 700.0,
-      "total_cost_value": 5079.81,
-      "total_days": 12.8,
-      "total_qaly": 0.0352
+      "total_cost_value": 5947.54,
+      "total_days": 36.4,
+      "total_qaly": 0.0997
      },
      {
       "added_intervention": "humidifier_nightly",
       "added_name": "Humidifier nightly",
-      "interaction_penalty_days": -2.8,
-      "interaction_penalty_qaly": -0.0077,
+      "interaction_penalty_days": -3.3,
+      "interaction_penalty_qaly": -0.009,
       "marginal_cost_per_qaly": 8453133.0,
-      "marginal_cost_value": 580.55,
+      "marginal_cost_value": 679.72,
       "marginal_days": 0.0,
-      "marginal_interaction_qaly": -0.0004,
+      "marginal_interaction_qaly": -0.0005,
       "marginal_qaly": 0.0001,
       "selected_interventions": [
+       "strength_maintenance",
        "hiit_2x_week",
        "head_elevation_nightly",
-       "strength_maintenance",
        "nasacort_nightly",
        "apap_nightly",
        "nasal_strips_nightly",
@@ -6002,9 +6124,9 @@
       ],
       "step": 7,
       "total_annual_cost": 780.0,
-      "total_cost_value": 5660.36,
-      "total_days": 12.9,
-      "total_qaly": 0.0352
+      "total_cost_value": 6627.26,
+      "total_days": 36.4,
+      "total_qaly": 0.0998
      }
     ],
     "items": [
@@ -6020,29 +6142,75 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 3.8,
+      "days": 16.7,
       "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
+      "exclusive_group": "strength_mode",
       "harm_qaly": 0.0,
-      "id": "hiit_2x_week",
+      "id": "strength_maintenance",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "HIIT 2x/week",
+      "mort_qaly": 0.0442,
+      "name": "Strength maintenance",
       "net_days_ci": [
-       2.8,
-       4.5
+       1.4,
+       39.1
       ],
       "net_qaly_ci": [
-       0.0077,
-       0.0122
+       0.0037,
+       0.1071
       ],
-      "notes": "Structured interval training twice weekly, assumed to replace easier cardio. Modeled as a somewhat larger CRF stimulus with diminishing marginal return.",
+      "notes": "Structured resistance training intended to preserve strength. Its gain in quality of life is kept small, because it depends heavily on the training already in your routine. Its effect on mortality comes from cohort studies of any resistance training against none, cut for confounding.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0104,
+      "qol_qaly": 0.0016,
+      "rankability_reason": null,
+      "selected_in_frontier": true,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/35599175/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0458
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 9.7,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "hiit_2x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0147,
+      "name": "HIIT 2x/week",
+      "net_days_ci": [
+       -5.5,
+       28.3
+      ],
+      "net_qaly_ci": [
+       -0.015,
+       0.0776
+      ],
+      "notes": "Structured interval training twice weekly, assumed to replace easier cardio. The second session adds less quality of life than the first. The gain in fitness counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.75,
+      "p_harm": 0.25,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0119,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
@@ -6054,7 +6222,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/40976973/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0104
+      "total_qaly": 0.0266
      },
      {
       "access": {
@@ -6068,29 +6236,29 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 3.1,
+      "days": 9.1,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
       "id": "hiit_3x_week",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
+      "mort_qaly": 0.0153,
       "name": "HIIT 3x/week",
       "net_days_ci": [
-       2.3,
-       3.8
+       -8.0,
+       28.7
       ],
       "net_qaly_ci": [
-       0.0062,
-       0.0103
+       -0.0219,
+       0.0787
       ],
-      "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
+      "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners. It raises fitness no more than two sessions do, so it has the same observed mortality ratio, with more uncertainty around it.",
+      "p_benefit": 0.72,
+      "p_harm": 0.28,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0084,
+      "qol_qaly": 0.0096,
       "rankability_reason": null,
       "selected_in_frontier": false,
       "sleep_mortality_hr_multiplier": 1.0,
@@ -6102,7 +6270,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/40976973/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0084
+      "total_qaly": 0.0249
      },
      {
       "access": {
@@ -6116,76 +6284,29 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 2.7,
-      "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
-      "harm_qaly": 0.0,
-      "id": "tempo_run_1x_week",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "Tempo run 1x/week",
-      "net_days_ci": [
-       1.9,
-       3.1
-      ],
-      "net_qaly_ci": [
-       0.0053,
-       0.0085
-      ],
-      "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. Modeled as intermediate between easy cardio and HIIT for CRF benefit.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0074,
-      "rankability_reason": null,
-      "selected_in_frontier": false,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0074
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 2.3,
+      "days": 5.7,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
       "id": "hiit_1x_week",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
+      "mort_qaly": 0.0084,
       "name": "HIIT 1x/week",
       "net_days_ci": [
-       1.6,
-       2.7
+       -6.4,
+       19.5
       ],
       "net_qaly_ci": [
-       0.0045,
-       0.0075
+       -0.0176,
+       0.0533
       ],
-      "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. Modeled through modest CRF/VO2max utility, not a direct mortality claim.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
+      "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. It raises fitness (VO2max) more than easy work does. That gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.72,
+      "p_harm": 0.28,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0063,
+      "qol_qaly": 0.0072,
       "rankability_reason": null,
       "selected_in_frontier": false,
       "sleep_mortality_hr_multiplier": 1.0,
@@ -6196,7 +6317,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/38599681/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0063
+      "total_qaly": 0.0156
      },
      {
       "access": {
@@ -6210,7 +6331,54 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 1.6,
+      "days": 5.2,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "tempo_run_1x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0057,
+      "name": "Tempo run 1x/week",
+      "net_days_ci": [
+       -6.6,
+       17.7
+      ],
+      "net_qaly_ci": [
+       -0.0182,
+       0.0485
+      ],
+      "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. It raises fitness more than easy cardio and less than an interval session does. The gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.72,
+      "p_harm": 0.28,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0085,
+      "rankability_reason": null,
+      "selected_in_frontier": false,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0142
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 1.8,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
@@ -6219,30 +6387,28 @@
       "mort_qaly": 0.0,
       "name": "Zone 2 cardio 2x/week",
       "net_days_ci": [
-       1.3,
-       1.9
+       1.5,
+       2.2
       ],
       "net_qaly_ci": [
-       0.0036,
-       0.0051
+       0.0041,
+       0.0059
       ],
-      "notes": "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace unstructured easier running. Modeled as a small CRF and recovery-positive intervention.",
+      "notes": "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace the same amount of unstructured easy running. Neither the amount nor the effort changes much, so it counts no effect on mortality, only a small gain in quality of life.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0044,
+      "qol_qaly": 0.005,
       "rankability_reason": null,
       "selected_in_frontier": false,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
+      "sources": [],
       "total_cost": 0.0,
-      "total_qaly": 0.0044
+      "total_qaly": 0.005
      },
      {
       "access": {
@@ -6259,7 +6425,7 @@
       ],
       "category": "sleep_current",
       "cost_per_qaly": null,
-      "days": 0.8,
+      "days": 0.9,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -6268,12 +6434,12 @@
       "mort_qaly": 0.0,
       "name": "Head elevation nightly",
       "net_days_ci": [
-       0.8,
-       0.8
+       0.9,
+       0.9
       ],
       "net_qaly_ci": [
-       0.0021,
-       0.0021
+       0.0024,
+       0.0025
       ],
       "notes": "Behavioral airway aid. Most plausible in positional or upper-airway-predominant sleep-disordered breathing.",
       "p_benefit": 1.0,
@@ -6286,58 +6452,12 @@
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.002,
+      "sleep_qol_qaly": 0.0023,
       "sources": [
        "https://pubmed.ncbi.nlm.nih.gov/39347559/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0021
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 0.5,
-      "display_category": "exercise",
-      "exclusive_group": "strength_mode",
-      "harm_qaly": 0.0,
-      "id": "strength_maintenance",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "Strength maintenance",
-      "net_days_ci": [
-       0.4,
-       0.6
-      ],
-      "net_qaly_ci": [
-       0.0011,
-       0.0017
-      ],
-      "notes": "Structured resistance training intended to preserve strength. Modeled conservatively because its marginal value depends heavily on the training already in your routine.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0014,
-      "rankability_reason": null,
-      "selected_in_frontier": true,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0014
+      "total_qaly": 0.0025
      },
      {
       "access": {
@@ -6355,7 +6475,7 @@
       ],
       "category": "sleep_current",
       "cost_per_qaly": 136540.0,
-      "days": 2.3,
+      "days": 2.7,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -6364,32 +6484,32 @@
       "mort_qaly": 0.0,
       "name": "Nasacort nightly",
       "net_days_ci": [
-       2.2,
-       2.4
+       2.6,
+       2.8
       ],
       "net_qaly_ci": [
-       0.0061,
-       0.0066
+       0.0071,
+       0.0077
       ],
-      "notes": "Best-supported for congestion-mediated sleep disturbance and as an adjunct in nasal-obstruction OSA phenotypes. Main benefit is upper-airway, not general prevention.",
+      "notes": "Best-supported for congestion-mediated sleep disturbance and as an adjunct in nasal-obstruction OSA phenotypes. Main benefit is upper-airway, not general prevention. The treatment trials enrolled people with rhinitis: the effect transports only to congestion-driven snoring or OSA.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0009,
+      "qol_qaly": 0.001,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0055,
+      "sleep_qol_qaly": 0.0065,
       "sources": [
        "https://pubmed.ncbi.nlm.nih.gov/9042068/",
        "https://pubmed.ncbi.nlm.nih.gov/30154874/",
        "https://pubmed.ncbi.nlm.nih.gov/15124166/"
       ],
-      "total_cost": 870.82,
-      "total_qaly": 0.0064
+      "total_cost": 1019.58,
+      "total_qaly": 0.0075
      },
      {
       "access": {
@@ -6408,7 +6528,7 @@
       ],
       "category": "sleep_candidate",
       "cost_per_qaly": 161508.0,
-      "days": 6.6,
+      "days": 7.7,
       "display_category": "sleep",
       "exclusive_group": "osa_primary_therapy",
       "harm_qaly": 0.0,
@@ -6417,12 +6537,12 @@
       "mort_qaly": 0.0,
       "name": "APAP nightly",
       "net_days_ci": [
-       6.5,
-       6.6
+       7.6,
+       7.8
       ],
       "net_qaly_ci": [
-       0.0178,
-       0.0182
+       0.0208,
+       0.0213
       ],
       "notes": "Modeled as the strongest pre-diagnosis airway intervention candidate. No direct mortality term; benefit comes through sleep-burden and sleep-mortality relief.",
       "p_benefit": 1.0,
@@ -6430,18 +6550,18 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.001,
+      "qol_qaly": 0.0012,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.017,
+      "sleep_qol_qaly": 0.0199,
       "sources": [
        "https://aasm.org/wp-content/uploads/2019/11/Treatment-OSA-with-PAP-Patient-Guide.pdf",
        "https://pubmed.ncbi.nlm.nih.gov/30736887/"
       ],
-      "total_cost": 2902.75,
-      "total_qaly": 0.018
+      "total_cost": 3398.59,
+      "total_qaly": 0.021
      },
      {
       "access": {
@@ -6460,7 +6580,7 @@
       ],
       "category": "sleep_candidate",
       "cost_per_qaly": 301563.0,
-      "days": 4.4,
+      "days": 5.1,
       "display_category": "sleep",
       "exclusive_group": "osa_primary_therapy",
       "harm_qaly": 0.0,
@@ -6469,12 +6589,12 @@
       "mort_qaly": 0.0,
       "name": "Custom oral appliance",
       "net_days_ci": [
-       4.3,
-       4.5
+       5.0,
+       5.2
       ],
       "net_qaly_ci": [
-       0.0118,
-       0.0122
+       0.0138,
+       0.0143
       ],
       "notes": "Custom mandibular advancement device, annualized over replacement and follow-up. Typically less effective than PAP but often easier to tolerate.",
       "p_benefit": 1.0,
@@ -6482,18 +6602,18 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0009,
+      "qol_qaly": 0.001,
       "rankability_reason": null,
       "selected_in_frontier": false,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0112,
+      "sleep_qol_qaly": 0.0131,
       "sources": [
        "https://aasm.org/aasm-and-aadsm-issue-new-joint-clinical-practice-guideline-for-oral-appliance-therapy/",
        "https://pubmed.ncbi.nlm.nih.gov/26094920/"
       ],
-      "total_cost": 3628.43,
-      "total_qaly": 0.012
+      "total_cost": 4248.24,
+      "total_qaly": 0.0141
      },
      {
       "access": {
@@ -6510,7 +6630,7 @@
       ],
       "category": "sleep_current",
       "cost_per_qaly": 310762.0,
-      "days": 1.5,
+      "days": 1.8,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -6519,12 +6639,12 @@
       "mort_qaly": 0.0,
       "name": "Nasal strips nightly",
       "net_days_ci": [
-       1.5,
-       1.6
+       1.8,
+       1.8
       ],
       "net_qaly_ci": [
-       0.0041,
-       0.0043
+       0.0048,
+       0.005
       ],
       "notes": "Primarily a subjective nasal-congestion and snoring aid. Helps when the problem is upper-airway narrowing, but usually not a large standalone OSA treatment.",
       "p_benefit": 1.0,
@@ -6532,17 +6652,17 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0004,
+      "qol_qaly": 0.0005,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0038,
+      "sleep_qol_qaly": 0.0044,
       "sources": [
        "https://pubmed.ncbi.nlm.nih.gov/30154874/"
       ],
-      "total_cost": 1306.24,
-      "total_qaly": 0.0042
+      "total_cost": 1529.37,
+      "total_qaly": 0.0049
      },
      {
       "access": {
@@ -6569,12 +6689,12 @@
       "mort_qaly": 0.0,
       "name": "Humidifier nightly",
       "net_days_ci": [
-       0.1,
+       0.2,
        0.2
       ],
       "net_qaly_ci": [
-       0.0004,
-       0.0005
+       0.0005,
+       0.0006
       ],
       "notes": "Modeled as a small dryness / nasal-comfort intervention, not a meaningful standalone OSA treatment. Best case is low ambient humidity or waking with dry irritated nasal passages.",
       "p_benefit": 1.0,
@@ -6593,7 +6713,7 @@
        "https://www.epa.gov/mold/mold-course-chapter-2",
        "https://pubmed.ncbi.nlm.nih.gov/3348500/"
       ],
-      "total_cost": 580.55,
+      "total_cost": 679.72,
       "total_qaly": 0.0005
      }
     ],
@@ -6609,10 +6729,11 @@
       "has_diabetes": false,
       "has_hypertension": false,
       "sex": "male",
-      "smoking_status": "never"
+      "smoking_status": "not_current"
      },
      "qaly_discount_rate": 0.03,
      "rankable_count": 12,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke.",
      "selection_mode": "ordered_by_marginal_cost_per_qaly"
     },
     "public_policy": {
@@ -7772,7 +7893,7 @@
       "breathing": 0.7,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 1.0,
+      "duration": 0.997,
       "quality": 0.0,
       "regularity": 0.0
      },
@@ -7784,7 +7905,7 @@
       "quality": 0.0,
       "regularity": 0.0
      },
-     "mortality_signal": 0.4
+     "mortality_signal": 0.3987
     }
    }
   },
@@ -7898,7 +8019,7 @@
           },
           "annual_cost": 0.0,
           "cost_per_qaly": null,
-          "days": 0.6,
+          "days": 1.1,
           "id": "head_elevation_nightly",
           "name": "Head elevation nightly",
           "p_benefit": 1.0,
@@ -7913,7 +8034,7 @@
           },
           "annual_cost": 180.0,
           "cost_per_qaly": 147894.0,
-          "days": 1.2,
+          "days": 2.1,
           "id": "nasal_strips_nightly",
           "name": "Nasal strips nightly",
           "p_benefit": 1.0,
@@ -7928,7 +8049,7 @@
           },
           "annual_cost": 120.0,
           "cost_per_qaly": 69934.0,
-          "days": 1.7,
+          "days": 2.9,
           "id": "nasacort_nightly",
           "name": "Nasacort nightly",
           "p_benefit": 1.0,
@@ -7943,7 +8064,7 @@
           },
           "annual_cost": 80.0,
           "cost_per_qaly": 664382.0,
-          "days": 0.1,
+          "days": 0.2,
           "id": "humidifier_nightly",
           "name": "Humidifier nightly",
           "p_benefit": 1.0,
@@ -7953,17 +8074,17 @@
         "id": "combined_airway_support",
         "label": "Combine elevation, strips, Nasacort, and humidifier",
         "marginal_annual_cost": 380,
-        "marginal_cost_per_qaly": 136216,
-        "marginal_cost_value": 1008,
-        "marginal_days": 2.7,
-        "marginal_qaly": 0.0074,
+        "marginal_cost_per_qaly": 137656,
+        "marginal_cost_value": 1762,
+        "marginal_days": 4.7,
+        "marginal_qaly": 0.0128,
         "stack": {
-         "adjusted_days": 2.7,
-         "adjusted_qaly": 0.0074,
-         "base_days": 3.6,
-         "base_qaly": 0.0098,
-         "interaction_penalty_days": -0.9,
-         "interaction_penalty_qaly": -0.0024,
+         "adjusted_days": 4.7,
+         "adjusted_qaly": 0.0128,
+         "base_days": 6.2,
+         "base_qaly": 0.0171,
+         "interaction_penalty_days": -1.6,
+         "interaction_penalty_qaly": -0.0043,
          "item_ids": [
           "head_elevation_nightly",
           "nasal_strips_nightly",
@@ -7971,7 +8092,7 @@
           "humidifier_nightly"
          ],
          "total_annual_cost": 380,
-         "total_cost_value": 1008
+         "total_cost_value": 1762
         }
        },
        {
@@ -8002,7 +8123,7 @@
           },
           "annual_cost": 120.0,
           "cost_per_qaly": 69934.0,
-          "days": 1.7,
+          "days": 2.9,
           "id": "nasacort_nightly",
           "name": "Nasacort nightly",
           "p_benefit": 1.0,
@@ -8012,22 +8133,22 @@
         "id": "nasacort_nightly",
         "label": "Use Nasacort",
         "marginal_annual_cost": 120,
-        "marginal_cost_per_qaly": 69130,
-        "marginal_cost_value": 318,
-        "marginal_days": 1.7,
-        "marginal_qaly": 0.0046,
+        "marginal_cost_per_qaly": 69625,
+        "marginal_cost_value": 557,
+        "marginal_days": 2.9,
+        "marginal_qaly": 0.008,
         "stack": {
-         "adjusted_days": 1.7,
-         "adjusted_qaly": 0.0046,
-         "base_days": 1.7,
-         "base_qaly": 0.0046,
+         "adjusted_days": 2.9,
+         "adjusted_qaly": 0.008,
+         "base_days": 2.9,
+         "base_qaly": 0.008,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "nasacort_nightly"
          ],
          "total_annual_cost": 120,
-         "total_cost_value": 318
+         "total_cost_value": 557
         }
        },
        {
@@ -8058,7 +8179,7 @@
           },
           "annual_cost": 180.0,
           "cost_per_qaly": 147894.0,
-          "days": 1.2,
+          "days": 2.1,
           "id": "nasal_strips_nightly",
           "name": "Nasal strips nightly",
           "p_benefit": 1.0,
@@ -8068,22 +8189,22 @@
         "id": "nasal_strips_nightly",
         "label": "Use nasal strips",
         "marginal_annual_cost": 180,
-        "marginal_cost_per_qaly": 149375,
-        "marginal_cost_value": 478,
-        "marginal_days": 1.2,
-        "marginal_qaly": 0.0032,
+        "marginal_cost_per_qaly": 149107,
+        "marginal_cost_value": 835,
+        "marginal_days": 2.0,
+        "marginal_qaly": 0.0056,
         "stack": {
-         "adjusted_days": 1.2,
-         "adjusted_qaly": 0.0032,
-         "base_days": 1.2,
-         "base_qaly": 0.0032,
+         "adjusted_days": 2.1,
+         "adjusted_qaly": 0.0056,
+         "base_days": 2.1,
+         "base_qaly": 0.0056,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "nasal_strips_nightly"
          ],
          "total_annual_cost": 180,
-         "total_cost_value": 478
+         "total_cost_value": 835
         }
        },
        {
@@ -8114,7 +8235,7 @@
           },
           "annual_cost": 0.0,
           "cost_per_qaly": null,
-          "days": 0.6,
+          "days": 1.1,
           "id": "head_elevation_nightly",
           "name": "Head elevation nightly",
           "p_benefit": 1.0,
@@ -8126,13 +8247,13 @@
         "marginal_annual_cost": 0,
         "marginal_cost_per_qaly": 0,
         "marginal_cost_value": 0,
-        "marginal_days": 0.6,
-        "marginal_qaly": 0.0017,
+        "marginal_days": 1.1,
+        "marginal_qaly": 0.0029,
         "stack": {
-         "adjusted_days": 0.6,
-         "adjusted_qaly": 0.0017,
-         "base_days": 0.6,
-         "base_qaly": 0.0017,
+         "adjusted_days": 1.1,
+         "adjusted_qaly": 0.0029,
+         "base_days": 1.1,
+         "base_qaly": 0.0029,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
@@ -8170,7 +8291,7 @@
           },
           "annual_cost": 80.0,
           "cost_per_qaly": 664382.0,
-          "days": 0.1,
+          "days": 0.2,
           "id": "humidifier_nightly",
           "name": "Humidifier nightly",
           "p_benefit": 1.0,
@@ -8180,22 +8301,22 @@
         "id": "humidifier_nightly",
         "label": "Use humidifier",
         "marginal_annual_cost": 80,
-        "marginal_cost_per_qaly": 706667,
-        "marginal_cost_value": 212,
-        "marginal_days": 0.1,
-        "marginal_qaly": 0.0003,
+        "marginal_cost_per_qaly": 618333,
+        "marginal_cost_value": 371,
+        "marginal_days": 0.2,
+        "marginal_qaly": 0.0006,
         "stack": {
-         "adjusted_days": 0.1,
-         "adjusted_qaly": 0.0003,
-         "base_days": 0.1,
-         "base_qaly": 0.0003,
+         "adjusted_days": 0.2,
+         "adjusted_qaly": 0.0006,
+         "base_days": 0.2,
+         "base_qaly": 0.0006,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "humidifier_nightly"
          ],
          "total_annual_cost": 80,
-         "total_cost_value": 212
+         "total_cost_value": 371
         }
        },
        {
@@ -8276,7 +8397,7 @@
           },
           "annual_cost": 400.0,
           "cost_per_qaly": 74283.0,
-          "days": 5.2,
+          "days": 9.1,
           "id": "apap_nightly",
           "name": "APAP nightly",
           "p_benefit": 1.0,
@@ -8286,22 +8407,22 @@
         "id": "apap_nightly",
         "label": "Start APAP",
         "marginal_annual_cost": 400,
-        "marginal_cost_per_qaly": 74196,
-        "marginal_cost_value": 1061,
-        "marginal_days": 5.2,
-        "marginal_qaly": 0.0143,
+        "marginal_cost_per_qaly": 74200,
+        "marginal_cost_value": 1855,
+        "marginal_days": 9.1,
+        "marginal_qaly": 0.025,
         "stack": {
-         "adjusted_days": 5.2,
-         "adjusted_qaly": 0.0143,
-         "base_days": 5.2,
-         "base_qaly": 0.0143,
+         "adjusted_days": 9.1,
+         "adjusted_qaly": 0.025,
+         "base_days": 9.1,
+         "base_qaly": 0.025,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "apap_nightly"
          ],
          "total_annual_cost": 400,
-         "total_cost_value": 1061
+         "total_cost_value": 1855
         }
        },
        {
@@ -8332,7 +8453,7 @@
           },
           "annual_cost": 500.0,
           "cost_per_qaly": 139875.0,
-          "days": 3.5,
+          "days": 6.1,
           "id": "oral_appliance_custom",
           "name": "Custom oral appliance",
           "p_benefit": 1.0,
@@ -8342,22 +8463,22 @@
         "id": "oral_appliance_custom",
         "label": "Start custom oral appliance",
         "marginal_annual_cost": 500,
-        "marginal_cost_per_qaly": 139684,
-        "marginal_cost_value": 1327,
-        "marginal_days": 3.5,
-        "marginal_qaly": 0.0095,
+        "marginal_cost_per_qaly": 139699,
+        "marginal_cost_value": 2319,
+        "marginal_days": 6.1,
+        "marginal_qaly": 0.0166,
         "stack": {
-         "adjusted_days": 3.5,
-         "adjusted_qaly": 0.0095,
-         "base_days": 3.5,
-         "base_qaly": 0.0095,
+         "adjusted_days": 6.1,
+         "adjusted_qaly": 0.0166,
+         "base_days": 6.1,
+         "base_qaly": 0.0166,
          "interaction_penalty_days": 0.0,
          "interaction_penalty_qaly": 0.0,
          "item_ids": [
           "oral_appliance_custom"
          ],
          "total_annual_cost": 500,
-         "total_cost_value": 1327
+         "total_cost_value": 2319
         }
        },
        {
@@ -8394,200 +8515,200 @@
     ],
     "frontier": [
      {
-      "added_intervention": "head_elevation_nightly",
-      "added_name": "Head elevation nightly",
-      "interaction_penalty_days": 0.0,
-      "interaction_penalty_qaly": 0.0,
-      "marginal_cost_per_qaly": 0.0,
-      "marginal_cost_value": 0.0,
-      "marginal_days": 0.6,
-      "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0017,
-      "selected_interventions": [
-       "statin_5mg",
-       "hiit_2x_week",
-       "head_elevation_nightly"
-      ],
-      "step": 1,
-      "total_annual_cost": 120.0,
-      "total_cost_value": 352.64,
-      "total_days": 84.8,
-      "total_qaly": 0.2322
-     },
-     {
       "added_intervention": "strength_maintenance",
       "added_name": "Strength maintenance",
       "interaction_penalty_days": 0.0,
       "interaction_penalty_qaly": 0.0,
       "marginal_cost_per_qaly": 0.0,
       "marginal_cost_value": 0.0,
-      "marginal_days": 0.2,
+      "marginal_days": 22.0,
       "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0006,
+      "marginal_qaly": 0.0603,
       "selected_interventions": [
        "statin_5mg",
        "hiit_2x_week",
-       "head_elevation_nightly",
        "strength_maintenance"
+      ],
+      "step": 1,
+      "total_annual_cost": 120.0,
+      "total_cost_value": 597.48,
+      "total_days": 130.8,
+      "total_qaly": 0.358
+     },
+     {
+      "added_intervention": "head_elevation_nightly",
+      "added_name": "Head elevation nightly",
+      "interaction_penalty_days": 0.0,
+      "interaction_penalty_qaly": 0.0,
+      "marginal_cost_per_qaly": 0.0,
+      "marginal_cost_value": 0.0,
+      "marginal_days": 1.1,
+      "marginal_interaction_qaly": 0.0,
+      "marginal_qaly": 0.0029,
+      "selected_interventions": [
+       "statin_5mg",
+       "hiit_2x_week",
+       "strength_maintenance",
+       "head_elevation_nightly"
       ],
       "step": 2,
       "total_annual_cost": 120.0,
-      "total_cost_value": 352.64,
-      "total_days": 85.0,
-      "total_qaly": 0.2327
+      "total_cost_value": 597.48,
+      "total_days": 131.9,
+      "total_qaly": 0.361
      },
      {
       "added_intervention": "metformin_500mg",
       "added_name": "Metformin",
-      "interaction_penalty_days": -11.0,
-      "interaction_penalty_qaly": -0.0301,
-      "marginal_cost_per_qaly": 1713.0,
-      "marginal_cost_value": 133.3,
-      "marginal_days": 28.4,
-      "marginal_interaction_qaly": -0.0301,
-      "marginal_qaly": 0.0778,
+      "interaction_penalty_days": -14.6,
+      "interaction_penalty_qaly": -0.0398,
+      "marginal_cost_per_qaly": 2325.0,
+      "marginal_cost_value": 230.6,
+      "marginal_days": 36.2,
+      "marginal_interaction_qaly": -0.0398,
+      "marginal_qaly": 0.0992,
       "selected_interventions": [
        "statin_5mg",
        "hiit_2x_week",
-       "head_elevation_nightly",
        "strength_maintenance",
+       "head_elevation_nightly",
        "metformin_500mg"
       ],
       "step": 3,
       "total_annual_cost": 168.0,
-      "total_cost_value": 485.95,
-      "total_days": 113.4,
-      "total_qaly": 0.3106
-     },
-     {
-      "added_intervention": "semaglutide",
-      "added_name": "GLP-1 RA",
-      "interaction_penalty_days": -43.1,
-      "interaction_penalty_qaly": -0.118,
-      "marginal_cost_per_qaly": 62684.0,
-      "marginal_cost_value": 18490.47,
-      "marginal_days": 107.7,
-      "marginal_interaction_qaly": -0.088,
-      "marginal_qaly": 0.295,
-      "selected_interventions": [
-       "statin_5mg",
-       "hiit_2x_week",
-       "head_elevation_nightly",
-       "strength_maintenance",
-       "metformin_500mg",
-       "semaglutide"
-      ],
-      "step": 4,
-      "total_annual_cost": 6168.0,
-      "total_cost_value": 18976.42,
-      "total_days": 221.2,
-      "total_qaly": 0.6055
+      "total_cost_value": 828.08,
+      "total_days": 168.1,
+      "total_qaly": 0.4602
      },
      {
       "added_intervention": "apap_nightly",
       "added_name": "APAP nightly",
-      "interaction_penalty_days": -43.4,
-      "interaction_penalty_qaly": -0.1188,
+      "interaction_penalty_days": -15.0,
+      "interaction_penalty_qaly": -0.0412,
       "marginal_cost_per_qaly": 78439.0,
-      "marginal_cost_value": 1061.45,
-      "marginal_days": 4.9,
-      "marginal_interaction_qaly": -0.0008,
-      "marginal_qaly": 0.0135,
+      "marginal_cost_value": 1855.17,
+      "marginal_days": 8.6,
+      "marginal_interaction_qaly": -0.0013,
+      "marginal_qaly": 0.0237,
       "selected_interventions": [
        "statin_5mg",
        "hiit_2x_week",
-       "head_elevation_nightly",
        "strength_maintenance",
+       "head_elevation_nightly",
        "metformin_500mg",
-       "semaglutide",
        "apap_nightly"
+      ],
+      "step": 4,
+      "total_annual_cost": 568.0,
+      "total_cost_value": 2683.25,
+      "total_days": 176.7,
+      "total_qaly": 0.4838
+     },
+     {
+      "added_intervention": "semaglutide",
+      "added_name": "GLP-1 RA",
+      "interaction_penalty_days": -55.1,
+      "interaction_penalty_qaly": -0.1509,
+      "marginal_cost_per_qaly": 83419.0,
+      "marginal_cost_value": 31240.14,
+      "marginal_days": 136.8,
+      "marginal_interaction_qaly": -0.1098,
+      "marginal_qaly": 0.3745,
+      "selected_interventions": [
+       "statin_5mg",
+       "hiit_2x_week",
+       "strength_maintenance",
+       "head_elevation_nightly",
+       "metformin_500mg",
+       "apap_nightly",
+       "semaglutide"
       ],
       "step": 5,
       "total_annual_cost": 6568.0,
-      "total_cost_value": 20037.87,
-      "total_days": 226.1,
-      "total_qaly": 0.6191
+      "total_cost_value": 33923.39,
+      "total_days": 313.5,
+      "total_qaly": 0.8583
      },
      {
       "added_intervention": "nasacort_nightly",
       "added_name": "Nasacort nightly",
-      "interaction_penalty_days": -44.3,
-      "interaction_penalty_qaly": -0.1213,
+      "interaction_penalty_days": -56.7,
+      "interaction_penalty_qaly": -0.1553,
       "marginal_cost_per_qaly": 152823.0,
-      "marginal_cost_value": 318.44,
-      "marginal_days": 0.8,
-      "marginal_interaction_qaly": -0.0025,
-      "marginal_qaly": 0.0021,
+      "marginal_cost_value": 556.55,
+      "marginal_days": 1.3,
+      "marginal_interaction_qaly": -0.0043,
+      "marginal_qaly": 0.0036,
       "selected_interventions": [
        "statin_5mg",
        "hiit_2x_week",
-       "head_elevation_nightly",
        "strength_maintenance",
+       "head_elevation_nightly",
        "metformin_500mg",
-       "semaglutide",
        "apap_nightly",
+       "semaglutide",
        "nasacort_nightly"
       ],
       "step": 6,
       "total_annual_cost": 6688.0,
-      "total_cost_value": 20356.3,
-      "total_days": 226.9,
-      "total_qaly": 0.6211
+      "total_cost_value": 34479.94,
+      "total_days": 314.8,
+      "total_qaly": 0.862
      },
      {
       "added_intervention": "nasal_strips_nightly",
       "added_name": "Nasal strips nightly",
-      "interaction_penalty_days": -45.1,
-      "interaction_penalty_qaly": -0.1235,
+      "interaction_penalty_days": -58.2,
+      "interaction_penalty_qaly": -0.1592,
       "marginal_cost_per_qaly": 492981.0,
-      "marginal_cost_value": 477.65,
-      "marginal_days": 0.4,
-      "marginal_interaction_qaly": -0.0023,
-      "marginal_qaly": 0.001,
+      "marginal_cost_value": 834.82,
+      "marginal_days": 0.6,
+      "marginal_interaction_qaly": -0.004,
+      "marginal_qaly": 0.0017,
       "selected_interventions": [
        "statin_5mg",
        "hiit_2x_week",
-       "head_elevation_nightly",
        "strength_maintenance",
+       "head_elevation_nightly",
        "metformin_500mg",
-       "semaglutide",
        "apap_nightly",
+       "semaglutide",
        "nasacort_nightly",
        "nasal_strips_nightly"
       ],
       "step": 7,
       "total_annual_cost": 6868.0,
-      "total_cost_value": 20833.95,
-      "total_days": 227.2,
-      "total_qaly": 0.6221
+      "total_cost_value": 35314.76,
+      "total_days": 315.5,
+      "total_qaly": 0.8637
      },
      {
       "added_intervention": "humidifier_nightly",
       "added_name": "Humidifier nightly",
-      "interaction_penalty_days": -45.2,
-      "interaction_penalty_qaly": -0.1238,
+      "interaction_penalty_days": -58.3,
+      "interaction_penalty_qaly": -0.1597,
       "marginal_cost_per_qaly": 4429214.0,
-      "marginal_cost_value": 212.29,
+      "marginal_cost_value": 371.03,
       "marginal_days": 0.0,
-      "marginal_interaction_qaly": -0.0003,
-      "marginal_qaly": 0.0,
+      "marginal_interaction_qaly": -0.0005,
+      "marginal_qaly": 0.0001,
       "selected_interventions": [
        "statin_5mg",
        "hiit_2x_week",
-       "head_elevation_nightly",
        "strength_maintenance",
+       "head_elevation_nightly",
        "metformin_500mg",
-       "semaglutide",
        "apap_nightly",
+       "semaglutide",
        "nasacort_nightly",
        "nasal_strips_nightly",
        "humidifier_nightly"
       ],
       "step": 8,
       "total_annual_cost": 6948.0,
-      "total_cost_value": 21046.24,
-      "total_days": 227.2,
-      "total_qaly": 0.6222
+      "total_cost_value": 35685.79,
+      "total_days": 315.5,
+      "total_qaly": 0.8637
      }
     ],
     "items": [
@@ -8603,41 +8724,39 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 1.5,
+      "days": 21.2,
       "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
+      "exclusive_group": "strength_mode",
       "harm_qaly": 0.0,
-      "id": "hiit_2x_week",
+      "id": "strength_maintenance",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "HIIT 2x/week",
+      "mort_qaly": 0.057,
+      "name": "Strength maintenance",
       "net_days_ci": [
-       1.1,
-       1.8
+       1.3,
+       50.9
       ],
       "net_qaly_ci": [
-       0.0031,
-       0.0049
+       0.0036,
+       0.1393
       ],
-      "notes": "Structured interval training twice weekly, assumed to replace easier cardio. Modeled as a somewhat larger CRF stimulus with diminishing marginal return.",
+      "notes": "Structured resistance training intended to preserve strength. Its gain in quality of life is kept small, because it depends heavily on the training already in your routine. Its effect on mortality comes from cohort studies of any resistance training against none, cut for confounding.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0041,
+      "qol_qaly": 0.001,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
       "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/",
-       "https://pubmed.ncbi.nlm.nih.gov/40976973/"
+       "https://pubmed.ncbi.nlm.nih.gov/35599175/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0041
+      "total_qaly": 0.058
      },
      {
       "access": {
@@ -8651,29 +8770,77 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 1.2,
+      "days": 9.6,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "hiit_2x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0191,
+      "name": "HIIT 2x/week",
+      "net_days_ci": [
+       -10.2,
+       33.5
+      ],
+      "net_qaly_ci": [
+       -0.0279,
+       0.0916
+      ],
+      "notes": "Structured interval training twice weekly, assumed to replace easier cardio. The second session adds less quality of life than the first. The gain in fitness counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.72,
+      "p_harm": 0.28,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0072,
+      "rankability_reason": null,
+      "selected_in_frontier": true,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+       "https://pubmed.ncbi.nlm.nih.gov/38599681/",
+       "https://pubmed.ncbi.nlm.nih.gov/40976973/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0264
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 9.5,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
       "id": "hiit_3x_week",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
+      "mort_qaly": 0.02,
       "name": "HIIT 3x/week",
       "net_days_ci": [
-       0.9,
-       1.5
+       -12.7,
+       35.1
       ],
       "net_qaly_ci": [
-       0.0025,
-       0.0041
+       -0.0348,
+       0.0962
       ],
-      "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
+      "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners. It raises fitness no more than two sessions do, so it has the same observed mortality ratio, with more uncertainty around it.",
+      "p_benefit": 0.69,
+      "p_harm": 0.31,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0033,
+      "qol_qaly": 0.0058,
       "rankability_reason": null,
       "selected_in_frontier": false,
       "sleep_mortality_hr_multiplier": 1.0,
@@ -8685,7 +8852,101 @@
        "https://pubmed.ncbi.nlm.nih.gov/40976973/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0033
+      "total_qaly": 0.0259
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 5.6,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "hiit_1x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.011,
+      "name": "HIIT 1x/week",
+      "net_days_ci": [
+       -10.0,
+       23.2
+      ],
+      "net_qaly_ci": [
+       -0.0275,
+       0.0636
+      ],
+      "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. It raises fitness (VO2max) more than easy work does. That gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.69,
+      "p_harm": 0.31,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0044,
+      "rankability_reason": null,
+      "selected_in_frontier": false,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0154
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 4.6,
+      "display_category": "exercise",
+      "exclusive_group": "cardio_mode",
+      "harm_qaly": 0.0,
+      "id": "tempo_run_1x_week",
+      "interaction_tags": [],
+      "mort_qaly": 0.0076,
+      "name": "Tempo run 1x/week",
+      "net_days_ci": [
+       -10.5,
+       20.7
+      ],
+      "net_qaly_ci": [
+       -0.0288,
+       0.0566
+      ],
+      "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. It raises fitness more than easy cardio and less than an interval session does. The gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
+      "p_benefit": 0.69,
+      "p_harm": 0.31,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0051,
+      "rankability_reason": null,
+      "selected_in_frontier": false,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
+       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0127
      },
      {
       "access": {
@@ -8703,19 +8964,19 @@
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
-      "id": "tempo_run_1x_week",
+      "id": "zone2_cardio_2x_week",
       "interaction_tags": [],
       "mort_qaly": 0.0,
-      "name": "Tempo run 1x/week",
+      "name": "Zone 2 cardio 2x/week",
       "net_days_ci": [
-       0.8,
-       1.2
+       0.9,
+       1.3
       ],
       "net_qaly_ci": [
-       0.0021,
-       0.0034
+       0.0025,
+       0.0036
       ],
-      "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. Modeled as intermediate between easy cardio and HIIT for CRF benefit.",
+      "notes": "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace the same amount of unstructured easy running. Neither the amount nor the effort changes much, so it counts no effect on mortality, only a small gain in quality of life.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
@@ -8727,105 +8988,9 @@
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
+      "sources": [],
       "total_cost": 0.0,
       "total_qaly": 0.003
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 0.9,
-      "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
-      "harm_qaly": 0.0,
-      "id": "hiit_1x_week",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "HIIT 1x/week",
-      "net_days_ci": [
-       0.7,
-       1.1
-      ],
-      "net_qaly_ci": [
-       0.0018,
-       0.003
-      ],
-      "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. Modeled through modest CRF/VO2max utility, not a direct mortality claim.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0025,
-      "rankability_reason": null,
-      "selected_in_frontier": false,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/26243014/",
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0025
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 0.6,
-      "display_category": "exercise",
-      "exclusive_group": "cardio_mode",
-      "harm_qaly": 0.0,
-      "id": "zone2_cardio_2x_week",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "Zone 2 cardio 2x/week",
-      "net_days_ci": [
-       0.5,
-       0.8
-      ],
-      "net_qaly_ci": [
-       0.0014,
-       0.0021
-      ],
-      "notes": "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace unstructured easier running. Modeled as a small CRF and recovery-positive intervention.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0018,
-      "rankability_reason": null,
-      "selected_in_frontier": false,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0018
      },
      {
       "access": {
@@ -8842,7 +9007,7 @@
       ],
       "category": "sleep_current",
       "cost_per_qaly": null,
-      "days": 0.6,
+      "days": 1.1,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -8851,12 +9016,12 @@
       "mort_qaly": 0.0,
       "name": "Head elevation nightly",
       "net_days_ci": [
-       0.6,
-       0.6
+       1.1,
+       1.1
       ],
       "net_qaly_ci": [
-       0.0017,
-       0.0017
+       0.0029,
+       0.003
       ],
       "notes": "Behavioral airway aid. Most plausible in positional or upper-airway-predominant sleep-disordered breathing.",
       "p_benefit": 1.0,
@@ -8869,58 +9034,12 @@
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0016,
+      "sleep_qol_qaly": 0.0028,
       "sources": [
        "https://pubmed.ncbi.nlm.nih.gov/39347559/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0017
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 0.2,
-      "display_category": "exercise",
-      "exclusive_group": "strength_mode",
-      "harm_qaly": 0.0,
-      "id": "strength_maintenance",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "Strength maintenance",
-      "net_days_ci": [
-       0.2,
-       0.3
-      ],
-      "net_qaly_ci": [
-       0.0005,
-       0.0007
-      ],
-      "notes": "Structured resistance training intended to preserve strength. Modeled conservatively because its marginal value depends heavily on the training already in your routine.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0006,
-      "rankability_reason": null,
-      "selected_in_frontier": true,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0006
+      "total_qaly": 0.0029
      },
      {
       "access": {
@@ -8935,22 +9054,22 @@
        "cardiometabolic_support"
       ],
       "category": "rx_candidate",
-      "cost_per_qaly": 1330.0,
-      "days": 36.6,
+      "cost_per_qaly": 1737.0,
+      "days": 48.5,
       "display_category": "rx",
       "exclusive_group": null,
       "harm_qaly": 0.0,
       "id": "metformin_500mg",
       "interaction_tags": [],
-      "mort_qaly": 0.1003,
+      "mort_qaly": 0.1328,
       "name": "Metformin",
       "net_days_ci": [
-       -24.9,
-       93.7
+       -34.3,
+       124.0
       ],
       "net_qaly_ci": [
-       -0.0682,
-       0.2566
+       -0.0938,
+       0.3394
       ],
       "notes": "Bannister 2014: diabetics on metformin outlived controls. TAME pending.",
       "p_benefit": 0.69,
@@ -8965,8 +9084,8 @@
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
       "sources": [],
-      "total_cost": 133.3,
-      "total_qaly": 0.1003
+      "total_cost": 230.6,
+      "total_qaly": 0.1328
      },
      {
       "access": {
@@ -8981,38 +9100,40 @@
        "cardiometabolic_support"
       ],
       "category": "rx_candidate",
-      "cost_per_qaly": 1558.0,
-      "days": 82.7,
+      "cost_per_qaly": 2207.0,
+      "days": 98.9,
       "display_category": "rx",
       "exclusive_group": null,
       "harm_qaly": 0.0,
       "id": "statin_5mg",
       "interaction_tags": [],
-      "mort_qaly": 0.2319,
+      "mort_qaly": 0.2774,
       "name": "Statin",
       "net_days_ci": [
-       2.0,
-       174.2
+       49.1,
+       142.3
       ],
       "net_qaly_ci": [
-       0.0054,
-       0.477
+       0.1344,
+       0.3895
       ],
-      "notes": "CTT meta: 21% CVD reduction per mmol/L LDL.",
-      "p_benefit": 0.91,
-      "p_harm": 0.09,
+      "notes": "For people without vascular disease. Its rate ratio for death is that of 28 pooled trials, 0.91 (0.88 to 0.93) for each 1 mmol/L less LDL. Each had at least 1,000 people and was planned for two years or more. The pool also holds heart patients, and people with heart failure or on dialysis. An older pool found the same ratio in people without vascular disease alone, 0.91 (0.85 to 0.97). The reductions tended to be smaller at higher ages, less clearly so without the trials in heart failure and dialysis. 5 mg takes off about 1.29 mmol/L from a level of 3.3 (39.1%), which makes 0.89.",
+      "p_benefit": 1.0,
+      "p_harm": 0.0,
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": -0.0056,
+      "qol_qaly": -0.0067,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
-      "sources": [],
-      "total_cost": 352.64,
-      "total_qaly": 0.2263
+      "sources": [
+       "https://pmc.ncbi.nlm.nih.gov/articles/PMC6429627/"
+      ],
+      "total_cost": 597.48,
+      "total_qaly": 0.2707
      },
      {
       "access": {
@@ -9027,22 +9148,22 @@
        "cardiometabolic_support"
       ],
       "category": "rx_candidate",
-      "cost_per_qaly": 53523.0,
-      "days": 126.2,
+      "cost_per_qaly": 68435.0,
+      "days": 166.7,
       "display_category": "rx",
       "exclusive_group": null,
-      "harm_qaly": -0.0122,
+      "harm_qaly": -0.0143,
       "id": "semaglutide",
       "interaction_tags": [],
-      "mort_qaly": 0.3501,
+      "mort_qaly": 0.458,
       "name": "GLP-1 RA",
       "net_days_ci": [
-       9.1,
-       234.1
+       17.9,
+       312.9
       ],
       "net_qaly_ci": [
-       0.025,
-       0.641
+       0.049,
+       0.8568
       ],
       "notes": "SELECT trial: HR 0.80 MACE in overweight/obesity with established CVD. Strong transport shrinkage applied for lean, low-risk profiles plus GI/gallbladder harms.",
       "p_benefit": 0.97,
@@ -9050,15 +9171,15 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0076,
+      "qol_qaly": 0.0128,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
       "sources": [],
-      "total_cost": 18490.47,
-      "total_qaly": 0.3455
+      "total_cost": 31240.14,
+      "total_qaly": 0.4565
      },
      {
       "access": {
@@ -9076,7 +9197,7 @@
       ],
       "category": "sleep_current",
       "cost_per_qaly": 69934.0,
-      "days": 1.7,
+      "days": 2.9,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -9085,32 +9206,32 @@
       "mort_qaly": 0.0,
       "name": "Nasacort nightly",
       "net_days_ci": [
-       1.6,
-       1.7
+       2.8,
+       3.0
       ],
       "net_qaly_ci": [
-       0.0045,
-       0.0046
+       0.0078,
+       0.0081
       ],
-      "notes": "Best-supported for congestion-mediated sleep disturbance and as an adjunct in nasal-obstruction OSA phenotypes. Main benefit is upper-airway, not general prevention.",
+      "notes": "Best-supported for congestion-mediated sleep disturbance and as an adjunct in nasal-obstruction OSA phenotypes. Main benefit is upper-airway, not general prevention. The treatment trials enrolled people with rhinitis: the effect transports only to congestion-driven snoring or OSA.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0003,
+      "qol_qaly": 0.0006,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0042,
+      "sleep_qol_qaly": 0.0074,
       "sources": [
        "https://pubmed.ncbi.nlm.nih.gov/9042068/",
        "https://pubmed.ncbi.nlm.nih.gov/30154874/",
        "https://pubmed.ncbi.nlm.nih.gov/15124166/"
       ],
-      "total_cost": 318.44,
-      "total_qaly": 0.0046
+      "total_cost": 556.55,
+      "total_qaly": 0.008
      },
      {
       "access": {
@@ -9129,7 +9250,7 @@
       ],
       "category": "sleep_candidate",
       "cost_per_qaly": 74283.0,
-      "days": 5.2,
+      "days": 9.1,
       "display_category": "sleep",
       "exclusive_group": "osa_primary_therapy",
       "harm_qaly": 0.0,
@@ -9138,12 +9259,12 @@
       "mort_qaly": 0.0,
       "name": "APAP nightly",
       "net_days_ci": [
-       5.2,
-       5.3
+       9.1,
+       9.2
       ],
       "net_qaly_ci": [
-       0.0142,
-       0.0144
+       0.0248,
+       0.0251
       ],
       "notes": "Modeled as the strongest pre-diagnosis airway intervention candidate. No direct mortality term; benefit comes through sleep-burden and sleep-mortality relief.",
       "p_benefit": 1.0,
@@ -9151,18 +9272,18 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0004,
+      "qol_qaly": 0.0006,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0139,
+      "sleep_qol_qaly": 0.0243,
       "sources": [
        "https://aasm.org/wp-content/uploads/2019/11/Treatment-OSA-with-PAP-Patient-Guide.pdf",
        "https://pubmed.ncbi.nlm.nih.gov/30736887/"
       ],
-      "total_cost": 1061.45,
-      "total_qaly": 0.0143
+      "total_cost": 1855.17,
+      "total_qaly": 0.025
      },
      {
       "access": {
@@ -9181,7 +9302,7 @@
       ],
       "category": "sleep_candidate",
       "cost_per_qaly": 139875.0,
-      "days": 3.5,
+      "days": 6.1,
       "display_category": "sleep",
       "exclusive_group": "osa_primary_therapy",
       "harm_qaly": 0.0,
@@ -9190,12 +9311,12 @@
       "mort_qaly": 0.0,
       "name": "Custom oral appliance",
       "net_days_ci": [
-       3.4,
-       3.5
+       6.0,
+       6.1
       ],
       "net_qaly_ci": [
-       0.0094,
-       0.0095
+       0.0164,
+       0.0167
       ],
       "notes": "Custom mandibular advancement device, annualized over replacement and follow-up. Typically less effective than PAP but often easier to tolerate.",
       "p_benefit": 1.0,
@@ -9203,18 +9324,18 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0003,
+      "qol_qaly": 0.0006,
       "rankability_reason": null,
       "selected_in_frontier": false,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0092,
+      "sleep_qol_qaly": 0.016,
       "sources": [
        "https://aasm.org/aasm-and-aadsm-issue-new-joint-clinical-practice-guideline-for-oral-appliance-therapy/",
        "https://pubmed.ncbi.nlm.nih.gov/26094920/"
       ],
-      "total_cost": 1326.81,
-      "total_qaly": 0.0095
+      "total_cost": 2318.96,
+      "total_qaly": 0.0166
      },
      {
       "access": {
@@ -9231,7 +9352,7 @@
       ],
       "category": "sleep_current",
       "cost_per_qaly": 147894.0,
-      "days": 1.2,
+      "days": 2.1,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -9240,12 +9361,12 @@
       "mort_qaly": 0.0,
       "name": "Nasal strips nightly",
       "net_days_ci": [
-       1.2,
-       1.2
+       2.0,
+       2.1
       ],
       "net_qaly_ci": [
-       0.0032,
-       0.0033
+       0.0056,
+       0.0057
       ],
       "notes": "Primarily a subjective nasal-congestion and snoring aid. Helps when the problem is upper-airway narrowing, but usually not a large standalone OSA treatment.",
       "p_benefit": 1.0,
@@ -9253,17 +9374,17 @@
       "pricing_status": "priced",
       "profile_effect_multiplier": 1.0,
       "public_lane": "conditional_public",
-      "qol_qaly": 0.0002,
+      "qol_qaly": 0.0003,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0031,
+      "sleep_qol_qaly": 0.0054,
       "sources": [
        "https://pubmed.ncbi.nlm.nih.gov/30154874/"
       ],
-      "total_cost": 477.65,
-      "total_qaly": 0.0032
+      "total_cost": 834.82,
+      "total_qaly": 0.0056
      },
      {
       "access": {
@@ -9281,7 +9402,7 @@
       ],
       "category": "sleep_candidate",
       "cost_per_qaly": 664382.0,
-      "days": 0.1,
+      "days": 0.2,
       "display_category": "sleep",
       "exclusive_group": null,
       "harm_qaly": 0.0,
@@ -9290,12 +9411,12 @@
       "mort_qaly": 0.0,
       "name": "Humidifier nightly",
       "net_days_ci": [
-       0.1,
-       0.1
+       0.2,
+       0.2
       ],
       "net_qaly_ci": [
-       0.0003,
-       0.0003
+       0.0005,
+       0.0006
       ],
       "notes": "Modeled as a small dryness / nasal-comfort intervention, not a meaningful standalone OSA treatment. Best case is low ambient humidity or waking with dry irritated nasal passages.",
       "p_benefit": 1.0,
@@ -9308,14 +9429,14 @@
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0003,
+      "sleep_qol_qaly": 0.0005,
       "sources": [
        "https://www.aaaai.org/tools-for-the-public/conditions-library/allergies/humidifiers-and-indoor-allergies",
        "https://www.epa.gov/mold/mold-course-chapter-2",
        "https://pubmed.ncbi.nlm.nih.gov/3348500/"
       ],
-      "total_cost": 212.29,
-      "total_qaly": 0.0003
+      "total_cost": 371.03,
+      "total_qaly": 0.0006
      }
     ],
     "meta": {
@@ -9334,6 +9455,7 @@
      },
      "qaly_discount_rate": 0.03,
      "rankable_count": 9,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke.",
      "selection_mode": "ordered_by_marginal_cost_per_qaly"
     },
     "public_policy": {
@@ -10539,9 +10661,9 @@
       "interaction_penalty_qaly": 0.0,
       "marginal_cost_per_qaly": 0.0,
       "marginal_cost_value": 0.0,
-      "marginal_days": 5.8,
+      "marginal_days": 6.5,
       "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0159,
+      "marginal_qaly": 0.0178,
       "selected_interventions": [
        "strength_maintenance",
        "hiit_2x_week"
@@ -10549,8 +10671,8 @@
       "step": 1,
       "total_annual_cost": 0.0,
       "total_cost_value": 0.0,
-      "total_days": 6.6,
-      "total_qaly": 0.0181
+      "total_days": 9.3,
+      "total_qaly": 0.0254
      }
     ],
     "items": [
@@ -10566,29 +10688,29 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 5.8,
+      "days": 6.5,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
       "id": "hiit_2x_week",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
+      "mort_qaly": 0.0018,
       "name": "HIIT 2x/week",
       "net_days_ci": [
-       4.3,
-       6.9
+       3.9,
+       9.8
       ],
       "net_qaly_ci": [
-       0.0118,
-       0.0188
+       0.0106,
+       0.0267
       ],
-      "notes": "Structured interval training twice weekly, assumed to replace easier cardio. Modeled as a somewhat larger CRF stimulus with diminishing marginal return.",
+      "notes": "Structured interval training twice weekly, assumed to replace easier cardio. The second session adds less quality of life than the first. The gain in fitness counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
-      "qol_qaly": 0.0159,
+      "qol_qaly": 0.016,
       "rankability_reason": null,
       "selected_in_frontier": true,
       "sleep_mortality_hr_multiplier": 1.0,
@@ -10600,7 +10722,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/40976973/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0159
+      "total_qaly": 0.0178
      },
      {
       "access": {
@@ -10614,25 +10736,25 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 4.7,
+      "days": 5.4,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
       "id": "hiit_3x_week",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
+      "mort_qaly": 0.0019,
       "name": "HIIT 3x/week",
       "net_days_ci": [
-       3.5,
-       5.8
+       3.2,
+       7.7
       ],
       "net_qaly_ci": [
-       0.0095,
-       0.0158
+       0.0088,
+       0.0212
       ],
-      "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
+      "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners. It raises fitness no more than two sessions do, so it has the same observed mortality ratio, with more uncertainty around it.",
+      "p_benefit": 0.97,
+      "p_harm": 0.03,
       "pricing_status": "free",
       "profile_effect_multiplier": 1.0,
       "public_lane": "consumer_public",
@@ -10648,7 +10770,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/40976973/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0129
+      "total_qaly": 0.0148
      },
      {
       "access": {
@@ -10662,23 +10784,23 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 4.2,
+      "days": 4.4,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
       "id": "tempo_run_1x_week",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
+      "mort_qaly": 0.0007,
       "name": "Tempo run 1x/week",
       "net_days_ci": [
-       3.0,
-       4.8
+       2.4,
+       6.7
       ],
       "net_qaly_ci": [
-       0.0081,
-       0.0131
+       0.0067,
+       0.0183
       ],
-      "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. Modeled as intermediate between easy cardio and HIIT for CRF benefit.",
+      "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. It raises fitness more than easy cardio and less than an interval session does. The gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
@@ -10695,7 +10817,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/38599681/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0114
+      "total_qaly": 0.0121
      },
      {
       "access": {
@@ -10709,23 +10831,23 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 3.5,
+      "days": 3.9,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
       "id": "hiit_1x_week",
       "interaction_tags": [],
-      "mort_qaly": 0.0,
+      "mort_qaly": 0.001,
       "name": "HIIT 1x/week",
       "net_days_ci": [
-       2.5,
-       4.2
+       2.2,
+       5.9
       ],
       "net_qaly_ci": [
-       0.0069,
-       0.0116
+       0.0061,
+       0.0162
       ],
-      "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. Modeled through modest CRF/VO2max utility, not a direct mortality claim.",
+      "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. It raises fitness (VO2max) more than easy work does. That gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
@@ -10742,7 +10864,53 @@
        "https://pubmed.ncbi.nlm.nih.gov/38599681/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0096
+      "total_qaly": 0.0107
+     },
+     {
+      "access": {
+       "coverage_outlook": "na",
+       "friction": "medium",
+       "notes": "",
+       "tier": "cash_pay"
+      },
+      "airway_effect_multiplier": 1.0,
+      "annual_cost": 0.0,
+      "benefit_tags": [],
+      "category": "supplement_candidate",
+      "cost_per_qaly": null,
+      "days": 2.8,
+      "display_category": "exercise",
+      "exclusive_group": "strength_mode",
+      "harm_qaly": 0.0,
+      "id": "strength_maintenance",
+      "interaction_tags": [],
+      "mort_qaly": 0.0054,
+      "name": "Strength maintenance",
+      "net_days_ci": [
+       1.0,
+       5.6
+      ],
+      "net_qaly_ci": [
+       0.0027,
+       0.0153
+      ],
+      "notes": "Structured resistance training intended to preserve strength. Its gain in quality of life is kept small, because it depends heavily on the training already in your routine. Its effect on mortality comes from cohort studies of any resistance training against none, cut for confounding.",
+      "p_benefit": 1.0,
+      "p_harm": 0.0,
+      "pricing_status": "free",
+      "profile_effect_multiplier": 1.0,
+      "public_lane": "consumer_public",
+      "qol_qaly": 0.0022,
+      "rankability_reason": null,
+      "selected_in_frontier": true,
+      "sleep_mortality_hr_multiplier": 1.0,
+      "sleep_mortality_relief_fraction": 0.0,
+      "sleep_qol_qaly": 0.0,
+      "sources": [
+       "https://pubmed.ncbi.nlm.nih.gov/35599175/"
+      ],
+      "total_cost": 0.0,
+      "total_qaly": 0.0076
      },
      {
       "access": {
@@ -10772,7 +10940,7 @@
        0.0056,
        0.0079
       ],
-      "notes": "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace unstructured easier running. Modeled as a small CRF and recovery-positive intervention.",
+      "notes": "Two structured low-to-moderate intensity cardio sessions weekly, assumed to replace the same amount of unstructured easy running. Neither the amount nor the effort changes much, so it counts no effect on mortality, only a small gain in quality of life.",
       "p_benefit": 1.0,
       "p_harm": 0.0,
       "pricing_status": "free",
@@ -10784,57 +10952,9 @@
       "sleep_mortality_hr_multiplier": 1.0,
       "sleep_mortality_relief_fraction": 0.0,
       "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
+      "sources": [],
       "total_cost": 0.0,
       "total_qaly": 0.0068
-     },
-     {
-      "access": {
-       "coverage_outlook": "na",
-       "friction": "medium",
-       "notes": "",
-       "tier": "cash_pay"
-      },
-      "airway_effect_multiplier": 1.0,
-      "annual_cost": 0.0,
-      "benefit_tags": [],
-      "category": "supplement_candidate",
-      "cost_per_qaly": null,
-      "days": 0.8,
-      "display_category": "exercise",
-      "exclusive_group": "strength_mode",
-      "harm_qaly": 0.0,
-      "id": "strength_maintenance",
-      "interaction_tags": [],
-      "mort_qaly": 0.0,
-      "name": "Strength maintenance",
-      "net_days_ci": [
-       0.6,
-       0.9
-      ],
-      "net_qaly_ci": [
-       0.0017,
-       0.0026
-      ],
-      "notes": "Structured resistance training intended to preserve strength. Modeled conservatively because its marginal value depends heavily on the training already in your routine.",
-      "p_benefit": 1.0,
-      "p_harm": 0.0,
-      "pricing_status": "free",
-      "profile_effect_multiplier": 1.0,
-      "public_lane": "consumer_public",
-      "qol_qaly": 0.0022,
-      "rankability_reason": null,
-      "selected_in_frontier": true,
-      "sleep_mortality_hr_multiplier": 1.0,
-      "sleep_mortality_relief_fraction": 0.0,
-      "sleep_qol_qaly": 0.0,
-      "sources": [
-       "https://pubmed.ncbi.nlm.nih.gov/38599681/"
-      ],
-      "total_cost": 0.0,
-      "total_qaly": 0.0022
      }
     ],
     "meta": {
@@ -10849,10 +10969,11 @@
       "has_diabetes": false,
       "has_hypertension": false,
       "sex": "female",
-      "smoking_status": "never"
+      "smoking_status": "not_current"
      },
      "qaly_discount_rate": 0.03,
      "rankable_count": 5,
+     "scope": "The numbers aren't for people who have heart disease or have had a stroke.",
      "selection_mode": "ordered_by_marginal_cost_per_qaly"
     },
     "public_policy": {
@@ -12007,12 +12128,12 @@
       "response_signal": 0.0,
       "upper_airway_probability": 0.08
      },
-     "annual_qaly_loss": 0.0,
+     "annual_qaly_loss": 0.0003,
      "component_burdens": {
       "breathing": 0.0,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 0.0,
+      "duration": 0.058,
       "quality": 0.0,
       "regularity": 0.0
      },
@@ -12020,11 +12141,11 @@
       "breathing": 0.0,
       "continuity": 0.0,
       "daytime": 0.0,
-      "duration": 0.0,
+      "duration": 0.0003,
       "quality": 0.0,
       "regularity": 0.0
      },
-     "mortality_signal": 0.0
+     "mortality_signal": 0.023
     }
    }
   }

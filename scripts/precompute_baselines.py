@@ -75,7 +75,7 @@ def precompute_baselines():
     data = {
         "metadata": {
             "version": "1.0.0",
-            "source": "CDC National Vital Statistics Life Tables (2021)",
+            "source": "CDC, United States Life Tables, 2024 (NVSR 75-5)",
             "discount_rate": 0.03,
             "max_age": 100,
         },

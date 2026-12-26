@@ -1297,8 +1297,8 @@ def simulate_qaly_profile_vectorized(
     )
     persistence = float(np.clip(annual_persistence, 0.0, 1.0))
 
-    # Item baselines include lifestyle and any sleep risk. Only the web baseline
-    # adds a death risk for diabetes or high blood pressure.
+    # Lifestyle and any sleep risk, as on every path. Diabetes and high blood pressure
+    # don't change the chance of dying anywhere.
     rates = annual_death_rates(
         profile.age,
         profile.sex,
@@ -1684,29 +1684,19 @@ def population_average_profile(
     age: int,
     sex: Literal["male", "female"],
 ) -> Profile:
-    """Profile whose baseline mortality is the unadjusted life table.
+    """The average person of an age and sex, whose death rate is the life table's.
 
-    Normal BMI, never smoker, no diabetes or hypertension and moderate
-    activity each carry relative risk 1.0, so the baseline mortality
-    multiplier is exactly 1.0. :func:`simulate_qaly` uses this profile for
-    its population-average baseline.
+    His weight, smoking and activity aren't known. :func:`simulate_qaly` uses this
+    profile.
     """
-    profile = Profile(
+    return Profile(
         age=age,
         sex=sex,
-        bmi_category="normal",
-        smoking_status="never",
+        bmi_category=None,
+        smoking_status=None,
         has_diabetes=False,
-        has_hypertension=False,
-        activity_level="moderate",
+        activity_level=None,
     )
-    multiplier = get_baseline_mortality_multiplier(profile)
-    if multiplier != 1.0:
-        raise RuntimeError(
-            "population-average profile must have baseline mortality multiplier "
-            f"1.0, got {multiplier!r}; the profile relative-risk tables changed"
-        )
-    return profile
 
 
 def simulate_qaly(

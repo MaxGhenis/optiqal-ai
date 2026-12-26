@@ -10,7 +10,7 @@ describe("MedicalDisclaimer", () => {
 
   it("uses the exact required copy", () => {
     expect(MEDICAL_DISCLAIMER_TEXT).toBe(
-      "Statistical estimates, not medical advice. Prescription items require a clinician. Consult a healthcare professional before acting."
+      "Statistical estimates, not medical advice. They aren't for people who have heart disease or have had a stroke. Prescription items require a clinician. Consult a healthcare professional before acting."
     );
   });
 

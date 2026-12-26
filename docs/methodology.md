@@ -26,7 +26,8 @@ where:
 - $S(t)$ is the survival probability at time $t$ years from baseline
 - $Q(t)$ is the quality-of-life weight at age $\text{age}_0 + t$
 - $D(t) = (1 + r)^{-t}$ is the discount factor with rate $r$ (default 3% for QALYs)
-- $T_{\max} = 100$ is the maximum age in the life table
+- $T_{\max} = 99$ is the last age at which a year counts for an item. The web page's baseline
+  goes on to 110, or ten years past today's age for someone older than 100
 
 ### Survival Probability
 
@@ -36,24 +37,28 @@ $$
 S(t) = \prod_{i=0}^{t-1} \left(1 - q_{\text{age}_0 + i}\right)
 $$
 
-where $q_a$ is the annual mortality rate (probability of death) for age $a$, obtained from CDC National Vital Statistics Life Tables (2021) with log-linear interpolation.
+where $q_a$ is the person's chance of dying within a year at age $a$. It comes from the US
+life table of 2024 and the person's weight, smoking and activity: see [A person's own
+death rate](#a-persons-own-death-rate).
 
 ### Quality-of-Life Weights
 
-Age-specific quality weights $Q(t)$ are based on Sullivan et al. (2006) and Global Burden of Disease (GBD) 2019 estimates:
+Age-specific quality weights $Q(t)$ come from the Medical Expenditure Panel Survey (MEPS), 2019
+to 2022. The value at 95 has no survey behind it: it is our own choice. The [provenance
+file](DATA_PROVENANCE.md#meps-quality-weights-sf-12--eq-5d) has the method.
 
 | Age | Quality Weight |
 |-----|----------------|
-| 25  | 0.92           |
-| 35  | 0.90           |
-| 45  | 0.88           |
-| 55  | 0.85           |
-| 65  | 0.82           |
-| 75  | 0.78           |
-| 85  | 0.72           |
-| 95  | 0.65           |
+| 25  | 0.935          |
+| 35  | 0.922          |
+| 45  | 0.904          |
+| 55  | 0.878          |
+| 65  | 0.865          |
+| 75  | 0.847          |
+| 85  | 0.792          |
+| 95  | 0.750          |
 
-Values are linearly interpolated between age points.
+Values are linearly interpolated between age points. They stay the same below 25 and above 95.
 
 ### Discount Rate
 
@@ -251,10 +256,10 @@ years. The catalog holds the ratios and spreads to four decimals: rosuvastatin's
 **The statin's pool holds more than the item's people.** It has trials in heart patients, in
 heart failure and in dialysis. For people without vascular disease alone, the trialists' [pool of
 2012](https://pubmed.ncbi.nlm.nih.gov/22607822/) has the same ratio with a wider interval, 0.91
-(0.85 to 0.97). So the choice moves the spread and hardly the value: for a made-up man of 40 it's
-28.5 days with a standard deviation of 19.4, and with the older pool 29.0 with one of 38.9. The
-new pool tended to smaller reductions at higher ages, and less clearly so without the trials in
-heart failure and dialysis.
+(0.85 to 0.97). So the choice moves the spread and hardly the value: for a made-up healthy man
+of 40 who never smoked it's 15.0 days with a standard deviation of 13.9, and with the older pool
+15.2 with one of 26.5. The new pool tended to smaller reductions at higher ages, and less clearly so without
+the trials in heart failure and dialysis.
 
 **How far rosuvastatin 5 mg lowers LDL** has one figure for the public and the personal path:
 39.1% (37.1 to 41.1), from the 9 placebo-controlled trials of that dose in the
@@ -285,8 +290,8 @@ it's [D-Health](https://pubmed.ncbi.nlm.nih.gov/35026158/), in Australians of 60
   [2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9333496/), 0.97 (0.92 to 1.03), came out later
   than the one the model takes, but searched only up to September 2020. One of
   [2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8413259/), 0.97 (0.93 to 1.02), searched up to
-  June 2021, and the model's up to October 2021. With that 0.97, a made-up man of 40 would get
-  14.5 days from cod liver oil instead of 10.9.
+  June 2021, and the model's up to October 2021. With that 0.97, a made-up healthy man of 40
+  who never smoked would get 10.9 days from cod liver oil instead of 8.5.
 - **Vitamin D.** Reviews of [2025](https://pubmed.ncbi.nlm.nih.gov/40685646/) and
   [2026](https://pubmed.ncbi.nlm.nih.gov/41183312/) give no ratio for deaths from any cause in
   their abstracts, and we couldn't read them in full.
@@ -410,17 +415,71 @@ information, not an error to be tuned away.
 
 ## Baseline Mortality Adjustments by Profile
 
-### Risk Factor Model
+### A person's own death rate
 
-Baseline mortality rates are adjusted for individual risk profiles using multiplicative relative risks:
+The US life table of 2024 (CDC, by sex and single year of age) gives the chance of dying
+for the average person. That average has smokers and people who never smoked, light and
+heavy people, active and inactive ones. A person's own chance is
 
 $$
-q_a^{\text{profile}} = q_a \times \text{RR}_{\text{BMI}} \times \text{RR}_{\text{smoking}} \times \text{RR}_{\text{diabetes}} \times \text{RR}_{\text{HTN}} \times \text{RR}_{\text{activity}}
+q_a = \min\left(0.99,\; q_a^{\text{table}} \times \frac{R}{\bar{R}_a} \times H\right)
 $$
 
-The baseline answer of the web API uses all five ratios. The simulators, in the public analysis and in the personal protocol, use those for weight, smoking and activity, and leave out diabetes and hypertension.
+- $R$ compares him with a healthy person: someone with a body-mass index under 25 who
+  never smoked and gets 150 to 300 minutes of activity a week. It is the product of three
+  ratios, one each for weight (1, 1.11, 1.44 or 2.06), smoking (1, 1.34 for people who
+  stopped, 2.80 for smokers) and activity (1.40, 1.15, 1 or 0.90).
+- $\bar{R}_a$ is the average of the same ratio over the people of his sex who are as old
+  as he is and still alive at age $a$. The national health survey (NHANES, 2011 to March
+  2020) says how common each of the 48 groups of weight, smoking and activity is. The
+  average is 2.3 for a man of 40 today, and falls over his life, because people with a
+  high ratio die sooner.
+- $H$ is the ratio for poor sleep, and 1 if nothing is known of his sleep.
 
-This multiplicative model is conservative (may overestimate combined risk) but computationally tractable.
+No chance is above 99%. Where a group reaches that, the average is a little lower, so that
+the others make up for it. So $\bar{R}_a$ is the number that solves
+
+$$
+\sum_g n_{g,a} \times \min\left(0.99,\; q_a^{\text{table}} \times \frac{R_g}{\bar{R}_a}\right)
+= q_a^{\text{table}} \times \sum_g n_{g,a}
+$$
+
+where $n_{g,a}$ is how many people of group $g$ are still alive at age $a$. As long as no
+group reaches the limit, that is the plain average.
+
+**What this guarantees.** Weighted by who is still alive, the death rates of the 48 groups
+average the life table in every year. That is exact for these groups, before sleep. For the
+answers of the public forms it is an approximation. They ask only whether someone smokes now,
+so a no stands for people who never did and people who stopped, in the proportion of that sex
+and age. For men of 40 with such answers the average is 0.998 times the table today, 1.008
+times at 80 and 1.065 times at 99.
+
+**What it means for one person.** His own ratio stays the same for life, while the average
+falls. A healthy person of 25 to 65 has about half the death rate of the table today. With age
+he comes closer to it, and after 100 he can be above it, because most people who are still
+alive then are healthy too. Without the division he would have the average death rate from the
+start, and most others more than that.
+
+- A person of whom nothing is known has the life table's rate.
+- Poor sleep is in the rate on the baseline page and in the values of single items. So with
+  the same sex, answers and sleep a person has the same rate in both. There are two
+  exceptions. For the sex "other" the page mixes men and women, while items use the rate of
+  men. And what items in a stack take from each other is worked out without sleep.
+- The ratio for poor sleep isn't divided by an average. For sleep hours alone the
+  average in the survey is between 1.01 and 1.02 (the [provenance
+  file](DATA_PROVENANCE.md#shares-of-weight-smoking-and-activity) says how we worked it out).
+  For the other signs of poor sleep it isn't known. So people of whom we know only the hours
+  are on average one or two percent above the table.
+- Diabetes, high blood pressure and cholesterol aren't in the death rate, and neither is
+  known heart disease or a past stroke. The results aren't for people who have one of the
+  last two.
+- From 100 on the table's chance stays the same: 0.40 for men and 0.36 for women. With it the
+  years left at 100 are those of the table (2.02 and 2.28) if the year of death counts half.
+  The web page counts in full every year that a person starts. So the years left that it shows
+  are about half a year too high, at every age.
+
+The three ratios are multiplied. That may give too high a rate to someone with several
+risks at once.
 
 ### BMI Relative Risks
 
@@ -428,46 +487,46 @@ This multiplicative model is conservative (may overestimate combined risk) but c
 
 | BMI Category       | BMI Range | Relative Risk | 95% CI        |
 |--------------------|-----------|---------------|---------------|
-| Normal             | 18.5-25   | 1.00          | Reference     |
+| Normal             | under 25  | 1.00          | Reference     |
 | Overweight         | 25-30     | 1.11          | 1.10-1.11     |
-| Obese              | 30-35     | 1.44          | 1.38-1.50     |
-| Severely obese     | 35+       | 2.06          | 1.90-2.23     |
+| Obese              | 30-35     | 1.44          | 1.41-1.47     |
+| Severely obese     | 35+       | 2.06          | our own choice |
+
+The reference of the source is 18.5 to 25. The model has no ratio for people under 18.5
+and counts them as normal. The source has two groups above 35: 1.92 (1.86-1.98) from 35 to
+40, and 2.71 (2.55-2.86) from 40 to 60. One value for both, 2.06, is our own choice.
 
 ### Smoking Relative Risks
 
-**Source**: Jha et al. 2013 (NEJM); CDC mortality data
+**Source**: Jha et al. 2013 (NEJM) for smokers. Where the model's ratio for people who stopped
+came from isn't recorded. It matches that of Gellert et al. 2012.
 
-| Smoking Status | Relative Risk | Description                              |
-|----------------|---------------|------------------------------------------|
-| Never          | 1.00          | Reference                                |
-| Former         | 1.34          | Former smokers retain ~34% excess risk   |
-| Current        | 2.80          | Current smokers: 2.8× all-cause mortality|
+| Smoking Status | Relative Risk | Value in the study                                    |
+|----------------|---------------|-------------------------------------------------------|
+| Never          | 1.00          | Reference                                             |
+| Former         | 1.34          | 1.34 (1.28-1.40), people of 60 and older              |
+| Current        | 2.80          | men 2.8 (99% CI 2.4-3.1), women 3.0 (99% CI 2.7-3.3)  |
 
-### Diabetes Relative Risk
-
-**Source**: Emerging Risk Factors Collaboration, 2011 (NEJM)
-
-- Diabetes: RR = 1.80 (95% CI: 1.71-1.90)
-- Adjusted for age, sex, smoking, BMI
-
-### Hypertension Relative Risk
-
-**Source**: Lewington et al. 2002 (Lancet, Prospective Studies Collaboration)
-
-- Hypertension: RR = 1.50 (conservative for treated hypertension)
-- Note: Each 20 mmHg SBP increase doubles CVD mortality in ages 40-69
-- Untreated/uncontrolled hypertension would be higher (~2.0×)
+One ratio for both sexes and all ages is our own choice. So is using the ratio for people who
+stopped at every age, and whenever they stopped.
 
 ### Physical Activity Relative Risks
 
-**Source**: Lear et al. 2017 (PURE study); Ekelund et al. 2016
+**Source**: our own choice, with Lear et al. 2017 (PURE study) and Ekelund et al. 2016 in view
 
-| Activity Level | Relative Risk | Description                    |
+| Activity Level | Relative Risk | Minutes of activity a week     |
 |----------------|---------------|--------------------------------|
-| Sedentary      | 1.40          | Sitting >8h/day, no exercise   |
-| Light          | 1.15          | Some walking, <150 min/week    |
-| Moderate       | 1.00          | Meets guidelines (150 min/week)|
-| Active         | 0.90          | Exceeds guidelines (300+ min)  |
+| Sedentary      | 1.40          | None                           |
+| Light          | 1.15          | Under 150                      |
+| Moderate       | 1.00          | 150 to 300                     |
+| Active         | 0.90          | 300 or more                    |
+
+Neither study has these four groups. In Lear, people with 150 to 750 minutes had 0.80 times
+(0.74-0.87) the death rate of those with fewer, and people with more than 750 minutes 0.65
+times (0.60-0.71). In Ekelund, the least active had 1.27 times (1.22-1.31) the rate of the most
+active if both sat under four hours a day, and 1.59 times (1.52-1.66) if they themselves sat
+over eight. We don't ask how long someone sits. "Sedentary" only means no activity in leisure
+or in getting about.
 
 ### Profile Grid
 
@@ -626,8 +685,8 @@ $$
 $$
 
 Only vascular deaths change. With $v(a)$ the vascular share of deaths at age $a$
-(CDC, United States, 2019: 15% at 40, 29% at 80), the death rate of each year is
-multiplied by $1 + v(a)\,(\text{RR} - 1)$.
+(CDC, United States, 2024: 14% at 40 and 29% at 80 for men, 14% and 27% for women), the
+death rate of each year is multiplied by $1 + v(a)\,(\text{RR} - 1)$.
 
 **Non-fatal heart attacks.** Their yearly rate is 0.90 times the vascular death rate:
 1.33% against 1.47% a year in the control groups of the statin trials. Those are all
@@ -654,8 +713,8 @@ well.
 **The pressure slopes** are those of all participants, because the source found the effect
 similar in people with and without earlier cardiovascular disease. For those without it
 the figures are 0.93 for deaths and 0.95 for heart disease. With that pair garlic would be
-worth 8.0 days and not 6.2 for a made-up man of 40 with hypertension and an LDL of 100,
-and cocoa 5.9 and not 5.0.
+worth 4.0 days and not 3.1 for a made-up healthy man of 40 with hypertension and an LDL
+of 100, and cocoa 3.0 and not 2.5.
 
 **Several items at once** are valued by their combined change, simulation by simulation,
 and that value counts once. What each item does besides comes on top, its harms too.
@@ -673,7 +732,8 @@ semaglutide and omega-3 keep their ratios for all deaths, and nothing is taken o
 that both kinds of item lower. That can count too much. A separate rough calculation, in
 which the other drug acts on vascular deaths alone, put it at about 0.3 days for aspirin
 beside a statin at age 40 and 0.8 at 60, at about two thirds of that for omega-3, and at up to
-about 3.5 days for semaglutide in a man of 65 at high risk.
+about 3.5 days for semaglutide in a man of 65 at high risk. That was with the older, higher
+death rates. With those of now it would be less.
 
 **Uncertainty.** Ratios are drawn on the log scale, and falls on their own scale, so an
 uncertain effect can go either way. Items on the same slope share its draw. So an item
@@ -704,9 +764,8 @@ How far the total is off for one person, and which way, isn't known.
 - The person's death rate follows age, sex, weight, smoking and activity, and not LDL,
   hypertension or diabetes. By itself that makes these items worth more than the model says
   for people at high risk, and less for people at low risk.
-- The death rates are the model's own life table and not a published one. At 40 a man has
-  0.26% a year here and 0.38% in the published US table of 2021.
-- The shares of deaths are those of both sexes together.
+- The vascular share is that of everybody of the same sex and age. Smoking and weight
+  change vascular deaths and other deaths by the same ratio here.
 
 **Judgments.** These are ours and not from a source: the spread of the statin's LDL share
 (1.0 points come from the interval of the trials, the rest stands for differences between
@@ -907,7 +966,7 @@ A harm can also be a lasting condition the intervention makes more likely, such 
 
 2. **Pathway independence**: CVD, cancer, and other mortality pathways are assumed to be conditionally independent given the intervention. Shared biological mechanisms may induce correlations.
 
-3. **Life table limitations**: CDC life tables represent population averages and may not fully capture heterogeneity within demographic groups.
+3. **Life table limitations**: Beyond sex and age, a person's death rate follows weight, smoking, activity and sleep only. The ratios come from other people than the survey that says how common each group is, and some of them are higher than follow-up of the survey itself finds. Someone with several risks at once may get too high a rate.
 
 ### Causal Inference
 
@@ -973,6 +1032,8 @@ Emerging Risk Factors Collaboration. Diabetes mellitus, fasting blood glucose co
 
 Estruch R, et al. Primary prevention of cardiovascular disease with a Mediterranean diet supplemented with extra-virgin olive oil or nuts. NEJM. 2018;378:e34.
 
+Gellert C, et al. Smoking and all-cause mortality in older people: systematic review and meta-analysis. Arch Intern Med. 2012;172(11):837-844.
+
 Global BMI Mortality Collaboration. Body-mass index and all-cause mortality. Lancet. 2016;388:776-786.
 
 Goyal M, et al. Meditation programs for psychological stress and well-being. JAMA Intern Med. 2014;174(3):357-368.
@@ -996,8 +1057,6 @@ Lewington S, et al. Age-specific relevance of usual blood pressure to vascular m
 Sanders GD, et al. Recommendations for conduct, methodological practices, and reporting of cost-effectiveness analyses: Second Panel on Cost-Effectiveness in Health and Medicine. JAMA. 2016;316(10):1093-1103.
 
 Sofi F, et al. Adherence to Mediterranean diet and health status: meta-analysis. BMJ. 2008;337:a1344.
-
-Sullivan PW, et al. Catalog of preference scores from published cost-utility analyses. Med Decis Making. 2006;26(4):342-362.
 
 Taylor FC, et al. Mortality reductions in patients receiving exercise-based cardiac rehabilitation: how much can be attributed to cardiovascular risk factor improvements? Eur J Cardiovasc Prev Rehabil. 2014;13(3):369-374.
 

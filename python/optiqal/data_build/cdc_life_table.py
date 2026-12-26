@@ -1,172 +1,122 @@
-"""Validate the transcribed life-table snapshot and its source comparison.
+"""Build the life-table snapshot from the spreadsheets of the CDC.
 
-Run from ``python/`` with::
+Download ``Table02.xlsx`` (males) and ``Table03.xlsx`` (females) of United States Life
+Tables, 2024 from :data:`SPREADSHEETS` into one folder and run from ``python/``::
 
-    python -m optiqal.data_build.cdc_life_table
+    python -m optiqal.data_build.cdc_life_table --source <folder>
 
-The production anchors do not match the CDC publication historically cited by
-the engine, so this module deliberately does not pretend it can fetch and
-regenerate them. It pins the behavior-preserving snapshot and the committed
-comparison to independent checksums, verifies every comparison row, and prints
-the manual steps for refreshing the published-source evidence.
+``--check`` writes nothing. It compares the committed table with its pinned checksum.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
+import zipfile
 from pathlib import Path
-from typing import NoReturn, Optional, Sequence
+from typing import Any, Optional, Sequence
+from xml.etree import ElementTree
 
-from optiqal.snapshots import SnapshotError, data_checksum, load_snapshot
+from optiqal.data_build._common import write_snapshot
+from optiqal.snapshots import SnapshotError, data_checksum, load_snapshot, snapshot_dir
 
 SNAPSHOT_NAME = "cdc_life_table"
-COMPARISON_NAME = "cdc_life_table_2021_source_comparison"
-EXPECTED_SNAPSHOT_DATA_SHA256 = (
-    "c760c03f4cffc93b606f1b75ce0a13e32d5709ee1da52913ee9dd20e42d04cd2"
+EXPECTED_DATA_SHA256 = (
+    "fe608c5a9db6bdb8a25734b1fa5f66baeb89b2d48f0844756cd33b0ef25707c5"
 )
-EXPECTED_COMPARISON_DATA_SHA256 = (
-    "574890b25cfd151c6948c68aeb79c1b0a36ebaf6558f819d2061e5641c434954"
-)
-EXPECTED_AGES = (
-    0,
-    1,
-    5,
-    10,
-    15,
-    20,
-    25,
-    30,
-    35,
-    40,
-    45,
-    50,
-    55,
-    60,
-    65,
-    70,
-    75,
-    80,
-    85,
-    90,
-    95,
-    100,
-)
+SPREADSHEETS = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/75-05/"
+FILES = {
+    "male": ("Table02.xlsx", "Table 2. Life table for males: United States, 2024"),
+    "female": ("Table03.xlsx", "Table 3. Life table for females: United States, 2024"),
+}
+EXPECTED_AGES = tuple(range(101))
+PROVENANCE = {
+    "source": (
+        "Arias, Xu and Tejada-Vera, United States Life Tables, 2024, NVSR 75(5), "
+        "25 August 2026"
+    ),
+    "url": "https://www.cdc.gov/nchs/data/nvsr/nvsr75/nvsr75-05.pdf",
+    "table": (
+        "Table 2 (males) and Table 3 (females): probability of dying qx by single "
+        "year of age, and life expectancy at 100"
+    ),
+    "retrieved": "2026-12-25",
+    "generator": "python -m optiqal.data_build.cdc_life_table --source <folder>",
+    "version": 1,
+    "spreadsheets": SPREADSHEETS,
+    "status": "final data",
+    "rounding": "qx to the six decimals that the report prints, life expectancy to two",
+}
+_XML = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 
-def _fail(path: Path, message: str) -> NoReturn:
-    raise SnapshotError(f"{path}: {message}")
+def read_rows(path: Path) -> list[dict[str, str]]:
+    """The first sheet's rows as text, by the letter of the column."""
+    with zipfile.ZipFile(path) as book:
+        strings = [
+            "".join(part.text or "" for part in item.iter(f"{_XML}t"))
+            for item in ElementTree.fromstring(book.read("xl/sharedStrings.xml"))
+        ]
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+    rows = []
+    for row in sheet.iter(f"{_XML}row"):
+        cells = {}
+        for cell in row:
+            value = cell.find(f"{_XML}v")
+            if value is None or value.text is None:
+                continue
+            is_string = cell.get("t") == "s"
+            column = re.sub(r"\d", "", cell.get("r", ""))
+            cells[column] = strings[int(value.text)] if is_string else value.text
+        rows.append(cells)
+    return rows
 
 
-def validate_committed_artifacts() -> None:
-    """Validate pinned data and every mechanically computed comparison cell."""
+def snapshot_data(rows_by_sex: dict[str, list[dict[str, str]]]) -> dict[str, Any]:
+    """The chances of dying by sex and age, and the years left at 100."""
+    table: dict[str, dict[str, float]] = {}
+    at_100: dict[str, float] = {}
+    for sex, (_, title) in FILES.items():
+        rows = rows_by_sex[sex]
+        if rows[0].get("A", "").strip() != title:
+            raise SnapshotError(f"{sex}: the sheet isn't {title!r}")
+        table[sex] = {}
+        for row in rows[1:]:
+            # "40-41", with a dash of any kind, or "100 and over".
+            age = re.match(r"(\d+)\s*(\D\s*\d+|and \w+)$", row.get("A", "").strip())
+            if age is None:
+                continue
+            table[sex][age[1]] = round(float(row["B"]), 6)
+            if age[1] == "100":
+                at_100[sex] = round(float(row["G"]), 2)
+        if tuple(map(int, table[sex])) != EXPECTED_AGES:
+            raise SnapshotError(f"{sex}: the ages aren't 0 to 100, one by one")
+    return {"life_table": table, "life_expectancy_at_100": at_100}
+
+
+def validate_committed_snapshot() -> None:
     snapshot = load_snapshot(SNAPSHOT_NAME)
-    if data_checksum(snapshot.data) != EXPECTED_SNAPSHOT_DATA_SHA256:
-        _fail(snapshot.path, "data does not match the pinned transcribed checksum")
-
-    life_table = {}
-    for sex in ("male", "female"):
-        table = snapshot.age_table("life_table", sex, maximum=1.0)
-        if tuple(table) != EXPECTED_AGES:
-            _fail(snapshot.path, f"data.life_table.{sex} has unexpected anchor ages")
-        life_table[sex] = table
-
-    comparison = load_snapshot(COMPARISON_NAME)
-    if data_checksum(comparison.data) != EXPECTED_COMPARISON_DATA_SHA256:
-        _fail(comparison.path, "data does not match the pinned source comparison")
-
-    rows = comparison.data.get("rows")
-    if not isinstance(rows, dict) or set(rows) != {"male", "female"}:
-        _fail(comparison.path, "data.rows must contain male and female tables")
-
-    exact_matches = 0
-    ratios = []
-    for sex in ("male", "female"):
-        if not isinstance(rows[sex], dict):
-            _fail(comparison.path, f"data.rows.{sex} is not an object")
-        if tuple(int(age) for age in rows[sex]) != EXPECTED_AGES:
-            _fail(comparison.path, f"data.rows.{sex} has unexpected anchor ages")
-        for age, snapshot_qx in life_table[sex].items():
-            row = rows[sex].get(str(age))
-            if not isinstance(row, dict):
-                _fail(comparison.path, f"missing data.rows.{sex}.{age}")
-            published_qx = row.get("published_qx")
-            if isinstance(published_qx, bool) or not isinstance(
-                published_qx, (int, float)
-            ):
-                _fail(
-                    comparison.path,
-                    f"data.rows.{sex}.{age}.published_qx is not numeric",
-                )
-            expected_delta = round(snapshot_qx - published_qx, 6)
-            expected_ratio = round(snapshot_qx / published_qx, 12)
-            expected = {
-                "snapshot_qx": snapshot_qx,
-                "published_qx": published_qx,
-                "delta_snapshot_minus_published": expected_delta,
-                "ratio_snapshot_to_published": expected_ratio,
-            }
-            if row != expected:
-                _fail(comparison.path, f"data.rows.{sex}.{age} is inconsistent")
-            exact_matches += snapshot_qx == published_qx
-            if age != 100:
-                ratios.append((expected_ratio, sex, age))
-
-    summary = comparison.data.get("summary")
-    if not isinstance(summary, dict):
-        _fail(comparison.path, "data.summary is not an object")
-    if summary.get("matches_source") is not False:
-        _fail(comparison.path, "data.summary must record the source mismatch")
-    if summary.get("anchors_compared") != 44 or exact_matches != 0:
-        _fail(comparison.path, "comparison must cover 44 anchors with no exact matches")
-    if summary.get("exact_matches") != exact_matches:
-        _fail(comparison.path, "data.summary.exact_matches is inconsistent")
-
-    minimum = min(ratios)
-    maximum = max(ratios)
-    for label, expected_row in (("minimum_ratio", minimum), ("maximum_ratio", maximum)):
-        summary_row = summary.get(label)
-        if not isinstance(summary_row, dict):
-            _fail(comparison.path, f"data.summary.{label} is not an object")
-        if (
-            summary_row.get("ratio"),
-            summary_row.get("sex"),
-            summary_row.get("age"),
-        ) != expected_row:
-            _fail(comparison.path, f"data.summary.{label} is inconsistent")
-
-
-def print_manual_regeneration_steps() -> None:
-    """Print the source-refresh process without claiming an automatic fetch."""
-    print("Manual source-comparison refresh (the generator does not fetch CDC data):")
-    print(
-        "1. Download NVSR 72-12 Table02.xlsx and Table03.xlsx from "
-        "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/72-12/."
-    )
-    print(
-        "2. Transcribe the qx column at ages 0, 1, 5, ..., 100 into "
-        f"{COMPARISON_NAME}.json and recompute each delta and ratio."
-    )
-    print("3. Treat age 100 as CDC's open-ended '100 and older' row with qx=1.000000.")
-    print(
-        "4. Update the pinned comparison checksum after source review; changing the "
-        "runtime snapshot belongs in a separate number-changing PR."
-    )
+    if data_checksum(snapshot.data) != EXPECTED_DATA_SHA256:
+        raise SnapshotError(f"{snapshot.path}: data does not match the pinned checksum")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    """Validate committed artifacts and explain how to refresh source evidence."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="validate the committed artifacts only, without the refresh steps",
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument(
+        "--check", action="store_true", help="validate the committed snapshot only"
     )
+    action.add_argument("--source", type=Path, help="the folder with both spreadsheets")
     args = parser.parse_args(argv)
-
-    validate_committed_artifacts()
-    print("Validated the transcribed CDC snapshot and NVSR 72-12 comparison.")
-    if not args.check:
-        print_manual_regeneration_steps()
+    if args.source is not None:
+        rows = {sex: read_rows(args.source / name) for sex, (name, _) in FILES.items()}
+        path = write_snapshot(
+            snapshot_dir() / f"{SNAPSHOT_NAME}.json", PROVENANCE, snapshot_data(rows)
+        )
+        print(f"Wrote {path}")
+        return
+    validate_committed_snapshot()
+    print("Validated the life table of 2024.")
 
 
 if __name__ == "__main__":
