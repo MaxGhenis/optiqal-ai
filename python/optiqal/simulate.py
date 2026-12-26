@@ -197,14 +197,29 @@ class SimulationResult:
     expected_heart_attack_qalys: float = 0.0
 
 
+# A draw is a gain or a loss only beyond this: 0.03 seconds of health. Less is the rounding
+# of sums.
+ROUNDING_QALY = 1e-9
+
+
+def chance_of_gain(draws: np.ndarray) -> float:
+    """The share of draws that are a gain. Every chance in the model counts by this."""
+    return float(np.mean(draws > ROUNDING_QALY))
+
+
+def chance_of_loss(draws: np.ndarray) -> float:
+    """The share of draws that are a loss, by the same rule."""
+    return float(np.mean(draws < -ROUNDING_QALY))
+
+
 def _posterior_decision_metrics(qaly_gains: np.ndarray) -> dict[str, float]:
     """Compute decision-relevant posterior summaries from simulation draws."""
-    positive = qaly_gains[qaly_gains > 0]
-    negative = qaly_gains[qaly_gains < 0]
+    positive = qaly_gains[qaly_gains > ROUNDING_QALY]
+    negative = qaly_gains[qaly_gains < -ROUNDING_QALY]
 
     return {
-        "prob_positive": float(np.mean(qaly_gains > 0)),
-        "prob_negative": float(np.mean(qaly_gains < 0)),
+        "prob_positive": chance_of_gain(qaly_gains),
+        "prob_negative": chance_of_loss(qaly_gains),
         "prob_more_than_one_year": float(np.mean(qaly_gains > 1)),
         "expected_upside": float(np.mean(np.clip(qaly_gains, 0, None))),
         "expected_downside": float(np.mean(np.clip(qaly_gains, None, 0))),

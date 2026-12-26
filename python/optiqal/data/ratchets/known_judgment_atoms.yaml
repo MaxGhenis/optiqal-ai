@@ -255,21 +255,38 @@
     4.8)
   since: '2026-09-04'
 - id: catalog:omega3_clo:typed_value_differs
-  reason: the item's ratio of deaths (0.97) isn't that of 2 cited studies
+  reason: the item's ratio of deaths (0.98) isn't that of 4 cited studies
   since: '2026-09-04'
   differences:
   - study: manson2019_vital_cvd
     endpoint: major_cardiovascular_event
-    model: 0.97
+    model: 0.98
     estimate: 0.92
     ci_low: 0.8
     ci_high: 1.06
     how: inside the interval
     reason: This is VITAL's ratio for heart attacks, strokes and deaths from them. For deaths from any
       cause it found 1.02, and it's inside the pool that the model takes.
+  - study: aung2018_omega3_vascular
+    endpoint: major_vascular_event
+    model: 0.98
+    estimate: 0.97
+    ci_low: 0.93
+    ci_high: 1.01
+    how: inside the interval
+    reason: This is a ratio for heart events and not for deaths, in an older pool of ten trials.
+  - study: abdelhamid2020_omega3_mortality
+    endpoint: all_cause_mortality
+    model: 0.98
+    estimate: 0.97
+    ci_low: 0.93
+    ci_high: 1.01
+    how: inside the interval
+    reason: An older pool, of omega-3 from capsules and from food. The model takes the one with the latest
+      search.
   - study: manson2019_vital_omega3_mortality
     endpoint: all_cause_mortality
-    model: 0.97
+    model: 0.98
     estimate: 1.02
     ci_low: 0.9
     ci_high: 1.15
@@ -280,12 +297,12 @@
     4.8)
   since: '2026-09-04'
 - id: catalog:omega3_epa_2g:typed_value_differs
-  reason: the item's ratio of deaths (0.97) isn't that of 3 cited studies
+  reason: the item's ratio of deaths (0.98) isn't that of 4 cited studies
   since: '2026-09-04'
   differences:
   - study: manson2019_vital_cvd
     endpoint: major_cardiovascular_event
-    model: 0.97
+    model: 0.98
     estimate: 0.92
     ci_low: 0.8
     ci_high: 1.06
@@ -294,16 +311,25 @@
       cause it found 1.02, and it's inside the pool that the model takes.
   - study: bhatt2019_reduceit_primary
     endpoint: primary_cardiovascular_composite
-    model: 0.97
+    model: 0.98
     estimate: 0.75
     ci_low: 0.68
     ci_high: 0.83
     how: outside the interval
     reason: This is a ratio for heart events and not for deaths, at twice the dose, in people with high
       triglycerides and heart disease or diabetes.
+  - study: abdelhamid2020_omega3_mortality
+    endpoint: all_cause_mortality
+    model: 0.98
+    estimate: 0.97
+    ci_low: 0.93
+    ci_high: 1.01
+    how: inside the interval
+    reason: An older pool, of omega-3 from capsules and from food. The model takes the one with the latest
+      search.
   - study: manson2019_vital_omega3_mortality
     endpoint: all_cause_mortality
-    model: 0.97
+    model: 0.98
     estimate: 1.02
     ci_low: 0.9
     ci_high: 1.15

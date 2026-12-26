@@ -327,7 +327,7 @@ def _state_draws(estimates, left_out, specs, context):
 def test_the_sign_of_a_personal_effect_beside_a_covered_harm(
     mode, sign, sedatives, age, monkeypatch
 ):
-    """No effect is no chance of any, and the smallest effect counts in full.
+    """The smallest effect counts in full, but isn't a chance of benefit.
 
     How sums round depends on the person. Charging the harm and giving it back shows
     in the default person's draws, and in the averages of a 40-year-old. The two
@@ -364,7 +364,7 @@ def test_the_sign_of_a_personal_effect_beside_a_covered_harm(
         state = ground_up.evaluate_protocol_state(sedatives, estimates, specs, context)
         assert state["_total_qaly_raw"] < 0.0
 
-    for status, change in (("taking", -sign), ("considering", sign)):
+    for status in ("taking", "considering"):
         rows = ground_up.build_state_marginal_decision_table(
             [
                 {"id": clo, "status": status},
@@ -375,8 +375,7 @@ def test_the_sign_of_a_personal_effect_beside_a_covered_harm(
             context,
         )
         row = next(row for row in rows if row["id"] == clo)
-        assert row["p_positive"] == (change > 0)
-        assert row["delta_sd"] == 0.0
+        assert row["p_positive"] == row["delta_sd"] == 0.0
     search = SleepStackEvaluator([epa, *sedatives], [clo], estimates, specs, context)
     change = search.state_draws([0]) - search.state_draws([])
     np.testing.assert_array_equal(np.sign(change), sign)

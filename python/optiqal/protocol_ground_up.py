@@ -109,6 +109,8 @@ from .self_report import (
 )
 from .simulate import (
     QalyDraws,
+    chance_of_gain,
+    chance_of_loss,
     simulate_qaly_profile_vectorized,
     stable_random_seed,
 )
@@ -667,7 +669,13 @@ def resolve_stack_spec(
     """Resolve a sparse StackSpec against the canonical catalog when available."""
     base_entry = base_entry or CATALOG.get(spec.item_id)
     fallback_notes = base_entry.notes if base_entry is not None else ""
-    fallback_sources = tuple(base_entry.sources) if base_entry is not None else ()
+    sources = tuple(base_entry.sources) if base_entry is not None else ()
+    if spec.sources is not None:
+        # The study behind a ratio of deaths is among the catalog's sources, so they stay.
+        # An item valued by its risk factors has no such ratio.
+        carried = base_entry is not None and base_entry.deaths_study is not None
+        kept = sources if carried and spec.risk_factors is None else ()
+        sources = tuple(dict.fromkeys((*kept, *spec.sources)))
     if spec.risk_factors is not None and spec.observed_hr != 1.0:
         raise ValueError(
             f"StackSpec {spec.item_id} is valued by its risk factors, so it can't "
@@ -726,7 +734,7 @@ def resolve_stack_spec(
         if spec.personalization is None
         else spec.personalization,
         rationale=fallback_notes if spec.rationale is None else spec.rationale,
-        sources=fallback_sources if spec.sources is None else tuple(spec.sources),
+        sources=sources,
         general_qol_utility_weight_ids=(
             ()
             if spec.general_qol_utility_weight_ids is None
@@ -3612,8 +3620,6 @@ def build_specs(
                     "shows that it prevents deaths."
                 ),
                 sources=(
-                    # The deaths (PCPT).
-                    "https://pubmed.ncbi.nlm.nih.gov/23944298/",
                     "https://pubmed.ncbi.nlm.nih.gov/21806672/",
                     "https://pubmed.ncbi.nlm.nih.gov/37605428/",
                     "https://pubmed.ncbi.nlm.nih.gov/28396101/",
@@ -3887,7 +3893,7 @@ def build_specs(
                 low_qaly=0.0,
                 high_qaly=0.015,
                 personalization=(
-                    "The ratio of deaths of 24 pooled trials, 0.97 (0.93 to 1.02), scaled down by "
+                    "The ratio of deaths of 14 pooled trials, 0.98 (0.95 to 1.02), scaled down by "
                     f"{lipid_need_text(baseline['labs'])}. Another omega-3 product has the same "
                     "effect, and the two count once together."
                 ),
@@ -3895,8 +3901,6 @@ def build_specs(
                     "The marginal benefit of low-dose cod liver oil looks small at your baseline risk."
                 ),
                 sources=(
-                    # The deaths (Khan 2021).
-                    "https://pubmed.ncbi.nlm.nih.gov/34505026/",
                     "https://pubmed.ncbi.nlm.nih.gov/32722395/",
                     "https://pubmed.ncbi.nlm.nih.gov/24638908/",
                     # Gencer 2021: the atrial-fibrillation harm.
@@ -3975,9 +3979,6 @@ def build_specs(
                     "Vitamin D looks more like a deficiency correction tool than an additional-optimization tool."
                 ),
                 sources=(
-                    # The deaths, and how they went with the level.
-                    "https://pubmed.ncbi.nlm.nih.gov/37111028/",
-                    "https://pubmed.ncbi.nlm.nih.gov/31405892/",
                     "https://pubmed.ncbi.nlm.nih.gov/37004841/",
                     "https://pubmed.ncbi.nlm.nih.gov/28096125/",
                 ),
@@ -4714,10 +4715,8 @@ def build_additional_specs(
                 high_qaly=0.01,
                 rationale="Low-dose aspirin is now mostly a narrow-risk tool, not a generic prevention default.",
                 sources=(
-                    "https://pubmed.ncbi.nlm.nih.gov/30221595/",
+                    # The bleeds.
                     "https://pubmed.ncbi.nlm.nih.gov/30221597/",
-                    # The deaths (14 trials, 2023).
-                    "https://pubmed.ncbi.nlm.nih.gov/38204851/",
                 ),
             ),
             "semaglutide": semaglutide_spec,
@@ -4824,7 +4823,7 @@ def build_additional_specs(
                 high_qaly=0.02,
                 personalization=(
                     "The same effect on deaths as cod liver oil, because a higher dose hasn't been "
-                    "shown to prevent more: 0.97 (0.93 to 1.02) in 24 pooled trials, scaled down by "
+                    "shown to prevent more: 0.98 (0.95 to 1.02) in 14 pooled trials, scaled down by "
                     f"{lipid_need_text(baseline['labs'])}. Next to cod liver oil it adds none."
                 ),
                 rationale="Some cardiometabolic plausibility remains, but the incremental value for a healthy adult is modest.",
@@ -4833,14 +4832,8 @@ def build_additional_specs(
                 # VITAL (1 g, HR 0.92), Cochrane 2020 (all-cause RR 0.97), and
                 # Gencer 2021 (AF HR 1.49 above 1 g/d).
                 sources=(
-                    # The deaths (Khan 2021).
-                    "https://pubmed.ncbi.nlm.nih.gov/34505026/",
-                    "https://pubmed.ncbi.nlm.nih.gov/30415628/",
                     "https://pubmed.ncbi.nlm.nih.gov/33190147/",
-                    "https://pubmed.ncbi.nlm.nih.gov/30415637/",
-                    "https://pubmed.ncbi.nlm.nih.gov/32114706/",
                     "https://pubmed.ncbi.nlm.nih.gov/34612056/",
-                    "https://www.amazon.com/dp/B07DX89ZHN",
                 ),
             ),
             "taurine_500_topup": make_spec(
@@ -6058,8 +6051,8 @@ def estimate_item(
         qaly_draws = in_latent_order_beside_shared_parts(item["id"], qaly_draws)
     total_draws = qaly_draws.net()
     total_qaly = float(np.mean(total_draws))
-    p_benefit = float(np.mean(total_draws > 0))
-    p_harm = float(np.mean(total_draws < 0))
+    p_benefit = chance_of_gain(total_draws)
+    p_harm = chance_of_loss(total_draws)
     sticker_input, shared_product, price_is_estimate = item_price(
         item["id"], item.get("annual_cost"), baseline
     )
@@ -6400,7 +6393,7 @@ def evaluate_protocol_state(
         "shared_product_costs": {
             name: round(cost, 2) for name, cost in sorted(product_costs.items())
         },
-        "p_positive": round(float(np.mean(state_draws > 0)), 4),
+        "p_positive": round(chance_of_gain(state_draws), 4),
         "interaction_details": interaction_details,
         "draw_model": "paired_latent_rank_copula",
         "overlap_mode": context.overlap_mode,
@@ -6632,7 +6625,7 @@ def build_state_marginal_decision_table(
                 round(float(np.percentile(delta_draws, 10)), 4),
                 round(float(np.percentile(delta_draws, 90)), 4),
             ],
-            "p_positive": round(float(np.mean(delta_draws > 0)), 4),
+            "p_positive": round(chance_of_gain(delta_draws), 4),
             "delta_cost": round(delta_cost, 2),
             "price_is_estimate": any(
                 estimates_by_id[changed].get("price_is_estimate", False)
@@ -6897,7 +6890,7 @@ def build_optimizer_step(
         "drop_names": [estimates_by_id[item_id]["name"] for item_id in actions["drop"]],
         "delta_qaly": round(delta_qaly, 4),
         "delta_days": round(delta_qaly * 365.25, 1),
-        "p_positive": round(float(np.mean(delta_draws > 0)), 4),
+        "p_positive": round(chance_of_gain(delta_draws), 4),
         "delta_cost": round(delta_cost, 2),
         "cost_per_qaly": marginal_cost_per_qaly(delta_cost, delta_qaly),
         "delta_net_benefit": round(delta_qaly * wtp - delta_cost, 2),
@@ -7048,7 +7041,7 @@ def optimize_protocol_state(
         "recommended_state": public_state_payload(current_state),
         "delta_qaly": round(delta_qaly, 4),
         "delta_days": round(delta_qaly * 365.25, 1),
-        "p_positive_delta": round(float(np.mean(delta_draws > 0)), 4),
+        "p_positive_delta": round(chance_of_gain(delta_draws), 4),
         "delta_cost": round(delta_cost, 2),
         "cost_per_qaly": marginal_cost_per_qaly(delta_cost, delta_qaly),
         "delta_net_benefit": round(
@@ -7675,9 +7668,11 @@ def main(context: ProtocolContext | None = None) -> None:
                     "Each Monte Carlo row is treated as one latent personal world. Item draws keep "
                     "their original marginal distributions but are rank-paired through shared global, "
                     "mechanism, and category factors before full-state values and marginal deltas are "
-                    "computed. Items that change LDL cholesterol or blood pressure are an exception: "
-                    "what that change brings keeps its row and is calculated once for all of them "
-                    "together, and only the rest of their draws is rank-paired."
+                    "computed. What several items can share is an exception: what a change in LDL "
+                    "cholesterol or blood pressure brings, an effect on deaths that two products "
+                    "have in common, and the harm of a dose. Each of these keeps its row and counts "
+                    "once for all of the items together, and only the rest of their draws is "
+                    "rank-paired."
                 ),
                 "global_score_weight": LATENT_GLOBAL_SCORE_WEIGHT,
                 "mechanism_score_weight": LATENT_MECHANISM_SCORE_WEIGHT,

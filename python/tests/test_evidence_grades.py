@@ -159,8 +159,8 @@ def test_high_epa_catalog_cites_trials_only_through_verified_rows():
     assert EPA_VERIFIED_PMIDS <= cited
     linked = {pmid for row in _linked_rows("omega3_epa_2g") for pmid in row.identifiers}
     assert cited <= linked
-    # Khan 2021, with cod liver oil (``study_differences.POOLS_FROM_PAPERS``).
-    assert entry.hr_observed == 0.97
+    # Shen 2022, with cod liver oil (``study_differences.POOLS_FROM_PAPERS``).
+    assert entry.hr_observed == 0.98
 
 
 def test_ground_up_high_epa_spec_cites_all_five_trials():

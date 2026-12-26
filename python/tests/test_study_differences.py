@@ -46,13 +46,13 @@ STUDIES = {row.id: row for row in load_studies()}
 PCPT = "thompson2013_pcpt_survival"
 # item -> its ratio, the spread of its log, and whether only a share of it counts.
 # By hand: a 95% interval is 3.92 spreads wide. PCPT: (ln 1.08 - ln 0.97) / 3.92 = 0.0274.
-# Aspirin: (ln 1.01 - ln 0.93) / 3.92 = 0.0211. Omega-3: (ln 1.02 - ln 0.93) / 3.92 =
-# 0.0236. Vitamin D: (ln 1.00 - ln 0.92) / 3.92 = 0.0213.
+# Aspirin: (ln 1.01 - ln 0.93) / 3.92 = 0.0211. Omega-3: (ln 1.02 - ln 0.95) / 3.92 =
+# 0.0181. Vitamin D: (ln 1.00 - ln 0.92) / 3.92 = 0.0213.
 FROM_TRIALS = {
     FINASTERIDE: (1.02, 0.0274, True),
     ASPIRIN: (0.97, 0.0211, False),
-    "omega3_clo": (0.97, 0.0236, False),
-    "omega3_epa_2g": (0.97, 0.0236, False),
+    "omega3_clo": (0.98, 0.0181, False),
+    "omega3_epa_2g": (0.98, 0.0181, False),
     VITAMIN_D: (0.96, 0.0213, True),
     # See ``test_the_statins_ratio_by_hand``.
     "statin_5mg": (0.8854, 0.0182, False),
@@ -545,6 +545,36 @@ def test_a_persons_need_scales_the_catalogs_ratio(item_id, monkeypatch):
     after = spec_deaths()
     assert after == (pytest.approx(2 * before), pytest.approx(3 * spread))
     assert before != 0.0 != spread
+
+
+@pytest.mark.parametrize("labs", [{}, {"Vitamin D": None}], ids=["measured", "not"])
+def test_a_personal_report_shows_the_study_behind_each_ratio_of_deaths(labs):
+    context = replace(pg.resolve_protocol_context(None), profile=_man(40))
+    baseline = pg.load_baseline(context)
+    labs = {**baseline["labs"], **labs}
+    need = {"vitamin_d_need": pg.vitamin_d_need(labs)}
+    derived = {**baseline["derived"], **need}
+    baseline = {**baseline, "labs": labs, "derived": derived}
+    specs = dict(pg.build_specs(baseline, context))
+    specs.update(pg.build_additional_specs(baseline, context))
+    shown = {
+        item_id: pg.estimate_item(
+            {"id": item_id, "name": "x"}, specs[item_id], baseline, context
+        )["sources"]
+        for item_id in FROM_TRIALS
+    }
+    for item_id, sources in shown.items():
+        study = CATALOG[item_id].deaths_study
+        if study in POOLS_FROM_PAPERS:
+            link = POOLS_FROM_PAPERS[study].source
+        else:
+            link = f"https://pubmed.ncbi.nlm.nih.gov/{STUDIES[study].pmid}/"
+        # The statin's ratio here is another one, for vascular deaths.
+        assert (link in sources) is (item_id != "statin_5mg"), item_id
+        assert len(sources) == len(set(sources)), item_id
+    assert "https://pubmed.ncbi.nlm.nih.gov/22607822/" in shown["statin_5mg"]
+    # The older pool of vitamin D isn't the one that the model takes.
+    assert not any("37111028" in link for link in shown[VITAMIN_D])
 
 
 def test_both_omega3_products_take_one_scale(personal):
