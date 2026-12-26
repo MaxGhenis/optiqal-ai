@@ -720,6 +720,12 @@ def test_each_shared_part_counts_once_in_one_stack(person):
         means = expected.mean() + rows["bleeding_stack"] * (1.0 - guess.mean())
         assert draws.mean() == pytest.approx(means + pools, abs=1e-12)
         assert state["_total_qaly_raw"] == pytest.approx(draws.mean(), abs=1e-12)
+        # The sleep plan adds up what each item has for itself, and then what they share.
+        own = (parts[i].without_risk_factors().without_shared_parts() for i in order)
+        by_parts = sum(part.mean() for part in own)
+        assert by_parts + evaluator.charged_qaly(order) == pytest.approx(
+            draws.mean(), abs=1e-12
+        )
 
 
 def test_the_statins_ratio_for_all_deaths_is_not_on_top(person, monkeypatch):

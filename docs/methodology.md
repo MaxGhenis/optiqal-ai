@@ -642,11 +642,11 @@ different times, each year takes those that are in use then. These items take no
 the `cardiometabolic_support` overlap pool.
 
 **Beside other heart drugs** they add up in full. Aspirin, metformin, empagliflozin,
-semaglutide and omega-3 keep their hazard ratios, and nothing is taken off for risk that
-both kinds of item lower. That can count too much. A separate rough calculation, in which
-the other drug acts on vascular deaths alone, put it at under 0.1 day for aspirin beside
-a statin at age 40, and at up to about 3.5 days for semaglutide in a man of 65 at high
-risk.
+semaglutide and omega-3 keep their ratios for all deaths, and nothing is taken off for risk
+that both kinds of item lower. That can count too much. A separate rough calculation, in
+which the other drug acts on vascular deaths alone, put it at about 0.3 days for aspirin
+beside a statin at age 40 and 0.8 at 60, at about as much for omega-3, and at up to about
+3.5 days for semaglutide in a man of 65 at high risk.
 
 **Uncertainty.** Ratios are drawn on the log scale, and falls on their own scale, so an
 uncertain effect can go either way. Items on the same slope share its draw. So an item
