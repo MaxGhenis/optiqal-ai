@@ -96,6 +96,13 @@ export function parseString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+/** A string that an answer may leave out. */
+export function parseOptionalString(
+  value: unknown
+): string | undefined | typeof INVALID {
+  return value === undefined ? undefined : parseString(value) ?? INVALID;
+}
+
 export function parseEnum<T extends readonly string[]>(
   value: unknown,
   allowed: T

@@ -37,6 +37,8 @@ export interface BaselineResponse {
     model: string;
     qaly_discount_rate: number;
     explicit_inputs_only: boolean;
+    /** Whom the numbers aren't for. An older model doesn't say it. */
+    scope?: string;
     profile: {
       age: number;
       sex: string;

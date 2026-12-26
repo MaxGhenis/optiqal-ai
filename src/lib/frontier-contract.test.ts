@@ -3,7 +3,12 @@ import {
   parseFrontierRequest,
   parseFrontierResponse,
 } from "@/lib/frontier-contract";
-import { getAt, modelResponse, setAt } from "@/lib/__fixtures__/model-responses";
+import {
+  getAt,
+  modelResponse,
+  olderModelResponse,
+  setAt,
+} from "@/lib/__fixtures__/model-responses";
 
 describe("frontier contract", () => {
   it("accepts valid request bodies with optional sleep metrics", () => {
@@ -712,6 +717,19 @@ describe("frontier response value ranges", () => {
     expect(getAt(response, [...airway, "mucus_probability"])).toEqual(
       expect.any(Number)
     );
+  });
+
+  it("reads a whole answer of the older model that is still live", () => {
+    const older = olderModelResponse("frontier");
+    const parsed = parseFrontierResponse(older);
+    expect(parsed?.meta).toEqual(getAt(older, ["meta"]));
+    expect(parsed?.meta).not.toHaveProperty("scope");
+    expect(parsed?.items.length).toBe((getAt(older, ["items"]) as unknown[]).length);
+  });
+
+  it("keeps the sentence on whom the numbers aren't for", () => {
+    expect(parseFrontierResponse(response)?.meta.scope).toMatch(/heart disease/);
+    expect(parseFrontierResponse(setAt(response, ["meta", "scope"], null))).toBeNull();
   });
 
   it("rejects the reversed item intervals the 2026-09-25 audit found accepted", () => {
