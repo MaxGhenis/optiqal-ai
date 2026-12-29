@@ -1,5 +1,6 @@
 """CI splits the suite into parts. Together they must run every test file once."""
 
+import ast
 import importlib.util
 from collections import Counter
 from pathlib import Path
@@ -40,6 +41,20 @@ def test_a_test_with_its_own_part_is_left_out_of_its_files_part():
     ]
     every = [argument for part in ci.PARTS for argument in ci.arguments_for(part)]
     assert sum(argument.startswith("--") for argument in every) == len(ci.SINGLE_TESTS)
+
+
+@pytest.mark.parametrize("test", ci.SINGLE_TESTS.values())
+def test_a_test_with_its_own_part_runs_once_for_each_parameter(test):
+    # It is left out of its file's part by the "[" of its parameters. Without them it
+    # would run in both parts.
+    file, name = test.split("::")
+    (function,) = (
+        node
+        for node in ast.parse((ci.TESTS / file).read_text()).body
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    )
+    marks = [ast.unparse(decorator) for decorator in function.decorator_list]
+    assert any(mark.startswith("pytest.mark.parametrize(") for mark in marks)
 
 
 def test_the_workflow_runs_every_part():

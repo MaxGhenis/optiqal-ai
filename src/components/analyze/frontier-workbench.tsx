@@ -152,12 +152,16 @@ function formatRange(item: FrontierItem): string | null {
   return `80% model interval ${formatDuration(low)}–${formatDuration(high)}`;
 }
 
-function formatCostPerQaly(item: FrontierItem, costPerQaly: number | null): string {
+function formatCostPerQaly(item: FrontierItem, step: FrontierStep | null): string {
+  const costPerQaly = step ? step.marginal_cost_per_qaly : item.cost_per_qaly;
   if (costPerQaly !== null) return `${currency.format(costPerQaly)} / QALY`;
   if (item.pricing_status === "unpriced") return "Not priced";
+  // A ranked option can add nothing to the bill although it has a price of its own.
+  if (step && step.marginal_cost_value <= 0) return "No added cost";
   if (item.pricing_status === "free") return "No added cost";
   // From age 100 on the model counts no further years, so not even a priced option costs anything.
   if (item.total_cost === 0) return "Not estimated at this age";
+  if ((step ? step.marginal_qaly : item.total_qaly) > 0) return "Cost per QALY unavailable";
   return "Costs money, no expected gain";
 }
 
@@ -694,10 +698,7 @@ function InterventionDetail({
   const range = marginalDiffersFromStandalone
     ? "Marginal uncertainty range unavailable"
     : formatRange(item);
-  const costEffectiveness = formatCostPerQaly(
-    item,
-    step ? step.marginal_cost_per_qaly : item.cost_per_qaly
-  );
+  const costEffectiveness = formatCostPerQaly(item, step);
 
   return (
     <aside

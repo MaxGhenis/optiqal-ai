@@ -97,9 +97,10 @@ function mockFetchOnce(response: FrontierResponse) {
   return fetchMock;
 }
 
-async function runAndAwaitResults(response: FrontierResponse) {
+async function runAndAwaitResults(response: FrontierResponse, age = DEFAULT_PROFILE.age) {
   mockFetchOnce(response);
   render(<FrontierWorkbench />);
+  fireEvent.change(screen.getByLabelText("Age"), { target: { value: String(age) } });
   fireEvent.click(screen.getByRole("button", { name: /rank my options/i }));
   await screen.findByText(/marginal cost-effectiveness order/i);
 }
@@ -200,12 +201,17 @@ describe("FrontierWorkbench", () => {
   });
 
   const priced = { pricing_status: "priced", annual_cost: 120 } as const;
-  it.each<[string, Partial<FrontierItem>, string]>([
+  it.each<[string, Partial<FrontierItem>, string, number?]>([
     ["is free", { total_qaly: 0.02, days: 7.3 }, "No added cost"],
     [
       "costs money and gains",
       { ...priced, total_cost: 900, total_qaly: 0.02, days: 7.3, cost_per_qaly: 45_000 },
       "$45,000 / QALY",
+    ],
+    [
+      "costs money and gains, but has no ratio",
+      { ...priced, total_cost: 900, total_qaly: 0.02, days: 7.3 },
+      "Cost per QALY unavailable",
     ],
     [
       "costs money and gains nothing",
@@ -216,9 +222,13 @@ describe("FrontierWorkbench", () => {
       "has a price at an age without further years",
       { ...priced, total_cost: 0, total_qaly: 0, days: 0 },
       "Not estimated at this age",
+      100,
     ],
-  ])("says what an option costs that %s", async (_, fields, shown) => {
-    await runAndAwaitResults(makeResponse([makeItem({ name: "Capsule", ...fields })]));
+  ])("says what an option costs that %s", async (_, fields, shown, age = 39) => {
+    const response = makeResponse([makeItem({ name: "Capsule", ...fields })]);
+    response.meta.profile.age = age;
+    await runAndAwaitResults(response, age);
+    expect(screen.getByText(new RegExp(`ranked for a ${age}-year-old`, "i"))).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText(/include options with a non-positive estimate/i));
     fireEvent.click(within(getCatalogRow("Capsule")).getByText("Capsule"));
@@ -226,36 +236,83 @@ describe("FrontierWorkbench", () => {
     expect(detail.getByText(shown)).toBeInTheDocument();
   });
 
-  it("shows a ranked option's cost for what it adds, not for the option alone", async () => {
-    const item = makeItem({
+  it.each<[string, Partial<FrontierStep>, string]>([
+    [
+      "a price of its own",
+      { marginal_cost_per_qaly: 90_000, marginal_cost_value: 900 },
+      "$90,000 / QALY",
+    ],
+    [
+      "nothing, because the pack before it covers it",
+      { marginal_cost_value: 0, total_cost_value: 900, total_annual_cost: 120 },
+      "No added cost",
+    ],
+    [
+      "a price without a ratio",
+      { marginal_cost_value: 900 },
+      "Cost per QALY unavailable",
+    ],
+  ])("shows a ranked option's cost for what it adds: %s", async (_, added, shown) => {
+    const pack = makeItem({
+      ...priced,
+      id: "pack",
+      name: "Pack",
+      total_cost: 900,
+      total_qaly: 0.03,
+      days: 10.95,
+      cost_per_qaly: 30_000,
+      selected_in_frontier: true,
+    });
+    const capsule = makeItem({
       ...priced,
       id: "capsule",
       name: "Capsule",
       total_cost: 900,
+      total_qaly: 0.02,
+      days: 7.3,
       cost_per_qaly: 45_000,
       selected_in_frontier: true,
     });
-    const step: FrontierStep = {
+    const first: FrontierStep = {
       step: 1,
-      added_intervention: item.id,
-      added_name: item.name,
-      marginal_qaly: 0.01,
-      marginal_days: 3.7,
-      marginal_cost_per_qaly: 90_000,
+      added_intervention: pack.id,
+      added_name: pack.name,
+      marginal_qaly: 0.03,
+      marginal_days: 10.95,
+      marginal_cost_per_qaly: 30_000,
       marginal_cost_value: 900,
-      marginal_interaction_qaly: -0.01,
-      total_qaly: 0.01,
-      total_days: 3.7,
+      marginal_interaction_qaly: 0,
+      total_qaly: 0.03,
+      total_days: 10.95,
       interaction_penalty_qaly: 0,
       interaction_penalty_days: 0,
       total_cost_value: 900,
       total_annual_cost: 120,
-      selected_interventions: [item.id],
+      selected_interventions: [pack.id],
     };
-    await runAndAwaitResults(makeResponse([item], [step]));
+    const second: FrontierStep = {
+      step: 2,
+      added_intervention: capsule.id,
+      added_name: capsule.name,
+      marginal_qaly: 0.01,
+      marginal_days: 3.65,
+      marginal_cost_per_qaly: null,
+      marginal_cost_value: 0,
+      marginal_interaction_qaly: -0.01,
+      total_qaly: 0.04,
+      total_days: 14.6,
+      interaction_penalty_qaly: -0.01,
+      interaction_penalty_days: -3.65,
+      total_cost_value: 1_800,
+      total_annual_cost: 240,
+      selected_interventions: [pack.id, capsule.id],
+      ...added,
+    };
+    await runAndAwaitResults(makeResponse([pack, capsule], [first, second]));
 
+    fireEvent.click(within(getCatalogRow("Capsule")).getByText("Capsule"));
     const detail = within(document.getElementById("intervention-detail")!);
-    expect(detail.getByText("$90,000 / QALY")).toBeInTheDocument();
+    expect(detail.getByText(shown)).toBeInTheDocument();
     expect(detail.queryByText("$45,000 / QALY")).toBeNull();
   });
 
