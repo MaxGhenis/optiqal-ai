@@ -537,7 +537,7 @@ export function BaselineWorkbench() {
                   <div className="grid sm:grid-cols-2 gap-3">
                     {[
                       ["Lifestyle multiplier", results.risk.lifestyle_multiplier],
-                      ["Condition multiplier", results.risk.condition_multiplier],
+                      ["Other adjustments", results.risk.condition_multiplier],
                       ["Sleep multiplier", results.risk.sleep_multiplier],
                       ["Raw multiplier", results.risk.raw_multiplier],
                       ["Calibration factor", results.risk.calibration_factor],
@@ -553,6 +553,11 @@ export function BaselineWorkbench() {
                       </div>
                     ))}
                   </div>
+                  <p className="text-sm text-muted-foreground">
+                    Other adjustments are what remains of the combined score after
+                    lifestyle and can change with weight because heart risk counts
+                    smoking differently and leaves weight out.
+                  </p>
                 </CardContent>
               </Card>
 

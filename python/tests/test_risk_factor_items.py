@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from population_reference import person_rate
 
 from optiqal import cardiometabolic, harm_annotations, lifecycle, simulate
 from optiqal import protocol_ground_up as pgu
@@ -221,6 +220,7 @@ def test_hypertension_adds_to_the_blood_pressure_items(person, item_id):
 
 def test_only_the_statins_harms_and_no_shrinkage_are_on_top(person):
     context, baseline = person()
+    context = pgu.update_profile(context, non_hdl=140)
     specs = specs_of(context, baseline)
     estimates = estimates_of(context, baseline)
     for item_id, estimate in estimates.items():
@@ -233,8 +233,8 @@ def test_only_the_statins_harms_and_no_shrinkage_are_on_top(person):
         ):
             assert assumptions[name] is None, (item_id, name)
         assert assumptions["apply_profile_effect_rules"] is False
-    # Lipid need plays no part any more.
-    other = {**baseline, "derived": {**baseline["derived"], "cardio_need": 0.9}}
+    # Change lipid need while keeping the starting non-HDL fixed.
+    other = {**baseline, "labs": {**baseline["labs"], "Triglycerides": 230}}
     again = pgu.estimate_item(
         {**CATALOG_ITEM, "id": GARLIC}, specs_of(context, other)[GARLIC], other, context
     )
@@ -345,13 +345,10 @@ def test_a_value_adds_up_from_its_parts(person):
 def test_a_statin_users_ldl_can_cross_garlics_step(person):
     """Garlic lowers an LDL above 130 mg/dL, and up to there it raises it a little.
 
-    80 on the statin is 131.4 without it, and 79 is 129.8. By hand, garlic is worth 1.97
-    days alone and 1.05 beside the statin above the step, and 0.44 and 0.39 below it.
+    80 on the statin is 131.4 without it, and 79 is 129.8. Work out garlic's
+    value on either side from the trial effects and yearly chances.
     """
-    for measured, untreated, alone, beside in (
-        (80.0, 131.4, 1.97, 1.05),
-        (79.0, 129.8, 0.44, 0.39),
-    ):
+    for measured, untreated in ((80.0, 131.4), (79.0, 129.8)):
         context, baseline = person(taking=[STATIN], LDL=measured)
         specs = specs_of(context, baseline)
         estimates = estimates_of(context, baseline, [STATIN, GARLIC])
@@ -364,8 +361,15 @@ def test_a_statin_users_ldl_can_cross_garlics_step(person):
             * DAYS
             for ids in ([STATIN, GARLIC], [STATIN], [GARLIC])
         )
-        assert garlic == pytest.approx(alone, rel=0.1)
-        assert both - statin == pytest.approx(beside, rel=0.1)
+        stack = context, specs, estimates
+
+        def expected(ids):
+            return by_hand(ids, stack, measured / LEFT, 0.0).mean() * DAYS
+
+        assert garlic == pytest.approx(expected([GARLIC]), abs=1e-8)
+        assert both - statin == pytest.approx(
+            expected([STATIN, GARLIC]) - expected([STATIN]), abs=1e-8
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -375,18 +379,9 @@ def test_a_statin_users_ldl_can_cross_garlics_step(person):
 
 @pytest.fixture
 def stack(person):
-    context, baseline = person(1.0, LDL=150.0)
     ids = [*ITEMS, "omega3_epa_2g"]
-    context = replace(context, protocol_json=_with_items(context, ids))
+    context, baseline = person(1.0, LDL=150.0, considering=ids)
     return context, specs_of(context, baseline), estimates_of(context, baseline, ids)
-
-
-def _with_items(context, ids):
-    path = context.protocol_json.with_name("stack.json")
-    path.write_text(
-        json.dumps({"supplements": [{"id": i, "status": "considering"} for i in ids]})
-    )
-    return path
 
 
 def test_a_state_counts_one_fall_once_in_any_order(stack):
@@ -438,7 +433,7 @@ def by_hand(ids, stack, ldl, hypertension):
     The years, the falls and the slopes are the model's own.
     """
     _, specs, estimates = stack
-    years = pgu._state_item_active_years(ids, specs)
+    years = pgu._state_item_active_years(ids, specs, stack[0].person)
     assert all(last == int(last) for last in years.values())
     # Without a sleep study the model takes average sleep, a little worse than the best.
     sleep = estimates[STATIN]["risk_factors"]["hazard_multiplier"]
@@ -449,15 +444,27 @@ def by_hand(ids, stack, ldl, hypertension):
     # Free of a heart attack so far.
     free, free_without = np.ones(n), 1.0
     gain = np.zeros(n)
+    status = cardiometabolic._hypertension_draws(hypertension, n)
+    normal, high = (
+        lifecycle.annual_death_rates(
+            40,
+            "male",
+            replace(
+                stack[0].profile, hypertension_probability=None, has_hypertension=flag
+            ),
+            sleep,
+        )
+        for flag in (False, True)
+    )
     for year in range(60):
-        rate = person_rate(40, "male", year, ratio=1.0, sleep=sleep)
-        share = lifecycle.get_vascular_share(40 + year, "male")
+        rate = np.where(status, high.total[year], normal.total[year])
+        share = np.where(status, high.vascular_share[year], normal.vascular_share[year])
         taken = [RISK_FACTOR_EFFECTS[i] for i, last in years.items() if year < last]
         ratios = cardiometabolic.ratio_draws(ldl, hypertension, taken, n)
         vascular = rate * share
         attacks = vascular * 1.33 / 1.47
         low = vascular <= 0.003
-        attack_ratio = ratios.attack_low_risk if low else ratios.attack_higher_risk
+        attack_ratio = np.where(low, ratios.attack_low_risk, ratios.attack_higher_risk)
         free, free_without = (
             free * (1 - attacks * attack_ratio),
             free_without * (1 - attacks),
@@ -500,9 +507,7 @@ def statin_harm_draws(estimates, hba1c=5.3):
     New diabetes with the muscle symptoms of the start, and the latter alone.
     """
     known = estimates[STATIN]["risk_factors"]
-    person = cardiometabolic.RiskFactorPerson(
-        known["ldl_without_items"], 0.0, hba1c=hba1c
-    )
+    person = replace(estimates[STATIN]["_risk_person"], hba1c=hba1c)
     n = pgu.N_SIMULATIONS
     plan = cardiometabolic.RiskFactorPlan(RISK_FACTOR_EFFECTS[STATIN], person)
     _, draws = simulate.simulate_qaly_profile_vectorized(
@@ -514,7 +519,7 @@ def statin_harm_draws(estimates, hba1c=5.3):
             heart_attacks=plan.heart_attacks(n),
             harm_model=list(cardiometabolic.statin_harms(person)),
         ),
-        HEALTHY,
+        estimates[STATIN]["_risk_person"].profile,
         n_simulations=n,
         discount_rate=0.03,
         baseline_hazard_multiplier=known["hazard_multiplier"],
@@ -829,8 +834,8 @@ def test_kept_draws_can_not_be_changed_from_outside(stack):
 def _evaluator(ids, estimates, specs, context, mode="component"):
     return ProtocolInteractionEvaluator(
         {i: estimates[i] for i in ids},
-        pgu._state_item_active_years(ids, specs),
-        context.profile,
+        pgu._state_item_active_years(ids, specs, context.person),
+        context.person,
         pgu.QALY_DISCOUNT_RATE,
         mode,
     )
@@ -934,6 +939,7 @@ def test_estimates_of_different_people_make_no_stack(person):
     )
     for estimates in (
         estimates_of(*person(LDL=130.0), [GARLIC]),
+        estimates_of(*person(eGFR=32.0), [GARLIC]),
         estimates_of(*person(hypertension=1.0), [GARLIC]),
         estimates_of(older, baseline, [GARLIC]),
         estimates_of(smoker, baseline, [GARLIC]),
@@ -944,6 +950,11 @@ def test_estimates_of_different_people_make_no_stack(person):
     for other in (older, smoker):
         with pytest.raises(ValueError, match="different people or settings"):
             _evaluator([GARLIC], here, specs, other)
+    # A serialized estimate has no private person. Its stated levels must still fit.
+    public = pgu.public_estimate_payload(here[STATIN])
+    public["risk_factors"] = {**public["risk_factors"], "ldl_without_items": 190}
+    with pytest.raises(ValueError, match="different people"):
+        _evaluator([STATIN], {STATIN: public}, specs, context)
     shorter = {**specs, GARLIC: replace(specs[GARLIC], qol_years=3.0)}
     with pytest.raises(ValueError, match="garlic_1200 is in the stack for other years"):
         _evaluator(ids, here, shorter, context)
@@ -984,3 +995,562 @@ def test_the_protocol_metadata_show_the_risk_factors(person):
     metadata = protocol_metadata_from_specs(specs_of(context, baseline))
     text = json.dumps(metadata)
     assert text.count('"ldl_without_items"') == len(ITEMS)
+
+
+def test_levels_without_items_or_medication(person):
+    context, baseline = person(
+        taking=[STATIN], LDL=70.0, Triglycerides=100.0, eGFR=45.0
+    )
+    assert context.profile.non_hdl == pytest.approx(70 / LEFT + 20)
+    assert context.profile.egfr == 45
+    context = pgu.update_profile(
+        context, has_hypertension=True, taking_bp_medication=True
+    )
+    baseline["_systolic"] = 120
+    baseline["labs"].update({"Total Cholesterol": 160, "HDL": 50})
+    resolved = pgu.apply_profile_inputs(context, baseline)
+    assert resolved.profile.non_hdl == pytest.approx(110 + 70 / LEFT - 70)
+    assert resolved.profile.systolic_bp == 135
+    assert pgu.apply_profile_inputs(resolved, baseline) == resolved
+    assert person(LDL=100.0)[0].profile.non_hdl is None
+    assert pgu.profile_payload(resolved.profile)["systolic_bp"] is None
+    supplied = pgu.update_profile(resolved, systolic_bp=150, non_hdl=100, egfr=60)
+    profile = pgu.apply_profile_inputs(supplied, baseline).profile
+    assert (profile.systolic_bp, profile.non_hdl, profile.egfr) == (150, 100, 60)
+    baseline["labs"]["LDL"] = None
+    unmeasured = pgu.apply_profile_inputs(context, baseline)
+    assert unmeasured.profile.non_hdl == pytest.approx(
+        110 + pgu.REFERENCE_LABS["LDL"] * (1 - LEFT)
+    )
+
+
+@pytest.mark.parametrize(
+    "sbp,total,hdl,kidney,expected",
+    [
+        (240, 350, 10, 10, (215, 300, 15)),
+        (80, 100, 120, 160, (105, 30, 140)),
+    ],
+)
+def test_fit_limits_precede_restoration(person, sbp, total, hdl, kidney, expected):
+    context, baseline = person(
+        **{"Total Cholesterol": total, "HDL": hdl, "eGFR": kidney}
+    )
+    baseline["_systolic"] = sbp
+    context = pgu.update_profile(
+        context, has_hypertension=True, taking_bp_medication=True
+    )
+    profile = pgu.apply_profile_inputs(context, baseline).profile
+    assert (profile.systolic_bp, profile.non_hdl, profile.egfr) == expected
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("systolic_bp", 89),
+        ("systolic_bp", 1e300),
+        ("non_hdl", 1e300),
+        ("egfr", 14),
+        ("egfr", 141),
+    ],
+)
+def test_impossible_declarations_are_refused(field, value):
+    with pytest.raises(ValueError, match=field):
+        replace(HEALTHY, **{field: value})
+
+
+def _vascular(profile):
+    return (
+        100_000
+        * lifecycle.annual_death_rates(profile.age, profile.sex, profile).vascular[0]
+    )
+
+
+def _readings(context, baseline, systolic, diastolic):
+    readings = dict(
+        n_systolic_days=2,
+        n_diastolic_days=2,
+        mean_systolic=systolic,
+        mean_diastolic=diastolic,
+    )
+    baseline["profile_inputs"]["hypertension"] = pgu.resolve_hypertension_input(
+        pgu.declared_profile(context), readings
+    )
+    baseline["_systolic"] = systolic
+
+
+@pytest.mark.parametrize(
+    "ldl,tg,hdl,expected",
+    [
+        (320, 100, 60, 260),
+        (40, 50, 60, 70),
+        (320, 100, None, 300),
+        (10, 50, None, 30),
+    ],
+)
+def test_inferred_cholesterol_has_the_fit_limits(person, ldl, tg, hdl, expected):
+    labs = dict(LDL=ldl, Triglycerides=tg, HDL=hdl)
+    assert person(**labs)[0].profile.non_hdl == expected
+    if hdl is not None:
+        labs["Total Cholesterol"] = ldl + tg / 5 + hdl
+        assert person(**labs)[0].profile.non_hdl == expected
+
+
+def test_restored_levels_are_not_declarations(person):
+    for ldl in (400, 500):
+        run, _ = person(taking=[STATIN], LDL=ldl, Triglycerides=100)
+        assert run.profile.non_hdl == pytest.approx(300 + ldl / LEFT - ldl)
+    with pytest.raises(ValueError, match="non_hdl"):
+        pgu.update_profile(run, non_hdl=run.profile.non_hdl)
+
+
+@pytest.mark.parametrize("high,rate,fall", [(False, 112.96, 1.5), (True, 157.01, 8.7)])
+def test_a_closed_log_leaves_a_declaration_alone(person, high, rate, fall):
+    context, baseline = person(None)
+    context = pgu.update_profile(
+        context, age=65, has_vascular_disease=False, has_hypertension=high
+    )
+    context = replace(context, read_private_logs=False, publish_personal_inputs=True)
+    baseline["profile_inputs"] = pgu.load_baseline(context)["profile_inputs"]
+    resolved = pgu.apply_profile_inputs(context, baseline)
+    assert _vascular(resolved.profile) == pytest.approx(rate, abs=0.01)
+    assert (
+        estimates_of(resolved, baseline, [GARLIC])[GARLIC]["risk_factors"][
+            "sbp_fall_mm_hg"
+        ]
+        == fall
+    )
+
+
+def test_the_same_treatment_sets_the_rate_and_the_effect(person):
+    from optiqal.profile import get_intervention_modifier
+
+    context, baseline = person(None)
+    context = pgu.update_profile(
+        context,
+        age=65,
+        taking_bp_medication=True,
+        non_hdl=140,
+        egfr=60,
+        has_vascular_disease=False,
+    )
+    for profile in (
+        context.profile,
+        pgu.apply_profile_inputs(context, baseline).profile,
+    ):
+        assert profile.has_hypertension is True
+        assert profile.expected_hypertension == 1
+        assert _vascular(profile) == pytest.approx(140.94, abs=0.01)
+        assert get_intervention_modifier(profile, "diet") == 1.1
+        assert CATALOG[STATIN].profile_effect_multiplier(profile) == 1
+    with pytest.raises(ValueError, match="must agree"):
+        replace(HEALTHY, has_hypertension=True, hypertension_probability=0.5)
+    for answer in (dict(has_hypertension=False), dict(hypertension_probability=0.5)):
+        with pytest.raises(ValueError, match="medication"):
+            replace(HEALTHY, taking_bp_medication=True, **answer)
+        with pytest.raises(ValueError, match="medication"):
+            pgu.resolve_hypertension_input(
+                replace(HEALTHY, **answer),
+                {},
+                routine=pgu.SelfReportedRoutine(taking_bp_medication=True),
+            )
+
+
+def test_a_bleeding_rule_uses_the_same_survival_as_every_item(person, monkeypatch):
+    from optiqal import stack_interactions
+
+    context, baseline = person(eGFR=30)
+    context = pgu.update_profile(context, age=65, has_vascular_disease=False)
+    run = pgu.apply_profile_inputs(context, baseline)
+    assert _vascular(run.profile) == pytest.approx(384.12, abs=0.01)
+    assert _vascular(context.profile) == pytest.approx(108.24, abs=0.01)
+    ids = ["aspirin_81mg", "curcumin_250", "ginger_400"]
+    specs = specs_of(run, baseline)
+    estimates = estimates_of(run, baseline, ids)
+    for item in ids:
+        assert specs[item].person is estimates[item]["_risk_person"] is run.person
+        assert "_risk_person" not in pgu.public_estimate_payload(estimates[item])
+    seen = []
+    survival = stack_interactions._baseline_survival
+
+    def observe(profile):
+        assert profile is run.profile
+        curve = survival(profile)
+        seen.append(curve[1])
+        return curve
+
+    monkeypatch.setattr(stack_interactions, "_baseline_survival", observe)
+    value, details = _evaluator(ids, estimates, specs, run).evaluate(ids)
+    assert value < 0 and details and seen
+    assert seen[0] == pytest.approx(0.99209, abs=0.000005)
+    with pytest.raises(ValueError, match="Resolve the context"):
+        _evaluator(ids, estimates, specs, context)
+    incomplete = {**estimates, ids[0]: estimates[ids[0]].copy()}
+    del incomplete[ids[0]]["_risk_person"]
+    with pytest.raises(ValueError, match="different people"):
+        _evaluator(ids, incomplete, specs, run)
+    other = pgu.apply_profile_inputs(context, {**baseline, "labs": {}})
+    mixed = {**estimates, **estimates_of(other, {**baseline, "labs": {}}, ids[:1])}
+    with pytest.raises(ValueError, match="different people"):
+        _evaluator(ids, mixed, specs, run)
+
+
+def test_normal_readings_with_unknown_treatment(person):
+    context, baseline = person(None)
+    context = pgu.update_profile(
+        context, age=65, has_vascular_disease=False, non_hdl=140, egfr=60
+    )
+    _readings(context, baseline, 120, 75)
+    profile = pgu.apply_profile_inputs(context, baseline).profile
+    chance = 0.727 * 0.324 / (0.727 * 0.324 + 0.273)
+    assert profile.hypertension_probability == pytest.approx(chance)
+    normal, high = (profile.with_hypertension(status) for status in (False, True))
+    assert (normal.systolic_bp, high.systolic_bp) == (120, 135)
+    assert not normal.taking_bp_medication and high.taking_bp_medication
+
+    # The restored level gives 139.43 before crediting the pressure drug.
+    # This drug stays in use in every comparison.
+    assert _vascular(normal) == pytest.approx(109.02, abs=0.01)
+    assert _vascular(replace(high, taking_bp_medication=False)) == pytest.approx(
+        139.43, abs=0.01
+    )
+    treated = 139.43 * 0.95**3
+    assert _vascular(high) == pytest.approx(treated, abs=0.01)
+    print("rates per 100,000", _vascular(normal), _vascular(high), _vascular(profile))
+    assert _vascular(profile) == pytest.approx(
+        (1 - chance) * 109.02 + chance * treated, abs=0.01
+    )
+    known = pgu.apply_profile_inputs(
+        pgu.update_profile(context, taking_bp_medication=True), baseline
+    ).profile
+    assert _vascular(known) == pytest.approx(treated, abs=0.01)
+    supplied = pgu.apply_profile_inputs(
+        pgu.update_profile(context, systolic_bp=135), baseline
+    ).profile
+    assert supplied.with_hypertension(True).systolic_bp == 135
+    assert _vascular(supplied.with_hypertension(True)) == pytest.approx(
+        treated, abs=0.01
+    )
+
+    rates = lifecycle.annual_death_rates(65, "male", profile)
+    lives = simulate.vascular_lives(rates, profile, 1.0, 1000)
+    vascular = (
+        lives.by_draw("death_rates")[:, 0] * lives.by_draw("vascular_shares")[:, 0]
+    )
+    np.testing.assert_allclose(
+        np.sort(vascular * 100000), [109.02] * 537 + [treated] * 463, atol=0.01
+    )
+
+
+def test_a_known_list_borrows_only_untreated_cholesterol(person):
+    for taking in ([STATIN], []):
+        context, baseline = person(1.0, taking=taking, LDL=70.0)
+        context = pgu.update_profile(
+            context,
+            age=65,
+            bmi_category="overweight",
+            smoking_status="current",
+            has_vascular_disease=False,
+        )
+        profile = pgu.apply_profile_inputs(context, baseline).profile
+        assert profile.non_hdl is None
+        assert _vascular(profile) == pytest.approx(366.81, abs=0.01)
+    form = Profile(
+        65,
+        "male",
+        "overweight",
+        "current",
+        False,
+        True,
+        "moderate",
+        has_vascular_disease=False,
+    )
+    assert _vascular(form) == pytest.approx(347.73, abs=0.01)
+
+
+def test_a_single_item_starts_from_the_person_in_its_spec(person):
+    from optiqal.protocol_personalization import build_protocol_specs
+
+    context, baseline = person(None, eGFR=45, **{"Total Cholesterol": 190, "HDL": 50})
+    context = pgu.update_profile(context, age=55, has_vascular_disease=False)
+    _readings(context, baseline, 150, 90)
+    spec = build_protocol_specs(baseline, context)[GARLIC]
+    item = next(i for i in pgu.load_protocol_items(context) if i["id"] == GARLIC)
+    estimate = pgu.estimate_item(item, spec, baseline, context, include_draws=True)
+    assert estimate["risk_factors"]["sbp_fall_mm_hg"] == 8.7
+    assert _vascular(estimate["_risk_person"].profile) == pytest.approx(
+        171.61, abs=0.01
+    )
+    with pytest.raises(ValueError, match="resolved person"):
+        pgu.simulate_structured_qaly(spec, GARLIC, person=person()[0].person)
+    other = {**baseline, "labs": {**baseline["labs"], "LDL": 160}}
+    with pytest.raises(ValueError, match="resolved person"):
+        pgu.estimate_item(item, spec, other, context)
+    with pytest.raises(ValueError, match="resolved person"):
+        pgu.estimate_item(
+            item, spec, baseline, pgu.update_profile(context, has_hypertension=False)
+        )
+
+
+def test_pressure_restores_only_the_items_in_use(person):
+    context, baseline = person(0.5, taking=[GARLIC])
+    # Without diastolic readings there is no inference of treatment.
+    baseline["_systolic"] = 120
+    profile = pgu.apply_profile_inputs(context, baseline).profile
+    assert profile.with_hypertension(False).systolic_bp == 121.5
+    assert profile.with_hypertension(True).systolic_bp == 128.7
+
+
+def test_net_draws_pair_the_harm_with_the_same_pressure_status(person):
+    # With both components normal, hypertension also implies medication.
+    context, baseline = person(0.5, taking=[GARLIC], LDL=55.0)
+    context = pgu.update_profile(context, has_vascular_disease=False)
+    _readings(context, baseline, 120, 75)
+    mixed = estimates_of(context, baseline, [STATIN])[STATIN]
+    n = len(mixed["_total_draws"])
+    score = pgu.latent_protocol_item_score(STATIN)
+    places = np.random.default_rng(
+        simulate.stable_random_seed("cardiometabolic", "hypertension")
+    ).permutation(n)
+    expected = np.empty(n)
+    for status, bp in ((False, 121.5), (True, 143.7)):
+        known = pgu.update_profile(context, has_hypertension=status)
+        estimates = estimates_of(known, baseline, [STATIN])
+        assert estimates[STATIN]["_risk_person"].profile.systolic_bp == bp
+        gain = estimates[STATIN]["_qaly_draws"].risk_factor_gain
+        losses, _ = statin_harm_draws(estimates)
+        group = np.flatnonzero((places < n // 2) == status)
+        positions = group[np.argsort(score[group])]
+        expected[positions] = gain[positions] + np.sort(losses[group])
+    np.testing.assert_allclose(mixed["_total_draws"], expected, atol=1e-13, rtol=0)
+    assert mixed["p_benefit"] == round(float(np.mean(expected > 1e-9)), 4)
+    assert mixed["p_harm"] == round(float(np.mean(expected < -1e-9)), 4)
+
+
+@pytest.mark.parametrize(
+    "age,sex,bmi,smoking,high,ldl",
+    [
+        (40, "male", "normal", "never", False, 100),
+        (55, "male", "overweight", "current", True, 155),
+        (60, "female", "overweight", "never", False, 125),
+    ],
+)
+def test_an_item_list_and_missing_history_together(
+    person, age, sex, bmi, smoking, high, ldl
+):
+    from population_reference import reference
+
+    context, baseline = person(float(high), LDL=ldl)
+    context = pgu.update_profile(
+        context, age=age, sex=sex, bmi_category=bmi, smoking_status=smoking
+    )
+    profile = pgu.apply_profile_inputs(context, baseline).profile
+    rates = lifecycle.annual_death_rates(age, sex, profile)
+    expected, _ = reference(profile)
+    np.testing.assert_allclose([rates.vascular, rates.other], expected, rtol=1e-11)
+    print(
+        age,
+        sex,
+        "first year per 100,000",
+        expected[:, 0] * 100000,
+        "ten years per 1,000",
+        (1 - np.prod(1 - expected[:, :10].sum(axis=0))) * 1000,
+    )
+
+
+def test_a_new_baseline_replaces_the_previous_levels(person):
+    from optiqal.protocol_personalization import (
+        build_protocol_specs,
+        resolve_protocol_profile,
+    )
+
+    context, first = person(eGFR=60, LDL=100)
+    context = pgu.update_profile(context, age=65, has_vascular_disease=False)
+    run = pgu.apply_profile_inputs(context, first)
+    assert pgu.resolved_context(run, first) is run
+    assert resolve_protocol_profile(first, run) is run.profile
+    assert _vascular(run.profile) == pytest.approx(109.18, abs=0.01)
+    first["labs"].update(eGFR=30, LDL=190)
+    profile = resolve_protocol_profile(first, run)
+    assert _vascular(profile) == pytest.approx(384.12, abs=0.01)
+    specs = build_protocol_specs(first, run)
+    assert specs[STATIN].person.profile == profile
+    assert specs[STATIN].risk_factors.payload()["ldl_fall_mg_dl"] == pytest.approx(
+        74.328
+    )
+    assert resolve_protocol_profile({}, run).egfr is None
+    with pytest.raises(ValueError, match="edited"):
+        resolve_protocol_profile(first, replace(run, profile=profile))
+
+
+@pytest.mark.parametrize(
+    "item_id, change",
+    [
+        (STATIN, {"LDL": 190}),
+        ("semaglutide", {"HbA1c": 6.6}),
+        ("semaglutide", {"Glucose": 125}),
+        ("creatine_5g", {"Creatinine": 1.6}),
+        ("omega3_clo", {"Triglycerides": 210}),
+        ("vitamin_d_2000", {"Vitamin D": 10}),
+    ],
+)
+def test_equal_profiles_can_still_mean_different_people(person, item_id, change):
+    labs = dict(LDL=100, HbA1c=5.3, Glucose=90)
+    if "Triglycerides" in change:
+        labs["LDL"] = None
+    old, first = person(**labs)
+    new, second = person(**{**labs, **change})
+    assert old.profile == new.profile and old.person != new.person
+    before, after = specs_of(old, first), specs_of(new, second)
+    assert all(s.person is new.person for s in after.values())
+    assert pgu.resolve_stack_spec(after[item_id]).person is new.person
+    if item_id == STATIN:
+        assert before[item_id].risk_factors.payload()[
+            "ldl_fall_mg_dl"
+        ] == pytest.approx(39.12)
+    if "HbA1c" in change:
+        assert before[item_id].model_details["annual_glycemic_qol_gain"] == 0
+        assert after[item_id].model_details["annual_glycemic_qol_gain"] == 0.0022
+    with pytest.raises(ValueError, match="resolved person"):
+        pgu.estimate_item({"id": item_id}, before[item_id], second, old)
+    earlier, later = (
+        estimates_of(c, b, [item_id]) for c, b in ((old, first), (new, second))
+    )
+    for estimates, specs in ((earlier, after), (later, before)):
+        with pytest.raises(ValueError, match="different people"):
+            pgu.evaluate_protocol_state([item_id], estimates, specs, new)
+        with pytest.raises(ValueError, match="different people"):
+            SleepStackEvaluator([], [item_id], estimates, specs, new)
+
+
+def test_a_change_of_items_alone_changes_the_person(person):
+    run, baseline = person(LDL=None)
+    specs = specs_of(run, baseline)
+    estimates = estimates_of(run, baseline, [STATIN])
+    run.protocol_json.write_text(
+        json.dumps(
+            {
+                "supplements": [
+                    {"id": i, "status": "taking" if i == STATIN else "considering"}
+                    for i in ITEMS
+                ]
+            }
+        )
+    )
+    updated = pgu.resolved_context(run, baseline)
+    assert updated.profile == run.profile and updated.person.ldl == run.person.ldl
+    assert (
+        STATIN in updated.person.items_in_use and STATIN not in run.person.items_in_use
+    )
+    with pytest.raises(ValueError, match="resolved person"):
+        pgu.estimate_item({"id": STATIN}, specs[STATIN], baseline, run)
+    current = specs_of(updated, baseline)
+    with pytest.raises(ValueError, match="different people"):
+        pgu.evaluate_protocol_state([STATIN], estimates, current, updated)
+    with pytest.raises(ValueError, match="different people"):
+        SleepStackEvaluator([], [STATIN], estimates, current, updated)
+
+
+def test_an_unusable_total_does_not_hide_the_available_lipids(person):
+    context, baseline = person(LDL=190, Triglycerides=100, eGFR=60)
+    context = pgu.update_profile(
+        context,
+        age=65,
+        has_vascular_disease=False,
+        systolic_bp=120,
+        taking_bp_medication=False,
+    )
+    for total in (None, 260):
+        baseline["labs"]["Total Cholesterol"] = total
+        profile = pgu.resolved_context(context, baseline).profile
+        assert profile.non_hdl == 210
+        assert _vascular(profile) == pytest.approx(118.06, abs=0.01)
+    baseline["labs"]["HDL"] = 60
+    assert pgu.resolved_context(context, baseline).profile.non_hdl == 200
+
+
+def test_kidney_caution_takes_the_same_level_as_mortality(synthetic_snapshot):
+    conn, context = synthetic_snapshot
+    conn.execute("DELETE FROM bloodwork WHERE marker = 'eGFR'")
+    conn.commit()
+    for level, expected, caution in [(None, 0.00077, 0), (30, 0.0005775, 1)]:
+        declared = pgu.update_profile(context, egfr=level)
+        baseline = pgu.load_baseline(declared)
+        assert baseline["derived"]["kidney_caution"] == caution
+        spec = pgu.build_specs(baseline, declared)["creatine_5g"]
+        assert spec.qol_annual == pytest.approx(expected)
+    baseline["labs"]["eGFR"] = 30
+    assert (
+        pgu.build_specs(baseline, context)["creatine_5g"].qol_annual == spec.qol_annual
+    )
+    assert pgu.build_specs(baseline, pgu.update_profile(context, egfr=90))[
+        "creatine_5g"
+    ].qol_annual == pytest.approx(0.00077)
+
+
+def test_lipid_need_uses_ldl_before_the_statin(person, synthetic_snapshot):
+    conn, snapshot = synthetic_snapshot
+    treated, labs = person(taking=[STATIN], LDL=70, Triglycerides=100)
+    untreated, other = person(LDL=70 / LEFT, Triglycerides=100)
+    low, low_labs = person(LDL=70, Triglycerides=100)
+    assert pgu.lipid_need(low.person) == 0.171
+    assert specs_of(low, low_labs)["omega3_clo"].observed_hr == pytest.approx(
+        0.9932, abs=0.0001
+    )
+    assert pgu.lipid_need(treated.person) == pgu.lipid_need(untreated.person) == 0.557
+    conn.execute("UPDATE bloodwork SET value = 70 WHERE marker = 'LDL'")
+    conn.commit()
+    measured = pgu.load_baseline(replace(treated, health_db=snapshot.health_db))
+    assert measured["derived"]["cardio_need"] == 0.557
+    before, after = specs_of(untreated, other), specs_of(treated, labs)
+    for item in (
+        "tadalafil_2.5mg",
+        "omega3_clo",
+        "omega3_epa_2g",
+        "metformin_500mg",
+        "empagliflozin",
+        "berberine_500",
+        "semaglutide",
+    ):
+        assert before[item].observed_hr == after[item].observed_hr
+    assert after["semaglutide"].model_details["cardio_need"] == 0.557
+    assert after["omega3_clo"].observed_hr == pytest.approx(0.9870, abs=0.0001)
+
+
+def test_new_answers_clear_old_requests_for_input(person):
+    run, baseline = person(None)
+    inputs = baseline["profile_inputs"]
+    inputs["alcohol"] = pgu.resolve_alcohol_input(HEALTHY, {})
+    missing = {"blood_pressure", "alcohol_intake"}
+    assert missing <= set(pgu.needs_input_flags(baseline))
+    answered = pgu.update_profile(
+        run, taking_bp_medication=True, alcohol_drinks_per_week=0
+    )
+    profile = pgu.resolved_context(answered, baseline).profile
+    assert missing.isdisjoint(pgu.needs_input_flags(baseline, profile))
+
+
+def test_a_pressure_pair_keeps_the_declared_treatment():
+    treated = replace(
+        HEALTHY,
+        age=65,
+        has_vascular_disease=False,
+        non_hdl=140,
+        egfr=60,
+        taking_bp_medication=True,
+        systolic_bp=pgu.PressureByStatus(120, 135, True),
+    )
+    assert _vascular(treated) == pytest.approx(119.54, abs=0.01)
+
+
+def test_semaglutides_weight_and_blood_sugar_effects_use_the_same_answer(person):
+    def loss(declared, a1c):
+        run, baseline = person(HbA1c=a1c)
+        context = pgu.update_profile(run, bmi_category="obese", has_diabetes=declared)
+        spec = pgu.build_additional_specs(baseline, context)["semaglutide"]
+        return spec.model_details["durable_weight_loss_fraction"]
+
+    assert (
+        loss(False, 6.6)
+        == loss(True, 6.6)
+        == pytest.approx(0.70 * loss(False, 5.3), abs=0.0001)
+    )

@@ -10,7 +10,7 @@ from population_reference import person_rate
 
 from optiqal import protocol_ground_up as pgu
 from optiqal.catalog import CATALOG
-from optiqal.profile import Profile, get_baseline_mortality_multiplier
+from optiqal.profile import Profile
 from optiqal.protocol_overlap import ProtocolInteractionEvaluator
 from optiqal.simulate import QalyDraws
 from optiqal.sleep import (
@@ -47,6 +47,7 @@ def real_estimates(monkeypatch):
     monkeypatch.setattr(pgu, "N_SIMULATIONS", 512)
     context = replace(pgu.resolve_protocol_context(None), residual_mode="authored")
     baseline = pgu.load_baseline(context)
+    context = pgu.apply_profile_inputs(context, baseline)
     specs = pgu.build_specs(baseline, context)
     specs.update(pgu.build_additional_specs(baseline, context))
     # Exercise fractional windows through the complete estimate -> state path.
@@ -115,11 +116,11 @@ def _pre_b2_catalog():
 def test_legacy_mode_matches_original_rank_retention_to_1e9(real_estimates):
     estimates, specs, context, _ = real_estimates
     assert context.residual_mode == "authored"
-    years = pgu._state_item_active_years(list(estimates), specs)
+    years = pgu._state_item_active_years(list(estimates), specs, context.person)
     evaluator = ProtocolInteractionEvaluator(
         estimates,
         years,
-        context.profile,
+        context.person,
         pgu.QALY_DISCOUNT_RATE,
         "legacy_rank_retention",
     )
@@ -219,8 +220,7 @@ def test_survival_follows_the_life_table(age, sex):
     alive, expected = 1.0, []
     for year in range(age, 100):
         expected.append(alive)
-        ratio = get_baseline_mortality_multiplier(person)
-        alive *= 1 - person_rate(age, sex, year - age, ratio)
+        alive *= 1 - person_rate(person, year - age)
     assert _baseline_survival(person) == pytest.approx(expected)
 
 
@@ -229,12 +229,17 @@ def test_an_evaluator_refuses_two_doses_for_different_years():
     ids = ["omega3_clo", "omega3_epa_2g"]
     group = CATALOG[ids[0]].harm_effects[0].dose_band_group
     items = {
-        item_id: {"_qaly_draws": QalyDraws(np.zeros(2), {group: np.zeros(2)})}
+        item_id: {
+            "_risk_person": pgu.RiskFactorPerson(100, MADE_UP),
+            "_qaly_draws": QalyDraws(np.zeros(2), {group: np.zeros(2)}),
+        }
         for item_id in ids
     }
 
     def evaluator(years):
-        return ProtocolInteractionEvaluator(items, years, MADE_UP, 0.03, "component")
+        return ProtocolInteractionEvaluator(
+            items, years, pgu.RiskFactorPerson(100, MADE_UP), 0.03, "component"
+        )
 
     given = dict.fromkeys(ids, 15.0)
     held = evaluator(given)
@@ -275,7 +280,7 @@ def test_legacy_restores_pre_b2_latent_ordering_without_reusing_component_cache(
         catalog_entries=historical,
         profile=context.profile,
         qaly_discount_rate=pgu.QALY_DISCOUNT_RATE,
-        item_active_years=pgu._state_item_active_years(ids, specs),
+        item_active_years=pgu._state_item_active_years(ids, specs, context.person),
         item_qalys=pgu._state_item_qalys(ids, estimates),
     )
     state = pgu.evaluate_protocol_state(
@@ -357,17 +362,25 @@ def test_exhaustive_fast_path_matches_protocol_states_in_both_modes(
 def test_serialized_estimates_reproduce_full_precision_overlap(real_estimates, mode):
     estimates, specs, context, _ = real_estimates
     ids = list(estimates)
-    years = pgu._state_item_active_years(ids, specs)
+    years = pgu._state_item_active_years(ids, specs, context.person)
     public = {
         item_id: pgu.public_estimate_payload(row) for item_id, row in estimates.items()
     }
     private_value = ProtocolInteractionEvaluator(
-        estimates, years, context.profile, pgu.QALY_DISCOUNT_RATE, mode
+        estimates, years, context.person, pgu.QALY_DISCOUNT_RATE, mode
     ).evaluate(ids)[0]
     public_value = ProtocolInteractionEvaluator(
-        public, years, context.profile, pgu.QALY_DISCOUNT_RATE, mode
+        public, years, context.person, pgu.QALY_DISCOUNT_RATE, mode
     ).evaluate(ids)[0]
     assert abs(private_value - public_value) <= 1e-12
+    with pytest.raises(ValueError, match="different people"):
+        ProtocolInteractionEvaluator(
+            public,
+            years,
+            replace(context.person, profile=pgu.declared_profile(context)),
+            pgu.QALY_DISCOUNT_RATE,
+            mode,
+        )
 
 
 @pytest.mark.parametrize(
@@ -408,7 +421,7 @@ def test_non_sleep_retention_only_penalizes_non_sleep_and_only_largest_tag(
     value, details = ProtocolInteractionEvaluator(
         estimates,
         dict.fromkeys(ids, years),
-        pgu.PROFILE,
+        pgu.RiskFactorPerson(100, pgu.PROFILE),
         pgu.QALY_DISCOUNT_RATE,
         "component",
     ).evaluate(ids)

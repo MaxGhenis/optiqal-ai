@@ -19,7 +19,7 @@ from .intervention import (
     shared_parts,
 )
 from .lifecycle import annual_death_rates
-from .profile import Profile, get_baseline_mortality_multiplier
+from .profile import Profile
 from .simulate import expected_event_loss
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 
@@ -74,10 +74,8 @@ def _baseline_survival(profile: Profile) -> np.ndarray:
     stack has no exposure, and no interaction penalty, without a modeled year.
     """
     # A copy, because what a caller does with it must not change the kept curve.
-    # Interaction penalties use lifestyle alone, without sleep or either condition.
-    rates = annual_death_rates(
-        profile.age, profile.sex, get_baseline_mortality_multiplier(profile)
-    )
+    # Interaction penalties leave out sleep.
+    rates = annual_death_rates(profile.age, profile.sex, profile)
     return _survival_curve(tuple(rates.total.tolist())).copy()
 
 

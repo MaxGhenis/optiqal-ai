@@ -43,7 +43,7 @@ from .intervention import (
     shared_parts,
 )
 from .priors import load_priors
-from .profile import Profile
+from .profile import KnownLipidTreatment, Profile
 from .provisional_params import (
     EIGHT_SLEEP_POD6_AIRWAY_TARGET_WEIGHTS,
     EIGHT_SLEEP_POD6_ANNUAL_COST,
@@ -99,9 +99,9 @@ class ProfileEffectRule:
             return False
         if self.has_diabetes is not None and profile.has_diabetes != self.has_diabetes:
             return False
-        if (
-            self.has_hypertension is not None
-            and profile.known_hypertension != self.has_hypertension
+        if self.has_hypertension is not None and (
+            profile.expected_hypertension is None
+            or profile.known_hypertension != self.has_hypertension
         ):
             return False
         if (
@@ -357,9 +357,12 @@ class PublicProfileScoreRule:
     label: str
 
     def matches(self, profile: Profile) -> bool:
-        # A score can't be averaged, so this field needs a yes or a no.
-        field = "known_hypertension" if self.field == "has_hypertension" else self.field
-        field_value = getattr(profile, field)
+        if self.field == "has_hypertension":
+            if profile.expected_hypertension is None:
+                return False
+            field_value = profile.known_hypertension
+        else:
+            field_value = getattr(profile, self.field)
         if self.operator == "gte":
             return bool(field_value >= self.value)
         if self.operator == "eq":
@@ -4925,6 +4928,13 @@ def total_qaly_fields(total_qaly_draws: np.ndarray) -> Dict[str, Any]:
     }
 
 
+def profile_for_stack(profile: Profile, current_ids: Collection[str]) -> Profile:
+    """Start every comparison before the current statin's own benefit."""
+    if "statin_5mg" in current_ids and not isinstance(profile, KnownLipidTreatment):
+        return KnownLipidTreatment(**vars(profile))
+    return profile
+
+
 def simulate_catalog_entry(
     entry: CatalogEntry,
     profile,
@@ -4944,6 +4954,7 @@ def simulate_catalog_entry(
     annual_cost_override: Optional[float] = None,
     residual_mode: ResidualMode = "evidence_rule",
     already_taken: bool = False,
+    current_ids: Collection[str] = (),
 ) -> tuple[Dict[str, Any], QalyDraws]:
     """Simulate one catalog entry: its row and its QALY draws.
 
@@ -4972,6 +4983,8 @@ def simulate_catalog_entry(
     ``residual_mode`` selects the sleep-residual rule for the entry's scalar QoL
     component, as in ``simulate_catalog``.
 
+    Give the whole stack in ``current_ids`` when known, since a statin also
+    changes the starting risk for other items.
     An item's value is that of a person who starts it. ``already_taken`` gives that of
     one who takes it now, without the harms that only a start brings
     (``HarmEffect.only_when_starting``). ``starting_harm_qaly`` is what those add on
@@ -4984,6 +4997,10 @@ def simulate_catalog_entry(
     )
 
     qaly_discount_rate = validate_qaly_discount_rate(qaly_discount_rate)
+    profile = profile_for_stack(
+        profile, (*current_ids, entry.id) if already_taken else current_ids
+    )
+    already_taken = already_taken or entry.id in current_ids
     baseline_sleep_hazard_multiplier = sleep_baseline_mortality_multiplier(
         sleep_estimate
     )

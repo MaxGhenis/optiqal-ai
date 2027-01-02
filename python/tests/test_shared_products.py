@@ -57,6 +57,7 @@ def ground_up():
         patch.setattr(pgu, "N_SIMULATIONS", 256)
         context = pgu.resolve_protocol_context(None)
         baseline = {**pgu.load_baseline(context), "supplying_products": {}}
+        context = pgu.apply_profile_inputs(context, baseline)
         specs = pgu.build_specs(baseline, context)
         specs.update(pgu.build_additional_specs(baseline, context))
         items = {item["id"]: item for item in pgu.load_protocol_items(context)}
@@ -679,6 +680,7 @@ def _made_up(gain, price, product=None):
         "total_qaly": gain,
         "modeled_total_cost": 0.0 if product else price,
         "shared_product": product and {"name": product, "modeled_total_cost": price},
+        "_risk_person": pgu.resolved_context(None, {}).person,
         "_latent_total_draws": np.full(pgu.N_SIMULATIONS, gain),
     }
 
@@ -718,7 +720,7 @@ def test_the_optimizer_trades_a_product_in_one_step(taking, considering, best):
         + [{"id": i, "status": "considering"} for i in considering],
         {i: _made_up(*values) for i, values in {**taking, **considering}.items()},
         {},
-        pgu.resolve_protocol_context(None),
+        pgu.resolved_context(None, {}),
         wtp=1.0,
     )
     assert set(result["recommended_state"]["item_ids"]) == best
@@ -734,7 +736,7 @@ def test_the_optimizer_counts_a_gain_too_small_to_print():
             for i, gain in gains.items()
         },
         {},
-        pgu.resolve_protocol_context(None),
+        pgu.resolved_context(None, {}),
         wtp=200_000,
     )
     assert set(result["recommended_state"]["item_ids"]) == set(gains)
@@ -751,7 +753,7 @@ def test_the_optimizer_takes_as_many_steps_as_it_needs():
         [{"id": i, "status": "taking"} for i in ids],
         {i: _made_up(0.0, 1.0) for i in ids},
         {},
-        pgu.resolve_protocol_context(None),
+        pgu.resolved_context(None, {}),
         wtp=1.0,
     )
     assert result["recommended_state"]["item_ids"] == []
@@ -770,7 +772,7 @@ def test_the_optimizer_takes_unrelated_changes_in_steps_of_their_own():
             "magnesium_200": _made_up(8.0, 3.0),
         },
         {},
-        pgu.resolve_protocol_context(None),
+        pgu.resolved_context(None, {}),
         wtp=1.0,
     )
     actions = [step["actions"] for step in result["path"]]

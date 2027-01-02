@@ -67,6 +67,13 @@ describe("BaselineWorkbench", () => {
     vi.restoreAllMocks();
   });
 
+  it("explains why other adjustments can change with weight", async () => {
+    mockFetchOnce(makeResponse());
+    render(<BaselineWorkbench />);
+    expect(await screen.findByText("Other adjustments")).toBeInTheDocument();
+    expect(screen.getByText(/heart risk counts smoking differently/i)).toBeInTheDocument();
+  });
+
   it("shows the medical disclaimer", async () => {
     mockFetchOnce(makeResponse());
     render(<BaselineWorkbench />);

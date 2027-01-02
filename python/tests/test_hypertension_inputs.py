@@ -44,7 +44,6 @@ def _profile(**changes) -> Profile:
         bmi_category="normal",
         smoking_status="never",
         has_diabetes=False,
-        has_hypertension=False,
         activity_level="active",
     )
     return replace(base, **changes)
@@ -365,10 +364,12 @@ def test_declared_probability_beats_readings_and_stays_flagged():
 
 
 def test_the_profile_in_the_json_does_not_call_an_open_question_a_no():
-    for probability, stated in ((None, False), (0.3, None), (0, False), (1, True)):
+    for probability, stated in ((None, None), (0.3, None), (0, False), (1, True)):
         payload = pgu.profile_payload(_profile(hypertension_probability=probability))
         assert payload["has_hypertension"] is stated
-        assert payload["hypertension_probability"] == probability
+        assert payload["hypertension_probability"] == (
+            probability if stated is None else None
+        )
 
 
 def test_alcohol_reads_only_the_90_days_up_to_the_run():
@@ -502,3 +503,17 @@ def test_readings_means_are_withheld_unless_published():
 
 def _alcohol():
     return resolve_alcohol_input(_profile(), {"source": "synthetic"})
+
+
+@pytest.mark.parametrize(
+    "taking, chance", [(True, None), (False, 1), (False, 0.4), (False, 0)]
+)
+def test_two_pressures_cannot_reverse_a_medication_answer(taking, chance):
+    from optiqal.profile import PressureByStatus
+
+    with pytest.raises(ValueError, match="medication"):
+        _profile(
+            taking_bp_medication=taking,
+            hypertension_probability=chance,
+            systolic_bp=PressureByStatus(120, 135, not taking),
+        )

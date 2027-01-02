@@ -27,13 +27,17 @@ from optiqal.simulate import (
 
 DAYS = 365.25
 EFFECTS = cm.RISK_FACTOR_EFFECTS
-# A made-up man of 40 with average US death rates.
+
+
+def man(p):
+    return simulate.Profile(
+        40, "male", "normal", "never", False, hypertension_probability=p
+    )
+
+
 MAN = cm.RiskSetting(
     ldl=100.0,
-    hypertension=0.0,
-    age=40,
-    sex="male",
-    mortality_multiplier=None,
+    profile=man(0),
     hazard_multiplier=1.0,
     discount_rate=0.03,
     n_draws=4000,
@@ -147,7 +151,9 @@ def test_a_hand_calculated_example(monkeypatch):
         }
     )
     statin = replace(EFFECTS["statin_5mg"], ldl_share=cm.Fall(0.3912, 0.0))
-    setting = replace(MAN, slopes=exact, n_draws=1)
+    setting = replace(
+        MAN, profile=population_average_profile(40, "male"), slopes=exact, n_draws=1
+    )
     stack = cm.risk_draws([cm.Member("statin_5mg", statin, 2.0)], setting)
     assert stack == pytest.approx([deaths + attacks], rel=1e-12)
     result = simulate_qaly_profile_vectorized(
@@ -327,7 +333,7 @@ def test_magnesium_counts_by_its_dose_up_to_that_of_the_trials():
         cm.Member(i, EFFECTS[i], 20.0)
         for i in ("magnesium_200", "magnesium_citrate_150")
     ]
-    pressure = replace(MAN, hypertension=1.0)
+    pressure = replace(MAN, profile=man(1))
     np.testing.assert_array_equal(
         cm.risk_draws(both, pressure), cm.risk_draws(both[:1], pressure)
     )
@@ -431,8 +437,8 @@ def test_a_level_below_zero_is_refused_everywhere():
         lambda ldl: cm.central_falls(ldl, 0.0, [statin]),
         lambda ldl: cm.ratio_draws(ldl, 0.0, [statin], 10),
         lambda ldl: replace(MAN, ldl=ldl),
-        lambda ldl: cm.RiskFactorPerson(ldl, 0.0),
-        lambda ldl: cm.RiskFactorPerson(100.0, 0.0, ldl_measured=ldl),
+        lambda ldl: cm.RiskFactorPerson(ldl, MAN.profile),
+        lambda ldl: cm.RiskFactorPerson(100.0, MAN.profile, ldl_measured=ldl),
     ]
     for reader in readers:
         for level in (-17.25, math.nan, math.inf):
@@ -568,7 +574,7 @@ def test_garlic_is_worth_more_above_its_ldl_level():
 @pytest.mark.parametrize("item_id", ["garlic_1200", "cocoa_flavanols_500"])
 def test_hypertension_makes_garlic_and_cocoa_worth_more(item_id):
     values = [
-        value(item_id, setting=replace(MAN, hypertension=p)) for p in (0.0, 0.3, 1.0)
+        value(item_id, setting=replace(MAN, profile=man(p))) for p in (0.0, 0.3, 1.0)
     ]
     assert values[0] < values[1] < values[2]
 
@@ -583,9 +589,11 @@ def test_the_statin_beats_garlic_and_cocoa_with_normal_pressure(ldl):
 
 def test_one_item_gives_the_same_draws_in_a_stack_as_alone():
     """Those of the engine, simulation by simulation."""
-    person = population_average_profile(40, "male")
+    person = simulate.Profile(
+        40, "male", "normal", "never", False, hypertension_probability=0.3
+    )
     for item_id, years in (("statin_5mg", 20.0), ("cocoa_flavanols_500", 7.5)):
-        plan = cm.RiskFactorPlan(EFFECTS[item_id], cm.RiskFactorPerson(100.0, 0.3))
+        plan = cm.RiskFactorPlan(EFFECTS[item_id], cm.RiskFactorPerson(100.0, person))
         _, draws = simulate_qaly_profile_vectorized(
             Intervention(
                 id=item_id,
@@ -604,9 +612,8 @@ def test_one_item_gives_the_same_draws_in_a_stack_as_alone():
         )
         setting = replace(
             FEW,
-            hypertension=0.3,
             hazard_multiplier=1.1,
-            mortality_multiplier=simulate.get_baseline_mortality_multiplier(person),
+            profile=person,
         )
         in_a_stack = draws_of(item_id, setting=setting, years=years)
         np.testing.assert_allclose(
@@ -630,7 +637,7 @@ stacks = st.lists(
 @settings(max_examples=25, deadline=None)
 @given(stacks.flatmap(st.permutations), st.sampled_from([70.0, 150.0, 220.0]))
 def test_the_order_of_a_stack_makes_no_difference(chosen, ldl):
-    setting = replace(FEW, ldl=ldl, hypertension=0.4)
+    setting = replace(FEW, ldl=ldl, profile=man(0.4))
     members = [member(item_id, years) for item_id, years in chosen]
     ordered = [member(item_id, years) for item_id, years in sorted(chosen, key=str)]
     np.testing.assert_array_equal(
@@ -655,7 +662,7 @@ def test_falls_through_one_risk_factor_compose_by_themselves():
     ]
     assert cm.central_falls(100.0, 1.0, pills)[1] == pytest.approx(8.7 + 4.0 + 2.96)
     # Two lowerings of one risk are worth less than their sum, and more than one.
-    pressure = replace(MAN, hypertension=1.0)
+    pressure = replace(MAN, profile=man(1))
     both = value("garlic_1200", "cocoa_flavanols_500", setting=pressure)
     apart = [value(i, setting=pressure) for i in ("garlic_1200", "cocoa_flavanols_500")]
     assert max(apart) < both < sum(apart)
@@ -693,15 +700,12 @@ def test_an_item_that_is_named_twice_counts_once():
 
 def test_no_kept_answer_serves_another_setting(monkeypatch):
     """Each thing that a stack's value depends on changes the answer."""
-    base = replace(FEW, hypertension=0.5)
+    base = replace(FEW, profile=man(0.5))
     pair = [member("statin_5mg"), member("cocoa_flavanols_500")]
     steeper = replace(cm.SLOPES, ldl_death=cm.RiskSlope("ldl_death", 0.80, 0.05))
     settings_ = {
         "ldl": 140.0,
-        "hypertension": 0.2,
-        "age": 45,
-        "sex": "female",
-        "mortality_multiplier": 1.2,
+        "profile": man(0.2),
         "hazard_multiplier": 1.3,
         "discount_rate": 0.0,
         "n_draws": 300,
@@ -710,7 +714,13 @@ def test_no_kept_answer_serves_another_setting(monkeypatch):
     }
     assert settings_.keys() == {field.name for field in fields(base)}
     first = cm.risk_draws(pair, base)
-    answers = [first]
+    answers = [
+        first,
+        *(
+            cm.risk_draws(pair, replace(base, profile=replace(base.profile, **change)))
+            for change in ({"age": 45}, {"sex": "female"})
+        ),
+    ]
     answers += [
         cm.risk_draws(pair, replace(base, **{name: new}))
         for name, new in settings_.items()
@@ -765,7 +775,10 @@ def test_a_caller_can_not_reshape_what_the_next_one_gets(read):
 
 def test_an_empty_stack_and_an_old_person_give_nothing():
     assert not cm.risk_draws([], MAN).any()
-    assert value("statin_5mg", setting=replace(MAN, age=100)) == 0.0
+    assert (
+        value("statin_5mg", setting=replace(MAN, profile=replace(MAN.profile, age=100)))
+        == 0.0
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -773,10 +786,14 @@ def test_an_empty_stack_and_an_old_person_give_nothing():
 # ---------------------------------------------------------------------------
 
 
-def harms(**person):
+def harms(has_diabetes=False, **person):
     return {
         harm.id: harm
-        for harm in cm.statin_harms(cm.RiskFactorPerson(100.0, 0.0, 100.0, **person))
+        for harm in cm.statin_harms(
+            cm.RiskFactorPerson(
+                100.0, replace(MAN.profile, has_diabetes=has_diabetes), 100.0, **person
+            )
+        )
     }
 
 
@@ -822,3 +839,38 @@ def test_the_harms_have_the_sizes_of_their_sources():
         "min": 0.0,
         "max": cm.CONDITION_DECREMENTS["diabetes"],
     }
+
+
+def test_cocoa_draws_use_the_profiles_probability():
+    def cocoa(profile):
+        return draws_of("cocoa_flavanols_500", setting=replace(FEW, profile=profile))
+
+    with pytest.raises(ValueError, match="pressure effect"):
+        cocoa(man(None))
+    high = cm._hypertension_draws(0.5, 200)
+    assert high.sum() == 100
+    for status, expected in ((True, 23.90), (False, 14.70)):
+        rate = lifecycle.annual_death_rates(40, "male", man(float(status)))
+        assert rate.vascular[0] * 100000 == pytest.approx(expected, abs=0.01)
+    np.testing.assert_allclose(
+        cocoa(man(0.5)),
+        np.where(high, cocoa(man(1)), cocoa(man(0))),
+        rtol=0,
+        atol=1e-14,
+    )
+
+
+def test_the_pressure_draw_also_picks_the_persons_rates():
+    def both(p):
+        person = simulate.Profile(
+            55, "male", "overweight", "never", False, hypertension_probability=p
+        )
+        setting = replace(FEW, profile=person)
+        return draws_of("garlic_1200", "statin_5mg", setting=setting)
+
+    np.testing.assert_allclose(
+        both(0.3),
+        np.where(cm._hypertension_draws(0.3, FEW.n_draws), both(1.0), both(0.0)),
+        rtol=0,
+        atol=1e-14,
+    )

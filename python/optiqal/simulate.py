@@ -11,6 +11,7 @@ and :func:`simulate_qaly_profile_vectorized`) runs the one integrator in
 import hashlib
 import math
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Callable, Iterable, Literal, Mapping, Optional, Union
 
 import numpy as np
@@ -42,7 +43,6 @@ from .lifecycle import (
 )
 from .profile import (
     Profile,
-    get_baseline_mortality_multiplier,
     get_intervention_modifier,
 )
 
@@ -421,7 +421,7 @@ def mortality_qaly_for_combined_hr(
     rates = annual_death_rates(
         profile.age,
         profile.sex,
-        get_baseline_mortality_multiplier(profile),
+        profile,
         baseline_hazard_multiplier,
         last_age=max_age - 1,
     )
@@ -614,7 +614,7 @@ def _simulate_reversible_policy(
     if excess.ndim == 1:
         excess = excess[:, None]  # (n_simulations, 1)
     policy_multiplier = 1.0 + effect_curve[None, :] * excess
-    policy_qx = _within_limits(base_qx[None, :] * policy_multiplier)
+    policy_qx = _within_limits(base_qx * policy_multiplier)
 
     policy_survival = np.cumprod(1 - policy_qx, axis=1)
     policy_survival = np.concatenate(
@@ -676,9 +676,27 @@ def _quality_draws(
     return np.clip(base_quality[None, :] + quality_offsets[:, None], 0.1, 1.0)
 
 
+@lru_cache(maxsize=16)
+def _hypertension_bytes(chance: float, n: int) -> bytes:
+    places = np.random.default_rng(
+        stable_random_seed("cardiometabolic", "hypertension")
+    ).permutation(n)
+    return ((places + 0.5) / n < chance).tobytes()
+
+
+def _hypertension_draws(chance: float, n: int) -> np.ndarray:
+    """In which simulations the person has hypertension.
+
+    Their number is ``chance * n``, rounded, so the chance itself adds no error.
+    """
+    return np.frombuffer(_hypertension_bytes(chance, n), dtype=bool)
+
+
 def _start_of_year_survival(death_rates: np.ndarray) -> np.ndarray:
-    survival = np.cumprod(1 - death_rates)
-    return np.concatenate([[1.0], survival[:-1]])
+    survival = np.cumprod(1 - death_rates, axis=-1)
+    return np.concatenate(
+        [np.ones_like(survival[..., :1]), survival[..., :-1]], axis=-1
+    )
 
 
 @dataclass(frozen=True)
@@ -697,6 +715,19 @@ class VascularYears:
     low_risk: tuple[bool, ...]
     quality: tuple[float, ...]
     quality_spread: float
+    high: Optional["VascularYears"] = None
+    statuses: bytes = b""
+
+    def by_draw(self, field):
+        """Keep two curves in the cache. Expand only the field in use."""
+        low = np.asarray(getattr(self, field))
+        if self.high is None:
+            return low
+        return np.where(
+            np.frombuffer(self.statuses, dtype=bool)[:, None],
+            getattr(self.high, field),
+            low,
+        )
 
 
 def vascular_years(rates: DeathRates) -> VascularYears:
@@ -709,6 +740,25 @@ def vascular_years(rates: DeathRates) -> VascularYears:
         quality=tuple(get_quality_weight(int(a)) for a in rates.ages),
         quality_spread=QUALITY_WEIGHT_STD,
     )
+
+
+def vascular_lives(rates, profile, sleep, n):
+    """The same draw chooses the fall in pressure and both baseline rates."""
+    p = profile.hypertension_probability if profile else None
+    if p is None or p in (0.0, 1.0):
+        return vascular_years(rates)
+    low, high = (
+        vascular_years(
+            annual_death_rates(
+                profile.age,
+                profile.sex,
+                profile.with_hypertension(status),
+                sleep,
+            )
+        )
+        for status in (False, True)
+    )
+    return replace(low, high=high, statuses=_hypertension_bytes(p, n))
 
 
 def _heart_attack_gains(
@@ -724,7 +774,7 @@ def _heart_attack_gains(
         survival,
         exposure,
         discount,
-        np.array([life.heart_attack_rates]),
+        np.atleast_2d(life.by_draw("heart_attack_rates")),
         ratio,
         annual_qaly_loss,
         signed=True,
@@ -747,7 +797,7 @@ def vascular_qaly_by_year(
     harms, for the same ``random_state``. It reads nothing but its arguments.
     """
     n_simulations, n_years = death_ratio.shape
-    base_qx, shares = np.array(life.death_rates), np.array(life.vascular_shares)
+    base_qx, shares = life.by_draw("death_rates"), life.by_draw("vascular_shares")
     rate = validate_qaly_discount_rate(discount_rate)
     discount = (1 / (1 + rate)) ** np.arange(n_years)
     quality = _quality_draws(
@@ -757,12 +807,12 @@ def vascular_qaly_by_year(
         _spawn_generators(random_state, 1)[0],
     )
     baseline = np.sum(
-        _start_of_year_survival(base_qx)[None, :] * quality * discount[None, :], axis=1
+        _start_of_year_survival(base_qx) * quality * discount[None, :], axis=1
     )
     always = np.ones(n_years)
     gains, _, _, _, survival, _ = _simulate_reversible_policy(
         base_qx,
-        1.0 + shares[None, :] * (death_ratio - 1.0),
+        1.0 + shares * (death_ratio - 1.0),
         always,
         always,
         quality,
@@ -1297,12 +1347,10 @@ def simulate_qaly_profile_vectorized(
     )
     persistence = float(np.clip(annual_persistence, 0.0, 1.0))
 
-    # Lifestyle and any sleep risk, as on every path. Diabetes and high blood pressure
-    # don't change the chance of dying anywhere.
     rates = annual_death_rates(
         profile.age,
         profile.sex,
-        get_baseline_mortality_multiplier(profile),
+        profile,
         baseline_hazard_multiplier,
     )
     intervention_effect_modifier = (
@@ -1410,18 +1458,20 @@ def simulate_qaly_profile_vectorized(
         intervention.mortality is not None
         and intervention.mortality.applies_to == "vascular"
     )
+    if _has_risk_factor_gain(intervention):
+        life = vascular_lives(rates, profile, baseline_hazard_multiplier, n_simulations)
+        base_qx = life.by_draw("death_rates")
     if is_vascular:
         policy_hrs = max(global_intervention_hr_multiplier, 1e-6) * (
-            1.0 + rates.vascular_share[None, :] * (own_hrs[:, None] - 1.0)
+            1.0 + life.by_draw("vascular_shares") * (own_hrs[:, None] - 1.0)
         )
 
-    # Baseline survival (deterministic, same for all simulations)
     baseline_survival = _start_of_year_survival(base_qx)
-    baseline_life_years = np.sum(baseline_survival)
+    baseline_life_years = np.sum(baseline_survival, axis=-1)
 
     # Baseline QALYs now vary by simulation due to quality weight heterogeneity
     # baseline_qalys_per_year: (n_simulations, n_years)
-    baseline_qalys_per_year = baseline_survival[None, :] * quality * discount[None, :]
+    baseline_qalys_per_year = baseline_survival * quality * discount[None, :]
     baseline_qalys_total = np.sum(baseline_qalys_per_year, axis=1)  # (n_simulations,)
 
     effect_fraction = _intervention_effect_fraction(intervention, n_years)
@@ -1524,9 +1574,8 @@ def simulate_qaly_profile_vectorized(
 
     heart_attacks = intervention.heart_attacks
     if heart_attacks is not None:
-        life = vascular_years(rates)
         attack_ratio = np.where(
-            life.low_risk,
+            life.by_draw("low_risk"),
             heart_attacks.low_risk_ratio.sample(n_simulations, attack_rng)[:, None],
             heart_attacks.higher_risk_ratio.sample(n_simulations, attack_rng)[:, None],
         )
@@ -1613,7 +1662,7 @@ def simulate_qaly_profile_vectorized(
     if is_vascular:
         cancer_contrib = 0.0
         cvd_contrib, other_contrib = _vascular_split(
-            baseline_survival,
+            _start_of_year_survival(rates.total),
             rates,
             full_curve * effect_fraction,
             float(np.median(own_hrs)),
@@ -1694,7 +1743,8 @@ def population_average_profile(
         sex=sex,
         bmi_category=None,
         smoking_status=None,
-        has_diabetes=False,
+        has_diabetes=None,
+        has_hypertension=None,
         activity_level=None,
     )
 

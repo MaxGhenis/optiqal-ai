@@ -1082,3 +1082,35 @@ class TestBundles:
                 assert item_id in CATALOG, (
                     f"Bundle {bundle.id} references unknown item {item_id}"
                 )
+
+
+def test_current_statin_changes_the_starting_risk_for_other_items_too(config):
+    from optiqal.profile import KnownLipidTreatment
+
+    config = replace(config, n_simulations=64)
+    before = KnownLipidTreatment(**vars(config.profile))
+    current = ["statin_5mg"]
+    for item in ("statin_5mg", "hiit_1x_week"):
+        entry = CATALOG[item]
+        expected, _ = simulate_catalog_entry(entry, before, n_simulations=64)
+        actual, _ = simulate_catalog_entry(
+            entry, config.profile, n_simulations=64, current_ids=current
+        )
+        assert actual["mort_qaly"] == expected["mort_qaly"]
+        decision = Decision("add", item, item)
+        assert evaluate_decisions(
+            [decision], config, current_ids=current
+        ) == evaluate_decisions(
+            [decision], replace(config, profile=before), current_ids=current
+        )
+    taken, _ = simulate_catalog_entry(
+        CATALOG["statin_5mg"], config.profile, n_simulations=64, already_taken=True
+    )
+    (dropped,) = evaluate_decisions([Decision("drop", "statin_5mg", "stop")], config)
+    assert dropped["total_qaly"] == -taken["total_qaly"]
+    assert (
+        taken["mort_qaly"]
+        == simulate_catalog_entry(CATALOG["statin_5mg"], before, n_simulations=64)[0][
+            "mort_qaly"
+        ]
+    )

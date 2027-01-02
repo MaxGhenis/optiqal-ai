@@ -212,6 +212,7 @@ def test_state_drop_and_add_costs_use_the_patient_price(pipeline):
     context = replace(
         resolve_protocol_context(None), insurance=DC_MEDICAID_MANAGED_CARE
     )
+    context = pgu.apply_profile_inputs(context, pipeline[0])
     ids = ("apap_nightly", "magnesium_200", "trazodone_50mg")
     estimates = _estimates(pipeline, context, ids)
     protocol_items = [
@@ -276,7 +277,7 @@ def test_sleep_stack_labels_the_insurance_perspective(pipeline):
         {"id": "magnesium_200", "name": "Mg", "status": "taking"},
     ]
     _, specs, _ = pipeline
-    base = resolve_protocol_context(None)
+    base = pgu.apply_profile_inputs(resolve_protocol_context(None), pipeline[0])
     labels = {}
     for context in (base, replace(base, insurance=DC_MEDICAID_MANAGED_CARE)):
         estimates = _estimates(pipeline, context, ids)

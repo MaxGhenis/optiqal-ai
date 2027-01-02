@@ -26,6 +26,7 @@ from .catalog import (
     CATALOG,
     CatalogEntry,
     get_catalog,
+    profile_for_stack,
     qaly_in_stack,
     simulate_catalog,
     simulate_catalog_entry,
@@ -95,6 +96,10 @@ class AnalysisConfig:
         self.qaly_discount_rate = validate_qaly_discount_rate(self.qaly_discount_rate)
         if self.sleep_estimate is None and self.sleep_metrics is not None:
             self.sleep_estimate = estimate_sleep_burden(self.sleep_metrics)
+
+    def for_stack(self, current_ids: Collection[str]) -> "AnalysisConfig":
+        profile = profile_for_stack(self.profile, current_ids)
+        return self if profile is self.profile else replace(self, profile=profile)
 
     @property
     def sleep_overlap_multipliers(self) -> Optional[Dict[str, float]]:
@@ -500,11 +505,9 @@ def evaluate_decisions(
     field for field, the row ``simulate_catalog`` gives for the item's entry in
     ``catalog_entries`` (default: the shipped catalog), but for the price of an
     item sold only inside a product.
-    DROP: The exact negation of the ADD with the same overrides: the item's
-    effect is negated and cost becomes savings. An item with a harm that only a start
-    brings (``HarmEffect.only_when_starting``) is the exception. The person has been
-    through it, so a DROP doesn't give it back, and adding the item again later costs
-    it again.
+    A drop reverses the value of the item for someone already taking it.
+    Cost becomes savings. Harms that only a start brings are already past.
+    Dropping a statin implies current treatment even without a list of items.
 
     ``stack_change_fn`` gives the changes an item makes to a known stack
     (``StackChangeFn``). For the harms, these are the rules it sets off, and its
@@ -523,7 +526,8 @@ def evaluate_decisions(
     item's own yearly price and replaces both.
 
     ``current_ids`` are the items that the person takes now. An ADD of one of those
-    isn't a start either.
+    isn't a start either. With a current statin every decision starts without
+    the survey average benefit of cholesterol treatment.
 
     Point estimates, P(benefit), P(harm), the 95% interval (``ci_low``,
     ``ci_high``, in days), the 80% ``net_qaly_ci`` and the expected upside and
@@ -537,6 +541,7 @@ def evaluate_decisions(
     even full ingredient removal needs a separately validated effect mapping.
     """
     _require_catalog_decisions(decisions)
+    config = config.for_stack(current_ids)
     results = [
         _evaluate_decision(
             d, config, catalog_entries, stack_change_fn, stack_cost_fn, current_ids
@@ -561,6 +566,7 @@ def stack_search_inputs(
     posterior HR does NOT, due to Jensen over the HR/quality draws). A mortality loss maps
     to HR 1.0, so it adds. What the current stack holds, the person has started already.
     """
+    config = config.for_stack(current_ids)
     person = {
         "discount_rate": config.qaly_discount_rate,
         "baseline_hazard_multiplier": config.sleep_baseline_hazard_multiplier,
@@ -628,6 +634,8 @@ def analyze(
         current_stack: Optional list of catalog IDs currently being taken.
             Used as the baseline for portfolio selection, for the harms a
             decision shares with the rest of the stack and for what it costs.
+            A current statin removes the survey average treatment benefit
+            from the starting risk for the whole analysis.
         decisions: Optional specific add and drop decisions to evaluate.
         catalog_entries: Optional custom catalog (default: full CATALOG). A
             decision on an item outside it reads the shipped entry.
@@ -704,6 +712,7 @@ def analyze(
     }
 
     # 1. Simulate all catalog items
+    config = config.for_stack(baseline_stack)
     item_results = simulate_catalog(
         profile=config.profile,
         n_simulations=config.n_simulations,

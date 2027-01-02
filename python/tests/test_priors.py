@@ -25,7 +25,7 @@ from optiqal.confounding import (
 )
 from optiqal.intervention import INTERVENTIONS_DIR, Intervention
 from optiqal.priors import load_priors
-from optiqal.protocol_ground_up import StackSpec, make_spec
+from optiqal.protocol_ground_up import StackSpec
 from optiqal.qol_evidence import (
     AUTHORED_RESIDUAL_OPTIMISM_PRIOR,
     QOL_STUDY_QUALITY_SHRINKAGE,
@@ -354,7 +354,7 @@ _PRIOR_BEARING_CALLS: dict[str, frozenset[str] | None] = {
 }
 _POSITIONAL_NAMES = {
     "ConfoundingPrior": _parameter_order(ConfoundingPrior),
-    "make_spec": _parameter_order(make_spec),
+    "make_spec": _parameter_order(StackSpec),
     "StackSpec": _parameter_order(StackSpec),
 }
 

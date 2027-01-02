@@ -165,6 +165,7 @@ def test_hiit_three_times_weekly_recovery_penalty_grows_with_sleep_need():
 
 def test_joint_fall_pathway_is_age_gated():
     spec = StackSpec(
+        person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
         item_id="joint_test",
         observed_hr=1.0,
         log_sd=0.05,
@@ -230,6 +231,7 @@ def test_reference_case_payload_uses_current_reference_discounting():
 def test_qaly_lineage_flags_hand_estimated_qol_overlay():
     resolved = resolve_stack_spec(
         StackSpec(
+            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
             item_id="test",
             observed_hr=1.0,
             log_sd=0.05,
@@ -260,6 +262,7 @@ def test_qaly_lineage_flags_hand_estimated_qol_overlay():
 def test_qaly_lineage_accepts_general_qol_reference_case_source():
     resolved = resolve_stack_spec(
         StackSpec(
+            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
             item_id="test",
             observed_hr=1.0,
             log_sd=0.05,
@@ -305,6 +308,7 @@ def test_qaly_lineage_accepts_general_qol_reference_case_source():
 def test_qaly_lineage_marks_general_qol_disability_weight_as_fallback():
     resolved = resolve_stack_spec(
         StackSpec(
+            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
             item_id="test",
             observed_hr=1.0,
             log_sd=0.05,
@@ -339,6 +343,7 @@ def test_qaly_lineage_marks_general_qol_disability_weight_as_fallback():
 def test_qaly_lineage_marks_direct_harm_disability_weight_as_fallback():
     resolved = resolve_stack_spec(
         StackSpec(
+            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
             item_id="test",
             observed_hr=1.0,
             log_sd=0.05,
@@ -384,6 +389,7 @@ def test_qaly_lineage_marks_direct_harm_disability_weight_as_fallback():
 def test_qaly_lineage_accepts_sleep_disability_weight_fallback():
     resolved = resolve_stack_spec(
         StackSpec(
+            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
             item_id="test",
             observed_hr=1.0,
             log_sd=0.05,
@@ -449,6 +455,7 @@ def test_structured_simulation_uses_mean_centered_hr_lognormal(monkeypatch):
 
     simulate_structured_qaly(
         StackSpec(
+            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
             item_id="omega3_epa_2g",
             observed_hr=0.98,
             log_sd=0.09,
@@ -509,6 +516,7 @@ def test_matching_genetic_rule_rationales_reports_fired_rules():
 def test_estimate_item_applies_catalog_profile_effect_rules_to_hr():
     baseline = load_baseline()
     spec = StackSpec(
+        person=protocol_ground_up.resolved_context(None, baseline).person,
         item_id="statin_5mg",
         observed_hr=0.8,
         log_sd=0.05,
@@ -532,7 +540,11 @@ def test_estimate_item_applies_catalog_profile_effect_rules_to_hr():
     }
 
     estimate = estimate_item(item, spec, baseline)
-    multiplier = CATALOG["statin_5mg"].profile_effect_multiplier(PROFILE)
+    entry = CATALOG["statin_5mg"]
+    p = baseline["profile_inputs"]["hypertension"]["probability"]
+    multiplier = (1 - p) * entry.profile_effect_multiplier(
+        replace(PROFILE, has_hypertension=False)
+    ) + p * entry.profile_effect_multiplier(replace(PROFILE, has_hypertension=True))
 
     assert multiplier < 1.0
     assert estimate["assumptions"]["profile_effect_multiplier"] == pytest.approx(
@@ -545,7 +557,9 @@ def test_estimate_item_applies_catalog_profile_effect_rules_to_hr():
 
 def test_glp1_model_keeps_lean_low_risk_profile_harm_dominated():
     baseline = load_baseline()
-    model = build_glp1_phenotype_model(baseline, PROFILE)
+    model = build_glp1_phenotype_model(
+        baseline, protocol_ground_up.resolved_context(None, baseline).person
+    )
     specs = build_additional_specs(baseline)
     item = {
         "id": "semaglutide",
@@ -576,10 +590,6 @@ def test_glp1_model_upweights_obesity_metabolic_profile():
             **baseline["labs"],
             "HbA1c": 5.8,
             "Glucose": 104,
-        },
-        "derived": {
-            **baseline["derived"],
-            "cardio_need": 0.6,
         },
     }
     context = replace(
@@ -614,10 +624,6 @@ def test_glp1_model_can_be_positive_in_severe_obesity_diabetes_profile():
             **baseline["labs"],
             "HbA1c": 7.1,
             "Glucose": 132,
-        },
-        "derived": {
-            **baseline["derived"],
-            "cardio_need": 0.7,
         },
     }
     context = replace(
@@ -733,11 +739,17 @@ def test_stack_interaction_harm_is_allocated_across_matching_tags():
     )
 
 
-def test_protocol_state_counts_shared_stack_effects_once():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
+def _state_inputs():
     context = protocol_ground_up.resolve_protocol_context(None)
+    baseline = load_baseline(context)
+    context = protocol_ground_up.apply_profile_inputs(context, baseline)
+    specs = build_specs(baseline, context)
+    specs.update(build_additional_specs(baseline, context))
+    return baseline, specs, context
+
+
+def test_protocol_state_counts_shared_stack_effects_once():
+    baseline, specs, context = _state_inputs()
     protocol_items = {
         item["id"]: item
         for item in load_protocol_items()
@@ -789,10 +801,7 @@ def test_protocol_state_counts_shared_stack_effects_once():
 
 
 def test_protocol_state_value_is_order_and_duplicate_invariant():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
-    context = protocol_ground_up.resolve_protocol_context(None)
+    baseline, specs, context = _state_inputs()
     item_ids = ["glycine_2g", "apigenin_50", "ashwagandha_600"]
     loaded_items = {item["id"]: item for item in load_protocol_items()}
     estimates_by_id = {
@@ -830,10 +839,7 @@ def test_protocol_state_value_is_order_and_duplicate_invariant():
 
 
 def test_state_marginal_delta_matches_direct_value_difference():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
-    context = protocol_ground_up.resolve_protocol_context(None)
+    baseline, specs, context = _state_inputs()
     item_ids = ["glycine_2g", "apigenin_50"]
     loaded_items = {item["id"]: item for item in load_protocol_items()}
     estimates_by_id = {
@@ -891,10 +897,7 @@ def test_state_marginal_delta_matches_direct_value_difference():
 
 
 def test_latent_protocol_draws_preserve_item_marginal_distribution():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
-    context = protocol_ground_up.resolve_protocol_context(None)
+    baseline, specs, context = _state_inputs()
     item = next(item for item in load_protocol_items() if item["id"] == "glycine_2g")
     estimate = estimate_item(
         item,
@@ -924,10 +927,7 @@ def test_latent_protocol_scores_correlate_related_items_more_than_unrelated():
 
 
 def test_state_marginal_decisions_use_full_state_delta():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
-    context = protocol_ground_up.resolve_protocol_context(None)
+    baseline, specs, context = _state_inputs()
     protocol_items = [
         {"id": "glycine_2g", "status": "testing"},
         {"id": "apigenin_50", "status": "testing"},
@@ -980,10 +980,7 @@ def test_state_marginal_decisions_use_full_state_delta():
 
 
 def test_protocol_optimizer_enforces_exclusive_cardio_group():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
-    context = protocol_ground_up.resolve_protocol_context(None)
+    baseline, specs, context = _state_inputs()
     item_ids = ["hiit_1x_week", "hiit_2x_week", "tempo_run_1x_week"]
     loaded_items = {item["id"]: item for item in load_protocol_items()}
     estimates_by_id = {
@@ -1013,10 +1010,7 @@ def test_protocol_optimizer_enforces_exclusive_cardio_group():
 
 
 def test_protocol_optimizer_can_swap_exclusive_current_item():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
-    context = protocol_ground_up.resolve_protocol_context(None)
+    baseline, specs, context = _state_inputs()
     item_ids = ["hiit_1x_week", "hiit_2x_week"]
     loaded_items = {item["id"]: item for item in load_protocol_items()}
     estimates_by_id = {
@@ -1049,12 +1043,9 @@ def test_protocol_optimizer_can_swap_exclusive_current_item():
 
 
 def test_protocol_optimizer_drops_negative_current_item():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
+    baseline, specs, context = _state_inputs()
     # A made-up ratio of deaths, so that it loses whatever the catalog says.
     specs["aspirin_81mg"] = replace(specs["aspirin_81mg"], observed_hr=1.2)
-    context = protocol_ground_up.resolve_protocol_context(None)
     loaded_items = {item["id"]: item for item in load_protocol_items()}
     estimates_by_id = {
         "aspirin_81mg": estimate_item(
@@ -1080,10 +1071,7 @@ def test_protocol_optimizer_drops_negative_current_item():
 
 
 def test_protocol_optimizer_keeps_positive_current_item():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
-    context = protocol_ground_up.resolve_protocol_context(None)
+    baseline, specs, context = _state_inputs()
     loaded_items = {item["id"]: item for item in load_protocol_items()}
     estimates_by_id = {
         "vitamin_d_2000": estimate_item(
@@ -1110,10 +1098,7 @@ def test_protocol_optimizer_keeps_positive_current_item():
 
 
 def test_protocol_optimizer_payload_has_net_and_qaly_views():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
-    context = protocol_ground_up.resolve_protocol_context(None)
+    baseline, specs, context = _state_inputs()
     item_ids = ["hiit_2x_week", "apap_nightly"]
     loaded_items = {item["id"]: item for item in load_protocol_items()}
     estimates_by_id = {
@@ -1158,6 +1143,7 @@ def test_estimate_item_samples_qol_overlay_uncertainty(monkeypatch):
 
     baseline = load_baseline()
     spec = StackSpec(
+        person=protocol_ground_up.resolved_context(None, baseline).person,
         item_id="vitamin_k2",
         observed_hr=1.0,
         log_sd=0.05,
@@ -1549,6 +1535,7 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
         "strength_routine",
         "interval_routine",
         "workout_log",
+        "heart_disease_history",
     ]
     assert payload["baseline"]["profile_inputs"]["hypertension"]["status"] == "unknown"
     assert "- Blood pressure: **needs input**" in out_md.read_text()

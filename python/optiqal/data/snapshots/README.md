@@ -28,7 +28,7 @@ age 100 before age 15 and fail the intentional monotonic-age check.
 | File | Runtime blocks | Status |
 | --- | --- | --- |
 | `cdc_life_table.json` | `CDC_LIFE_TABLE` | The published US life table of 2024, males and females, by single year of age. |
-| `lifestyle_shares.json` | `LIFESTYLE_SHARES` | The shares of 48 groups of weight, smoking and activity by sex and age, from NHANES 2011 to March 2020. |
+| `reference_people.json` | `REFERENCE` | NHANES 2011 to March 2020. The 2026-12-29 build merges 21,652 adults into 20,440 weighted rows without survey numbers. The column order is in provenance. |
 | `cause_fractions.json` | `CAUSE_FRACTIONS` | Transcribed approximation. No saved CDC WONDER query or export survives. |
 | `meps_quality_weights.json` | `QUALITY_WEIGHTS`, `QUALITY_WEIGHT_STD`, `CONDITION_DECREMENTS` | Generated from the committed calibration; age 95 is separately labeled authored. |
 | `vascular_death_shares.json` | `VASCULAR_DEATH_SHARES` | Deaths of 2024 by cause, sex and age group, from the text of a CDC report. |
@@ -42,7 +42,7 @@ uv run python -m optiqal.data_build.meps_quality_weights
 uv run python -m optiqal.data_build.cause_fractions
 uv run python -m optiqal.data_build.cdc_life_table --source <folder>
 uv run python -m optiqal.data_build.vascular_death_shares --source <text file>
-uv run python -m optiqal.data_build.lifestyle_shares --source <folder>
+uv run python -m optiqal.data_build.reference_people --source <folder>
 ```
 
 Each module also takes `--check`, which writes nothing and exits non-zero on
@@ -54,7 +54,7 @@ uv run python -m optiqal.data_build.meps_quality_weights --check
 uv run python -m optiqal.data_build.cdc_life_table --check
 uv run python -m optiqal.data_build.cause_fractions --check
 uv run python -m optiqal.data_build.vascular_death_shares --check
-uv run python -m optiqal.data_build.lifestyle_shares --check
+uv run python -m optiqal.data_build.reference_people --check
 ```
 
 The MEPS command regenerates its snapshot from
@@ -70,3 +70,9 @@ updating the calibration artifact.
 Changing a transcribed runtime value is a behavior change: update the source
 evidence, snapshot, pinned checksum, dated behavior fixture, and downstream
 goldens together in a dedicated number-changing PR.
+
+The reference sample uses compact JSON with one group per line. Its weights and
+squared weights support matching and effective counts. See
+[Data provenance](../../../../docs/DATA_PROVENANCE.md#reference-people)
+for units, coding and the separate NHANES 1999–2010 fit in
+`optiqal/data_build/vascular_score.py`.

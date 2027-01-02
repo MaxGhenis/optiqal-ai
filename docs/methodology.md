@@ -38,8 +38,9 @@ S(t) = \prod_{i=0}^{t-1} \left(1 - q_{\text{age}_0 + i}\right)
 $$
 
 where $q_a$ is the person's chance of dying within a year at age $a$. It comes from the US
-life table of 2024 and the person's weight, smoking and activity: see [A person's own
-death rate](#a-persons-own-death-rate).
+life table of 2024. [A person's own death rate](#a-persons-own-death-rate) explains
+how weight, smoking, activity, diabetes, vascular history, blood pressure, non-HDL
+cholesterol, kidney function, treatment and sleep change that chance.
 
 ### Quality-of-Life Weights
 
@@ -59,6 +60,9 @@ file](DATA_PROVENANCE.md#meps-quality-weights-sf-12--eq-5d) has the method.
 | 95  | 0.750          |
 
 Values are linearly interpolated between age points. They stay the same below 25 and above 95.
+The simulator draws one offset per person (standard deviation 0.117) and
+keeps it across years, limiting quality to 0.1–1. The baseline page uses
+the age curve and subtracts 0.092 for diabetes and 0.081 for hypertension.
 
 ### Discount Rate
 
@@ -66,15 +70,14 @@ Future QALYs are discounted at 3% annually in the default Optiqal configuration,
 
 ## Pathway Decomposition
 
-### Cause-Specific Mortality
+### The separate three-pathway calculator
 
-Total mortality is decomposed into three pathways based on CDC WONDER (2021) data:
-
-$$
-q_a = f_{\text{CVD}}(a) \times q_a + f_{\text{cancer}}(a) \times q_a + f_{\text{other}}(a) \times q_a
-$$
-
-where $f_{\text{CVD}}(a)$, $f_{\text{cancer}}(a)$, and $f_{\text{other}}(a)$ are age-dependent fractions summing to 1:
+`LifecycleModel.calculate` can combine three supplied hazard ratios using
+these historical fractions. Their original label said CDC WONDER 2021, but
+the [query and export are missing](DATA_PROVENANCE.md#cause-of-death-fractions).
+Treat them as approximations. For example, the CVD fraction at 90 is 45%.
+For survival, the [2024 death counts](DATA_PROVENANCE.md#vascular-death-counts)
+put heart disease and stroke together at 35.28% of deaths for men at that age.
 
 | Age | CVD  | Cancer | Other |
 |-----|------|--------|-------|
@@ -85,30 +88,24 @@ where $f_{\text{CVD}}(a)$, $f_{\text{cancer}}(a)$, and $f_{\text{other}}(a)$ are
 | 80  | 0.40 | 0.20   | 0.40  |
 | 90  | 0.45 | 0.12   | 0.43  |
 
-### Pathway-Specific Hazard Ratios
+The calculator weights the three hazard ratios by the fractions for that age,
+multiplies the person's annual chance of dying by the result and caps it at 99%.
 
-Interventions affect mortality through pathway-specific hazard ratios. The intervention mortality rate is:
+### Survival and attribution in the item simulator
 
-$$
-q_a^{\text{int}} = q_a \times \left(f_{\text{CVD}} \times \text{HR}_{\text{CVD}} + f_{\text{cancer}} \times \text{HR}_{\text{cancer}} + f_{\text{other}} \times \text{HR}_{\text{other}}\right)
-$$
+For survival, the simulator applies an all-cause ratio to the whole death
+rate. A vascular ratio changes only deaths from heart disease or stroke.
+Both causes enter one survival curve, with the same 99% annual limit.
+For a vascular ratio the reported CVD contribution uses the vascular deaths
+prevented during treatment. Other causes include cancer.
 
-`LifecycleModel` accepts pathway-specific hazard ratios in this form for callers that have them. The Monte Carlo simulator does not split an all-cause hazard ratio across pathways for survival: every `simulate_*` entry point runs one integrator, which applies a sampled all-cause hazard ratio flat to baseline mortality, $q_a^{\text{int}} = \min(q_a \times \text{HR}, 0.99)$. Splitting it with pathway weights inside the survival integral attenuated every effect toward the null in an age-dependent way.
-
-A ratio of vascular deaths alone is the exception. The cholesterol and blood-pressure items of the personal protocol have one, and it changes only the vascular part of each year's rate (see "Cholesterol and Blood-Pressure Items"). For such an item the simulator reports the vascular part of the change in deaths as its CVD contribution, added up over the years that the item is taken, and the rest as other causes.
-
-For an all-cause ratio the simulator uses pathway weights only to report how an effect decomposes across causes:
-
-$$
-\log(\text{HR}_{\text{pathway}}) = w_{\text{pathway}} \times \log(\text{HR}_{\text{obs}})
-$$
-
-where default weights are:
-- CVD: $w_{\text{CVD}} = 1.3$ (stronger effect on cardiovascular mortality)
-- Cancer: $w_{\text{cancer}} = 0.8$
-- Other: $w_{\text{other}} = 0.6$
-
-These weights are calibrated to meta-analytic evidence on cause-specific mortality effects (Aune et al., 2016). The reported contributions are each pathway's share of the median-HR mortality reduction, so they sum to 1 for a protective effect.
+For an all-cause ratio the simulator uses the older fractions only to
+approximate how much of the effect to attribute to each pathway. It takes
+the median adjusted hazard ratio $h$ (the first year for a changing stack)
+and the mean fraction $\bar f$ for each pathway over the modeled ages.
+The contributions are $\bar f(1-h^w)$ with assumed weights $w$ of 1.3 for
+CVD, 0.8 for cancer and 0.6 for other deaths. When their sum is positive,
+the simulator divides each by the sum. These shares have no effect on survival.
 
 ## Causal Inference: Confounding Adjustment
 
@@ -417,69 +414,207 @@ information, not an error to be tuned away.
 
 ### A person's own death rate
 
-The US life table of 2024 (CDC, by sex and single year of age) gives the chance of dying
-for the average person. That average has smokers and people who never smoked, light and
-heavy people, active and inactive ones. A person's own chance is
+The US life table of 2024 gives the chance $q$ of dying this year for people
+of the same sex and age. Heart disease and stroke account for a share $v$ of
+those deaths. A person has two ratios, $y$ for vascular deaths and $x$ for
+all others. Before sleep and the yearly limit, the two chances are
 
 $$
-q_a = \min\left(0.99,\; q_a^{\text{table}} \times \frac{R}{\bar{R}_a} \times H\right)
+q v \frac{y}{\bar y} \qquad\text{and}\qquad q(1-v) \frac{x}{\bar x}.
 $$
 
-- $R$ compares him with a healthy person: someone with a body-mass index under 25 who
-  never smoked and gets 150 to 300 minutes of activity a week. It is the product of three
-  ratios, one each for weight (1, 1.11, 1.44 or 2.06), smoking (1, 1.34 for people who
-  stopped, 2.80 for smokers) and activity (1.40, 1.15, 1 or 0.90).
-- $\bar{R}_a$ is the average of the same ratio over the people of his sex who are as old
-  as he is and still alive at age $a$. The national health survey (NHANES, 2011 to March
-  2020) says how common each of the 48 groups of weight, smoking and activity is. The
-  average is 2.3 for a man of 40 today, and falls over his life, because people with a
-  high ratio die sooner.
-- $H$ is the ratio for poor sleep, and 1 if nothing is known of his sleep.
+Both averages start with the same [reference people](DATA_PROVENANCE.md#reference-people)
+of the person's sex and starting age. Each year we weight them by their chance
+of still being alive. A death from either cause removes someone from both averages.
+If the chances add to more than 99%, we cut both in the same proportion. We
+solve for the two divisors together so the others make up the shortfall for
+each cause. Over the reference people, before sleep, both parts then average
+the life table's in every year. We test both sexes from every starting age
+25 through 95, through age 110.
 
-No chance is above 99%. Where a group reaches that, the average is a little lower, so that
-the others make up for it. So $\bar{R}_a$ is the number that solves
+### What goes into the ratios
+
+At age $a$, write $t=(a-70)/10$ and $g=1-0.3(\min(90,\max(50,a))-65)/10$.
+Let $C$ mean known vascular disease and $D$ diabetes, each 1 for yes and 0 for no.
+The activity ratio $A$ is 1.40, 1.15, 1 or 0.90 from least to most active.
+The score for vascular deaths is
 
 $$
-\sum_g n_{g,a} \times \min\left(0.99,\; q_a^{\text{table}} \times \frac{R_g}{\bar{R}_a}\right)
-= q_a^{\text{table}} \times \sum_g n_{g,a}
+y=A\,M\,\exp\left[g\left(
+0.833 I_{\rm current}+0.089 I_{\rm former}+0.850 D
++0.328 P+0.044 L+0.629 K\right)+C(1.027-0.183t)\right].
 $$
 
-where $n_{g,a}$ is how many people of group $g$ are still alive at age $a$. As long as no
-group reaches the limit, that is the plain average.
+- $P$ counts each 20 mm Hg of systolic pressure above 110.
+- $L$ is non-HDL cholesterol in mmol/L minus 3.5. We take total minus HDL,
+  or LDL plus a fifth of triglycerides if total or HDL is missing, in mg/dL, then
+  multiply by 0.02586. If total is missing but HDL is known, we add HDL
+  to that estimate and apply the same limits to total and HDL as for a
+  measured panel. Without HDL the possible difference spans 30–300 mg/dL,
+  so we limit the estimate to that range. With too little information the
+  level is unknown.
+  HDL has no separate term. It came out in the wrong direction and we refitted without it.
+- $K$ counts each 15 units of kidney function (eGFR) below 60, down to 15.
+- $M$ keeps the benefit of treatment in the reference people. We add 15 mm Hg
+  to treated pressure, divide treated total cholesterol by 0.8, then multiply
+  the score by $0.95^3$ and by 0.85 per mmol/L restored, respectively.
+  Before restoration we limit systolic pressure to 90–200 mm Hg, total
+  cholesterol to 130–320 mg/dL, HDL to 20–100 mg/dL and eGFR to 15–140.
+  These are the limits used for the fit.
 
-**What this guarantees.** Weighted by who is still alive, the death rates of the 48 groups
-average the life table in every year. That is exact for these groups, before sleep. For the
-answers of the public forms it is an approximation. They ask only whether someone smokes now,
-so a no stands for people who never did and people who stopped, in the proportion of that sex
-and age. For men of 40 with such answers the average is 0.998 times the table today, 1.008
-times at 80 and 1.065 times at 99.
+We start from the person without the items we are valuing. We add back
+the estimated falls from items in use. With total and HDL but no measured
+LDL, we estimate the fall at the same reference LDL as the item model.
+With a known item list and no non-HDL measurement we borrow untreated
+levels from the survey. The survey participants keep their treatment
+benefit in the population average. The simple form asks for no item list
+and averages over those treatments. When the Python analyzer or the frontier
+knows of a current statin, it removes the average benefit before valuing the
+current stack and each change to it. A proposed statin alone leaves the average
+in place.
 
-**What it means for one person.** His own ratio stays the same for life, while the average
-falls. A healthy person of 25 to 65 has about half the death rate of the table today. With age
-he comes closer to it, and after 100 he can be above it, because most people who are still
-alive then are healthy too. Without the division he would have the average death rate from the
-start, and most others more than that.
+A prescribed pressure drug stays in use. We restore 15 mm Hg to measured
+pressure and keep its factor of $0.95^3$ in the starting risk. When the
+readings are normal, only treatment can explain hypertension under our
+definition. For high readings without a medication answer we assume no
+drug correction. We accept directly supplied levels without further
+restoration. We accept declarations of 90–235 mm Hg, 0–600 mg/dL non-HDL
+and 15–140 for eGFR. Adding back treatment can take a measured level above
+the limit for a declaration. An item's benefit comes
+from trials. The difference between two scores cannot tell us that benefit.
 
-- A person of whom nothing is known has the life table's rate.
-- Poor sleep is in the rate on the baseline page and in the values of single items. So with
-  the same sex, answers and sleep a person has the same rate in both. There are two
-  exceptions. For the sex "other" the page mixes men and women, while items use the rate of
-  men. And what items in a stack take from each other is worked out without sleep.
+For other deaths $x$ is the product of the weight, smoking and activity ratios
+below, times $1.33^D (1.48 \times 0.91^t)^C$. The two terms for disease history
+continue to change outside ages 50 to 90.
+
+### When answers are missing
+
+With only age and sex we use the life table. Knowing the person's cholesterol
+treatment counts as an answer even when every other answer is missing.
+With any answer we take survey participants who share the known answers
+and put the person's own levels in place of theirs. We average their chances each year among those still alive. With
+everything known, all give the same rate. The personal path leaves vascular
+history open unless told. The form and the frontier assume no previous
+vascular disease. The form does not ask about it and advises people with
+heart disease or a past stroke against using it. A no to current smoking includes
+former smokers. The form gets levels of pressure, cholesterol and kidney
+function from the people it matches.
+
+We need an effective count of 100, the square of the sum of weights divided
+by the sum of their squares. Below that we drop weight class from the match,
+then activity, then smoking, stopping as soon as possible. We keep pressure
+status, diabetes and history even if the count stays below 100. The person's
+own answers always set the ratios. If we drop smoking for a non-smoker, we
+mix never and former in the proportions among non-smokers in the wider set.
+
+We take the shares of missing clinical answers from one match on the
+available answers. For several missing answers we count their combinations
+together. Each combination gets the rates it would get if stated directly.
+A rare combination may need more survey people to estimate those rates.
+Widening that search leaves its original share unchanged. Each group then
+loses its own deaths each year. A stated pressure probability takes precedence
+over the survey shares for pressure. The personal protocol also uses a
+national age and sex estimate when readings and answers leave status open,
+conditioning it on normal readings or absence of medication when known.
+Taking a pressure drug establishes hypertension. A conflicting declaration
+raises an error. A declared probability of zero or one settles the question.
+We classify readings before rounding them for display.
+
+Here is how often we widened the match, weighted by survey prevalence in the
+form's population. The last columns compare the form's first-year chances with
+those of the same people without known disease using all their measurements.
+This separates the error from excluding people with known disease.
+
+| Age | Men widened | Women widened | Vascular ratio, men / women | Other ratio, men / women |
+| --- | ---: | ---: | --- | --- |
+| 25 | 73.9% | 76.0% | 1.0126 / 0.9955 | 0.9978 / 0.9986 |
+| 40 | 90.5% | 89.6% | 0.9975 / 0.9973 | 1.0007 / 0.9998 |
+| 60 | 100% | 100% | 1.0183 / 1.0011 | 1.0007 / 0.9982 |
+| 80 | 100% | 100% | 0.9979 / 0.9971 | 0.9965 / 1.0007 |
+
+At 80 the effective count still fell short of 100 for 43.5% of men and
+32.4% of women after dropping all three answers. Following each of these
+eight cohorts through age 110, the largest relative gap for vascular deaths
+was 3.12% below the full survey rate (women starting at 80, at 110). For
+other deaths it was 2.96% above (men starting at 80, at 108). These are
+gaps for averages. They give no bound on the error for one person.
+
+With a probability of hypertension we start with both groups in that proportion.
+In the simulations that draw pressure status, the same draw chooses the person's
+death rates, heart attack rate, risk group and the item's effect on pressure.
+We restore pressure separately under each status, using the effect of each
+item already in use at that status. When ordering gains and harms across
+simulations, we keep each loss with its pressure group.
+
+Semaglutide uses an approximation. We average the effects for the two
+pressure groups, including the effect on the log hazard ratio, and apply
+them to the mixed death rates. This can differ from averaging the two
+groups' final gains because both starting risk and benefit depend on
+pressure.
+
+### How the score was checked
+
+We fitted the score on NHANES 1999–2010, ages 30–84, with deaths linked
+through 2019 (21,567 people and 1,592 vascular deaths). We chose the form by
+leaving out one survey round at a time. The penalty was 50. The age slope
+0.3 was the end of the grid tried. Below 50 no separate pattern is fitted to
+deaths there. The common terms use the age-50 value. The data include younger
+adults in the pooled fit.
+
+The first three rules used NHANES III (1988–1994) and 2011–2016, ages
+30–79. These samples had already been used to assess the previous model and
+a comparator. No form was chosen on them. PREVENT is omitted because its
+terms do not allow use here. The program for these checks will come in a
+separate pull request.
+
+These checks assessed relative risk in groups. The log scores used a
+level fitted separately by sample and sex. The checks did not validate
+an individual's absolute risk, the borrowing of missing measurements or
+the value of any item.
+
+1. The vascular log score had to improve in both samples and by more than two
+   standard errors together. The gains per 1,000 people were 12.6 (SE 1.6)
+   and 2.4 (0.9), together 7.4 (0.9).
+2. The gain had to reach 80% of the comparator's gain. It reached 107%.
+3. After setting the overall level, observed deaths divided by expected deaths
+   had to move closer to 1 and lie between 0.8 and 1.25. For smokers this
+   moved from 0.86 to 0.92 and for known disease from 2.33 to 1.07. These
+   ratios measure group calibration. The checks did not measure how well
+   the score ranks smokers against one another.
+4. In a final check on NHANES 2017–2018 neither measure could be clearly
+   worse. The ratio of observed to expected vascular deaths was 0.52
+   against 0.54 and the score change was −0.9 (SE 1.3). This passed
+   with only **10 vascular deaths**. That cannot confirm the score.
+
+Against the historical US life tables used in the checks, the ratio of
+observed to expected vascular deaths in NHANES was 0.81 in 2011–2016 and
+0.52 in 2017–2018. For other deaths the ratios were 0.84 and 0.68.
+NHANES leaves out people in institutions. The US life table sets the level
+in the calculator. Cholesterol hardly changes the
+score at 65 (ratio 1.05 per mmol/L, log coefficient SE 0.033). Among older
+people low cholesterol can go with illness. This association says little
+about lowering LDL. The trials give 0.85 per mmol/L lower LDL.
+
+### Sleep and the end of the table
+
+- Poor sleep raises the starting rates for the baseline page, single items,
+  the overlap of sleep benefits and the combined simulation of cholesterol
+  and pressure effects. Generic interaction penalties use survival without
+  the sleep adjustment. For sex "other" the page mixes men and women while
+  items use male rates.
 - The ratio for poor sleep isn't divided by an average. For sleep hours alone the
   average in the survey is between 1.01 and 1.02 (the [provenance
-  file](DATA_PROVENANCE.md#shares-of-weight-smoking-and-activity) says how we worked it out).
+  file](DATA_PROVENANCE.md#reference-people) says how we worked it out).
   For the other signs of poor sleep it isn't known. So people of whom we know only the hours
   are on average one or two percent above the table.
-- Diabetes, high blood pressure and cholesterol aren't in the death rate, and neither is
-  known heart disease or a past stroke. The results aren't for people who have one of the
-  last two.
 - From 100 on the table's chance stays the same: 0.40 for men and 0.36 for women. With it the
   years left at 100 are those of the table (2.02 and 2.28) if the year of death counts half.
   The web page counts in full every year that a person starts. So the years left that it shows
-  are about half a year too high, at every age.
+  are about half a year too high, at every age. Item mortality simulations stop
+  after age 99, so a person starting at 100 can have years left on the page and
+  no modeled survival gain from an item.
 
-The three ratios are multiplied. That may give too high a rate to someone with several
-risks at once.
+For other deaths, multiplying the three lifestyle ratios may give too high a rate to someone with several risks at once.
 
 ### BMI Relative Risks
 
@@ -672,9 +807,14 @@ isn't known.
 **Where the person starts.** A measured LDL already holds the effect of the items in use,
 so their middle effect is divided out first. That assumes that the person took them when
 it was measured. For a statin user measured at 70 mg/dL the model starts from 70 / 0.609 =
-115 mg/dL. A missing LDL takes the US average, 116 mg/dL, and the output says so. When it
-isn't known whether the person has hypertension, each simulation draws it with the model's
-chance, once for all items.
+115 mg/dL. A missing LDL takes the US average, 116 mg/dL, and the output says so.
+Items whose effects depend on the need for lipid treatment use this same
+starting LDL. Triglycerides stay at their measured level because none of
+these items has a modeled effect on them. A missing triglyceride level takes
+110 mg/dL.
+
+When hypertension status is unknown, each simulation of cholesterol and
+pressure effects draws it once for all items in that group.
 
 **From a fall to fewer deaths.** With $\Delta L$ the fall in LDL in mmol/L (38.67
 mg/dL each) and $\Delta P$ the fall in systolic pressure in mm Hg, vascular deaths
@@ -684,8 +824,8 @@ $$
 \text{RR} = 0.85^{\Delta L} \times 0.95^{\Delta P / 5}.
 $$
 
-Only vascular deaths change. With $v(a)$ the vascular share of deaths at age $a$
-(CDC, United States, 2024: 14% at 40 and 29% at 80 for men, 14% and 27% for women), the
+Only vascular deaths change. With $v(a)$ the person's own vascular share at age $a$
+after comparing both causes with the reference population, the
 death rate of each year is multiplied by $1 + v(a)\,(\text{RR} - 1)$.
 
 **Non-fatal heart attacks.** Their yearly rate is 0.90 times the vascular death rate:
@@ -712,9 +852,9 @@ well.
 
 **The pressure slopes** are those of all participants, because the source found the effect
 similar in people with and without earlier cardiovascular disease. For those without it
-the figures are 0.93 for deaths and 0.95 for heart disease. With that pair garlic would be
-worth 4.0 days and not 3.1 for a made-up healthy man of 40 with hypertension and an LDL
-of 100, and cocoa 3.0 and not 2.5.
+the death ratio per 5 mm Hg falls from 0.95 to 0.93, while the ratio used
+for heart attacks rises from 0.92 to 0.95. That gives more protection against
+death and less against heart attacks. The net change depends on the person.
 
 **Several items at once** are valued by their combined change, simulation by simulation,
 and that value counts once. What each item does besides comes on top, its harms too.
@@ -732,8 +872,7 @@ semaglutide and omega-3 keep their ratios for all deaths, and nothing is taken o
 that both kinds of item lower. That can count too much. A separate rough calculation, in
 which the other drug acts on vascular deaths alone, put it at about 0.3 days for aspirin
 beside a statin at age 40 and 0.8 at 60, at about two thirds of that for omega-3, and at up to
-about 3.5 days for semaglutide in a man of 65 at high risk. That was with the older, higher
-death rates. With those of now it would be less.
+about 3.5 days for semaglutide in a man of 65 at high risk. Those numbers used an older model of death rates.
 
 **Uncertainty.** Ratios are drawn on the log scale, and falls on their own scale, so an
 uncertain effect can go either way. Items on the same slope share its draw. So an item
@@ -761,11 +900,9 @@ How far the total is off for one person, and which way, isn't known.
 - The garlic and cocoa trials mean 140 mm Hg and more by hypertension. The model counts
   it from 130/80, and in people under treatment. For someone in between the falls may
   be smaller.
-- The person's death rate follows age, sex, weight, smoking and activity, and not LDL,
-  hypertension or diabetes. By itself that makes these items worth more than the model says
-  for people at high risk, and less for people at low risk.
-- The vascular share is that of everybody of the same sex and age. Smoking and weight
-  change vascular deaths and other deaths by the same ratio here.
+- The [vascular score](#what-goes-into-the-ratios) gives little weight to
+  cholesterol. Missing measurements are drawn from survey peers, and widening
+  a match can hide differences between people with the same clinical answers.
 
 **Judgments.** These are ours and not from a source: the spread of the statin's LDL share
 (1.0 points come from the interval of the trials, the rest stands for differences between
@@ -964,15 +1101,15 @@ A harm can also be a lasting condition the intervention makes more likely, such 
 
 1. **Multiplicative mortality assumption**: The model assumes risk factors combine multiplicatively, which may overestimate combined effects. Additive or intermediate models may be more accurate for some combinations.
 
-2. **Pathway independence**: CVD, cancer, and other mortality pathways are assumed to be conditionally independent given the intervention. Shared biological mechanisms may induce correlations.
+2. **Attribution to causes**. The three-way breakdown of an all-cause effect depends on assumed weights and historical fractions. It gives only an approximate split.
 
-3. **Life table limitations**: Beyond sex and age, a person's death rate follows weight, smoking, activity and sleep only. The ratios come from other people than the survey that says how common each group is, and some of them are higher than follow-up of the survey itself finds. Someone with several risks at once may get too high a rate.
+3. **Life table limitations**. Age and sex set the population rates. The model divides deaths between people using lifestyle, clinical history, measurements and treatment, with an additional adjustment for sleep. Some lifestyle ratios exceed those seen in the survey's own follow-up. Several risks together may give too high a rate. Near the 99% limit, a large increase in other deaths can reduce the vascular share enough to lower the vascular death rate.
 
 ### Causal Inference
 
 4. **Confounding priors**: Beta priors are calibrated to limited RCT vs. observational comparisons. Evidence continues to evolve (e.g., the Finnish Twin Cohort 2024 exercise study strengthens skepticism).
 
-5. **Unmeasured effect modifiers**: The model includes age, sex, BMI, smoking, diabetes, hypertension, and activity level, but does not account for genetics, detailed medical history, medication use, or socioeconomic factors.
+5. **Limits of personalization**. A factor that changes starting risk need not change an item's trial effect. Only some items adjust that effect for clinical answers or genetic findings. The model accounts for selected treatments and interactions. It lacks a full medication list, detailed medical history and socioeconomic factors.
 
 6. **Selection effects**: Individuals who adopt interventions may differ from those who don't in unmeasured ways (motivation, health literacy, resources).
 

@@ -8,13 +8,13 @@ from .profile import Profile
 from .protocol_ground_up import (
     ProtocolContext,
     ResolvedStackSpec,
-    apply_profile_inputs,
     apply_spec_to_catalog_entry,
     build_additional_specs,
     build_specs,
     load_baseline,
     resolve_protocol_context,
     resolve_stack_spec,
+    resolved_context,
 )
 from .protocol_ground_up import (
     load_protocol_items as _load_protocol_items,
@@ -55,8 +55,9 @@ def build_protocol_specs(
     run models the profile without the private answers.
     """
     context = resolve_protocol_context(context)
-    baseline = baseline or load_protocol_baseline(context)
-    context = apply_profile_inputs(context, baseline)
+    if baseline is None:
+        baseline = load_protocol_baseline(context)
+    context = resolved_context(context, baseline)
     specs = dict(build_specs(baseline, context))
     specs.update(build_additional_specs(baseline, context))
     return specs
@@ -78,12 +79,13 @@ def resolve_protocol_profile(
     """The profile a private run of the protocol pipeline models.
 
     The profile set in code with the hypertension status (or prior) and alcohol
-    intake that ``load_baseline`` resolved from health.db and the self-report. The
-    catalog stops on a status that is still unknown (``Profile.known_hypertension``).
+    intake that ``load_baseline`` resolved from health.db and the self-report. A
+    probability still needs separate catalog runs for each status.
     """
     context = resolve_protocol_context(context)
-    baseline = baseline or load_protocol_baseline(context)
-    return apply_profile_inputs(context, baseline).profile
+    if baseline is None:
+        baseline = load_protocol_baseline(context)
+    return resolved_context(context, baseline).profile
 
 
 def apply_protocol_spec(

@@ -283,6 +283,9 @@ def pytest_configure(config):
     import tempfile
 
     db_dir = tempfile.mkdtemp(prefix="optiqal-health-")
+    # Resolving a baseline also reads the current items. Keep the owner's
+    # routine out of tests even on a machine with the protocol file.
+    os.environ["OPTIQAL_PROTOCOL_JSON"] = os.path.join(db_dir, "protocol.json")
     db_path = os.path.join(db_dir, "synthetic.sqlite")
     _build_synthetic_health_db(db_path)
     os.environ["OPTIQAL_HEALTH_DB"] = db_path

@@ -480,7 +480,7 @@ def test_stack_rules_are_charged_at_the_share_by_every_caller(item_ids):
             ProtocolInteractionEvaluator(
                 {item_id: {"total_qaly": 0.0} for item_id in item_ids},
                 {},
-                PROFILE,
+                ground_up.RiskFactorPerson(100, PROFILE),
                 0.03,
                 "component",
             ).evaluate(item_ids)[0],
@@ -514,6 +514,7 @@ def test_a_stack_rule_is_the_same_whichever_item_carries_it():
 def ground_up_inputs():
     context = resolve_protocol_context(None)
     baseline = load_baseline(context)
+    context = ground_up.apply_profile_inputs(context, baseline)
     items = {item["id"]: item for item in load_protocol_items(context)}
     specs = dict(build_specs(baseline, context))
     specs.update(build_additional_specs(baseline, context))
@@ -539,7 +540,7 @@ def test_ground_up_harms_are_charged_at_the_share(item_id, tags, ground_up_input
         simulated = simulate_structured_qaly(
             specs[item_id],
             item_id,
-            profile=context.profile,
+            person=context.person,
             active_interaction_tags=tags,
         )
         return simulated, estimate_item(

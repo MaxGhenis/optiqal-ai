@@ -50,7 +50,7 @@ def _years(n_years, rate=0.03):
     alive, total = 1.0, 0.0
     for year in range(n_years):
         total += alive / (1.0 + rate) ** year
-        alive *= 1.0 - person_rate(40, "male", year, ratio=1.0)
+        alive *= 1.0 - person_rate(PROFILE, year)
     return total
 
 
@@ -241,6 +241,7 @@ def test_a_stack_that_starts_everything_is_charged_both_parts():
 def personal():
     context = replace(pg.resolve_protocol_context(None), profile=PROFILE)
     baseline = pg.load_baseline(context)
+    context = pg.apply_profile_inputs(context, baseline)
     specs = pg.build_specs(baseline, context)
     items = {item["id"]: item for item in pg.load_protocol_items(context)}
     ids = [FINASTERIDE, "tadalafil_2.5mg", "trazodone_50mg"]

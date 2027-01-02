@@ -9,9 +9,9 @@ incomplete. Every entry below was verified against the file it describes.
 | Asset | Source | Location | Consumed by | Provenance |
 | --- | --- | --- | --- | --- |
 | Life table | CDC NCHS, *United States Life Tables, 2024*, NVSR 75(5), Tables 2 and 3 | `python/optiqal/data/snapshots/cdc_life_table.json` | lifecycle | Generated from the published spreadsheets |
-| Shares of weight, smoking and activity | CDC NCHS, NHANES 2011 to March 2020, public files | `python/optiqal/data/snapshots/lifestyle_shares.json` | `python/optiqal/population.py` | Generated from the public files |
-| Cause fractions | Transcribed approximation attributed to CDC WONDER 2021; no saved query or export | `python/optiqal/data/snapshots/cause_fractions.json` | lifecycle / analyzer / web API | Runtime gap closed; historical query absent |
-| Vascular death counts | CDC NCHS, *Deaths: Leading Causes for 2024*, NVSR 75(7), Table 1 | `python/optiqal/data/snapshots/vascular_death_shares.json` | lifecycle; the cholesterol and blood-pressure items | Generated from the report's text |
+| Reference people | CDC NCHS, NHANES 2011 to March 2020, public files | `python/optiqal/data/snapshots/reference_people.json` | `python/optiqal/population.py` | Generated from the public files |
+| Cause fractions | Transcribed approximation attributed to CDC WONDER 2021; no saved query or export | `python/optiqal/data/snapshots/cause_fractions.json` | Three-pathway calculator and approximate attribution of all-cause effects | Historical query absent |
+| Vascular death counts | CDC NCHS, *Deaths: Leading Causes for 2024*, NVSR 75(7), Table 1 | `python/optiqal/data/snapshots/vascular_death_shares.json` | Two-cause survival and vascular item effects | Generated from the report's text |
 | MEPS quality weights | Committed AHRQ MEPS 2019–2022 calibration, SF-12→EQ-5D (Franks 2004), plus an authored age-95 anchor | `python/optiqal/data/snapshots/meps_quality_weights.json`; calibration artifact in `python/optiqal/data/meps/` | lifecycle | Generated from calibration; authored value labeled |
 | Disability weights | Haagsma et al. (GBD-style), ECDC PDF | `python/optiqal/reference_case.py` | reference-case utilities | Documented in code |
 | `baselines.json` | Derived from the life-table and quality-weight snapshots | `python/optiqal/data/baselines.json` | lifecycle, `scripts/precompute_baselines.py` | Derived |
@@ -27,7 +27,7 @@ committed JSON snapshots through `python/optiqal/snapshots.py` at import, and
 `python/optiqal/population.py` loads a fifth. Three of them
 retain the public names `CDC_LIFE_TABLE`, `CAUSE_FRACTIONS`, `QUALITY_WEIGHTS`,
 `QUALITY_WEIGHT_STD`, and `CONDITION_DECREMENTS`. The fourth gives
-`VASCULAR_DEATH_SHARES`, and the fifth `LIFESTYLE_SHARES`.
+`VASCULAR_DEATH_SHARES`, and the fifth `REFERENCE`.
 
 Every snapshot has a `provenance` block (`source`, `url`, `table`, `retrieved`,
 `generator`, and schema `version`) and a `data` block. It also carries the sha256
@@ -53,7 +53,7 @@ uv run python -m optiqal.data_build.meps_quality_weights
 uv run python -m optiqal.data_build.cause_fractions
 uv run python -m optiqal.data_build.cdc_life_table --check
 uv run python -m optiqal.data_build.vascular_death_shares --check
-uv run python -m optiqal.data_build.lifestyle_shares --check
+uv run python -m optiqal.data_build.reference_people --check
 ```
 
 The MEPS command rewrites its snapshot from the committed calibration artifact.
@@ -85,30 +85,68 @@ snapshots without regenerating them.
 - **Consumer and determinism.** `lifecycle.annual_death_rates` reads one value for each
   whole age. Nothing is interpolated.
 
-## Shares of weight, smoking and activity
+## Fit of the vascular score
 
-- **Source.** CDC NCHS, National Health and Nutrition Examination Survey, rounds
-  2011-2012, 2013-2014, 2015-2016 and 2017-March 2020: the public files on demographics,
-  body measures, smoking and physical activity. People of 20 and older count if they have
-  an examination weight and all three answers.
-- **Groups.** Body-mass index under 25, 25 to 30, 30 to 35, and 35 or more; never smoked
-  100 cigarettes, stopped, or smokes now; and minutes of activity a week in leisure and
-  getting about, with vigorous ones counted twice: none, under 150, 150 to 300, and 300
-  or more. That makes 48 groups for each sex. Underweight counts as normal weight,
-  because the engine has no ratio for it. Activity at work isn't in it. How long people sit
-  isn't either: "sedentary" means no activity in leisure or in getting about.
-- **Weights.** Each round's examination weights count in proportion to its years.
-- **Ages.** The file has every fifth age from 20 to 85, and the engine goes straight
-  between them. At each age people of about the same age count too, with a weight that
-  falls like a bell curve with a standard deviation of 4 years. NHANES gives every age
-  from 80 on as 80, so these people stand at the mean age of the living over 80, and the
-  engine takes the shares of 85 for everybody older. These are judgments.
-- **How it is made.** `python/optiqal/data_build/lifestyle_shares.py` lists the files and
-  builds the snapshot from a folder that holds them (`--source`). No person's row is in
-  the repository, only shares.
-- **Consumer and determinism.** `population.average_ratio` works out the average ratio
-  that a person's own ratio is divided by. The average isn't stored: it follows when a
-  ratio in `profile.py` changes.
+The 2026-12-29 build uses [CDC NHANES](https://wwwn.cdc.gov/nchs/nhanes/)
+and the [NCHS public linked mortality files](https://www.cdc.gov/nchs/data-linkage/mortality-public.htm)
+through 2019. Run `python -m optiqal.data_build.vascular_score <folder>`
+from `python/` to print the fitted coefficients and standard errors. The engine
+uses the published precision in [the equations](methodology.md#what-goes-into-the-ratios).
+
+- Use 1999–2000 through 2009–2010 (no suffix, then B through F). In
+  `raw-1999-2010/` put DEMO, BMX, SMQ, DIQ, MCQ, BPQ, BPX and the laboratory
+  XPTs. The labs are LAB13 and LAB18 in 1999, L13 and L40 in 2001 and 2003,
+  then TCHOL, HDL and BIOPRO. Put PAQ and, through 2005, PAQIAF in the parent
+  folder beside each mortality file named `mort_<first year>.dat`.
+- Join by survey number within round. Use eligible links with exam follow-up
+  in months. Death codes 001 and 005 are vascular. Use ages 30–84, two-year
+  examination weights rescaled to mean one, and six significant figures for
+  weights, mean pressure and creatinine as in the original fit. Split follow-up
+  at five-year boundaries of attained age, starting halfway through the first
+  year of age. Condition the Poisson likelihood on deaths by sex and age band.
+  Fit at each band's midpoint with an activity and treatment offset, a ridge
+  penalty of 50 on standardized terms, then drop wrong signs and refit.
+  Fit other deaths without penalty with the lifestyle ratio as an offset.
+  CDC advises weights made for all four years when 1999–2002 are pooled. The original
+  fit used the two-year examination weights. We kept them to reproduce that fit.
+- Creatinine in mg/dL is adjusted to 0.147 + 1.013 times the reading in 1999
+  and −0.016 + 0.978 times in 2005. Use the 2021 creatinine equation for
+  eGFR. The fit bounds total cholesterol at 130–320 mg/dL, HDL at 20–100,
+  systolic pressure at 90–200 mm Hg and eGFR at 15–140 before treatment corrections.
+
+## Reference people
+
+The 2026-12-29 build uses the public NHANES files for 2011–2012, 2013–2014,
+2015–2016 and 2017–March 2020. Download the XPT files from
+`https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/<year>/DataFiles/<name>.xpt`.
+Use DEMO, BMX, SMQ, PAQ, DIQ, MCQ, BPQ, BPX, TCHOL, HDL and BIOPRO with suffix
+G, H, I and then prefix P_ (BPXO in the last round). Run
+`python -m optiqal.data_build.reference_people --source <folder>`.
+
+- Include examined adults aged 20 and up with complete inputs. Diabetes is a
+  reported diagnosis, with borderline counted as no. Any report of heart
+  failure, coronary disease, angina, heart attack or stroke counts as known
+  disease. Without a yes, at least one no is required. High pressure means
+  a systolic mean of at least 130, a diastolic mean of at least 80, or
+  pressure medication. Use positive exam readings. A skipped drug question
+  counts as no for cholesterol and, with a known diagnosis answer, for pressure.
+- BMI breaks are 25, 30 and 35. Smoking is never 100 cigarettes, former or
+  current. Weekly leisure and transport minutes are grouped at zero, 150
+  and 300, with vigorous minutes doubled. Work and sitting are excluded.
+  Through 2005 the fit sums individual leisure activities over 30 days and
+  converts leisure and transport to weekly minutes.
+- Multiply exam weights by 2, 2, 2 and 3.2 years respectively. Divide these
+  by 100 for storage. Round untreated pressure to 10 mm Hg, non-HDL to half
+  mmol/L, eGFR to 15 up to 60 and drug-related cholesterol reduction to
+  a quarter mmol/L. Merge identical rows and round both the sum of weights and
+  the sum of their squares to integers. This gives 20,440 rows from 21,652
+  people, without survey numbers. Column order is in the snapshot.
+- At each starting age use a Gaussian weight with standard deviation four
+  years. Compare midpoints, holding the target at ages 20 and 85 outside
+  that range. Age 80 includes everyone older and stands at the mean age of
+  survivors from 80 in the life table. Squared weights take the square of
+  the age adjustment. The engine recalculates both averages as people die.
+
 - **The average of the ratio for sleep hours.** The engine doesn't use this number: it shows
   what is left out by not dividing by it. It is 1.016 in 2011-2012 and in 2013-2014, and
   1.010 in 2015-2016 and in 2017-March 2020, for people of 25 and older. We took the hours
@@ -142,8 +180,10 @@ snapshots without regenerating them.
   source-validated CDC WONDER result. The validator refuses to invent the lost
   query and prints the query parameters and raw export a future replacement must
   commit.
-- **Consumer and determinism.** `get_cause_fraction` performs deterministic
-  lookup/interpolation over the snapshot.
+- **Use today.** `get_cause_fraction` interpolates over the snapshot.
+  `LifecycleModel` uses the fractions to mix three supplied pathway ratios.
+  `simulate.py` uses them to estimate the shares of an all-cause effect
+  attributed to those pathways after computing survival.
 
 ## Vascular death counts
 
@@ -159,8 +199,9 @@ snapshots without regenerating them.
   stroke over all deaths, for each sex in seven age groups, set at the middle of the
   group. `get_vascular_share` runs straight between those ages. People under 30 have the
   share of the group of 25 to 34, because the report doesn't list strokes for everybody
-  under 25. It isn't the CVD column of the cause fractions above, which still serves the
-  public analysis.
+  under 25. These sex-specific shares split the life table into two causes
+  for survival on both the public and personal paths. For men at 90 the share
+  is (101,985 + 22,999) / 354,272, or 35.28% before personal adjustments.
 
 ## MEPS quality weights (SF-12 → EQ-5D)
 

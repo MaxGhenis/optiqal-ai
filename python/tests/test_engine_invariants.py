@@ -3,9 +3,9 @@
 The properties check the engine against oracles written in this file: a
 from-scratch start-of-year survival recurrence, SciPy quadrature of the
 declared onset/ramp/decay profile, and exhaustive enumeration of every
-alive/dead and event/no-event path. The oracles take only data from the
-package (life-table rates, quality weights, relative-risk tables), so an error
-shared by the engine and its own helpers cannot cancel. The regression cases
+alive/dead and event/no-event path. The recurrence shares the population
+scores, matches and calibration factors with the engine. The checks in
+test_population_average cover those inputs. The regression cases
 are the minimized counterexamples from the 2026-09-25 invariants audit, with
 the audited (wrong) value noted beside each.
 """
@@ -18,7 +18,7 @@ import os
 import subprocess
 import sys
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Optional
 
@@ -127,17 +127,6 @@ def quality_noise_disabled():
         simulate.QUALITY_WEIGHT_STD = original
 
 
-def table_multiplier(profile: Profile) -> Optional[float]:
-    """The person's ratio straight from the relative-risk tables, if he is known."""
-    if profile.smoking_status is None:
-        return None
-    return (
-        BMI_MORTALITY_RR[profile.bmi_category]
-        * SMOKING_MORTALITY_RR[profile.smoking_status]
-        * ACTIVITY_MORTALITY_RR[profile.activity_level]
-    )
-
-
 def reference_path(
     profile: Profile,
     hazard_multipliers,
@@ -153,14 +142,14 @@ def reference_path(
     ``m_t`` is the year's hazard multiplier. QALYs are
     ``sum_t S[t] * Q(age_t) * (1 + r)**-t``.
     """
-    ratio, extra = table_multiplier(profile), max(baseline_hazard_multiplier, 0.0)
+    extra = max(baseline_hazard_multiplier, 0.0)
     alive = 1.0
     qalys = 0.0
     life_years = 0.0
     survival = []
     for t in range(MAX_AGE - profile.age):
         age = profile.age + t
-        q = person_rate(profile.age, profile.sex, t, ratio, extra)
+        q = person_rate(profile, t, extra)
         survival.append(alive)
         qalys += alive * get_quality_weight(age) * (1.0 + discount_rate) ** -t
         life_years += alive
@@ -1015,12 +1004,8 @@ def test_policy_survival_is_a_non_increasing_probability(
     profile, hrs, baseline_hazard_multiplier, onset, ramp, decay, exposure_seed
 ):
     n_years = MAX_AGE - profile.age
-    ratio = table_multiplier(profile)
     base_qx = np.array(
-        [
-            person_rate(profile.age, profile.sex, t, ratio, baseline_hazard_multiplier)
-            for t in range(n_years)
-        ]
+        [person_rate(profile, t, baseline_hazard_multiplier) for t in range(n_years)]
     )
     exposure = np.random.default_rng(exposure_seed).uniform(0.0, 1.0, n_years)
     quality = np.full((len(hrs), n_years), 0.8)
@@ -1073,15 +1058,19 @@ def test_remaining_qalys_never_go_negative(profile, hr, log_sd, discount_rate, s
 
 @pytest.mark.parametrize("hr", [2.0, 3.0, 10.0])
 def test_audit_harmful_hr_cannot_leave_negative_remaining_life(hr):
-    """Audit: age 98 high-risk male, HR 3 left -0.6825 remaining QALYs."""
-    profile = make_profile(98, high_risk=True)
+    """Audit: age 98 high-risk male, HR 3 left -0.6825 remaining QALYs.
+
+    With his chance of dying today, 94% in the first year, he has 0.795 left.
+    """
+    # The audit case had normal pressure before an omitted answer became unknown.
+    profile = replace(make_profile(98, high_risk=True), has_hypertension=False)
     with quality_noise_disabled():
         gain = simulate_qaly_profile(
             make_item(hr), profile, n_simulations=1, random_state=53
         ).mean
     baseline, _, _ = reference_path(profile, np.ones(2))
     policy, _, _ = reference_path(profile, np.full(2, hr))
-    assert baseline == pytest.approx(0.7572815533980582, rel=1e-12)
+    assert baseline == pytest.approx(0.7946812477818833, rel=1e-12)
     assert baseline + gain == pytest.approx(policy, rel=1e-12)
     assert baseline + gain >= 0.0
 

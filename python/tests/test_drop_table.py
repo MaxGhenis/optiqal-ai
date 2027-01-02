@@ -11,10 +11,10 @@ import optiqal.protocol_ground_up as pgu
 from optiqal import CATALOG
 from optiqal.catalog import OMEGA3_AF_DOSE_BAND_GROUP
 from optiqal.protocol_ground_up import (
+    StackSpec,
     build_state_marginal_decision_table,
     evaluate_protocol_state,
-    make_spec,
-    resolve_protocol_context,
+    resolved_context,
 )
 from optiqal.simulate import QalyDraws
 
@@ -29,7 +29,7 @@ CARDIO_IDS = (
 )
 
 
-def _fake_estimate(item_id: str, qaly: float, index: int) -> dict:
+def _fake_estimate(item_id: str, qaly: float, index: int, person) -> dict:
     rng = np.random.default_rng(500 + index)
     rest = rng.normal(loc=qaly, scale=0.003, size=pgu.N_SIMULATIONS)
     # Of the two omega-3 items, a stack charges the higher dose alone.
@@ -44,6 +44,7 @@ def _fake_estimate(item_id: str, qaly: float, index: int) -> dict:
         "cost_per_qaly": round(100.0 * (index + 1) / qaly),
         "reference_case_status": "reference_case",
         "qaly_lineage": {"issues": []},
+        "_risk_person": person,
         "_qaly_draws": qaly_draws,
         "_total_draws": draws,
         "_benefit_overlap_qaly": max(qaly, 0.0),
@@ -65,15 +66,16 @@ def test_an_item_that_costs_nothing_to_keep_costs_zero():
 
 
 def _cardio_inputs(qalys):
+    context = resolved_context(None, {})
     estimates = {
-        item_id: _fake_estimate(item_id, q, i)
+        item_id: _fake_estimate(item_id, q, i, context.person)
         for i, (item_id, q) in enumerate(zip(CARDIO_IDS, qalys))
     }
     specs = {
-        item_id: make_spec(item_id, low_qaly=-1.0, high_qaly=1.0)
+        item_id: StackSpec(item_id, person=context.person, low_qaly=-1.0, high_qaly=1.0)
         for item_id in CARDIO_IDS
     }
-    return estimates, specs, resolve_protocol_context(None)
+    return estimates, specs, context
 
 
 qalys_strategy = st.lists(

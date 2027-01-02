@@ -272,59 +272,38 @@ Our approach relies on four core assumptions for causal identification under the
 
 **Limitations of identification strategy**: (1) The imputation model may miss confounders not correlated with measured demographics. (2) The DAG encodes our causal assumptions but cannot be verified from observational data alone—misspecification would bias estimates. (3) Confounding adjustment relies on external calibration studies that may not generalize to all populations. (4) Time-varying confounding (e.g., health deterioration causing both inactivity and mortality) is not fully addressed in the single-timepoint model.
 
-### Condition Incidence Models
-
-Interventions affect quality of life through condition incidence. Rather than using age-based EQ-5D population norms (which would double-count age-related morbidity already captured in condition prevalence), we model conditions directly:
-
-**Incidence models** for key conditions:
-- **Type 2 diabetes**: Based on FINDRISC + CDC National Diabetes Statistics, with BMI (RR 2.3/5 kg/m², updated via Pan-UKB MR validation), physical activity (RR 0.74 at 150 min/week), and hypertension (RR 1.5) adjustments. Validation: C-statistic 0.84 in NHANES 2015-2018 10-year follow-up; calibration slope 0.97 {cite:p}`noble2011findrisc`.
-- **CVD (CHD + stroke)**: Framingham-style model with age, blood pressure (2x per 20 mmHg SBP), cholesterol, smoking (RR 2.0), and diabetes (RR 2.5). Validation: C-statistic 0.76 in external UK cohorts; Hosmer-Lemeshow p > 0.05 {cite:p}`hippisley2017derivation`.
-- **Depression**: NIMH base rates with sex (female RR 1.6), exercise (RR 0.75 at 150 min/week), and obesity (RR 1.3) adjustments. Limited external validation; model calibrated to PHQ-9 incidence rates from NHANES continuous surveys {cite:p}`kessler2003epidemiology`.
-
-**Quality decrements** from literature:
-| Condition | Utility Decrement | Source |
-|-----------|------------------|--------|
-| Stroke | −0.16 | UKPDS 62 |
-| Heart failure | −0.12 | Sullivan catalog |
-| Depression | −0.10 | Sullivan catalog |
-| CHD | −0.09 | UKPDS 62 |
-| Type 2 diabetes | −0.06 | UKPDS 62 |
-
-**Pure aging effect**: Residual decline of 0.002/year after age 50 (0.06 by age 80), representing frailty and sensory decline not captured by specific diagnoses.
-
-**Comorbidity handling**: Quality decrements are applied multiplicatively following UKPDS 62 methodology {cite:p}`clarke2002ukpds62`. For example, a person with both diabetes (utility 0.94) and depression (utility 0.90) has combined utility 0.94 × 0.90 = 0.85, rather than the additive 0.94 + 0.90 − 1 = 0.84. This multiplicative approach avoids utilities below zero for patients with multiple conditions.
-
-This approach separates the causal pathway: Intervention → Biomarkers → Condition Risk → Quality Loss.
-
 ### Lifecycle Integration
 
-We propagate mortality and quality effects through a lifecycle model:
-- CDC life tables for age-specific mortality
-- Age-varying cause fractions (CVD, cancer, other)
-- Condition-based quality weights (see above)
-- 3% annual discounting (for ICER calculations)
+The Python simulator starts with US life tables and separates deaths from
+heart disease or stroke from all other deaths. It weights each year alive by
+[quality of life at that age](methodology.md#quality-of-life-weights) and
+discounts future years at 3% by default. The weights come from MEPS for
+2019–2022 through age 85, with an assumed value at 95. They already vary with
+age. The earlier model's condition-based calculation and extra yearly loss
+of 0.002 after 50 have no role in this calculation.
+
+The baseline page also subtracts the MEPS decrements for reported diabetes
+and hypertension. The item simulator accounts separately for changes such as
+preventing a nonfatal heart attack or causing a new illness.
+
+The [three older pathway fractions](methodology.md#pathway-decomposition)
+serve a separate calculator for pathway-specific effects and an approximate
+breakdown of all-cause effects. The two causes used for survival share one
+population of survivors.
 
 ### Comparing a person with the average
 
 A hazard ratio can't be applied to a life table directly. The CDC life tables report mortality for the *average* American, who already has some probability of smoking, being obese or being inactive. Multiplying the table by a smoker's ratio against a never-smoker counts the smokers in the average twice, and leaves a healthy person with the average death rate.
 
-**The average of the ratio.** We use four rounds of the National Health and Nutrition Examination Survey (NHANES), 2011 to March 2020 {cite:p}`nhanes2020`, to estimate how common each combination of weight (four groups), smoking (never, former, current) and physical activity (four groups) is by sex and age. For each of these 48 groups the model has a hazard ratio against a healthy reference person, the product of the ratios for weight, smoking and activity. The weighted average of that ratio is
-
-$$\bar{R}(\text{age}, \text{sex}) = \frac{\sum_g w_g \times S_g(\text{age}) \times R_g}{\sum_g w_g \times S_g(\text{age})}$$
-
-where $w_g$ is the group's share at the person's current age and $S_g$ is its survival since then.
-
-**A person's death rate** is
-
-$$q(\text{age}) = \min\left(0.99,\; q_{\text{table}}(\text{age}) \times \frac{R}{\bar{R}(\text{age}, \text{sex})} \times H\right)$$
-
-where $H$ is a ratio for poor sleep, or 1 if nothing is known of it. At the oldest ages some groups reach the limit of 99%. Then $\bar{R}$ is a little lower than the average, so that the deaths of all groups still add up to those of the life table.
-
-Weighted by who is still alive, the rates of the 48 groups average the life table in every year of age, before sleep. For the answers of the web form that is an approximation, because it doesn't ask people who don't smoke whether they ever did. People with high ratios die sooner, so the average falls as a cohort ages, while a person's own ratio stays the same.
-
-For men and women of 25 to 65 the average is between 2.0 and 2.3. So a person of that age who never smoked, has a normal weight and gets 150 to 300 active minutes a week has about half the death rate of the life table today, and a smoker is above it. With age the healthy person comes closer to the table.
-
-**Limitations**: NHANES records every age from 80 on as 80, so the shares at older ages rest on one group. Diabetes, high blood pressure and known heart disease are not in the ratio.
+The Python model compares each of two ratios with its average among survivors in
+NHANES 2011 to March 2020 {cite:p}`nhanes2020`. For vascular deaths it uses a
+score fitted on earlier survey rounds. For other deaths it uses weight, smoking,
+activity, diabetes and known vascular disease. Both parts use one survival curve.
+Each year the averages reproduce the life table's deaths by cause before sleep.
+Where answers are missing the model averages over people with matching answers.
+Small groups need wider matches, so the form gives an approximation.
+The [methodology](methodology.md#baseline-mortality-adjustments-by-profile)
+describes the fit, tests and limits.
 
 ## Results
 

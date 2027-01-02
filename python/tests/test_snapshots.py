@@ -12,8 +12,8 @@ from optiqal import snapshots
 from optiqal.data_build import (
     cause_fractions,
     cdc_life_table,
-    lifestyle_shares,
     meps_quality_weights,
+    reference_people,
     vascular_death_shares,
 )
 
@@ -342,7 +342,7 @@ def test_generator_check_flags_are_parsed_not_ignored():
     for module in (
         cause_fractions,
         cdc_life_table,
-        lifestyle_shares,
+        reference_people,
         meps_quality_weights,
         vascular_death_shares,
     ):
@@ -373,8 +373,8 @@ def test_the_life_table_is_that_of_the_report():
         )
 
 
-def test_the_shares_of_weight_smoking_and_activity_are_pinned():
-    lifestyle_shares.validate_committed_snapshot()
+def test_the_reference_people_are_pinned():
+    reference_people.validate_committed_snapshot()
 
 
 def test_cause_fraction_snapshot_is_pinned():

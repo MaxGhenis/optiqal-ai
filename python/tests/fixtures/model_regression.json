@@ -14,8 +14,8 @@
      0.0012
     ],
     "p_harm": [
-     0.4637,
-     0.6273
+     0.4603,
+     0.6227
     ]
    },
    "apap_nightly": {
@@ -50,7 +50,7 @@
    "apap_nightly": {
     "total_qaly": [
      0.0332,
-     0.0449
+     0.045
     ],
     "sleep_qol_qaly": [
      0.0306,
@@ -60,7 +60,7 @@
    "oral_appliance_custom": {
     "total_qaly": [
      0.023,
-     0.0311
+     0.0312
     ]
    },
    "nasacort_nightly": {
@@ -105,8 +105,8 @@
    "conservative_airway_support": {
     "combined_airway_support": {
      "marginal_qaly": [
-      0.017,
-      0.023
+      0.0171,
+      0.0231
      ]
     }
    },
@@ -133,7 +133,7 @@
     },
     "trazodone_50mg": {
      "marginal_qaly": [
-      -0.0204,
+      -0.0202,
       -0.015
      ]
     },

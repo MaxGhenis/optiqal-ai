@@ -4,12 +4,13 @@ import ast
 import json
 import runpy
 import sys
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 import pytest
-from population_reference import person_rate
+from population_reference import reference, table_rate
 
 from optiqal import cardiometabolic as cm
 from optiqal import lifecycle, simulate, sleep_overlap, stack_interactions, web_api
@@ -25,37 +26,39 @@ PERSON = Profile(
     has_diabetes=True,
     has_hypertension=True,
 )
-LIFESTYLE = 1.44 * 2.80 * 1.40
 SLEEP = 1.07643
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def check_rates(rates, age, sex, ratio, sleep=1.0, last_age=99):
-    """The life table times the ratio over the average of the living, times sleep."""
+def check_rates(rates, age, sex, profile, sleep=1.0, last_age=99):
     ages = range(age, last_age + 1)
-    total = [person_rate(age, sex, a - age, ratio, max(sleep, 0.0)) for a in ages]
-    share = np.array([lifecycle.get_vascular_share(a, sex) for a in ages])
     assert np.array_equal(rates.ages, list(ages))
-    np.testing.assert_allclose(rates.total, total, rtol=1e-12)
-    assert np.array_equal(rates.vascular_share, share)
-    assert np.array_equal(rates.vascular, rates.total * share)
-    assert np.array_equal(rates.other, rates.total - rates.vascular)
+    if profile is None:
+        total = np.array([min(0.99, table_rate(a, sex) * sleep) for a in ages])
+        vascular = total * np.array(
+            [lifecycle.get_vascular_share(a, sex) for a in ages]
+        )
+        other = total - vascular
+    else:
+        (vascular, other), _ = reference(profile, max(sleep, 0.0), last_age)
+    np.testing.assert_allclose(rates.vascular, vascular, rtol=1e-12)
+    np.testing.assert_allclose(rates.other, other, rtol=1e-12)
+    np.testing.assert_allclose(rates.total, vascular + other, rtol=1e-12)
+    np.testing.assert_allclose(
+        rates.vascular, rates.total * rates.vascular_share, rtol=1e-12
+    )
 
 
 @pytest.mark.parametrize(
-    "age,sex,multiplier,sleep",
-    [
-        (25, "male", 1.11 * 1.34 * 0.9, SLEEP),
-        (45, "female", LIFESTYLE, SLEEP),
-        (95, "male", 10.0, 0.4),  # Clipping before the sleep adjustment would differ.
-        (65, "female", 1.0, -0.5),
-        (65, "female", None, SLEEP),
-        (100, "male", 1.0, 1.0),
-    ],
+    "age,sleep", [(25, SLEEP), (45, SLEEP), (95, 0.4), (65, -0.5), (100, 1.0)]
 )
-def test_rates_by_cause(age, sex, multiplier, sleep):
-    rates = lifecycle.annual_death_rates(age, sex, multiplier, sleep)
-    check_rates(rates, age, sex, multiplier, sleep)
+def test_rates_by_cause(age, sleep):
+    p = replace(PERSON, age=age)
+    rates = lifecycle.annual_death_rates(age, p.sex, p, sleep)
+    if age < 100:
+        check_rates(rates, age, p.sex, p, sleep)
+    else:
+        assert rates.total.size == 0
 
 
 @pytest.fixture
@@ -96,12 +99,12 @@ def test_unadjusted_simulation_and_precomputed_tables(seen, monkeypatch):
 def test_sleep_overlap_counts_sleep_but_interaction_penalties_do_not(seen):
     qx, _, _ = sleep_overlap._mortality_arrays(PERSON, SLEEP, 0.03)
     (sleep_rates,) = seen
-    check_rates(sleep_rates, 45, "female", LIFESTYLE, SLEEP)
+    check_rates(sleep_rates, 45, "female", PERSON, SLEEP)
     assert np.array_equal(qx, sleep_rates.total)
 
     alive = stack_interactions._baseline_survival(PERSON)
     _, interaction_rates = seen
-    check_rates(interaction_rates, 45, "female", LIFESTYLE)
+    check_rates(interaction_rates, 45, "female", PERSON)
     assert np.array_equal(
         alive, np.r_[1.0, np.cumprod(1 - interaction_rates.total)[:-1]]
     )
@@ -112,7 +115,7 @@ def test_combined_ratio_counts_sleep_until_its_own_horizon(seen):
         PERSON, 0.9, baseline_hazard_multiplier=SLEEP, max_age=103
     )
     (rates,) = seen
-    check_rates(rates, 45, "female", LIFESTYLE, SLEEP, last_age=102)
+    check_rates(rates, 45, "female", PERSON, SLEEP, last_age=102)
 
 
 def test_lifecycle_uses_the_supplied_ratio_and_stops_early(seen):
@@ -121,7 +124,7 @@ def test_lifecycle_uses_the_supplied_ratio_and_stops_early(seen):
     )
     result = model.calculate(lifecycle.PathwayHRs(1.0, 1.0, 1.0))
     (rates,) = seen
-    check_rates(rates, 80, "male", 4.8, last_age=111)
+    check_rates(rates, 80, "male", None, 4.8, last_age=111)
     alive = 1.0
     qalys = 0.0
     for year, rate in enumerate(rates.total):
@@ -151,13 +154,27 @@ def test_the_web_uses_the_same_ratio_and_average_for_each_sex(seen, monkeypatch)
         }
     )
     male, female = (rates for rates in seen if len(rates.ages) > 1)
-    check_rates(male, 45, "male", LIFESTYLE, SLEEP, last_age=110)
-    check_rates(female, 45, "female", LIFESTYLE, SLEEP, last_age=110)
+    check_rates(
+        male,
+        45,
+        "male",
+        replace(PERSON, sex="male", has_vascular_disease=False),
+        SLEEP,
+        last_age=110,
+    )
+    check_rates(
+        female,
+        45,
+        "female",
+        replace(PERSON, has_vascular_disease=False),
+        SLEEP,
+        last_age=110,
+    )
 
 
 def test_item_and_stack_use_the_same_rates_for_deaths_and_attacks(seen):
     member = cm.Member("statin_5mg", cm.RISK_FACTOR_EFFECTS["statin_5mg"], 10)
-    plan = cm.RiskFactorPlan(member.effect, cm.RiskFactorPerson(140.0, 1.0))
+    plan = cm.RiskFactorPlan(member.effect, cm.RiskFactorPerson(140.0, PERSON))
     item = Intervention(
         id=member.item_id,
         name="Statin",
@@ -185,7 +202,7 @@ def test_item_and_stack_use_the_same_rates_for_deaths_and_attacks(seen):
             apply_intervention_modifier=False,
         )
     (rates,) = seen
-    check_rates(rates, 45, "female", LIFESTYLE, SLEEP)
+    check_rates(rates, 45, "female", PERSON, SLEEP)
     ratios = np.exp(np.log(item.mortality.hazard_ratio.draws))
     expected = 1 + rates.vascular_share * (ratios[:, None] - 1)
     assert policy.called
@@ -194,11 +211,11 @@ def test_item_and_stack_use_the_same_rates_for_deaths_and_attacks(seen):
         assert np.array_equal(total, rates.total)
         assert np.array_equal(applied, expected)
 
-    setting = cm.RiskSetting(140.0, 1.0, 45, "female", LIFESTYLE, SLEEP, 0.03, 2)
+    setting = cm.RiskSetting(140.0, PERSON, SLEEP, 0.03, 2)
     with patch.object(cm, "_risk_bytes", wraps=cm._risk_bytes) as cache:
         cm.risk_draws([member], setting)
     _, stacked = seen
-    check_rates(stacked, 45, "female", LIFESTYLE, SLEEP)
+    check_rates(stacked, 45, "female", PERSON, SLEEP)
     life = cache.call_args.args[2]
     assert attacks.call_args.args[0] == life
     assert np.array_equal(life.death_rates, rates.total)
@@ -236,3 +253,12 @@ def test_only_annual_death_rates_uses_the_life_table_and_vascular_share():
             if name in names:
                 violations.append((path.relative_to(ROOT), node.lineno, name))
     assert not violations
+
+
+def test_known_lipid_treatment_alone_changes_the_starting_rate():
+    from optiqal.profile import KnownLipidTreatment
+
+    for kind, expected in ((Profile, 443.28), (KnownLipidTreatment, 488.33)):
+        person = kind(65, "male", None, None, None, activity_level=None)
+        rates = lifecycle.annual_death_rates(65, "male", person)
+        assert rates.vascular[0] * 100000 == pytest.approx(expected, abs=0.01)

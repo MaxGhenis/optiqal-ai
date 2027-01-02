@@ -152,13 +152,15 @@ def test_an_answer_outlives_a_change_to_the_catalog(monkeypatch):
     entry = replace(CATALOG[epa], harm_effects=list(CATALOG[epa].harm_effects))
     monkeypatch.setitem(CATALOG, epa, entry)
     group = OMEGA3_AF_DOSE_BAND_GROUP
+    person = ground_up.RiskFactorPerson(100, _profile(70))
     estimates = {
-        item_id: {"_qaly_draws": QalyDraws(np.zeros(2), {group: np.zeros(2)})}
+        item_id: {
+            "_risk_person": person,
+            "_qaly_draws": QalyDraws(np.zeros(2), {group: np.zeros(2)}),
+        }
         for item_id in OMEGA3_IDS
     }
-    evaluator = ProtocolInteractionEvaluator(
-        estimates, {}, _profile(70), 0.03, "component"
-    )
+    evaluator = ProtocolInteractionEvaluator(estimates, {}, person, 0.03, "component")
     entry.harm_effects.clear()
     first = evaluator.counted_parts([clo, epa])
     assert first == {group: epa}
@@ -223,6 +225,7 @@ def test_a_personal_stack_is_charged_for_the_high_band_alone(
     context = resolve_protocol_context(None)
     context = replace(context, profile=_profile(age))
     baseline = load_baseline(context)
+    context = ground_up.apply_profile_inputs(context, baseline)
     items = {item["id"]: item for item in load_protocol_items(context)}
     spec = build_specs(baseline, context)["omega3_clo"]
     spec = replace(spec, observed_hr=0.99, log_sd=0.08, qol_years=15)
@@ -241,7 +244,7 @@ def test_a_personal_stack_is_charged_for_the_high_band_alone(
         for item_id in OMEGA3_IDS
     }
     evaluator = ProtocolInteractionEvaluator(
-        estimates, dict.fromkeys(OMEGA3_IDS, 15.0), _profile(age), 0.03, "component"
+        estimates, dict.fromkeys(OMEGA3_IDS, 15.0), context.person, 0.03, "component"
     )
     rows = evaluator.evaluate(OMEGA3_IDS)[1]
     refund = sum(
@@ -283,7 +286,7 @@ def test_a_personal_stack_is_charged_for_the_high_band_alone(
             assert np.std(charged) > 0.0
             np.testing.assert_array_equal(charged, uncharged)
         evaluator = ProtocolInteractionEvaluator(
-            free, dict.fromkeys(OMEGA3_IDS, 15.0), _profile(age), 0.03, mode
+            free, dict.fromkeys(OMEGA3_IDS, 15.0), context.person, 0.03, mode
         )
         paired = sum(
             ground_up.latent_protocol_item_draws(
@@ -340,6 +343,7 @@ def test_the_sign_of_a_personal_effect_beside_a_covered_harm(
     if age is not None:
         context = replace(context, profile=_profile(age))
     baseline = load_baseline(context)
+    context = ground_up.apply_profile_inputs(context, baseline)
     items = {item["id"]: item for item in load_protocol_items(context)}
     clo, epa = OMEGA3_IDS
     spec = replace(build_specs(baseline, context)[clo], observed_hr=1.0, qol_years=15)
@@ -384,14 +388,16 @@ def test_the_sign_of_a_personal_effect_beside_a_covered_harm(
 
 def test_the_personal_path_charges_the_published_risk_in_full():
     """Against the loss worked out here, for an item with no effect on deaths."""
-    profile = _profile(65)
-    context = resolve_protocol_context(None)
+    context = replace(resolve_protocol_context(None), profile=_profile(65))
+    baseline = load_baseline(context)
+    context = ground_up.apply_profile_inputs(context, baseline)
+    profile = context.profile
     spec = replace(
-        build_specs(load_baseline(context), context)["omega3_clo"],
+        build_specs(baseline, context)["omega3_clo"],
         observed_hr=1.0,
         qol_years=15,
     )
-    simulated = simulate_structured_qaly(spec, "omega3_clo", profile=profile)
+    simulated = simulate_structured_qaly(spec, "omega3_clo", person=context.person)
     survival = _baseline_survival(profile)
     years = np.arange(len(survival))
     risks = OMEGA3_AF_RR_UP_TO_1G.sample(4_000, random_state=np.random.default_rng(1))
@@ -526,6 +532,7 @@ def test_af_harm_grows_with_age_and_is_larger_in_men():
 def test_ground_up_omega3_items_carry_the_sourced_af_harm():
     context = resolve_protocol_context(None)
     baseline = load_baseline(context)
+    context = ground_up.apply_profile_inputs(context, baseline)
     items = {item["id"]: item for item in load_protocol_items(context)}
     specs = dict(build_specs(baseline, context))
     specs.update(build_additional_specs(baseline, context))

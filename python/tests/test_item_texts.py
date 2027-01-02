@@ -84,9 +84,9 @@ def test_the_sleep_apnea_texts_follow_the_study(rei, finding, appliance):
 
 
 def test_vitamin_d_text_follows_the_level():
-    assert "No 25(OH)D level" in pg.vitamin_d_personalization({})
-    assert "replete" in pg.vitamin_d_personalization({"Vitamin D": 45.0})
-    low = pg.vitamin_d_personalization({"Vitamin D": 14.0})
+    assert "No 25(OH)D level" in pg.vitamin_d_personalization(None)
+    assert "replete" in pg.vitamin_d_personalization(45.0)
+    low = pg.vitamin_d_personalization(14.0)
     assert "14.0 ng/mL" in low and "replete" not in low
 
 
@@ -94,18 +94,22 @@ def test_the_report_says_when_a_typical_level_stands_in_for_a_lab():
     names = "LDL HDL Triglycerides HbA1c eGFR Creatinine".split() + ["Vitamin D"]
     known = {"latest_lab_date": "2026-01-02", "labs": dict.fromkeys(names, 90.0)}
     assert "typical" not in pg.render_lab_line(known)
-    assert pg.lipid_need_text(known["labs"]) == "your lipid need"
+    assert (
+        pg.lipid_need_text(pg.resolved_context(None, known).person)
+        == "your lipid need from LDL before treatment and measured triglycerides"
+    )
     missing = {**known, "labs": {**known["labs"], "LDL": None}}
     line = pg.render_lab_line(missing)
     assert "the model takes LDL as 116 mg/dL, typical for US adults" in line
     assert "triglycerides as" not in line
-    assert "typical US level" in pg.lipid_need_text(missing["labs"])
+    assert "typical US level" in pg.lipid_need_text(
+        pg.resolved_context(None, missing).person
+    )
 
 
 def test_missing_labs_take_the_reference_level():
-    assert pg.lab_or_reference({}, "LDL") == 116.0
-    assert pg.lab_or_reference({"LDL": None}, "LDL") == 116.0
-    assert pg.lab_or_reference({"LDL": 90}, "LDL") == 90.0
+    assert pg.lab_or_reference(None, "LDL") == 116.0
+    assert pg.lab_or_reference(90, "LDL") == 90.0
     # Unmeasured kidney function changes nothing.
     assert pg.REFERENCE_LABS["eGFR"] == 80.0
     assert pg.REFERENCE_LABS["Creatinine"] == 1.1
@@ -115,7 +119,7 @@ def test_missing_labs_take_the_reference_level():
     "level, need", [(45.0, 0.0), (30.0, 0.0), (20.0, 0.5), (10.0, 1.0), (4.0, 1.0)]
 )
 def test_the_need_for_vitamin_d_follows_a_measured_level(level, need):
-    assert pg.vitamin_d_need({"Vitamin D": level}) == need
+    assert pg.vitamin_d_need(level) == need
 
 
 def test_a_level_of_vitamin_d_that_nobody_measured_is_not_a_replete_one(tmp_path):
@@ -126,9 +130,10 @@ def test_a_level_of_vitamin_d_that_nobody_measured_is_not_a_replete_one(tmp_path
     def deaths(statement):
         context = _on_a_copy(tmp_path, statement)
         baseline = pg.load_baseline(context)
+        context = pg.apply_profile_inputs(context, baseline)
         spec = pg.build_specs(baseline, context)["vitamin_d_2000"]
         simulated = pg.simulate_structured_qaly(
-            spec, "vitamin_d_2000", profile=context.profile
+            spec, "vitamin_d_2000", person=context.person
         )
         return baseline["derived"]["vitamin_d_need"], spec, simulated["mortality_qaly"]
 
@@ -167,7 +172,9 @@ def test_the_cardio_need_takes_the_reference_level_for_a_missing_lab(tmp_path):
         level = pg.REFERENCE_LABS[name]
         missing = need("DELETE FROM bloodwork WHERE marker = ?", name)
         update = "UPDATE bloodwork SET value = ? WHERE marker = ?"
-        assert missing == need(update, level, name)
+        # The reference is already untreated. The lab reflects garlic and cocoa.
+        measured = (level + 0.48) * (1 - 5.90 / level) if name == "LDL" else level
+        assert missing == need(update, measured, name)
         assert missing < need(update, 1.5 * level, name)
 
 
@@ -178,6 +185,8 @@ def test_a_missing_lab_counts_as_its_reference_level(name, tmp_path):
     update = "UPDATE bloodwork SET value = ? WHERE marker = ?"
     missing = pg.load_baseline(_on_a_copy(tmp_path, delete, name))
     level = pg.REFERENCE_LABS[name]
+    if name == "LDL":
+        level = (level + 0.48) * (1 - 5.90 / level)
     at_reference = pg.load_baseline(_on_a_copy(tmp_path, update, level, name))
     assert missing["labs"][name] is None
     assert missing["derived"] == at_reference["derived"]
@@ -215,8 +224,8 @@ def test_the_reasons_follow_the_labs(tmp_path):
     # These don't depend on an answer or a lab, so they are true for anyone.
     for item_id in ("metformin_500mg", "empagliflozin", "berberine_500"):
         text = texts[item_id].personalization
-        assert "This estimate doesn't count" in text, item_id
-        assert "may be too low" in text, item_id
+        assert "starting risk" in text, item_id
+        assert "no extra trial benefit" in text, item_id
 
 
 def test_a_person_without_a_sleep_study_gets_a_report(tmp_path, monkeypatch):

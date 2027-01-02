@@ -13,7 +13,6 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from population_reference import person_rate
 
 import optiqal
 from optiqal import catalog, combination, lifecycle, simulate, snapshots
@@ -206,7 +205,7 @@ def old_engine(ratio, profile, multiplier, hazard, years, seed, n=N):
     base_qx = lifecycle.annual_death_rates(
         profile.age,
         profile.sex,
-        simulate.get_baseline_mortality_multiplier(profile),
+        profile,
         hazard,
     ).total
     base_quality = np.array([lifecycle.get_quality_weight(int(a)) for a in ages])
@@ -322,13 +321,13 @@ def split(ratio, applies_to="vascular", sleep=1.0, timing=None, age=50, **fields
     )
 
 
-def split_by_hand(ratio, sleep, effect_by_year, age=50, own_ratio=None):
+def split_by_hand(ratio, sleep, effect_by_year, age=50, person=None):
     """The deaths that each of the two ratios changes, year by year."""
     vascular = other = 0.0
     alive = 1.0
+    rates = lifecycle.annual_death_rates(age, "male", person)
     for year, effect in enumerate(effect_by_year):
-        rate = person_rate(age, "male", year, own_ratio)
-        share = lifecycle.get_vascular_share(age + year, "male")
+        rate, share = rates.total[year], rates.vascular_share[year]
         asked = effect * (share * ratio * sleep + (1 - share) * sleep - 1)
         # Survival stops at 99% a year. What is over that changes no deaths.
         done = min(1.0, (0.99 / rate - 1) / asked) if asked > 0 else 1.0
@@ -342,6 +341,12 @@ HIGHEST_RISK = {
     "bmi_category": "severely_obese",
     "smoking_status": "current",
     "activity_level": "sedentary",
+    "has_diabetes": True,
+    "has_vascular_disease": True,
+    "has_hypertension": True,
+    "systolic_bp": 175,
+    "egfr": 30,
+    "non_hdl": 180,
 }
 
 
@@ -367,15 +372,16 @@ def test_a_death_rate_at_its_limit_has_no_parts():
 
 def test_a_year_that_reaches_the_limit_counts_by_what_it_changed():
     """From 80 on: first a full rise, then the rest of the way to 99%, then nothing."""
-    own_ratio = 2.06 * 2.80 * 1.40
-    rates = [person_rate(80, "male", year, own_ratio) for year in range(20)]
+    person = replace(population_average_profile(80, "male"), **HIGHEST_RISK)
+    own = lifecycle.annual_death_rates(80, "male", person)
+    rates = own.total
     risen = [
-        rate * (1.4 * (1 + 0.5 * lifecycle.get_vascular_share(80 + year, "male")))
+        rate * (1.4 * (1 + 0.5 * own.vascular_share[year]))
         for year, rate in enumerate(rates)
     ]
     assert risen[0] < 0.99 == rates[-1]
     assert any(rate < 0.99 < after for rate, after in zip(rates, risen))
-    expected = split_by_hand(1.5, 1.4, [1.0] * 20, 80, own_ratio)
+    expected = split_by_hand(1.5, 1.4, [1.0] * 20, 80, person)
     assert split_at_the_highest_risk(1.5, 1.4, age=80) == pytest.approx(
         expected, abs=1e-12
     )

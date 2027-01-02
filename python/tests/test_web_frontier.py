@@ -467,6 +467,52 @@ def test_current_stack_rejects_mutually_exclusive_items():
         )
 
 
+def test_current_statin_leaves_one_starting_rate_for_the_whole_frontier(monkeypatch):
+    from optiqal import analyzer, lifecycle, web_api
+
+    answers = {
+        **FRONTIER_REQUEST["profile"],
+        "age": 65,
+        "weight_kg": 82,
+        "height_cm": 175,
+        "smoker": True,
+        "activity_level": "moderate",
+    }
+
+    def rate(person):
+        return (
+            100000
+            * lifecycle.annual_death_rates(person.age, person.sex, person).vascular[0]
+        )
+
+    profile = web_api._request_profile(answers)
+    assert rate(profile) == pytest.approx(347.73, abs=0.01)
+    config = analyzer.AnalysisConfig(profile=profile, n_simulations=64)
+    direct = analyzer.analyze(config, current_stack=["statin_5mg"])
+    assert config.profile is profile
+    assert rate(direct.config.profile) == pytest.approx(366.81, abs=0.01)
+    seen = {}
+    for module, name in (
+        (analyzer, "simulate_catalog"),
+        (analyzer, "effective_hr_for_mortality_qaly"),
+        (analyzer, "mortality_qaly_for_combined_hr"),
+    ):
+
+        def watch(*args, _name=name, _original=getattr(module, name), **kwargs):
+            person = kwargs["profile"] if _name == "simulate_catalog" else args[0]
+            assert seen.setdefault(_name, person) is person
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, watch)
+
+    web_api.build_frontier_response(
+        {"profile": answers, "current_stack_ids": ["statin_5mg"], "n_simulations": 64}
+    )
+    assert len(seen) == 3
+    assert all(person is seen["simulate_catalog"] for person in seen.values())
+    assert seen["simulate_catalog"] == direct.config.profile
+
+
 def test_ineligible_public_current_item_remains_visible():
     payload = {
         "profile": {

@@ -2,8 +2,8 @@
 
 health.db can hold no blood-pressure readings and no alcohol log. On the ground-up
 path hypertension is declared, measured or unknown, and an unknown status averages
-each item's effects over a sourced age/sex prevalence prior. The catalog's own
-estimates need a known status, and stop without one. Alcohol intake is declared, read from ``nutrition.alcohol_drinks`` when
+each item's effects over a sourced age/sex prevalence prior. A probability needs separate
+catalog runs for each status. Alcohol intake is declared, read from ``nutrition.alcohol_drinks`` when
 enough days are logged, or flagged "needs input".
 
 All data here is synthetic.
@@ -105,7 +105,7 @@ def _profile(**changes) -> Profile:
         bmi_category="normal",
         smoking_status="never",
         has_diabetes=False,
-        has_hypertension=False,
+        has_hypertension=False if "hypertension_probability" not in changes else None,
         activity_level="active",
     )
     return replace(base, **changes)
@@ -197,7 +197,7 @@ def test_no_bp_rows_is_unknown_and_takes_the_prior(db_with):
     )
     resolved = apply_profile_inputs(context, load_baseline(context)).profile
     assert resolved.hypertension_probability == htn["probability"]
-    assert resolved.has_hypertension is False
+    assert resolved.has_hypertension is None
 
 
 def test_missing_tables_are_unknown_not_errors(db_with):
@@ -379,6 +379,9 @@ def test_the_public_path_needs_a_known_status(reader):
     before the last of them is another number than the average of the results."""
     read = PUBLIC_READERS[reader]
     person = {"age": 50, "activity_level": "light"}
+    if reader != "stored result":
+        # A missing answer earns no status-specific adjustment.
+        read(_profile(**person, has_hypertension=None))
     for p in (0.001, 0.5, 0.999):
         with pytest.raises(ValueError, match="status is unknown.*run it once for each"):
             read(_profile(**person, hypertension_probability=p))
@@ -434,7 +437,7 @@ def test_a_modifier_without_the_status_takes_an_unknown_one(category):
 )
 def test_the_ground_up_effect_is_the_expectation_over_status(item_id, p, diabetes, bmi):
     entry = CATALOG[item_id]
-    base = _profile(has_diabetes=diabetes, bmi_category=bmi)
+    base = _profile(has_diabetes=diabetes, bmi_category=bmi, has_hypertension=None)
     yes = entry.profile_effect_multiplier(replace(base, has_hypertension=True))
     no = entry.profile_effect_multiplier(replace(base, has_hypertension=False))
     mixed = pgu.expected_profile_effect(
@@ -495,7 +498,14 @@ def test_a_number_on_the_profile_is_a_finite_one(field, value):
     assert "private" not in str(error.value)
     assert error.value.__cause__ is error.value.__context__ is None
     # A whole number becomes a float, so the output is the same for 1 and 1.0.
-    assert type(getattr(_profile(**{field: 1}), field)) is float
+    profile = _profile(**{field: 1})
+    if field == "hypertension_probability":
+        assert (
+            profile.has_hypertension is True
+            and profile.hypertension_probability is None
+        )
+    else:
+        assert type(getattr(profile, field)) is float
 
 
 def test_statin_transport_rises_under_the_prior():
@@ -507,13 +517,24 @@ def test_statin_transport_rises_under_the_prior():
     mixed = pgu.expected_profile_effect(statin, _profile(hypertension_probability=p))
     assert no < mixed < yes
     assert mixed == pytest.approx(p * yes + (1 - p) * no)
+    omitted = _profile(has_hypertension=None)
+    assert pgu.expected_profile_effect(statin, omitted) == pytest.approx(
+        0.559 + 0.441 * 0.45
+    )
+
+
+def _glp1(baseline, profile):
+    context = replace(resolve_protocol_context(None), profile=profile)
+    return build_glp1_phenotype_model(
+        baseline, apply_profile_inputs(context, baseline).person
+    )
 
 
 def test_glp1_need_score_uses_the_expectation():
     baseline = load_baseline()
-    no = build_glp1_phenotype_model(baseline, _profile())
-    yes = build_glp1_phenotype_model(baseline, _profile(has_hypertension=True))
-    half = build_glp1_phenotype_model(baseline, _profile(hypertension_probability=0.5))
+    no = _glp1(baseline, _profile())
+    yes = _glp1(baseline, _profile(has_hypertension=True))
+    half = _glp1(baseline, _profile(hypertension_probability=0.5))
     low, high = no["cardiometabolic_signal"], yes["cardiometabolic_signal"]
     assert 0 < low < high < 1  # neither end is cut off
     assert half["cardiometabolic_signal"] == pytest.approx((low + high) / 2, abs=1e-4)
@@ -523,18 +544,19 @@ def test_glp1_need_score_uses_the_expectation():
 # profile, labs and lipid need. With hypertension the semaglutide need score of the
 # one "at the cap" is cut off at 1, and without it the score is under 1.
 PEOPLE = {
-    "lean": ({}, {}, 0.3),
-    "overweight": ({"bmi_category": "overweight"}, {}, 0.0),
+    "lean": ({}, {}),
+    "overweight": ({"bmi_category": "overweight"}, {"LDL": 42.0}),
     "at the cap": (
         {"age": 50, "bmi_category": "overweight", "has_diabetes": True},
         {"HbA1c": 6.6, "LDL": 120.0, "Triglycerides": 250.0},
-        1.0,
     ),
-    "obese": ({"age": 62, "bmi_category": "obese"}, {"HbA1c": 6.1}, 0.8),
+    "obese": (
+        {"age": 62, "bmi_category": "obese"},
+        {"HbA1c": 6.1, "LDL": 130, "Triglycerides": 175},
+    ),
     "severely obese": (
         {"age": 71, "bmi_category": "severely_obese"},
-        {"HbA1c": 6.1},
-        0.5,
+        {"HbA1c": 6.1, "LDL": 103},
     ),
 }
 
@@ -543,12 +565,11 @@ PEOPLE = {
 @pytest.mark.parametrize("person", PEOPLE)
 def test_every_item_takes_the_average_over_the_two_statuses(person, p):
     """The average of the two results, and not the result of an average input."""
-    changes, labs, cardio_need = PEOPLE[person]
+    changes, labs = PEOPLE[person]
     baseline = load_baseline()
     baseline = {
         **baseline,
         "labs": {**baseline.get("labs", {}), **labs},
-        "derived": {**baseline["derived"], "cardio_need": cardio_need},
     }
 
     def effects(**status):
@@ -592,12 +613,11 @@ def test_the_hazard_that_a_personal_run_simulates_is_the_average(
     person, p, monkeypatch
 ):
     """Of every item, for someone who sleeps badly, with every later factor applied."""
-    changes, labs, cardio_need = PEOPLE[person]
+    changes, labs = PEOPLE[person]
     baseline = load_baseline()
     baseline = {
         **baseline,
         "labs": {**baseline.get("labs", {}), **labs},
-        "derived": {**baseline["derived"], "cardio_need": cardio_need},
     }
 
     # Breathing trouble that a sleep study confirmed lowers survival, and the drug
@@ -633,10 +653,11 @@ def test_the_hazard_that_a_personal_run_simulates_is_the_average(
             **build_specs(baseline, context),
             **pgu.build_additional_specs(baseline, context),
         }
+        resolved = apply_profile_inputs(context, baseline)
         hazards = {}
         for item_id, spec in specs.items():
             with pytest.raises(SimulatedError) as simulated:
-                pgu.simulate_structured_qaly(spec, item_id, sleep, profile)
+                pgu.simulate_structured_qaly(spec, item_id, sleep, resolved.person)
             for part, value in zip(("own", "sleep"), simulated.value.args):
                 hazards[item_id, part] = value
         return hazards
@@ -676,14 +697,14 @@ def test_the_hazard_that_a_personal_run_simulates_is_the_average(
 
 def test_semaglutides_model_refuses_an_unknown_weight():
     with pytest.raises(ValueError, match="known weight"):
-        build_glp1_phenotype_model({}, population_average_profile(40, "male"))
+        _glp1({}, population_average_profile(40, "male"))
 
 
 def test_a_need_score_at_its_cap_is_not_read_as_a_diagnosis():
-    changes, labs, cardio_need = PEOPLE["at the cap"]
-    baseline = {"labs": labs, "derived": {"cardio_need": cardio_need}}
+    changes, labs = PEOPLE["at the cap"]
+    baseline = {"labs": labs}
     no, unknown, yes = (
-        build_glp1_phenotype_model(baseline, _profile(**changes, **status))
+        _glp1(baseline, _profile(**changes, **status))
         for status in (
             {},
             {"hypertension_probability": 0.559},
@@ -774,15 +795,7 @@ _ON_MEDS = pgu.SelfReportedRoutine(taking_bp_medication=True, alcohol_drinks_per
         ),
         ({}, _HAS_NONE, None, [(150, 95)] * 7, "declared_normotensive", None),
         # What only the baseline knows still counts, answer by answer.
-        ({"has_hypertension": True}, None, _ON_MEDS, [], "declared_hypertensive", True),
-        (
-            {"hypertension_probability": 0.0},
-            None,
-            _ON_MEDS,
-            [],
-            "treated_hypertensive",
-            True,
-        ),
+        ({"has_hypertension": True}, None, _ON_MEDS, [], "treated_hypertensive", True),
         ({}, _NO_MEDS, None, [(150, 95)] * 7, "measured_hypertensive", False),
         ({}, None, _NO_MEDS, [(150, 95)] * 7, "measured_hypertensive", False),
     ],
@@ -797,7 +810,9 @@ def test_every_reader_sees_the_same_answers(
     """
     loading = replace(db_with(bp_rows=_bp_rows(readings)), self_reported_routine=stored)
     context = replace(
-        loading, self_reported_routine=routine, profile=_profile(**declared)
+        loading,
+        self_reported_routine=routine,
+        profile=_profile(**{"has_hypertension": None, **declared}),
     )
     loaded = load_baseline(loading)
     baselines = [loaded]
@@ -808,7 +823,7 @@ def test_every_reader_sees_the_same_answers(
             bp = pgu.hypertension_input_for(baseline, read)
             assert (bp["status"], bp["taking_bp_medication"]) == (status, medication)
         applied = apply_profile_inputs(context, baseline).profile
-        assert applied.has_hypertension is (status in pgu.BP_STATUSES_HYPERTENSIVE)
+        assert applied.has_hypertension is bp["has_hypertension"]
         assert applied.taking_bp_medication is medication
         drinks = pgu.alcohol_input_for(baseline, context)
         # Each answer is read on its own: one the context leaves open is still
@@ -843,7 +858,7 @@ def test_a_plain_profile_declares_no_probability():
             smoking_status="never",
             has_diabetes=False,
         ).has_hypertension
-        is False
+        is None
     )
 
 
@@ -903,7 +918,8 @@ def test_the_later_of_a_diagnosis_and_a_probability_is_the_answer(db_with):
         ({"hypertension_probability": 0.3}, "declared_probability"),
         ({"hypertension_probability": None}, "unknown"),
         ({"has_hypertension": True}, "declared_hypertensive"),
-        ({"has_hypertension": False}, "unknown"),
+        ({"has_hypertension": False}, "declared_normotensive"),
+        ({"has_hypertension": None}, "unknown"),
         ({"hypertension_probability": 0.0}, "declared_normotensive"),
         # An answer to another question leaves this one alone.
         ({"alcohol_drinks_per_week": 2.0}, "declared_normotensive"),
@@ -923,6 +939,31 @@ def test_a_baseline_with_nothing_on_record_leaves_every_answer_unknown(db_with):
     assert applied.alcohol_drinks_per_week is None
 
 
+def test_rounding_a_display_does_not_change_a_decision(db_with, monkeypatch):
+    monkeypatch.setattr(pgu, "N_SIMULATIONS", 200)
+    rows = _bp_rows([(130, 75)] * 24 + [(129, 75)])
+    context = db_with(bp_rows=[row for row in rows if row[2] == "bp_systolic"])
+    context = pgu.update_profile(context, age=55)
+    draws = []
+    for show in (False, True):
+        run = replace(context, publish_bp_readings=show)
+        baseline = load_baseline(run)
+        assert baseline["_systolic"] == pytest.approx(129.96)
+        htn = baseline["profile_inputs"]["hypertension"]
+        assert htn["answers"]["measured"] is None
+        assert htn["readings"].get("mean_systolic") == (130.0 if show else None)
+        run = apply_profile_inputs(run, baseline)
+        assert run.profile.expected_hypertension == 0.559
+        spec = build_specs(baseline, run)["garlic_1200"]
+        item = next(i for i in pgu.load_protocol_items(run) if i["id"] == spec.item_id)
+        estimate = pgu.estimate_item(item, spec, baseline, run, include_draws=True)
+        assert estimate["risk_factors"]["sbp_fall_mm_hg"] == pytest.approx(
+            5.52, abs=0.005
+        )
+        draws.append(estimate["_total_draws"])
+    np.testing.assert_array_equal(*draws)
+
+
 def test_readings_still_decide_when_nothing_is_declared(db_with):
     context = db_with(bp_rows=_bp_rows([(128, 82), (126, 81)]))
     baseline = load_baseline(context)
@@ -930,8 +971,7 @@ def test_readings_still_decide_when_nothing_is_declared(db_with):
         pgu.hypertension_input_for(baseline, context)["status"]
         == "measured_hypertensive"
     )
-    # A bare False says "no diagnosis declared"; it does not outrank readings.
-    assert context.profile.has_hypertension is False
+    assert context.profile.has_hypertension is None
 
 
 @pytest.mark.parametrize(
@@ -969,7 +1009,9 @@ def test_the_semaglutide_note_matches_the_person(db_with, changes, glycemic):
     context = db_with()
     context = replace(context, profile=_profile(**changes))
     baseline = load_baseline(context)
-    spec = pgu.build_semaglutide_spec(baseline, context.profile)
+    spec = pgu.build_semaglutide_spec(
+        baseline, apply_profile_inputs(context, baseline).person
+    )
     assert "benefits are zeroed" not in spec.personalization
     assert "is present" not in spec.personalization
     assert ("glycemic gain of" in spec.personalization) is glycemic
@@ -1015,7 +1057,7 @@ def _answered(file, answers):
         said[place][field] = value
     return replace(
         file,
-        profile=_profile(**said["profile"]),
+        profile=_profile(**{"has_hypertension": None, **said["profile"]}),
         self_reported_routine=(
             pgu.SelfReportedRoutine(**said["routine"]) if said["routine"] else None
         ),
@@ -1051,11 +1093,43 @@ def test_a_later_answer_reads_as_if_it_had_been_the_first(
         bp_rows=_bp_rows([bp] * 7 if bp else []),
         alcohol_rows=[(day, drinks) for day in days] if drinks else [],
     )
-    loaded = [load_baseline(_answered(file, first)) for first in answers]
-    for first, older in zip(answers, loaded):
-        for later in answers:
+
+    def contradicts(answers):
+        medication = answers.get(
+            ("profile", "taking_bp_medication"),
+            answers.get(("routine", "taking_bp_medication")),
+        )
+        probability = answers.get(
+            ("profile", "hypertension_probability"),
+            answers.get(("routine", "hypertension_probability")),
+        )
+        return medication and probability is not None and probability < 1
+
+    def settled(answers):
+        # A profile that says it takes medication now supplies a diagnosis too.
+        if (
+            answers.get(("profile", "taking_bp_medication"))
+            and ("profile", "hypertension_probability") not in answers
+        ):
+            return _then(answers, {("profile", "has_hypertension"): True})
+        return answers
+
+    loaded = []
+    for supplied in answers:
+        first = settled(supplied)
+        if contradicts(first):
+            with pytest.raises(ValueError, match="medication"):
+                load_baseline(_answered(file, first))
+            continue
+        loaded.append((first, load_baseline(_answered(file, supplied))))
+    for first, older in loaded:
+        for later, _ in loaded:
             together = _then(first, later)
-            fresh = loaded[answers.index(together)]
+            if contradicts(together):
+                with pytest.raises(ValueError, match="medication"):
+                    read(older, _answered(file, later))
+                continue
+            fresh = next(data for answer, data in loaded if answer == settled(together))
             assert read(older, _answered(file, later)) == read(
                 fresh, _answered(file, together)
             ), (first, later)

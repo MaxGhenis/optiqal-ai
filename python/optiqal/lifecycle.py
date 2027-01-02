@@ -14,8 +14,8 @@ from typing import Literal, Optional
 import numpy as np
 
 from .defaults import validate_qaly_discount_rate
-from .population import average_ratio
-from .profile import lifestyle_ratios
+from .population import lifestyle, personal
+from .profile import KnownLipidTreatment, Profile
 from .snapshots import load_snapshot
 
 # The exact ages the lookups expect. Pinned so a snapshot that has lost or gained an
@@ -177,62 +177,65 @@ class DeathRates:
     vascular_share: np.ndarray
     # The life table's own chance in each year.
     table: np.ndarray
-    # What the person's ratio was divided by in each year. ``None`` if he had none.
-    average_ratio: Optional[np.ndarray] = None
+    raw_ratio: float = 1.0
 
 
 def annual_death_rates(
     age: int,
     sex: Literal["male", "female"],
-    mortality_multiplier: Optional[float] = None,
+    profile: Optional[Profile] = None,
     hazard_multiplier: float = 1.0,
     *,
     last_age: Optional[int] = None,
 ) -> DeathRates:
-    """One person's death rates from age through last_age (99 if not given).
+    """Annual chances from one cohort, with a common limit on the sum of causes.
 
-    ``mortality_multiplier`` compares the person with a healthy one
-    (``profile.get_baseline_mortality_multiplier``). The life table is the average of
-    everybody, so its rate is multiplied by this ratio over the average of the same ratio
-    among the people of the person's sex and age who are still alive. Weighted by who is
-    still alive, the rates of the 48 groups then average the life table's in every year.
-    For a form that doesn't tell people who stopped smoking from those who never did, that
-    is an approximation. ``None`` is a person of whom nothing is known: the life table.
-
-    ``hazard_multiplier`` is any extra risk, such as poor sleep. It isn't divided by an
-    average: for sleep hours that would be 1.01 to 1.02 (docs/DATA_PROVENANCE.md says how
-    we worked it out), and for the other signs of poor sleep it isn't known.
-
-    The total is capped. Keep it and the share as they are: adding the parts back or
-    dividing to recover the share can change the last bit, and the share also matters in
-    years with a zero rate.
+    A missing profile or one without any risk answers follows the table exactly.
+    Sleep is extra risk for this person alone. It never enters the denominators.
     """
     if last_age is None:
-        # Read here and not as the default, which Python would fix once and for all.
         last_age = LAST_SIMULATION_AGE
     ages = np.arange(age, last_age + 1)
     table = np.array([get_mortality_rate(int(a), sex) for a in ages])
-    relative, average = 1.0, None
-    if mortality_multiplier is not None:
-        average = average_ratio(
-            lifestyle_ratios(), age, sex, table, MAX_ANNUAL_MORTALITY
-        )
-        relative = mortality_multiplier / average
-    total = np.minimum(
-        table * relative * float(max(hazard_multiplier, 0.0)),
-        MAX_ANNUAL_MORTALITY,
-    )
     share = np.array([get_vascular_share(int(a), sex) for a in ages])
+    sleep = float(max(hazard_multiplier, 0.0))
+    if profile is not None:
+        if (age, sex) != (profile.age, profile.sex):
+            raise ValueError("Profile age or sex differs from the life table requested")
+        known = (
+            profile.bmi_category,
+            profile.smoking_status,
+            profile.activity_level,
+            profile.has_diabetes,
+            profile.has_hypertension,
+            profile.hypertension_probability,
+            profile.has_vascular_disease,
+            profile.systolic_bp,
+            profile.taking_bp_medication,
+            profile.non_hdl,
+            profile.egfr,
+        )
+        if len(ages) and (
+            isinstance(profile, KnownLipidTreatment)
+            or any(value is not None for value in known)
+        ):
+            vascular, other, raw = personal(
+                profile,
+                tuple(table),
+                tuple(share),
+                lifestyle(),
+                MAX_ANNUAL_MORTALITY,
+                sleep,
+            )
+            total = vascular + other
+            # The parts of a person at the limit can add up to a hair less. A higher
+            # risk would then still seem to change something.
+            total[total > MAX_ANNUAL_MORTALITY * (1 - 1e-12)] = MAX_ANNUAL_MORTALITY
+            np.divide(vascular, total, out=share, where=total > 0)
+            return DeathRates(ages, vascular, other, total, share, table, raw)
+    total = np.minimum(table * sleep, MAX_ANNUAL_MORTALITY)
     vascular = total * share
-    return DeathRates(
-        ages=ages,
-        vascular=vascular,
-        other=total - vascular,
-        total=total,
-        vascular_share=share,
-        table=table,
-        average_ratio=average,
-    )
+    return DeathRates(ages, vascular, total - vascular, total, share, table)
 
 
 def nonfatal_heart_attack_rate(vascular_death_rate: np.ndarray) -> np.ndarray:
@@ -382,10 +385,10 @@ class LifecycleModel:
     discount over ages ``start_age`` to ``max_age - 1`` (no years when
     ``max_age <= start_age``). Baseline and intervention accumulate in one loop
     over the same years, so every pathway HR equal to 1 gives a gain of exactly
-    zero. Baseline annual mortality is that of :func:`annual_death_rates` for a
-    person with the ratio ``baseline_mortality_multiplier``, or the life table's
-    without one; the intervention rate scales that by the cause-fraction-weighted
-    pathway HR. Both are capped at
+    zero. Baseline annual mortality comes from :func:`annual_death_rates` for
+    the supplied profile or the life table if none is given. A separate
+    ``baseline_mortality_multiplier`` scales both causes. The intervention
+    rate scales that by the cause-fraction-weighted pathway HR. Both are capped at
     ``MAX_ANNUAL_MORTALITY``. The loop stops early once both survival curves are
     below ``SURVIVAL_TRUNCATION``.
 
@@ -406,6 +409,7 @@ class LifecycleModel:
         max_age: int = 100,
         use_precomputed: bool = True,
         baseline_mortality_multiplier: Optional[float] = None,
+        profile: Optional[Profile] = None,
     ):
         if not math.isfinite(discount_rate):
             raise ValueError(f"discount_rate must be finite, got {discount_rate!r}.")
@@ -419,6 +423,7 @@ class LifecycleModel:
         self.max_age = max_age
         # Inert; kept so existing callers that pass it keep working.
         self.use_precomputed = use_precomputed
+        self.profile = profile
         self.baseline_mortality_multiplier = baseline_mortality_multiplier
 
     def calculate(self, pathway_hrs: PathwayHRs) -> LifecycleResult:
@@ -456,7 +461,10 @@ class LifecycleModel:
         rates = annual_death_rates(
             self.start_age,
             self.sex,
-            self.baseline_mortality_multiplier,
+            self.profile,
+            1.0
+            if self.baseline_mortality_multiplier is None
+            else self.baseline_mortality_multiplier,
             last_age=self.max_age - 1,
         )
         for year, base_qx in enumerate(rates.total):

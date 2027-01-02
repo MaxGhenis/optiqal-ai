@@ -38,7 +38,10 @@ from optiqal.lifecycle import (
     annual_death_rates,
     get_quality_weight,
 )
-from optiqal.profile import Profile, get_baseline_mortality_multiplier
+from optiqal.profile import (
+    Profile,
+    get_baseline_mortality_multiplier,
+)
 from optiqal.report import (
     serialize_decision_sequence,
     serialize_decision_state_evaluations,
@@ -99,8 +102,7 @@ def _optional_bounded_number(
 def _hypertension_answer(profile_payload: Dict[str, Any]) -> bool:
     """The form's yes or no. It starts at no, so a field left out is a no.
 
-    Only the ground-up run has "unknown". A null or a probability is refused here
-    instead of being read as a no.
+    The form has no unknown choice. It refuses a null or a probability.
     """
     answer = profile_payload.get("has_hypertension", False)
     if not isinstance(answer, bool):
@@ -131,6 +133,7 @@ def _request_profile(profile_payload: Dict[str, Any]) -> Profile:
         smoking_status="current" if smoker else "not_current",
         has_diabetes=bool(profile_payload.get("has_diabetes")),
         has_hypertension=_hypertension_answer(profile_payload),
+        has_vascular_disease=False,
         activity_level=profile_payload.get("activity_level", "light"),
     )
 
@@ -359,14 +362,17 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
     # cohort once, so the curve, point estimates and age-at-death interval all
     # describe the same population.
     last_age = max(MAX_AGE, age + YEARS_PAST_MAX_AGE)
-    ratios, averages, own_today, table_today, survival_series = [], [], [], [], []
+    ratios, raw, own_today, table_today, survival_series = [], [], [], [], []
     for sex in _sexes(sex_value):
-        ratio = get_baseline_mortality_multiplier(replace(profile, sex=sex))
+        person = replace(profile, sex=sex)
+        ratio = get_baseline_mortality_multiplier(person)
         # Both cohorts need the same years, even if the projection of their mixture
         # will stop sooner. Item simulations end at 99.
-        rates = annual_death_rates(age, sex, ratio, sleep_multiplier, last_age=last_age)
+        rates = annual_death_rates(
+            age, sex, person, sleep_multiplier, last_age=last_age
+        )
         ratios.append(ratio)
-        averages.append(rates.average_ratio[0])
+        raw.append(rates.raw_ratio)
         own_today.append(rates.total[0])
         table_today.append(rates.table[0])
         survival_series.append(_annual_survival(rates))
@@ -418,15 +424,22 @@ def build_baseline_response(payload: Dict[str, Any]) -> dict[str, Any]:
         "risk": {
             # The names are older than what they mean now. The page reads them, and it
             # can be newer or older than the model that answers.
-            # Weight, smoking and activity, against a healthy person.
+            # Lifestyle uses the other-death ratios for weight, smoking and activity.
             "lifestyle_multiplier": round(fmean(ratios), 4),
-            # Diabetes and high blood pressure don't change the chance of dying.
-            "condition_multiplier": 1.0,
+            # What remains of the combined score can change with weight alone.
+            # The vascular score counts smoking differently and omits weight.
+            "condition_multiplier": round(fmean(raw) / fmean(ratios), 4),
             "sleep_multiplier": round(float(sleep_multiplier), 4),
             # The product of the three above.
-            "raw_multiplier": round(fmean(ratios) * float(sleep_multiplier), 4),
-            # The average of the first one over the people of this sex and age.
-            "calibration_factor": round(fmean(averages), 4),
+            "raw_multiplier": round(fmean(raw) * float(sleep_multiplier), 4),
+            # One equivalent divisor for the two causes, including the annual limit.
+            "calibration_factor": round(
+                fmean(raw)
+                * float(sleep_multiplier)
+                * sum(table_today)
+                / sum(own_today),
+                4,
+            ),
             # The person's chance of dying this year, up to its limit, over the life
             # table's. For "other" both sexes count the same.
             "calibrated_multiplier": round(float(sum(own_today) / sum(table_today)), 4),
@@ -602,7 +615,6 @@ def build_frontier_response_with_policy(
     profile_payload = payload.get("profile") or {}
     sleep_payload = payload.get("sleep_metrics") or {}
 
-    profile = _request_profile(profile_payload)
     sleep_metrics = _request_sleep_metrics(profile_payload, sleep_payload)
 
     n_simulations = _bounded_simulations(payload.get("n_simulations", 5000))
@@ -621,7 +633,7 @@ def build_frontier_response_with_policy(
         raise ValueError("current_stack_ids must be a unique list of catalog IDs")
 
     config = AnalysisConfig(
-        profile=profile,
+        profile=_request_profile(profile_payload),
         n_simulations=n_simulations,
         random_state=42,
         categories=categories,
@@ -653,14 +665,16 @@ def build_frontier_response_with_policy(
                 f"{conflicting_id} and {item_id}"
             )
         current_stack_groups[exclusive_group] = item_id
-    analysis = analyze(config, catalog_entries=entries)
+    analysis = analyze(config, current_stack=current_stack_ids, catalog_entries=entries)
+    config = analysis.config
+    profile = config.profile
 
     rankable_ids = [
         item_id
         for item_id, entry in entries.items()
         if is_publicly_rankable(
             entry,
-            profile=config.profile,
+            profile=profile,
             sleep_estimate=config.sleep_estimate,
             policy=public_policy,
         )
@@ -715,7 +729,7 @@ def build_frontier_response_with_policy(
         public_lane = public_recommendation_lane(entry, policy=public_policy)
         rankable = is_publicly_rankable(
             entry,
-            profile=config.profile,
+            profile=profile,
             sleep_estimate=config.sleep_estimate,
             policy=public_policy,
         )
@@ -775,7 +789,7 @@ def build_frontier_response_with_policy(
                 else ("free" if raw["effective_annual_cost"] <= 0 else "priced"),
                 "rankability_reason": public_rankability_reason(
                     entry,
-                    profile=config.profile,
+                    profile=profile,
                     sleep_estimate=config.sleep_estimate,
                     policy=public_policy,
                 ),

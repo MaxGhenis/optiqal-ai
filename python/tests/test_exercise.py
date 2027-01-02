@@ -1319,6 +1319,7 @@ def _exercise_table(tmp_path, sessions, *stack):
     )
     context = _taking(tmp_path, *stack, self_reported_routine=routine)
     baseline = pg.load_baseline(context)
+    context = pg.apply_profile_inputs(context, baseline)
     specs = pg.build_exercise_specs(baseline, context)
     items = [
         {**item, "status": "taking" if item["id"] in stack else "considering"}
@@ -1371,6 +1372,7 @@ def test_zone2_and_an_interval_item_go_together(tmp_path):
 def test_every_personal_path_lets_zone2_and_an_interval_item_go_together():
     context = _context()
     baseline = pg.load_baseline(context)
+    context = pg.apply_profile_inputs(context, baseline)
     specs = pg.build_exercise_specs(baseline, context)
     ids = ["zone2_cardio_2x_week", "hiit_2x_week", "hiit_3x_week"]
     items = [
@@ -1390,7 +1392,7 @@ def test_every_personal_path_lets_zone2_and_an_interval_item_go_together():
         item_id: pg.apply_spec_to_catalog_entry(CATALOG[item_id], specs[item_id])
         for item_id in ids
     }
-    config = AnalysisConfig(profile=context.profile, n_simulations=64)
+    config = AnalysisConfig(profile=pg.declared_profile(context), n_simulations=64)
     analyze(config, current_stack=ids[:2], catalog_entries=overlay)
     with pytest.raises(ValueError, match="mutually exclusive"):
         analyze(config, current_stack=ids[1:], catalog_entries=overlay)
@@ -1521,6 +1523,7 @@ def _protocol(statuses):
     """The protocol items with these statuses, their estimates and their specs."""
     context = _context()
     baseline = pg.load_baseline(context)
+    context = pg.apply_profile_inputs(context, baseline)
     specs = {
         **pg.build_specs(baseline, context),
         **pg.build_additional_specs(baseline, context),
@@ -1718,6 +1721,7 @@ def test_specs_carry_mortality_legs_through_the_engine(case, tmp_path):
     else:
         context = _context(health_db=_db_without_workouts(tmp_path))
     baseline = pg.load_baseline(context)
+    context = pg.apply_profile_inputs(context, baseline)
     specs = pg.build_exercise_specs(baseline, context)
     sleep_estimate = pg.protocol_sleep_estimate_from_baseline_dict(baseline)
     for item_id in EXERCISE_IDS:
@@ -1728,7 +1732,7 @@ def test_specs_carry_mortality_legs_through_the_engine(case, tmp_path):
         )
         entry = pg.apply_spec_to_catalog_entry(CATALOG[item_id], spec)
         result = pg.simulate_structured_qaly(
-            spec, item_id, sleep_estimate=sleep_estimate, profile=context.profile
+            spec, item_id, sleep_estimate=sleep_estimate, person=context.person
         )
         if spec.observed_hr < 1.0:
             assert entry.has_direct_mortality_effect, item_id
@@ -1758,8 +1762,9 @@ def test_declared_full_routine_makes_strength_and_intervals_flat():
 def test_apply_spec_flag_overrides_only_when_set_and_non_null():
     base = CATALOG["zone2_cardio_2x_week"]
     assert not base.has_direct_mortality_effect
-    claim = pg.make_spec(
+    claim = pg.StackSpec(
         base.id,
+        person=pg.RiskFactorPerson(100, pg.PROFILE),
         observed_hr=0.95,
         log_sd=0.05,
         low_qaly=0.0,
@@ -1893,6 +1898,7 @@ def test_an_item_at_the_persons_own_dose_takes_no_activity_adjustment(monkeypatc
     """The overlay already compares the item with what the person does."""
     context = _context(self_reported_routine=LOW_ROUTINE)
     baseline = pg.load_baseline(context)
+    context = pg.apply_profile_inputs(context, baseline)
     specs = pg.build_exercise_specs(baseline, context)
     simulated = []
     simulate = pg.simulate_qaly_profile_vectorized
@@ -1909,7 +1915,7 @@ def test_an_item_at_the_persons_own_dose_takes_no_activity_adjustment(monkeypatc
             specs[item_id],
             item_id,
             sleep_estimate=pg.protocol_sleep_estimate_from_baseline_dict(baseline),
-            profile=context.profile,
+            person=context.person,
         )
         assert simulated.pop() == category
         for level in ("sedentary", "light", "moderate", "active"):
@@ -1982,7 +1988,7 @@ def test_protocol_strength_qol_with_no_lifting_equals_the_generic_entry():
 @pytest.mark.parametrize("item_id", ["strength_maintenance", "hiit_2x_week"])
 def test_drop_is_negated_add_for_exercise_mortality_legs(item_id):
     config = AnalysisConfig(
-        profile=Profile(40, "male", "normal", "never", False),
+        profile=Profile(40, "male", "normal", "never", False, False),
         n_simulations=64,
         random_state=7,
     )

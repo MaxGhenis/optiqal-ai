@@ -834,7 +834,6 @@
         "ldl_assumed",
         "ldl_fall_mg_dl",
         "ldl_without_items",
-        "mortality_multiplier",
         "sbp_fall_mm_hg",
         "vascular_death_ratio"
       ],
@@ -1496,8 +1495,12 @@
       "baseline.self_reported_routine",
       "items[].assumptions.genetic_rule_matches",
       "profile.alcohol_drinks_per_week",
+      "profile.egfr",
       "profile.genetic_profile",
       "profile.has_hypertension",
+      "profile.has_vascular_disease",
+      "profile.non_hdl",
+      "profile.systolic_bp",
       "profile.taking_bp_medication"
     ],
     "log": [

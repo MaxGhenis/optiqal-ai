@@ -2,7 +2,7 @@
 Tests for the profile-level baseline mortality multiplier.
 
 `profile.get_baseline_mortality_multiplier` combines the BMI, smoking and
-activity relative risks. Diabetes and hypertension aren't in it, on any path.
+activity relative risks for display. The death rates also use clinical inputs.
 
 These four tests survived rebuild PR B, which deleted the Markov simulator the
 rest of the original file exercised. They cover only surviving code.

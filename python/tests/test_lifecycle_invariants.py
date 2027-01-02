@@ -20,7 +20,6 @@ from dataclasses import dataclass
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
-from population_reference import person_rate
 
 import optiqal.simulate as simulate
 from optiqal.intervention import Distribution, Intervention, MortalityEffect
@@ -102,7 +101,11 @@ def reference_lifecycle(
     reference = Reference(0.0, 0.0, 0.0, 0.0)
     for year in range(max(0, max_age - start_age)):
         age = start_age + year
-        base_qx = person_rate(start_age, sex, year, multiplier)
+        base_qx = min(
+            0.99,
+            CDC_LIFE_TABLE[sex][min(age, 100)]
+            * (multiplier if multiplier is not None else 1.0),
+        )
         if isinstance(hrs, tuple):
             scale = sum(
                 _cause_fraction(age, pathway) * hr for pathway, hr in zip(PATHWAYS, hrs)
@@ -613,7 +616,7 @@ def test_lifecycle_matches_vector_engine_flat_hr(age, sex, hr):
         sex,
         discount_rate=0.03,
         max_age=100,
-        baseline_mortality_multiplier=get_baseline_mortality_multiplier(profile),
+        profile=profile,
     ).calculate(PathwayHRs(hr, hr, hr))
     assert lifecycle.qaly_gain == pytest.approx(vector.mean, rel=1e-9, abs=1e-9)
     assert lifecycle.life_years_gained == pytest.approx(

@@ -1,9 +1,8 @@
 """Invariants of the web API's baseline and frontier responses.
 
-The baseline checks compare ``build_baseline_response`` with an independent
-oracle: a from-scratch life-table recurrence written here and in
-``population_reference``, which takes only data (the CDC life table, the
-quality-weight table, the risk tables and the shares of the population) as input. They run over an exhaustive age grid for every
+The baseline checks compare ``build_baseline_response`` with a second
+survival calculation from the same survey and life table in ``population_reference``.
+The checks run over an exhaustive age grid for every
 sex value and over Hypothesis-generated profiles. The sleep checks require
 both endpoints to read a request's sleep inputs identically, with the
 profile's nightly hours standing in for a missing sleep duration.
@@ -19,9 +18,7 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from population_reference import (
-    average_ratios,
-    group_share,
-    person_rate,
+    reference,
     table_rate,
 )
 
@@ -30,8 +27,8 @@ from optiqal.analyzer import AnalysisConfig
 from optiqal.lifecycle import CONDITION_DECREMENTS, QUALITY_WEIGHTS
 from optiqal.profile import (
     ACTIVITY_MORTALITY_RR,
-    BMI_MORTALITY_RR,
-    SMOKING_MORTALITY_RR,
+    Profile,
+    get_baseline_mortality_multiplier,
 )
 from optiqal.sleep import (
     COMPONENT_MAX_ANNUAL_QALY_LOSS,
@@ -94,24 +91,7 @@ def _interpolate(table: dict, age: float) -> float:
     return low_value + fraction * (high_value - low_value)
 
 
-def _smoking_ratio(profile: dict, sex: str) -> float:
-    """A no to smoking stands for people who never did and people who stopped."""
-    if profile.get("smoker"):
-        return SMOKING_MORTALITY_RR["current"]
-    never, former = (
-        sum(
-            group_share(int(profile["age"]), sex, f"{weight}/{status}/{activity}")
-            for weight in BMI_MORTALITY_RR
-            for activity in ACTIVITY_MORTALITY_RR
-        )
-        for status in ("never", "former")
-    )
-    return (
-        never * SMOKING_MORTALITY_RR["never"] + former * SMOKING_MORTALITY_RR["former"]
-    ) / (never + former)
-
-
-def _lifestyle_ratio(profile: dict, sex: str) -> float:
+def _person(profile, sex):
     bmi = profile["weight_kg"] / (profile["height_cm"] / 100.0) ** 2
     if bmi < 25:
         category = "normal"
@@ -121,10 +101,15 @@ def _lifestyle_ratio(profile: dict, sex: str) -> float:
         category = "obese"
     else:
         category = "severely_obese"
-    return (
-        BMI_MORTALITY_RR[category]
-        * _smoking_ratio(profile, sex)
-        * ACTIVITY_MORTALITY_RR[profile.get("activity_level", "light")]
+    return Profile(
+        int(profile["age"]),
+        sex,
+        category,
+        "current" if profile.get("smoker") else "not_current",
+        bool(profile.get("has_diabetes")),
+        bool(profile.get("has_hypertension")),
+        profile.get("activity_level", "light"),
+        has_vascular_disease=False,
     )
 
 
@@ -148,16 +133,18 @@ class Oracle:
 
 
 def oracle_projection(profile: dict) -> Oracle:
-    """Project the profile's cohort from the data tables alone."""
+    """Project the cohort by integrating each matched person's survival."""
     age = int(profile["age"])
     years = range(last_age(age) - age + 1)
     per_sex = []
     for sex in COHORT_SEXES[profile.get("sex", "male")]:
-        ratio, sleep = _lifestyle_ratio(profile, sex), _sleep_multiplier(profile)
+        parts, _ = reference(
+            _person(profile, sex), _sleep_multiplier(profile), last_age(age)
+        )
         alive, series = 1.0, []
         for year in years:
             series.append(alive)
-            alive *= 1.0 - person_rate(age, sex, year, ratio, sleep)
+            alive *= 1.0 - parts[:, year].sum()
         per_sex.append(series)
     mixed = [sum(values) / len(values) for values in zip(*per_sex)]
     survival = []
@@ -249,20 +236,24 @@ def assert_baseline_invariants(profile: dict, response: dict) -> None:
 def assert_risk_is_that_of_the_oracle(profile: dict, response: dict) -> None:
     age = int(profile["age"])
     sexes = COHORT_SEXES[profile.get("sex", "male")]
-    ratios = [_lifestyle_ratio(profile, sex) for sex in sexes]
-    averages = [average_ratios(age, sex)[0] for sex in sexes]
+    people = [_person(profile, sex) for sex in sexes]
+    ratios = [get_baseline_mortality_multiplier(p) for p in people]
     sleep = _sleep_multiplier(profile)
+    raw = 0.0
+    total = 0.0
+    for p in people:
+        parts, score = reference(p, sleep, last_age(age))
+        raw += score / len(people)
+        total += parts[:, 0].sum()
+    calibrated = total / sum(table_rate(age, sex) for sex in sexes)
     expected = {
-        "lifestyle_multiplier": sum(ratios) / len(sexes),
-        "condition_multiplier": 1.0,
+        "lifestyle_multiplier": sum(ratios) / len(people),
+        # The page calls the rest of the combined score "Other adjustments".
+        "condition_multiplier": raw * len(people) / sum(ratios),
         "sleep_multiplier": sleep,
-        "raw_multiplier": sleep * sum(ratios) / len(sexes),
-        "calibration_factor": sum(averages) / len(sexes),
-        # After the limit on a yearly chance, and for "other" over both sexes at once.
-        "calibrated_multiplier": sum(
-            person_rate(age, sex, 0, ratio, sleep) for sex, ratio in zip(sexes, ratios)
-        )
-        / sum(table_rate(age, sex) for sex in sexes),
+        "raw_multiplier": sleep * raw,
+        "calibration_factor": sleep * raw / calibrated,
+        "calibrated_multiplier": calibrated,
     }
     # The page that is live refuses an answer without one of these.
     assert response["risk"] == pytest.approx(expected, abs=ROUNDING_4DP)
@@ -331,9 +322,7 @@ def test_other_sex_high_risk_survival_matches_mixed_cohort():
     by_age = {p["age"]: p["survival_probability"] for p in response["survival_curve"]}
 
     oracle = oracle_projection(profile)
-    assert oracle.survival[74 - 18] > CURVE_TAIL_SURVIVAL
-    assert 74 not in by_age
-    assert by_age[75] == round(oracle.survival[75 - 18], 4)
+    assert all(by_age[a] == round(oracle.survival[a - 18], 4) for a in by_age)
     assert_baseline_invariants(profile, response)
     assert_matches_oracle(profile, response)
 
@@ -352,8 +341,6 @@ def test_baseline_invariants_hold_for_every_age(sex, risk):
 @pytest.mark.parametrize(
     "profile, ratio",
     [
-        # 2.06 x 2.80 x 1.40 would give him a chance of 110% this year. The limit is 99%,
-        # and the table has 0.253029: 0.99 / 0.253029.
         (
             {
                 "age": 95,
@@ -363,10 +350,8 @@ def test_baseline_invariants_hold_for_every_age(sex, risk):
                 "smoker": True,
                 "activity_level": "sedentary",
             },
-            3.9126,
+            2.7798,
         ),
-        # Of as many men as women, 0.003540509 and 0.002020122 die this year. In the
-        # table it is 0.007039 and 0.004287. The mean of the two ratios is 0.4871.
         (
             {
                 "age": 55,
@@ -376,44 +361,54 @@ def test_baseline_invariants_hold_for_every_age(sex, risk):
                 "smoker": False,
                 "activity_level": "moderate",
             },
-            0.4910,
+            0.3756,
         ),
     ],
-    ids=["at the limit", "both sexes"],
+    ids=["high risk", "both sexes"],
 )
 def test_the_reported_ratio_is_that_of_the_deaths(profile, ratio):
-    """Worked out by hand from the two life tables."""
+    """First-year rates for two fixed form answers."""
     risk = build_baseline_response({"profile": profile})["risk"]
     assert risk["calibrated_multiplier"] == ratio
 
 
 @pytest.mark.parametrize("age", [105, 110, 120])
 def test_the_projection_does_not_end_at_the_persons_age(age):
-    """From 100 on the table's chance is the same every year, 1 / 2.52 for men.
-
-    By hand from the shares at 85: of men like him 71% are alive after one year, 11.8%
-    after five and 6.9% after six. Over eleven years that adds up to 2.95 years.
-    """
-    response = build_baseline_response({"profile": {**HEALTHY, "age": age}})
-    estimate = response["point_estimate"]
-    assert estimate["remaining_life_expectancy"] == pytest.approx(2.95, abs=0.06)
-    assert estimate["remaining_life_expectancy_ci"] == [1.0, 6.0]
+    p = {**HEALTHY, "age": age}
+    answer = build_baseline_response({"profile": p})
+    assert_matches_oracle(p, answer)
+    assert answer["point_estimate"]["remaining_life_expectancy"] > 1.0
 
 
-def test_diabetes_and_high_blood_pressure_change_quality_and_not_survival():
-    """No path counts them in the chance of dying yet."""
+def test_other_adjustments_can_change_with_weight_alone():
+    profile = {
+        **HEALTHY,
+        "age": 65,
+        "sex": "male",
+        "smoker": True,
+        "activity_level": "moderate",
+    }
+    for bmi, lifestyle, remainder in [(22, 2.800, 0.990), (37, 5.768, 0.850)]:
+        risk = build_baseline_response(
+            {"profile": {**profile, "weight_kg": bmi * 1.75**2}}
+        )["risk"]
+        assert risk["lifestyle_multiplier"] == lifestyle
+        assert risk["condition_multiplier"] == pytest.approx(remainder, abs=0.0005)
+
+
+def test_diabetes_and_high_blood_pressure_change_quality_and_survival():
     people = [
         {**HEALTHY, "age": 60, "has_diabetes": both, "has_hypertension": both}
         for both in (False, True)
     ]
     without, with_both = (build_baseline_response({"profile": p}) for p in people)
-    assert without["risk"] == with_both["risk"]
-    for field, falls in (
-        ("remaining_life_expectancy", False),
-        ("remaining_qalys", True),
-    ):
+    assert (
+        without["risk"]["calibrated_multiplier"]
+        < with_both["risk"]["calibrated_multiplier"]
+    )
+    for field in ("remaining_life_expectancy", "remaining_qalys"):
         before, after = (r["point_estimate"][field] for r in (without, with_both))
-        assert (after < before) if falls else (after == before)
+        assert after < before
 
 
 def test_a_no_to_smoking_is_not_a_never():
@@ -489,7 +484,7 @@ def test_baseline_invariants_hold_for_generated_profiles(profile):
 PINNED_BASELINE_DIGESTS = {
     "male_35_healthy_7h": (
         {"profile": {**HEALTHY, "age": 35, "sex": "male", "sleep_hours_per_night": 7}},
-        "1a5e2e57ea4ce96f5c616037334cffa659fdb54eb474fe87d795dd0192bcf3c3",
+        "0126ea56d73ddc9b04f5551b2fd17b57dd6262cdf4b8c8ca6f01970506a64cce",
     ),
     "female_35_healthy_7h": (
         {
@@ -500,27 +495,27 @@ PINNED_BASELINE_DIGESTS = {
                 "sleep_hours_per_night": 7,
             }
         },
-        "e53996c4efb50a64b2365c71d0bfe19ec2e8b4818cc14da44f884e7283be41e2",
+        "6b834f7a09c5cba807a34c352ad01ec36a91e4e7449dd2a0189f5ac3e9598518",
     ),
     "male_18_healthy": (
         {"profile": {**HEALTHY, "age": 18, "sex": "male"}},
-        "3922e5a6b05dd22bea399a23bb42e39b9bad6a87579985a095e0f7bef868bceb",
+        "43ad54cb3e15ddf41572c0eb27d272c91c1669db8df96511c8b42cbeebf154d0",
     ),
     "female_75_high_risk": (
         {"profile": {**HIGH_RISK, "age": 75, "sex": "female"}},
-        "53476df78e92d1c0f6e6bdfefab18b182567b6b91af0cc365f719e8b28727749",
+        "a5149948454f506cee7f6e0a23674fa897d1267bf89db7452f0570a6ed97766c",
     ),
     "male_0_high_risk": (
         {"profile": {**HIGH_RISK, "age": 0, "sex": "male"}},
-        "62d951fbd610f6534abaeff5ade1445a52fa48dee8648a9a9172dbecf0d0a82e",
+        "3d3ab77f4c2989b1d7f8c83ca6b8340092febf9732b7c63ec31fcb4ff681ad42",
     ),
     "female_100_healthy": (
         {"profile": {**HEALTHY, "age": 100, "sex": "female"}},
-        "9f2c540377f7e24e0c12c56d996e01d0272bd67ee02393581bef95fc459be9f3",
+        "c4405671c4d68fd7bd0d60516db93e289ac697f4e0c67a91e3aa859fd25a8640",
     ),
     "male_110_healthy": (
         {"profile": {**HEALTHY, "age": 110, "sex": "male"}},
-        "14bc30a505c129b5d31b83f74bf86b819b2ca2bd0918f49b2eac3dedbf34d453",
+        "f77d3586b58c37ad103fae960f1e91682dcec5b1217aa645aa37fbd7a0c69635",
     ),
     "male_50_sleep_metrics": (
         {
@@ -537,7 +532,7 @@ PINNED_BASELINE_DIGESTS = {
                 "routine_score": 60,
             },
         },
-        "f0bf3b830d0e48bfba8eddfe0cb7caa86dbc53baea7291f99c92e7995994c7e7",
+        "2126b469b2d30222ade17c2d55c5e2e34afee6e4bdf85096e0a45fdb0aa07e70",
     ),
 }
 

@@ -132,6 +132,7 @@ def personal():
     """The personal path's inputs, all made up."""
     context = replace(pg.resolve_protocol_context(None), profile=PROFILE)
     baseline = pg.load_baseline(context)
+    context = pg.apply_profile_inputs(context, baseline)
     specs = dict(pg.build_specs(baseline, context))
     specs.update(pg.build_additional_specs(baseline, context))
     items = {item["id"]: item for item in pg.load_protocol_items(context)}
@@ -390,12 +391,13 @@ def test_a_rule_has_the_same_draws_on_each_item_that_carries_it():
     assert np.array_equal(first, second)
 
 
-def _fake_estimate(item_id):
+def _fake_estimate(item_id, person):
     """An item worth exactly nothing by itself, so a stack's draws are the rules'."""
     nothing = np.zeros(pg.N_SIMULATIONS)
     return {
         "name": item_id,
         "total_qaly": 0.0,
+        "_risk_person": person,
         "_total_draws": nothing,
         "_latent_total_draws": nothing,
         "_benefit_overlap_qaly": 0.0,
@@ -407,7 +409,9 @@ def test_a_personal_stack_is_charged_a_guessed_rule_once(personal, monkeypatch):
     monkeypatch.setattr(pg, "N_SIMULATIONS", N)
     context, _, _, specs = personal
     context = replace(context, overlap_mode="legacy_rank_retention")
-    estimates = {item_id: _fake_estimate(item_id) for item_id in SEDATIVES}
+    estimates = {
+        item_id: _fake_estimate(item_id, context.person) for item_id in SEDATIVES
+    }
 
     def draws(ids):
         return pg.evaluate_protocol_state(ids, estimates, specs, context)["_draws"]
@@ -416,7 +420,11 @@ def test_a_personal_stack_is_charged_a_guessed_rule_once(personal, monkeypatch):
         i: pg.resolve_stack_spec(specs[i], CATALOG[i]).qol_years for i in SEDATIVES
     }
     charge = expected_stack_interaction_qaly(
-        SEDATIVES, CATALOG, PROFILE, pg.QALY_DISCOUNT_RATE, item_active_years=years
+        SEDATIVES,
+        CATALOG,
+        context.profile,
+        pg.QALY_DISCOUNT_RATE,
+        item_active_years=years,
     )[0]
     assert charge < 0.0
     _assert_an_even_guess(-draws(SEDATIVES), -charge)

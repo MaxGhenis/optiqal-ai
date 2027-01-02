@@ -11,12 +11,13 @@ import numpy as np
 
 from .cardiometabolic import (
     Member,
+    RiskFactorPerson,
     RiskSetting,
     from_estimate_payload,
     risk_draws,
 )
 from .catalog import CATALOG, CatalogEntry
-from .profile import Profile, get_baseline_mortality_multiplier
+from .profile import ProtocolProfile
 from .sleep import SLEEP_COMPONENT_BENEFIT_TAGS
 from .sleep_overlap import SleepOverlapEvaluator
 from .stack_interactions import (
@@ -51,7 +52,7 @@ class ProtocolInteractionEvaluator:
         self,
         estimates_by_id: dict,
         item_active_years: dict[str, float],
-        profile: Profile,
+        person: RiskFactorPerson,
         discount_rate: float,
         overlap_mode: OverlapMode,
     ) -> None:
@@ -72,7 +73,7 @@ class ProtocolInteractionEvaluator:
                 "active_interaction_tags."
             )
         self.mode = overlap_mode
-        self._profile = profile
+        self._profile = person.profile
         self._discount_rate = discount_rate
         self._active_years = MappingProxyType(dict(item_active_years))
         dose_band_ids = frozenset(
@@ -99,7 +100,7 @@ class ProtocolInteractionEvaluator:
         }
         self._counted: dict[tuple[str, ...], Mapping[str, str]] = {}
         self._risk_members, self._risk_setting = self._read_risk_factors(
-            estimates_by_id
+            estimates_by_id, person
         )
         self._risk_qaly: dict[tuple[str, ...], float] = {}
         self.item_qalys = {}
@@ -172,10 +173,24 @@ class ProtocolInteractionEvaluator:
         }
 
     def _read_risk_factors(
-        self, estimates_by_id: Mapping[str, Mapping]
+        self, estimates_by_id: Mapping[str, Mapping], person: RiskFactorPerson
     ) -> tuple[dict[str, Member], RiskSetting | None]:
+        # Serialized overlap summaries contain no private fields. Internal
+        # estimates must all belong to this person, even outside the risk pool.
+        if any(
+            estimate.get("_risk_person") != person
+            for estimate in estimates_by_id.values()
+            if any(key.startswith("_") for key in estimate)
+        ):
+            raise ValueError(
+                "Estimates for different people or settings cannot share a stack."
+            )
         read = {
-            item_id: from_estimate_payload(item_id, estimate["risk_factors"])
+            item_id: from_estimate_payload(
+                item_id,
+                estimate["risk_factors"],
+                person,
+            )
             for item_id, estimate in estimates_by_id.items()
             if estimate.get("risk_factors")
         }
@@ -186,12 +201,11 @@ class ProtocolInteractionEvaluator:
         # same.
         setting = replace(
             next(iter(read.values()))[1],
-            age=self._profile.age,
-            sex=self._profile.sex,
-            mortality_multiplier=get_baseline_mortality_multiplier(self._profile),
             discount_rate=self._discount_rate,
         )
-        if any(own != setting for _, own in read.values()):
+        if not isinstance(person.profile, ProtocolProfile) or any(
+            own != setting for _, own in read.values()
+        ):
             raise ValueError(
                 "these estimates were made for different people or settings, so they "
                 f"make no stack here: {sorted(read)}"

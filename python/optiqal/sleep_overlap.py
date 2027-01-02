@@ -20,7 +20,7 @@ from scipy.special import ndtr
 
 from .defaults import DEFAULT_QALY_DISCOUNT_RATE, validate_qaly_discount_rate
 from .lifecycle import QUALITY_WEIGHT_STD, annual_death_rates, get_quality_weight
-from .profile import Profile, get_baseline_mortality_multiplier
+from .profile import Profile
 
 
 def _integral(weights: np.ndarray, years: float) -> float:
@@ -41,7 +41,7 @@ def _mortality_arrays(
     rates = annual_death_rates(
         profile.age,
         profile.sex,
-        get_baseline_mortality_multiplier(profile),
+        profile,
         baseline_hazard_multiplier,
     )
     ages, qx = rates.ages, rates.total

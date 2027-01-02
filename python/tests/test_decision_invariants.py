@@ -112,7 +112,7 @@ SLEEP_METRICS = SleepMetrics(
 
 
 def _profile(age: int = 40, sex: str = "male") -> Profile:
-    return Profile(age, sex, "normal", "never", False)
+    return Profile(age, sex, "normal", "never", False, False)
 
 
 def _config(
@@ -959,7 +959,7 @@ subset = [
 ]
 result = analyze(
     AnalysisConfig(
-        profile=Profile(40, "male", "normal", "never", False),
+        profile=Profile(40, "male", "normal", "never", False, False),
         n_simulations=32,
         random_state=42,
     ),

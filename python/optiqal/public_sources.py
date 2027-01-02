@@ -100,16 +100,21 @@ def public_sources(request: dict[str, Any]) -> dict[str, Any]:
     return {
         "cost_perspective": pgu.cost_perspective_payload(context.insurance),
         "prices": prices,
+        "resolved": vars(context.profile),
         "profile": {
             **public_profile_answers(context.profile),
             "genetic_profile": None,
+            "systolic_bp": None,
+            "egfr": None,
+            "non_hdl": None,
+            "has_vascular_disease": None,
             "has_hypertension": None,
             "hypertension_probability": prior["probability"],
             "taking_bp_medication": None,
             "alcohol_drinks_per_week": None,
         },
         "listed_items": sorted(pgu.listed_item_ids(context)),
-        "baseline_parts": list(baseline),
+        "baseline_parts": [name for name in baseline if not name.startswith("_")],
         "baseline": {name: baseline[name] for name in CHECKED_BASELINE_PARTS},
     }
 

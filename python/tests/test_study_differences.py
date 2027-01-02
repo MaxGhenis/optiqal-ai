@@ -350,7 +350,7 @@ def _loss_by_hand(age, ratio, years):
     for year in range(100 - age):
         now = age + year
         lost += (alive - treated) * get_quality_weight(now) / 1.03**year
-        chance = person_rate(age, "male", year, ratio=1.0)
+        chance = person_rate(_man(age), year)
         alive *= 1.0 - chance
         treated *= 1.0 - min(chance * (ratio if year < years else 1.0), 0.99)
     return lost
@@ -485,6 +485,7 @@ def personal():
     """The personal path's inputs, all made up."""
     context = replace(pg.resolve_protocol_context(None), profile=_man(40))
     baseline = pg.load_baseline(context)
+    context = pg.apply_profile_inputs(context, baseline)
     specs = dict(pg.build_specs(baseline, context))
     specs.update(pg.build_additional_specs(baseline, context))
     return context, baseline, specs
@@ -553,9 +554,7 @@ def test_a_personal_report_shows_the_study_behind_each_ratio_of_deaths(labs):
     context = replace(pg.resolve_protocol_context(None), profile=_man(40))
     baseline = pg.load_baseline(context)
     labs = {**baseline["labs"], **labs}
-    need = {"vitamin_d_need": pg.vitamin_d_need(labs)}
-    derived = {**baseline["derived"], **need}
-    baseline = {**baseline, "labs": labs, "derived": derived}
+    baseline = {**baseline, "labs": labs}
     specs = dict(pg.build_specs(baseline, context))
     specs.update(pg.build_additional_specs(baseline, context))
     shown = {
@@ -587,10 +586,10 @@ def test_both_omega3_products_take_one_scale(personal):
 
 def test_what_finasteride_is_made_of_at_60(personal):
     """Its text says that the deaths take back about a third of the hair's value."""
-    context, baseline, specs = personal
-    spec = specs[FINASTERIDE]
+    context, baseline, _ = personal
+    at_60 = pg.apply_profile_inputs(pg.update_profile(context, age=60), baseline)
+    spec = pg.build_specs(baseline, at_60)[FINASTERIDE]
     assert "healthy man of 60 they take back about a third" in spec.personalization
-    at_60 = replace(context, profile=_man(60))
     item = {"id": FINASTERIDE, "name": "x"}
     estimate = pg.estimate_item(item, spec, baseline, at_60)
     share = -estimate["mortality_qaly"] / estimate["general_qol_qaly"]
@@ -625,7 +624,7 @@ def test_the_personal_share_goes_with_the_catalogs_own_ratio(personal, monkeypat
     def share(item_id, **changes):
         spec = replace(personal[2][item_id], **changes)
         with pytest.raises(SimulatedError) as raised:
-            pg.simulate_structured_qaly(spec, item_id, profile=_man(40))
+            pg.simulate_structured_qaly(spec, item_id, person=personal[0].person)
         entry = pg.apply_spec_to_catalog_entry(CATALOG[item_id], spec)
         carry_over = raised.value.args[0].mortality.carry_over
         assert entry.carry_over() == carry_over

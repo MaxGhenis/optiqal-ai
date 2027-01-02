@@ -13,13 +13,13 @@ import optiqal.protocol_ground_up as protocol_ground_up
 import optiqal.sleep_stack as sleep_stack
 from optiqal.catalog import CATALOG
 from optiqal.protocol_ground_up import (
+    StackSpec,
     build_additional_specs,
     build_specs,
     estimate_item,
     evaluate_protocol_state,
     load_baseline,
     load_protocol_items,
-    make_spec,
     resolve_protocol_context,
 )
 from optiqal.sleep_stack import (
@@ -67,11 +67,14 @@ def synthetic_inputs():
         + SYNTHETIC_UNGROUPED
     )
     n = protocol_ground_up.N_SIMULATIONS
+    context = protocol_ground_up.resolved_context(None, {})
     estimates = {
-        item_id: _fake_estimate(item_id, index, n) for index, item_id in enumerate(ids)
+        item_id: {**_fake_estimate(item_id, index, n), "_risk_person": context.person}
+        for index, item_id in enumerate(ids)
     }
     specs = {
-        item_id: make_spec(item_id, low_qaly=-1.0, high_qaly=1.0) for item_id in ids
+        item_id: StackSpec(item_id, person=context.person, low_qaly=-1.0, high_qaly=1.0)
+        for item_id in ids
     }
     protocol_items = [
         {
@@ -86,7 +89,7 @@ def synthetic_inputs():
         }
         for item_id in ids
     ]
-    return protocol_items, estimates, specs, resolve_protocol_context(None)
+    return protocol_items, estimates, specs, context
 
 
 def _small_result(synthetic_inputs, **kwargs):
@@ -506,10 +509,11 @@ REAL_UNIVERSE = [
 
 @pytest.fixture(scope="module")
 def real_inputs():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
-    specs.update(build_additional_specs(baseline))
     context = resolve_protocol_context(None)
+    baseline = load_baseline(context)
+    context = protocol_ground_up.apply_profile_inputs(context, baseline)
+    specs = build_specs(baseline, context)
+    specs.update(build_additional_specs(baseline, context))
     loaded = {item["id"]: item for item in load_protocol_items()}
     estimates = {
         item_id: estimate_item(

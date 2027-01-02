@@ -53,7 +53,7 @@ N = 4_000
 
 
 def _man(age: int = 60) -> Profile:
-    return Profile(age, "male", "normal", "never", False)
+    return Profile(age, "male", "normal", "never", False, False)
 
 
 # Nothing is known of him, so he has the life table's own death rates.
@@ -519,9 +519,8 @@ def _personal(profile, others, **labs):
     context = replace(pg.resolve_protocol_context(None), profile=profile)
     baseline = pg.load_baseline(context)
     labs = {**baseline["labs"], **labs}
-    # The need that the omega-3 items go by follows from the labs.
-    derived = {**baseline["derived"], "cardio_need": round(pg.lipid_need(labs), 3)}
-    baseline = {**baseline, "labs": labs, "derived": derived}
+    baseline = {**baseline, "labs": labs}
+    context = pg.apply_profile_inputs(context, baseline)
     specs = dict(pg.build_specs(baseline, context))
     specs.update(pg.build_additional_specs(baseline, context))
     items = {item["id"]: item for item in pg.load_protocol_items(context)}
@@ -659,7 +658,10 @@ def _beside_semaglutide(age, ldl):
 
 
 @pytest.mark.parametrize(
-    "age, ldl, scale", [(40, 116, 0.6528), (40, 99, 0.536), (45, 105, 0.5768)]
+    # With garlic and cocoa in use, LDL before the items is 121.44, 104.45
+    # and 110.45. The first reaches the cap on the LDL part of the need.
+    "age, ldl, scale",
+    [(40, 116, 0.68), (40, 99, 0.5736), (45, 105, 0.6144)],
 )
 def test_rounding_is_no_chance_of_benefit(age, ldl, scale):
     context, specs, estimates = _beside_semaglutide(age, ldl)

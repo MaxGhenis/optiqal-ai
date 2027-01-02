@@ -242,11 +242,11 @@ class SleepStackEvaluator:
         unknown = sorted(set(overrides) - set(estimates_by_id))
         if unknown:
             raise ValueError(f"cost_overrides for unknown items: {unknown}")
-        self.active_years = pgu._state_item_active_years(all_ids, dict(specs))
+        self.active_years = pgu._state_item_active_years(all_ids, specs, context.person)
         self.interactions = ProtocolInteractionEvaluator(
             {item_id: estimates_by_id[item_id] for item_id in all_ids},
             self.active_years,
-            context.profile,
+            context.person,
             pgu.QALY_DISCOUNT_RATE,
             context.overlap_mode,
         )

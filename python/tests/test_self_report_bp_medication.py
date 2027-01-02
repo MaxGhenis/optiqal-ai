@@ -54,7 +54,6 @@ def _profile(**changes) -> Profile:
         bmi_category="normal",
         smoking_status="never",
         has_diabetes=False,
-        has_hypertension=False,
         activity_level="active",
     )
     return replace(base, **changes)
@@ -262,6 +261,14 @@ def test_a_self_reported_answer_models_like_the_same_answer_on_the_profile(
     on_profile, declared, has_hypertension, readings, age, sex
 ):
     """Only the source label differs between the two ways of declaring."""
+    if not has_hypertension and (on_profile if on_profile is not None else declared):
+        with pytest.raises(ValueError, match="medication"):
+            resolve_hypertension_input(
+                _profile(has_hypertension=False, taking_bp_medication=on_profile),
+                readings,
+                routine=_routine(declared),
+            )
+        return
     profile = _profile(
         age=age,
         sex=sex,
@@ -280,14 +287,16 @@ def test_a_self_reported_answer_models_like_the_same_answer_on_the_profile(
     assert via_report == via_profile
 
 
-def test_a_declared_diagnosis_still_comes_first():
+def test_a_declared_diagnosis_agrees_with_treatment():
     for declared in (True, False):
         htn = resolve_hypertension_input(
             _profile(has_hypertension=True),
             _bp(118, 75),
             routine=_routine(declared),
         )
-        assert htn["status"] == "declared_hypertensive"
+        assert htn["status"] == (
+            "treated_hypertensive" if declared else "declared_hypertensive"
+        )
         assert htn["needs_input"] is False
         assert htn["taking_bp_medication"] is declared
         assert htn["taking_bp_medication_source"] == "self_report"
@@ -418,7 +427,7 @@ def test_declared_false_end_to_end(context_with):
 
     profile = applied.profile
     assert profile.taking_bp_medication is False
-    assert profile.has_hypertension is False
+    assert profile.has_hypertension is None
     assert profile.hypertension_probability == untreated["probability"]
     assert profile_payload(profile)["taking_bp_medication"] is False
     line = _bp_line(baseline)

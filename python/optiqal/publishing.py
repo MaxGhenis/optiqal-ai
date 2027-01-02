@@ -55,15 +55,21 @@ if TYPE_CHECKING:
 
 PRIVATE_INPUTS_NOTE = (
     "This output does not use private inputs: the declared routine, alcohol "
-    "intake, blood pressure, workout log, insurance plan and genetic profile. It "
+    "intake, blood pressure, history of heart disease, workout log, insurance plan "
+    "and genetic profile. It "
     "values every item as if those were unknown, whether or not they are on record, "
-    "so an input listed as missing may be missing only here."
+    "so an input listed as missing may be missing only here. "
+    "The starting risk uses the lab results shown on the page."
 )
 
 # What an unanswered question looks like on the profile.
 UNANSWERED: dict[str, bool | float | None] = {
     "genetic_profile": None,
-    "has_hypertension": False,
+    "systolic_bp": None,
+    "egfr": None,
+    "non_hdl": None,
+    "has_vascular_disease": None,
+    "has_hypertension": None,
     "hypertension_probability": None,
     "taking_bp_medication": None,
     "alcohol_drinks_per_week": None,
@@ -97,6 +103,8 @@ PUBLIC_CONTEXT_FIELDS = (
 # The parts of ``load_baseline``'s result that private inputs, or free text in the
 # health database, can change.
 CHECKED_BASELINE_PARTS = (
+    "labs",
+    "latest_lab_date",
     "self_reported_routine",
     "exercise_90d",
     "exercise_doses",
@@ -224,6 +232,14 @@ def _fields(value: Any, where: str = "") -> Iterator[tuple[str, str, Any]]:
             path = f"{where}[{position}]"
             yield path, "", inner
             yield from _fields(inner, path)
+
+
+def check_profile(profile: Profile, sources: Mapping[str, Any]) -> None:
+    for name, expected in sources["resolved"].items():
+        if getattr(profile, name) != expected:
+            raise UnsourcedOutputError(
+                f"profile.{name} differs from its public source, so nothing was written"
+            )
 
 
 def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> None:

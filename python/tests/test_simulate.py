@@ -131,7 +131,6 @@ def test_all_cause_hr_applied_without_pathway_attenuation():
     age-dependent intervention modifier).
     """
     from optiqal.lifecycle import annual_death_rates
-    from optiqal.profile import get_baseline_mortality_multiplier
 
     hr = 0.80
     intervention = Intervention(
@@ -160,9 +159,7 @@ def test_all_cause_hr_applied_without_pathway_attenuation():
             apply_confounding=False,
             random_state=7,
         )
-        base_qx = annual_death_rates(
-            age, "male", get_baseline_mortality_multiplier(profile)
-        ).total
+        base_qx = annual_death_rates(age, "male", profile).total
         expected = _flat_hr_life_years_gained(base_qx, result.posterior_hr_mean)
         assert result.life_years_gained == pytest.approx(expected, rel=0.01), (
             f"age {age}: life_years_gained {result.life_years_gained:.4f} != flat "

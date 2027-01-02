@@ -47,12 +47,14 @@ from .intervention import (
     PairedDraws,
 )
 from .lifecycle import CONDITION_DECREMENTS, annual_death_rates
+from .profile import Profile
 from .simulate import (
     VascularYears,
+    _hypertension_draws,
     active_years_curve,
     stable_random_seed,
+    vascular_lives,
     vascular_qaly_by_year,
-    vascular_years,
 )
 
 MG_DL_PER_MMOL_L = 38.67
@@ -87,22 +89,6 @@ def _normal_bytes(name: str, n: int) -> bytes:
 def _normal_draws(name: str, n: int) -> np.ndarray:
     """Standard normal draws that belong to ``name``."""
     return np.frombuffer(_normal_bytes(name, n), dtype=float)
-
-
-@lru_cache(maxsize=16)
-def _hypertension_bytes(chance: float, n: int) -> bytes:
-    places = np.random.default_rng(
-        stable_random_seed("cardiometabolic", "hypertension")
-    ).permutation(n)
-    return ((places + 0.5) / n < chance).tobytes()
-
-
-def _hypertension_draws(chance: float, n: int) -> np.ndarray:
-    """In which simulations the person has hypertension.
-
-    Their number is ``chance * n``, rounded, so the chance itself adds no error.
-    """
-    return np.frombuffer(_hypertension_bytes(chance, n), dtype=bool)
 
 
 @dataclass(frozen=True)
@@ -421,6 +407,7 @@ def ldl_fall_draws(
 
 def _pressure_effects(
     effects: Sequence[RiskFactorEffect],
+    hypertension: float | None,
 ) -> list[tuple[RiskFactorEffect, float]]:
     """Each estimate that changes pressure once, and the part of its fall that counts.
 
@@ -430,6 +417,10 @@ def _pressure_effects(
     for effect in effects:
         if not effect.changes_pressure:
             continue
+        if hypertension is None:
+            raise ValueError(
+                "A pressure effect needs a hypertension status or probability."
+            )
         if effect.dose_mg is None or effect.full_dose_mg is None:
             once[effect.evidence] = effect, 1.0
         else:
@@ -440,7 +431,7 @@ def _pressure_effects(
 
 
 def sbp_fall_draws(
-    hypertension: float, effects: Sequence[RiskFactorEffect], n: int
+    hypertension: float | None, effects: Sequence[RiskFactorEffect], n: int
 ) -> np.ndarray:
     """How far systolic pressure (mm Hg) falls with all these items together.
 
@@ -448,8 +439,11 @@ def sbp_fall_draws(
     same one for every item.
     """
     fall = np.zeros(n)
+    pressure = _pressure_effects(effects, hypertension)
+    if not pressure:
+        return fall
     has_it = _hypertension_draws(hypertension, n)
-    for effect, share in _pressure_effects(effects):
+    for effect, share in pressure:
         yes = _draw(effect.sbp_with_hypertension, f"{effect.evidence}:sbp+", n)
         no = _draw(effect.sbp_without_hypertension, f"{effect.evidence}:sbp-", n)
         fall = fall + share * np.where(has_it, yes, no)
@@ -457,7 +451,7 @@ def sbp_fall_draws(
 
 
 def central_falls(
-    ldl: float, hypertension: float, effects: Sequence[RiskFactorEffect]
+    ldl: float, hypertension: float | None, effects: Sequence[RiskFactorEffect]
 ) -> tuple[float, float]:
     """The falls in LDL (mg/dL) and pressure (mm Hg) at the centre of every effect.
 
@@ -469,7 +463,7 @@ def central_falls(
             hypertension * effect.sbp_with_hypertension.centre
             + (1.0 - hypertension) * effect.sbp_without_hypertension.centre
         )
-        for effect, share in _pressure_effects(effects)
+        for effect, share in _pressure_effects(effects, hypertension)
     )
 
 
@@ -488,7 +482,7 @@ class RatioDraws(NamedTuple):
 
 def ratio_draws(
     ldl: float,
-    hypertension: float,
+    hypertension: float | None,
     effects: Sequence[RiskFactorEffect],
     n: int,
     slopes: RiskSlopes = SLOPES,
@@ -518,15 +512,25 @@ class RiskFactorPerson:
 
     # mg/dL, without any of these items.
     ldl: float
-    # The chance of hypertension: 0 and 1 when it is known.
-    hypertension: float
+    profile: Profile
     # As in the lab report. None: not measured, so ``ldl`` is the US average.
     ldl_measured: Optional[float] = None
-    # Those of these items that the person takes.
+    # Exercise doses and the levels before treatment both depend on this list.
     items_in_use: tuple[str, ...] = ()
     # Percent. None: not measured.
     hba1c: Optional[float] = None
-    has_diabetes: bool = False
+    glucose: Optional[float] = None
+    triglycerides: Optional[float] = None
+    creatinine: Optional[float] = None
+    vitamin_d: Optional[float] = None
+
+    @property
+    def risk_items(self) -> tuple[str, ...]:
+        return tuple(i for i in self.items_in_use if i in RISK_FACTOR_EFFECTS)
+
+    @property
+    def hypertension(self) -> float | None:
+        return self.profile.expected_hypertension
 
     def __post_init__(self) -> None:
         for level in (self.ldl, self.ldl_measured):
@@ -569,7 +573,7 @@ class RiskFactorPlan:
             "effect": self.effect.payload(),
             "ldl_without_items": person.ldl,
             "ldl_assumed": person.ldl_measured is None,
-            "items_in_use": list(person.items_in_use),
+            "items_in_use": list(person.risk_items),
             "hypertension_probability": person.hypertension,
             "ldl_fall_mg_dl": ldl_fall,
             "sbp_fall_mm_hg": sbp_fall,
@@ -587,11 +591,7 @@ class RiskSetting:
     """Everything besides the items that a stack's value depends on."""
 
     ldl: float
-    hypertension: float
-    age: int
-    sex: str
-    # The person's ratio to a healthy one (None: not known), and the one for bad sleep.
-    mortality_multiplier: Optional[float]
+    profile: Profile
     hazard_multiplier: float
     discount_rate: float
     n_draws: int
@@ -614,10 +614,6 @@ class Member(NamedTuple):
 # for everybody.
 _NAMES_IN_ESTIMATE = {
     "ldl": "ldl_without_items",
-    "hypertension": "hypertension_probability",
-    "age": "age",
-    "sex": "sex",
-    "mortality_multiplier": "mortality_multiplier",
     "hazard_multiplier": "hazard_multiplier",
     "discount_rate": "discount_rate",
     "n_draws": "n_draws",
@@ -627,17 +623,31 @@ _NAMES_IN_ESTIMATE = {
 def estimate_payload(
     plan: RiskFactorPlan, setting: RiskSetting, years: float
 ) -> dict[str, Any]:
-    """What an estimate keeps, in full precision: a stack is valued from it alone."""
+    """Keep the item settings. The caller supplies the private person separately."""
+    if plan.person.profile != setting.profile or plan.person.ldl != setting.ldl:
+        raise ValueError("The item and its risk setting must describe the same person.")
     return {
         **plan.payload(),
+        "age": setting.profile.age,
+        "sex": setting.profile.sex,
         **{name: getattr(setting, field) for field, name in _NAMES_IN_ESTIMATE.items()},
         "active_years": years,
     }
 
 
 def from_estimate_payload(
-    item_id: str, payload: Mapping[str, Any]
+    item_id: str, payload: Mapping[str, Any], person: RiskFactorPerson
 ) -> tuple[Member, RiskSetting]:
+    profile = person.profile
+    if (
+        payload["age"] != profile.age
+        or payload["sex"] != profile.sex
+        or payload["hypertension_probability"] != person.hypertension
+        or payload["ldl_without_items"] != person.ldl
+        or payload["ldl_assumed"] != (person.ldl_measured is None)
+        or tuple(payload["items_in_use"]) != person.risk_items
+    ):
+        raise ValueError("These estimates describe different people.")
     return (
         Member(
             item_id,
@@ -645,7 +655,8 @@ def from_estimate_payload(
             payload["active_years"],
         ),
         RiskSetting(
-            **{field: payload[name] for field, name in _NAMES_IN_ESTIMATE.items()}
+            profile=profile,
+            **{field: payload[name] for field, name in _NAMES_IN_ESTIMATE.items()},
         ),
     )
 
@@ -695,17 +706,21 @@ def _risk_bytes(
     if not members or n_years == 0:
         draws = np.zeros(n)
     else:
-        low_risk = np.array(life.low_risk)
+        low_risk = life.by_draw("low_risk")
         death, attack = np.ones((n, n_years)), np.ones((n, n_years))
         for active, lasts in _active_sets(members, n_years).items():
             ratios = ratio_draws(
-                setting.ldl, setting.hypertension, active, n, setting.slopes
+                setting.ldl,
+                setting.profile.expected_hypertension,
+                active,
+                n,
+                setting.slopes,
             )
             years = np.flatnonzero(lasts)
             death[:, years] += (ratios.death - 1.0)[:, None] * lasts[years]
             attack[:, years] += (
                 np.where(
-                    low_risk[years],
+                    low_risk[..., years],
                     ratios.attack_low_risk[:, None],
                     ratios.attack_higher_risk[:, None],
                 )
@@ -729,18 +744,18 @@ def risk_draws(members: Iterable[Member], setting: RiskSetting) -> np.ndarray:
     all items take the same slopes and quality of life, and an item the same fall. An item
     that adds nothing, because another one covers it, leaves every draw as it is.
     """
-    # Use the item's saved lifestyle and sleep risks. High blood pressure changes
-    # the item's effect here, without adding to the baseline death rate.
     rates = annual_death_rates(
-        setting.age,
-        setting.sex,
-        setting.mortality_multiplier,
+        setting.profile.age,
+        setting.profile.sex,
+        setting.profile,
         setting.hazard_multiplier,
     )
     kept = _risk_bytes(
         _each_item_once(members),
         setting,
-        vascular_years(rates),
+        vascular_lives(
+            rates, setting.profile, setting.hazard_multiplier, setting.n_draws
+        ),
         RISK_FACTOR_SEED,
     )
     return np.frombuffer(kept, dtype=float)
@@ -771,7 +786,7 @@ def diabetes_incidence_multiplier(hba1c: Optional[float]) -> float:
 
 def has_diabetes(person: RiskFactorPerson) -> bool:
     """Declared, or an HbA1c in the diabetes range."""
-    return person.has_diabetes or (
+    return person.profile.has_diabetes or (
         person.hba1c is not None and person.hba1c >= DIABETES_HBA1C
     )
 

@@ -288,7 +288,20 @@ class ProfilePrecomputedIntervention:
     grid: Dict[str, List]
 
     def get_result(self, profile: Profile) -> Optional[ProfilePrecomputedResult]:
-        """Get precomputed result for specific profile."""
+        """The grid has no dimensions for personal levels or treatment."""
+        if type(profile) is not Profile or any(
+            value is not None
+            for value in (
+                profile.egfr,
+                profile.has_vascular_disease,
+                profile.systolic_bp,
+                profile.non_hdl,
+                profile.taking_bp_medication,
+                profile.genetic_profile,
+                profile.alcohol_drinks_per_week,
+            )
+        ):
+            return None
         return self.results.get(profile.key)
 
     def get_result_by_key(self, key: str) -> Optional[ProfilePrecomputedResult]:

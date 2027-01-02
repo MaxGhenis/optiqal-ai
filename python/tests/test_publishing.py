@@ -31,7 +31,7 @@ from optiqal.catalog import (
 )
 from optiqal.genetics import GeneticProfile
 from optiqal.profile import Profile
-from optiqal.public_sources import read_public_sources
+from optiqal.public_sources import public_sources, read_public_sources
 from optiqal.self_report import (
     NOT_READ,
     SELF_REPORT_ENV,
@@ -76,6 +76,14 @@ ANSWERS = {
     "probability_0": _answers({"hypertension_probability": 0.0}),
     "probability_guess": _answers({"hypertension_probability": 0.3}),
     "hypertension_in_the_file": _answers(hypertension_probability=1),
+    "vascular": _answers(
+        {
+            "systolic_bp": 155.0,
+            "non_hdl": 130.0,
+            "egfr": 42.0,
+            "has_vascular_disease": True,
+        }
+    ),
     "genes": _answers({"genetic_profile": MADE_UP_GENES}),
     "everything": _answers(
         {
@@ -107,8 +115,8 @@ def _context(answers, **changes):
 def other_logs(tmp_path_factory):
     """The synthetic health.db with different private logs in it.
 
-    High blood pressure and daily drinks are added and most workouts removed;
-    the rest of the file is the same.
+    High blood pressure, daily drinks and lab results that aren't on the page are added,
+    and most workouts removed. The rest of the file is the same.
     """
     path = tmp_path_factory.mktemp("logs") / "other-logs.db"
     shutil.copy(pgu.resolve_protocol_context(None).health_db, path)
@@ -130,6 +138,13 @@ def other_logs(tmp_path_factory):
             )
         conn.execute("INSERT INTO nutrition VALUES (?, 2)", (day,))
     conn.execute("DELETE FROM workouts WHERE rowid % 5 != 0")
+    (day,) = conn.execute("SELECT date(MAX(date), '+2 days') FROM bloodwork").fetchone()
+    for marker, value in (("Total Cholesterol", 310), ("ApoB", 190), ("Cystatin C", 3)):
+        conn.execute("DELETE FROM bloodwork WHERE marker = ?", (marker,))
+        conn.execute(
+            "INSERT INTO bloodwork (date, marker, value) VALUES (?, ?, ?)",
+            (day, marker, value),
+        )
     conn.commit()
     conn.close()
     return path
@@ -156,7 +171,9 @@ def _watched(context):
     answers = [context.self_reported_routine]
     if context.insurance is not UNINSURED:  # the default says nothing
         answers.append(context.insurance)
-    profiles = [context.profile, *(context.profile_resolution or ())]
+    profiles = [context.profile]
+    if context.profile_resolution:
+        profiles.append(context.profile_resolution.declared)
 
     def look(self, name):
         # A copy or a pickle takes the whole state at once.
@@ -175,7 +192,9 @@ def _watched(context):
         return opened
 
     with pytest.MonkeyPatch.context() as patch:
-        for kind in (Profile, SelfReportedRoutine, InsuranceContext):
+        for kind in {
+            type(value) for value in [*profiles, *answers] if value is not None
+        }:
             patch.setattr(kind, "__getattribute__", look)
         for module, name in LOG_READERS:
             patch.setattr(module, name, watched_reader(name, getattr(module, name)))
@@ -245,6 +264,7 @@ def test_the_answers_and_logs_do_reach_a_private_run(other_logs):
     assert logs["profile_inputs"]["hypertension"]["status"] == "measured_hypertensive"
     assert logs["profile_inputs"]["alcohol"]["drinks_per_week"] == 14.0
     assert logs["exercise_90d"] != plain["exercise_90d"]
+    assert logs["_total_cholesterol"] == 310 != plain["_total_cholesterol"]
 
 
 def test_a_look_at_a_private_answer_is_seen():
@@ -253,6 +273,7 @@ def test_a_look_at_a_private_answer_is_seen():
         _context(ANSWERS["everything"], insurance=DC_MEDICAID_MANAGED_CARE)
     )
     profile, routine = context.profile, context.self_reported_routine
+    peer = replace(profile)
 
     def swallowed():
         with contextlib.suppress(Exception):
@@ -264,13 +285,13 @@ def test_a_look_at_a_private_answer_is_seen():
         lambda: vars(profile),
         lambda: copy.copy(profile),
         lambda: copy.deepcopy(context),
-        lambda: profile == pgu.resolve_protocol_context(None).profile,
+        lambda: profile == peer,
         lambda: profile.expected_hypertension,
         lambda: replace(profile, age=50),
         lambda: routine.taking_bp_medication,
         lambda: f"{routine}",
         lambda: routine == SelfReportedRoutine(),
-        lambda: context.profile_resolution[0].has_hypertension,
+        lambda: context.profile_resolution.declared.has_hypertension,
         swallowed,
         lambda: context.insurance.cost_share,
         lambda: context.insurance == UNINSURED,
@@ -281,7 +302,7 @@ def test_a_look_at_a_private_answer_is_seen():
             assert looks
             looks.clear()
         cleared = pub.without_private_inputs(context)
-        assert cleared.profile.has_hypertension is False
+        assert cleared.profile.has_hypertension is None
         assert looks == []
 
 
@@ -544,6 +565,10 @@ def test_the_check_covers_every_question(nothing_and_its_check):
 # Fields that answer a private question, count a private log or repeat its words, or
 # hold someone's own prices.
 NEVER_LISTED = {
+    "has_vascular_disease",
+    "egfr",
+    "non_hdl",
+    "systolic_bp",
     "alcohol_drinks_per_week",
     "answers",
     "cost_overrides",
@@ -611,17 +636,62 @@ def test_a_run_says_which_fields_it_left_out(nothing, tmp_path, monkeypatch):
     )
 
 
-def test_a_genetic_profile_that_is_not_cleared_writes_nothing(tmp_path, monkeypatch):
-    """The file has no place for it, but the results would rest on it."""
-    genes = GeneticProfile(phenotypes={"CYP2D6": "ultrarapid_metabolizer"})
-    monkeypatch.setitem(pub.UNANSWERED, "genetic_profile", genes)
+@pytest.mark.parametrize(
+    "name, answer",
+    [
+        ("genetic_profile", MADE_UP_GENES),
+        ("has_vascular_disease", True),
+        ("non_hdl", 160),
+        ("systolic_bp", 150),
+        ("egfr", 30),
+    ],
+)
+def test_a_stricter_check_before_writing(name, answer, tmp_path, monkeypatch):
+    monkeypatch.setitem(pub.UNANSWERED, name, answer)
     monkeypatch.setattr(pgu, "N_SIMULATIONS", 64)
     files = [tmp_path / "out.json", tmp_path / "out.md"]
     context = replace(_context(_answers()), output_json=files[0], output_md=files[1])
-    with pytest.raises(pub.UnsourcedOutputError, match="genetic") as refused:
+    with pytest.raises(pub.UnsourcedOutputError, match=name) as refused:
         pgu.main(context)
     assert "ultrarapid" not in str(refused.value)
     assert not any(path.exists() for path in files)
+
+
+def test_a_stricter_check(other_logs, tmp_path):
+    protocol = tmp_path / "protocol.json"
+    protocol.write_text(
+        json.dumps(
+            {
+                "supplements": [
+                    {"id": i, "status": "considering"} for i in pgu.RISK_FACTOR_EFFECTS
+                ]
+            }
+        )
+    )
+    plain = pub.without_private_inputs(_context(_answers(), protocol_json=protocol))
+    sources = public_sources(
+        {
+            "profile": pub.public_profile_answers(plain.profile),
+            "protocol_json": str(plain.protocol_json),
+            "health_db": str(plain.health_db),
+        }
+    )
+    context = replace(plain, health_db=other_logs)
+    baseline = pgu.load_baseline(context)
+    assert baseline["latest_lab_date"] == sources["baseline"]["latest_lab_date"]
+    profile = pgu.apply_profile_inputs(context, baseline).profile
+    assert (profile.non_hdl, profile.egfr) == (110, 90)
+    pub.check_profile(profile, sources)
+    for name, value in (
+        ("has_vascular_disease", True),
+        ("non_hdl", 160),
+        ("systolic_bp", 150),
+        ("egfr", 30),
+    ):
+        changed = replace(profile, **{name: value})
+        assert pgu.profile_payload(changed) == pgu.profile_payload(profile)
+        with pytest.raises(pub.UnsourcedOutputError, match=name):
+            pub.check_profile(changed, sources)
 
 
 def _changed_run(kind, tmp_path):
@@ -835,7 +905,7 @@ def test_a_published_run_says_what_it_leaves_out(nothing):
     payload, markdown = json.loads(nothing[0]), nothing[1].decode()
     # Every missing input has its line, and none says that nothing was declared.
     missing = payload["summary"]["needs_input"]
-    assert len(missing) == markdown.count("**needs input**") == 5
+    assert len(missing) == markdown.count("**needs input**") == 6
     assert "routine is declared" not in markdown and "Declare your" not in markdown
     # Strength is worth more than the range set before it had a mortality effect.
     assert payload["summary"]["items_outside_range"] >= 1
@@ -848,6 +918,7 @@ def test_a_published_run_says_what_it_leaves_out(nothing):
         "strength_routine",
         "interval_routine",
         "workout_log",
+        "heart_disease_history",
     } <= set(payload["summary"]["needs_input"])
     assert markdown.count(NOT_READ) >= 2
     # What it values is the unknown status, not "no hypertension".
@@ -868,7 +939,12 @@ def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
     payload, markdown = json.loads(written[0]), written[1].decode()
     assert payload["summary"]["private_inputs_note"] is None
     # This person answered nothing about exercise.
-    assert payload["summary"]["needs_input"] == ["strength_routine", "interval_routine"]
+    # Nor whether they ever had heart disease or a stroke.
+    assert payload["summary"]["needs_input"] == [
+        "strength_routine",
+        "interval_routine",
+        "heart_disease_history",
+    ]
     assert payload["profile"]["has_hypertension"] is True
     assert payload["profile"]["taking_bp_medication"] is False
     assert payload["profile"]["alcohol_drinks_per_week"] == 14.0

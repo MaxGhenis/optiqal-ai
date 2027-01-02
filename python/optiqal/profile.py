@@ -4,11 +4,42 @@ Profile Module
 Defines demographic profiles for precomputation with relative mortality adjustments.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterator, Literal, Optional
 
-from .population import LIFESTYLE_GROUPS, share_that_stopped
+from .risk_measurements import EGFR, SYSTOLIC
 from .self_report import optional_bool, optional_number
+
+
+def pressure_answer(
+    status: bool | None, probability: float | None, medication: bool | None
+) -> tuple[bool | None, float | None]:
+    """A pressure drug counts as hypertension even with normal readings."""
+    optional_bool(status, "has_hypertension")
+    optional_bool(medication, "taking_bp_medication")
+    probability = optional_number(probability, "hypertension_probability", 1.0)
+    if medication:
+        if status is False or probability not in (None, 1.0):
+            raise ValueError(
+                "Taking blood pressure medication means hypertension must be yes."
+            )
+        status = True
+    if status is not None:
+        if probability is not None and probability != float(status):
+            raise ValueError("The hypertension status and probability must agree.")
+        return status, None
+    if probability in (0.0, 1.0):
+        return bool(probability), None
+    return None, probability
+
+
+@dataclass(frozen=True)
+class PressureByStatus:
+    """Two starting pressures when a measured value has two explanations."""
+
+    normal: float
+    high: float
+    treated_if_high: bool
 
 
 @dataclass(frozen=True)
@@ -22,13 +53,12 @@ class Profile:
 
     age: int
     sex: Literal["male", "female"]
-    # Weight, smoking and activity. All three are ``None`` for a person of whom they
-    # aren't known: his death rate is the life table's. "not_current" is a person who
-    # doesn't smoke and may have stopped.
+    # A missing answer is filled from the people who share the other answers.
+    # "not_current" includes people who stopped.
     bmi_category: Optional[Literal["normal", "overweight", "obese", "severely_obese"]]
     smoking_status: Optional[Literal["never", "former", "current", "not_current"]]
-    has_diabetes: bool
-    has_hypertension: bool = False
+    has_diabetes: Optional[bool]
+    has_hypertension: Optional[bool] = None
     activity_level: Optional[Literal["sedentary", "light", "moderate", "active"]] = (
         "light"
     )
@@ -39,53 +69,89 @@ class Profile:
     # preserving the ability to ship public builds that omit the genetics
     # module entirely. Use ``from optiqal.genetics import GeneticProfile``
     # at call sites.
-    genetic_profile: Optional[Any] = None
-    # Probability of hypertension when the status is not known. ``None`` means
-    # ``has_hypertension`` is the status, except that the ground-up path reads a
-    # bare False there as "no diagnosis declared"; 0 here states "does not have
-    # it". Between 0 and 1 the status is unknown. The ground-up path then averages
-    # an item's effects over the two statuses, the hazard on the log scale. The
-    # catalog stops where it needs ``known_hypertension``. A private run takes
-    # ``has_hypertension=True`` for a declared diagnosis whatever is here
-    # (``resolve_hypertension_input``). The web profile never sets this.
+    genetic_profile: Optional[Any] = field(default=None, hash=False)
+    # Only an uncertain answer needs a probability.
     hypertension_probability: Optional[float] = None
     # Usual alcohol intake in US standard drinks per week. ``None`` is unknown
     # ("needs input"), never zero drinking.
     alcohol_drinks_per_week: Optional[float] = None
     # Whether the person takes prescribed blood-pressure medication. ``None``
-    # is unknown. On the ground-up path ``True`` means hypertensive (treated)
-    # whatever the readings say, and ``False`` conditions the prevalence prior
-    # on being untreated.
+    # is unknown. Taking it settles the status even with normal readings.
     taking_bp_medication: Optional[bool] = None
 
+    has_vascular_disease: Optional[bool] = None
+    # Levels without the items, in mm Hg, mg/dL and mL/min/1.73 m².
+    systolic_bp: Optional[float | PressureByStatus] = None
+    non_hdl: Optional[float] = None
+    egfr: Optional[float] = None
+
     def __post_init__(self) -> None:
-        # The same checks as for a self-report. Numbers are kept as floats, and an
-        # error doesn't repeat the answer.
-        if type(self.has_hypertension) is not bool:
-            raise ValueError("has_hypertension must be true or false")
-        lifestyle = (self.bmi_category, self.smoking_status, self.activity_level)
-        if None in lifestyle and any(lifestyle):
-            raise ValueError("weight, smoking and activity: give all three or none")
-        p, drinks = self.hypertension_probability, self.alcohol_drinks_per_week
-        for name, value in {
-            "hypertension_probability": optional_number(
-                p, "hypertension_probability", 1.0
-            ),
-            "alcohol_drinks_per_week": optional_number(
-                drinks, "alcohol_drinks_per_week"
-            ),
-            "taking_bp_medication": optional_bool(
-                self.taking_bp_medication, "taking_bp_medication"
-            ),
-        }.items():
+        for name in ("has_diabetes", "has_vascular_disease"):
+            optional_bool(getattr(self, name), name)
+        status, probability = pressure_answer(
+            self.has_hypertension,
+            self.hypertension_probability,
+            self.taking_bp_medication,
+        )
+        object.__setattr__(self, "has_hypertension", status)
+        object.__setattr__(self, "hypertension_probability", probability)
+        object.__setattr__(
+            self,
+            "alcohol_drinks_per_week",
+            optional_number(self.alcohol_drinks_per_week, "alcohol_drinks_per_week"),
+        )
+
+        # A caller can also settle the status by replacing the answer directly.
+        pressure = self.systolic_bp
+        if (
+            isinstance(pressure, PressureByStatus)
+            and self.taking_bp_medication is not None
+            and self.taking_bp_medication != pressure.treated_if_high
+        ):
+            raise ValueError("The two pressures contradict the medication answer.")
+        if (
+            isinstance(pressure, PressureByStatus)
+            and self.hypertension_probability is None
+        ):
+            if self.has_hypertension is None:
+                raise ValueError("Two pressures need a probability")
+            high = self.has_hypertension
+            object.__setattr__(
+                self, "systolic_bp", pressure.high if high else pressure.normal
+            )
+            object.__setattr__(
+                self, "taking_bp_medication", high and pressure.treated_if_high
+            )
+
+        # Limits on declarations do not bound what an item can have taken off.
+        restored = isinstance(self, ProtocolProfile)
+        for name, low, high in (
+            ("systolic_bp", SYSTOLIC[0], float("inf") if restored else 235),
+            ("non_hdl", 0, float("inf") if restored else 600),
+            ("egfr", *EGFR),
+        ):
+            value = getattr(self, name)
+            if isinstance(value, PressureByStatus) and name == "systolic_bp":
+                # Each level gets this check when its branch is selected.
+                continue
+            value = optional_number(value, name, high)
+            if value is not None and value < low:
+                raise ValueError(f"{name} must be at least {low}")
             object.__setattr__(self, name, value)
 
+    def with_hypertension(self, high: bool):
+        """Use the same starting level for a known answer and a sampled one."""
+        return replace(self, has_hypertension=high, hypertension_probability=None)
+
     @property
-    def expected_hypertension(self) -> float:
-        """P(hypertension): the declared status, or the prior when unknown."""
+    def expected_hypertension(self) -> Optional[float]:
+        """P(hypertension): the declared status, or the prior when unknown.
+
+        ``None`` if there is neither. That isn't a no.
+        """
         if self.hypertension_probability is not None:
             return self.hypertension_probability
-        return 1.0 if self.has_hypertension else 0.0
+        return None if self.has_hypertension is None else float(self.has_hypertension)
 
     @property
     def known_hypertension(self) -> bool:
@@ -104,6 +170,15 @@ class Profile:
         return p == 1.0
 
     @property
+    def has_hypertension_for_sure(self) -> bool:
+        """For an effect that is larger with hypertension.
+
+        A person of whom the status isn't known at all keeps the effect as it is: that
+        of the average person. A probability still stops the run.
+        """
+        return self.expected_hypertension is not None and self.known_hypertension
+
+    @property
     def bmi_midpoint(self) -> Optional[float]:
         """Representative BMI value for category. None if the weight isn't known."""
         return {
@@ -118,28 +193,46 @@ class Profile:
     def _hypertension_label(self) -> str:
         """An unknown status is labelled by its probability, so no other result matches."""
         p = self.expected_hypertension
-        return {0.0: "normotensive", 1.0: "hypertensive"}.get(p, f"hypertension-{p}")
+        settled = {
+            0.0: "normotensive",
+            1.0: "hypertensive",
+            None: "hypertension-unknown",
+        }
+        return settled.get(p, f"hypertension-{p}")
+
+    @property
+    def _diabetes_label(self) -> str:
+        return {True: "diabetic", False: "nondiabetic", None: "diabetes-unknown"}[
+            self.has_diabetes
+        ]
 
     @property
     def key(self) -> str:
         """Unique key for lookup table (v3: includes activity level)."""
-        diabetes_str = "diabetic" if self.has_diabetes else "nondiabetic"
-        return f"{self.age}_{self.sex}_{self.bmi_category}_{self.smoking_status}_{diabetes_str}_{self._hypertension_label}_{self.activity_level}"
+        return f"{self.age}_{self.sex}_{self.bmi_category}_{self.smoking_status}_{self._diabetes_label}_{self._hypertension_label}_{self.activity_level}"
 
     @property
     def key_v2(self) -> str:
         """Key format with hypertension but without activity level."""
-        diabetes_str = "diabetic" if self.has_diabetes else "nondiabetic"
-        return f"{self.age}_{self.sex}_{self.bmi_category}_{self.smoking_status}_{diabetes_str}_{self._hypertension_label}"
+        return f"{self.age}_{self.sex}_{self.bmi_category}_{self.smoking_status}_{self._diabetes_label}_{self._hypertension_label}"
 
     @property
     def key_v1(self) -> str:
         """Legacy key format without hypertension (for backward compatibility)."""
-        diabetes_str = "diabetic" if self.has_diabetes else "nondiabetic"
-        return f"{self.age}_{self.sex}_{self.bmi_category}_{self.smoking_status}_{diabetes_str}"
+        return f"{self.age}_{self.sex}_{self.bmi_category}_{self.smoking_status}_{self._diabetes_label}"
 
     def __str__(self) -> str:
         return self.key
+
+
+@dataclass(frozen=True)
+class KnownLipidTreatment(Profile):
+    """The person's own items account for cholesterol treatment."""
+
+
+@dataclass(frozen=True)
+class ProtocolProfile(KnownLipidTreatment):
+    """A protocol run has already bounded measurements and restored treatment."""
 
 
 # =============================================================================
@@ -179,36 +272,17 @@ ACTIVITY_MORTALITY_RR = {
 }
 
 
-def lifestyle_ratios() -> tuple[float, ...]:
-    """The ratio of each of ``population.LIFESTYLE_GROUPS``, in their order."""
-    return tuple(
-        BMI_MORTALITY_RR[weight]
-        * SMOKING_MORTALITY_RR[smoking]
-        * ACTIVITY_MORTALITY_RR[activity]
-        for weight, smoking, activity in LIFESTYLE_GROUPS
-    )
-
-
 def get_baseline_mortality_multiplier(profile: Profile) -> Optional[float]:
-    """The person's death rate over that of a healthy one of the same age and sex.
-
-    The product of the ratios for weight, smoking and activity. It is a ratio to a
-    person of normal weight who never smoked and is moderately active, and not to the
-    life table: ``lifecycle.annual_death_rates`` divides it by the population's average.
-    ``None`` if nothing is known of the person.
-
-    A person who doesn't smoke and may have stopped has the average of both ratios, in
-    the proportion of his age and sex.
-
-    Diabetes and high blood pressure aren't in it, on any path.
-    """
-    if profile.smoking_status is None:
+    """The lifestyle component alone, for display and precomputed item metadata."""
+    if None in (profile.smoking_status, profile.activity_level, profile.bmi_category):
         return None
     if profile.smoking_status == "not_current":
-        stopped = share_that_stopped(profile.age, profile.sex)
-        smoking = (1.0 - stopped) * SMOKING_MORTALITY_RR["never"] + stopped * (
-            SMOKING_MORTALITY_RR["former"]
-        )
+        from .population import share_that_stopped
+
+        stopped = share_that_stopped(profile)
+        smoking = (1 - stopped) * SMOKING_MORTALITY_RR[
+            "never"
+        ] + stopped * SMOKING_MORTALITY_RR["former"]
     else:
         smoking = SMOKING_MORTALITY_RR[profile.smoking_status]
     return (
@@ -216,20 +290,6 @@ def get_baseline_mortality_multiplier(profile: Profile) -> Optional[float]:
         * smoking
         * ACTIVITY_MORTALITY_RR[profile.activity_level]
     )
-
-
-# Settled hypertension statuses (``resolve_hypertension_input``): nothing is
-# missing. The two others, "unknown" and "declared_probability", still need input.
-BP_STATUSES_HYPERTENSIVE = (
-    "declared_hypertensive",
-    "treated_hypertensive",
-    "measured_hypertensive",
-)
-BP_STATUSES_KNOWN = (
-    *BP_STATUSES_HYPERTENSIVE,
-    "declared_normotensive",
-    "measured_normotensive",
-)
 
 
 # =============================================================================
@@ -288,7 +348,7 @@ def get_intervention_modifier(profile: Profile, intervention_category: str) -> f
             modifier *= 0.90  # ~10% smaller mortality effect
 
         # Hypertensive individuals see larger BP reduction from exercise
-        if profile.known_hypertension:
+        if profile.has_hypertension_for_sure:
             modifier *= 1.10
 
     elif intervention_category == "diet":
@@ -301,7 +361,7 @@ def get_intervention_modifier(profile: Profile, intervention_category: str) -> f
             modifier *= 1.15
 
         # Hypertensives benefit more from DASH/Mediterranean patterns
-        if profile.known_hypertension:
+        if profile.has_hypertension_for_sure:
             modifier *= 1.10
 
     elif intervention_category == "smoking":
@@ -368,7 +428,7 @@ def get_intervention_modifier_breakdown(
             components["age_over_70"] = 0.90
             modifier *= 0.90
 
-        if profile.known_hypertension:
+        if profile.has_hypertension_for_sure:
             components["hypertension"] = 1.10
             modifier *= 1.10
 
@@ -381,7 +441,7 @@ def get_intervention_modifier_breakdown(
             components["diabetes"] = 1.15
             modifier *= 1.15
 
-        if profile.known_hypertension:
+        if profile.has_hypertension_for_sure:
             components["hypertension"] = 1.10
             modifier *= 1.10
 

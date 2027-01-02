@@ -15,12 +15,14 @@ from collections.abc import Collection, Iterable, Mapping
 from copy import copy
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import date, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 
 from . import exercise as ex
+from . import risk_measurements as limits
 from .bundles import BUNDLES, Bundle, purchase_cost, shared_product_costs
 from .cardiometabolic import (
     DIABETES_HARM_ID,
@@ -69,10 +71,10 @@ from .intervention import (
 )
 from .priors import load_priors
 from .profile import (
-    BP_STATUSES_HYPERTENSIVE,
-    BP_STATUSES_KNOWN,
+    PressureByStatus,
     Profile,
-    get_baseline_mortality_multiplier,
+    ProtocolProfile,
+    pressure_answer,
 )
 from .protocol_overlap import OverlapMode, ProtocolInteractionEvaluator
 from .provisional_params import (
@@ -84,6 +86,7 @@ from .provisional_params import (
 from .publishing import (
     OTHER_PRODUCT,
     PRIVATE_INPUTS_NOTE,
+    check_profile,
     check_published,
     only_listed_fields,
     published_fields,
@@ -109,6 +112,7 @@ from .self_report import (
 )
 from .simulate import (
     QalyDraws,
+    _hypertension_draws,
     chance_of_gain,
     chance_of_loss,
     simulate_qaly_profile_vectorized,
@@ -259,6 +263,13 @@ SEMAGLUTIDE_NOT_WEIGHT_INDICATED_PRIOR_KEY = "semaglutide:not_weight_indicated"
 
 
 @dataclass(frozen=True)
+class ProfileResolution:
+    declared: Profile
+    person: RiskFactorPerson
+    pressure_status: str
+
+
+@dataclass(frozen=True)
 class ProtocolContext:
     """Container for personalized protocol inputs and filesystem locations."""
 
@@ -297,11 +308,15 @@ class ProtocolContext:
     # self-report, then health.db's log. None = nothing declared, so every habit is
     # unknown.
     self_reported_routine: SelfReportedRoutine | None = None
-    # ``(declared, resolved)`` profiles, kept by ``apply_profile_inputs`` when it
-    # writes the resolved blood-pressure and alcohol inputs into ``profile``.
-    # Those are not declarations, so change an answer with ``update_profile``.
-    # None = ``profile`` is still as declared.
-    profile_resolution: tuple[Profile, Profile] | None = None
+    # Only update_profile goes back to the declarations to change an answer.
+    profile_resolution: ProfileResolution | None = None
+
+    @property
+    def person(self) -> RiskFactorPerson:
+        if self.profile_resolution is None:
+            raise ValueError("Resolve the context before combining estimates.")
+        declared_profile(self)
+        return self.profile_resolution.person
 
 
 BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
@@ -429,7 +444,6 @@ DEFAULT_PROTOCOL_CONTEXT = ProtocolContext(
         bmi_category="normal",
         smoking_status="never",
         has_diabetes=False,
-        has_hypertension=False,
         activity_level="active",
     ),
     home_sleep_study=pooled_home_sleep_study(),
@@ -479,10 +493,20 @@ class StackSpec:
     # Harms of the item on this path, beside the catalog's. They count as given,
     # without the guard for unsourced harms.
     harm_effects: tuple[HarmEffect, ...] = ()
+    person: RiskFactorPerson = field(kw_only=True, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.qol_penalty_annual >= 0.0:
+            raise ValueError(
+                f"qol_penalty_annual is a loss, so it must be >= 0: {self.qol_penalty_annual}"
+            )
+        if self.risk_factors is not None and self.risk_factors.person != self.person:
+            raise ValueError("The item and its risk factors need the same person.")
 
 
 @dataclass(frozen=True)
 class ResolvedStackSpec:
+    person: RiskFactorPerson = field(repr=False)
     item_id: str
     observed_hr: float
     log_sd: float
@@ -575,68 +599,6 @@ def resolve_protocol_context(
     )
 
 
-def make_spec(
-    item_id: str,
-    observed_hr: float | None = None,
-    log_sd: float | None = None,
-    conf_alpha: float | None = None,
-    conf_beta: float | None = None,
-    qol_annual: float | None = None,
-    qol_years: float | None = None,
-    low_qaly: float = math.nan,
-    high_qaly: float = math.nan,
-    personalization: str | None = None,
-    rationale: str | None = None,
-    sources: tuple[str, ...] | None = None,
-    general_qol_utility_weight_ids: tuple[str, ...] | None = None,
-    general_qol_lineage_note: str | None = None,
-    sleep_component_relief: dict[str, float] | None = None,
-    airway_target_weights: dict[str, float] | None = None,
-    apply_profile_effect_rules: bool = True,
-    model_details: dict[str, Any] | None = None,
-    qol_penalty_annual: float = 0.0,
-    has_direct_mortality_effect: bool | None = None,
-    risk_factors: RiskFactorPlan | None = None,
-    harm_effects: tuple[HarmEffect, ...] = (),
-) -> StackSpec:
-    if not qol_penalty_annual >= 0.0:
-        raise ValueError(
-            f"qol_penalty_annual is a loss, so it must be >= 0: {qol_penalty_annual}"
-        )
-    return StackSpec(
-        item_id=item_id,
-        observed_hr=observed_hr,
-        log_sd=log_sd,
-        conf_alpha=conf_alpha,
-        conf_beta=conf_beta,
-        qol_annual=qol_annual,
-        qol_years=qol_years,
-        low_qaly=low_qaly,
-        high_qaly=high_qaly,
-        personalization=personalization,
-        rationale=rationale,
-        sources=None if sources is None else tuple(sources),
-        general_qol_utility_weight_ids=(
-            None
-            if general_qol_utility_weight_ids is None
-            else tuple(general_qol_utility_weight_ids)
-        ),
-        general_qol_lineage_note=general_qol_lineage_note,
-        sleep_component_relief=None
-        if sleep_component_relief is None
-        else dict(sleep_component_relief),
-        airway_target_weights=None
-        if airway_target_weights is None
-        else dict(airway_target_weights),
-        apply_profile_effect_rules=apply_profile_effect_rules,
-        model_details=None if model_details is None else dict(model_details),
-        qol_penalty_annual=float(qol_penalty_annual),
-        has_direct_mortality_effect=has_direct_mortality_effect,
-        risk_factors=risk_factors,
-        harm_effects=tuple(harm_effects),
-    )
-
-
 def _resolve_required_float(
     *,
     item_id: str,
@@ -683,6 +645,7 @@ def resolve_stack_spec(
         )
 
     return ResolvedStackSpec(
+        person=spec.person,
         item_id=spec.item_id,
         observed_hr=_resolve_required_float(
             item_id=spec.item_id,
@@ -865,17 +828,23 @@ REFERENCE_LABS: dict[str, float] = {
 REPLETE_VITAMIN_D = 30.0
 
 
-def lab_or_reference(labs: Mapping[str, Any], name: str) -> float:
-    """The measured lab, or ``REFERENCE_LABS`` when it is missing."""
-    value = labs.get(name)
+def lab_or_reference(value: float | None, name: str) -> float:
     return REFERENCE_LABS[name] if value is None else float(value)
 
 
-def lipid_need(labs: Mapping[str, Any]) -> float:
-    """How far LDL and triglycerides are above the levels with nothing to correct, 0 to 1."""
-    ldl = clamp((lab_or_reference(labs, "LDL") - 50.0) / 70.0, 0.0, 1.0)
-    fats = clamp((lab_or_reference(labs, "Triglycerides") - 100.0) / 150.0, 0.0, 1.0)
-    return clamp(0.6 * ldl + 0.4 * fats, 0.0, 1.0)
+def lipid_need(person: RiskFactorPerson) -> float:
+    """Only LDL has a modeled treatment effect. Triglycerides stay as measured."""
+    ldl = clamp((person.ldl - 50.0) / 70.0, 0.0, 1.0)
+    tg = lab_or_reference(person.triglycerides, "Triglycerides")
+    fats = clamp((tg - 100.0) / 150.0, 0.0, 1.0)
+    return round(0.6 * ldl + 0.4 * fats, 3)
+
+
+def kidney_caution(person: RiskFactorPerson) -> float:
+    egfr = lab_or_reference(person.profile.egfr, "eGFR")
+    creatinine = lab_or_reference(person.creatinine, "Creatinine")
+    caution = max((80.0 - egfr) / 30.0, (creatinine - 1.1) / 0.4)
+    return round(clamp(caution, 0.0, 1.0), 3)
 
 
 def render_lab_line(baseline: Mapping[str, Any]) -> str:
@@ -906,18 +875,19 @@ def missing_lipid_labs(labs: Mapping[str, Any]) -> list[str]:
     return [name for name in ("LDL", "Triglycerides") if labs.get(name) is None]
 
 
-def lipid_need_text(labs: Mapping[str, Any]) -> str:
-    if missing_lipid_labs(labs):
+def lipid_need_text(person: RiskFactorPerson) -> str:
+    if person.ldl_measured is None or person.triglycerides is None:
         return "a lipid need that takes a typical US level for a lab not on record"
+    if person.ldl != person.ldl_measured:
+        return "your lipid need from LDL before treatment and measured triglycerides"
     return "your lipid need"
 
 
-def vitamin_d_need(labs: Mapping[str, Any]) -> float | None:
+def vitamin_d_need(level: float | None) -> float | None:
     """How far a measured level is below replete, from 0 to 1. None without a level.
 
     A level that nobody measured isn't a level without a need.
     """
-    level = labs.get("Vitamin D")
     if level is None:
         return None
     return clamp((REPLETE_VITAMIN_D - float(level)) / 20.0, 0.0, 1.0)
@@ -934,8 +904,7 @@ def vitamin_d_deaths(need: float | None) -> dict[str, float]:
     return scaled_deaths("vitamin_d_2000", 0.05 + 0.95 * need)
 
 
-def vitamin_d_personalization(labs: Mapping[str, Any]) -> str:
-    level = labs.get("Vitamin D")
+def vitamin_d_personalization(level: float | None) -> str:
     if level is None:
         return (
             "No 25(OH)D level is on record. So the item keeps the ratio of deaths of 15 "
@@ -954,15 +923,6 @@ def vitamin_d_personalization(labs: Mapping[str, Any]) -> str:
     )
 
 
-def latest_lab_value(
-    baseline: dict[str, Any],
-    marker: str,
-    default: float | None = None,
-) -> float | None:
-    parsed = _float_or_none(baseline.get("labs", {}).get(marker))
-    return default if parsed is None else parsed
-
-
 def glp1_obesity_qol_disutility(bmi_category: str) -> float:
     """Annual function/QOL decrement available to recover through weight loss."""
     return {
@@ -974,7 +934,7 @@ def glp1_obesity_qol_disutility(bmi_category: str) -> float:
 
 
 def glp1_weight_loss_fraction(
-    profile: Profile,
+    person: RiskFactorPerson,
     *,
     cardiometabolic_signal: float,
 ) -> float:
@@ -985,6 +945,7 @@ def glp1_weight_loss_fraction(
     long-horizon expected fraction after persistence, discontinuation, and
     regain, and zeroes intentional weight loss for normal-BMI profiles.
     """
+    profile = person.profile
     if profile.bmi_category == "normal":
         return 0.0
     if profile.bmi_category == "overweight":
@@ -993,20 +954,21 @@ def glp1_weight_loss_fraction(
         raw = GLP1_STEP_WEIGHT_LOSS_FRACTION
     else:
         raw = GLP1_STEP_WEIGHT_LOSS_FRACTION * 1.10
-    if profile.has_diabetes:
+    if has_diabetes(person):
         raw *= GLP1_DIABETES_WEIGHT_LOSS_MULTIPLIER
     return raw * GLP1_DURABLE_EFFECT_FRACTION
 
 
 def _glp1_effects(
-    baseline: dict[str, Any], profile: Profile, *, has_hypertension: bool
+    person: RiskFactorPerson, *, has_hypertension: bool
 ) -> dict[str, float]:
     """What semaglutide does for this person, given their hypertension status."""
+    profile = person.profile
     bmi = profile.bmi_midpoint
-    a1c = latest_lab_value(baseline, "HbA1c", 5.4)
-    glucose = latest_lab_value(baseline, "Glucose", 90.0)
-    cardio_need = float(baseline.get("derived", {}).get("cardio_need", 0.0))
-    diabetes_signal = 1.0 if profile.has_diabetes or (a1c or 0) >= 6.5 else 0.0
+    a1c = person.hba1c
+    glucose = person.glucose
+    cardio_need = lipid_need(person)
+    diabetes_signal = float(has_diabetes(person))
     prediabetes_signal = max(
         clamp(((a1c or 0.0) - 5.6) / 0.8, 0.0, 1.0),
         clamp(((glucose or 0.0) - 100.0) / 25.0, 0.0, 1.0),
@@ -1022,7 +984,7 @@ def _glp1_effects(
         1.0,
     )
     durable_weight_loss_fraction = glp1_weight_loss_fraction(
-        profile,
+        person,
         cardiometabolic_signal=cardiometabolic_signal,
     )
     excess_bmi_fraction = max(0.0, (bmi - 25.0) / bmi)
@@ -1065,9 +1027,8 @@ def _glp1_effects(
     weight_loss_signal = clamp(durable_weight_loss_fraction / 0.10, 0.0, 1.0)
     return {
         "bmi_midpoint": bmi,
-        # As measured: the levels above stand in for a missing one.
-        "a1c": latest_lab_value(baseline, "HbA1c"),
-        "glucose": latest_lab_value(baseline, "Glucose"),
+        "a1c": a1c,
+        "glucose": glucose,
         "cardio_need": cardio_need,
         "diabetes_signal": diabetes_signal,
         "prediabetes_signal": prediabetes_signal,
@@ -1084,9 +1045,18 @@ def _glp1_effects(
     }
 
 
+def _effect_probability(profile: Profile) -> float:
+    chance = profile.expected_hypertension
+    if chance is not None:
+        return chance
+    return hypertension_prevalence_prior(
+        profile.age, profile.sex, untreated=profile.taking_bp_medication is False
+    )["probability"]
+
+
 def build_glp1_phenotype_model(
     baseline: dict[str, Any],
-    profile: Profile,
+    person: RiskFactorPerson,
 ) -> dict[str, Any]:
     """Phenotype-conditioned GLP-1 model for chronic semaglutide therapy.
 
@@ -1095,12 +1065,12 @@ def build_glp1_phenotype_model(
     other numbers. The hazard is averaged on the log scale, which the transport
     multiplies.
     """
+    profile = person.profile
     if profile.bmi_midpoint is None:
         raise ValueError("semaglutide's effects need a known weight")
-    p = profile.expected_hypertension
+    p = _effect_probability(profile)
     yes, no = (
-        _glp1_effects(baseline, profile, has_hypertension=status)
-        for status in (True, False)
+        _glp1_effects(person, has_hypertension=status) for status in (True, False)
     )
     effects = {
         key: value if value == no[key] else p * value + (1.0 - p) * no[key]
@@ -1150,10 +1120,10 @@ def build_glp1_phenotype_model(
 
 def build_semaglutide_spec(
     baseline: dict[str, Any],
-    profile: Profile,
+    person: RiskFactorPerson,
 ) -> StackSpec:
-    model = build_glp1_phenotype_model(baseline, profile)
-    is_weight_indicated = profile.bmi_category != "normal"
+    model = build_glp1_phenotype_model(baseline, person)
+    is_weight_indicated = person.profile.bmi_category != "normal"
     prior_key = (
         SEMAGLUTIDE_WEIGHT_INDICATED_PRIOR_KEY
         if is_weight_indicated
@@ -1181,8 +1151,9 @@ def build_semaglutide_spec(
             f"{model['excess_bmi_reversal_fraction']:.0%} of excess-BMI function burden."
         )
     )
-    return make_spec(
+    return StackSpec(
         "semaglutide",
+        person=person,
         observed_hr=float(model["observed_hr"]),
         log_sd=0.10,
         conf_alpha=conf_alpha,
@@ -1433,23 +1404,21 @@ def expected_profile_effect(entry: CatalogEntry, profile: Profile) -> float:
     scale. That is right for an item with no other factor or limit that depends on
     the status. The tests check every item's simulated hazard.
     """
+    p = _effect_probability(profile)
+    if profile.has_hypertension is not None:
+        return entry.profile_effect_multiplier(profile)
     yes, no = (
-        entry.profile_effect_multiplier(
-            replace(profile, has_hypertension=status, hypertension_probability=None)
-        )
+        entry.profile_effect_multiplier(profile.with_hypertension(status))
         for status in (True, False)
     )
-    p = profile.expected_hypertension
     return p * yes + (1.0 - p) * no
 
 
 def profile_payload(profile: Profile) -> dict[str, Any]:
     """Serialize profile fields without leaking derived genetic details."""
     payload = asdict(replace(profile, genetic_profile=None))
-    if profile.hypertension_probability in (0.0, 1.0):
-        payload["has_hypertension"] = profile.known_hypertension
-    elif profile.hypertension_probability is not None:
-        payload["has_hypertension"] = None  # unknown, and not "no"
+    for private_key in ("systolic_bp", "non_hdl", "egfr", "has_vascular_disease"):
+        payload[private_key] = None
     genetic_profile = getattr(profile, "genetic_profile", None)
     if genetic_profile is None:
         payload["genetic_profile"] = None
@@ -1968,7 +1937,9 @@ def rank_preserving_latent_draws(
     return reordered
 
 
-def in_latent_order_beside_shared_parts(item_id: str, draws: QalyDraws) -> QalyDraws:
+def in_latent_order_beside_shared_parts(
+    item_id: str, draws: QalyDraws, hypertension: float | None = None
+) -> QalyDraws:
     """The draws of an item that shares parts with others, paired with the other items'.
 
     A shared part keeps the order of its simulations, whoever takes the item and whatever
@@ -1979,10 +1950,18 @@ def in_latent_order_beside_shared_parts(item_id: str, draws: QalyDraws) -> QalyD
     itself is made of these draws, and nothing orders them again.
     """
     own = draws.own()
-    simulation = np.empty(len(own.rest), dtype=int)
-    simulation[np.argsort(latent_protocol_item_score(item_id), kind="mergesort")] = (
-        np.argsort(own.net(), kind="mergesort")
-    )
+    score = latent_protocol_item_score(item_id)
+    net = own.net()
+    simulation = np.empty(len(net), dtype=int)
+    groups = [np.arange(len(net))]
+    if hypertension is not None and 0 < hypertension < 1:
+        # A loss depends on how long this person lives. Keep it beside a
+        # gain calculated with the same pressure status.
+        high = _hypertension_draws(hypertension, len(net))
+        groups = [np.flatnonzero(high), np.flatnonzero(~high)]
+    for group in groups:
+        position = group[np.argsort(score[group], kind="mergesort")]
+        simulation[position] = group[np.argsort(net[group], kind="mergesort")]
     own = own.each(lambda part: part[simulation])
     return replace(draws, rest=own.rest, starting_charge=own.starting_charge)
 
@@ -2708,12 +2687,12 @@ def resolve_bp_medication(
 
 def _first_status_answer(
     *sources: tuple[bool | None, float | None],
-) -> tuple[bool, float | None]:
+) -> tuple[bool | None, float | None]:
     """The first (diagnosed, probability) pair that says anything."""
     for diagnosed, probability in sources:
-        if diagnosed or probability is not None:
-            return bool(diagnosed), probability
-    return False, None
+        if diagnosed is not None or probability is not None:
+            return diagnosed, probability
+    return None, None
 
 
 def _routine_probability(routine: SelfReportedRoutine | None) -> float | None:
@@ -2726,37 +2705,36 @@ def resolve_hypertension_input(
     *,
     publish_readings: bool = False,
     routine: SelfReportedRoutine | None = None,
-    measured: bool | None = None,
+    stored: dict[str, Any] | None = None,
+    recorded: SelfReportedRoutine | None = None,
 ) -> dict[str, Any]:
-    """Hypertension status for the ground-up profile.
+    """Prefer today's declarations to the baseline, then readings, then prevalence.
 
-    Hypertension is a blood pressure of 130/80 or more, or taking BP medication
-    (the definition of the survey behind the prior). The first of these decides:
-
-    1. a declared diagnosis (``profile.has_hypertension``);
-    2. declared BP medication: treated, whatever the readings say;
-    3. a declared ``hypertension_probability``, where 0 and 1 are answers and
-       settle the status, and anything between stays a guess;
-    4. high readings, or normal readings of a person who says they take no BP
-       medication (``measured`` passes on what readings already showed);
-    5. otherwise the status is unknown and takes the NCHS 511 prevalence for the
-       person's age and sex, among people who take no BP medication or who have
-       normal readings when that much is known.
-
-    Normal readings alone settle nothing, because medication may be what makes
-    them normal. ``has_hypertension=False`` says only that no diagnosis is
-    declared; ``hypertension_probability=0`` says that the person does not have
-    it. A value on the profile comes before the self-report's (``routine``).
-    ``has_hypertension`` and ``probability`` in the result are what the model uses.
-    While the status is not known, the first is None and the second is set.
+    Normal readings alone leave the question open because medication may explain them.
     """
+    stored = stored or {}
+    answers = stored.get("answers") or {}
     taking_bp_medication, medication_source = resolve_bp_medication(profile, routine)
+    if taking_bp_medication is None:
+        taking_bp_medication = stored.get("taking_bp_medication")
+        medication_source = stored.get("taking_bp_medication_source")
+    if taking_bp_medication is None:
+        taking_bp_medication, medication_source = resolve_bp_medication(
+            profile, recorded
+        )
     diagnosed, probability = _first_status_answer(
         (profile.has_hypertension, profile.hypertension_probability),
         (None, _routine_probability(routine)),
+        (answers.get("diagnosed"), answers.get("probability")),
+        (None, _routine_probability(recorded)),
     )
-    if measured is None:
-        measured = classify_blood_pressure(blood_pressure)
+    known, chance = pressure_answer(diagnosed, probability, taking_bp_medication)
+    # Stored readings are for display. Even an undecided classification stands.
+    measured = (
+        answers["measured"]
+        if "measured" in answers
+        else classify_blood_pressure(blood_pressure)
+    )
     prior = hypertension_prevalence_prior(
         profile.age,
         profile.sex,
@@ -2767,39 +2745,41 @@ def resolve_hypertension_input(
         "prior": prior,
         "taking_bp_medication": taking_bp_medication,
         "taking_bp_medication_source": medication_source,
-        "readings": _published_bp_readings(blood_pressure, publish_readings),
+        "readings": stored.get("readings")
+        or _published_bp_readings(blood_pressure, publish_readings),
         # What was said and measured, kept apart from the status it adds up to:
         # one of them decides the status and hides the others, and a later reader
         # may change that one.
         "answers": {
-            "diagnosed": diagnosed,
-            "probability": probability,
+            "diagnosed": known
+            if diagnosed is not None or probability is not None
+            else None,
+            "probability": chance,
             "measured": measured,
         },
     }
 
-    if diagnosed:
-        status = "declared_hypertensive"
-    elif taking_bp_medication:
+    if taking_bp_medication:
         status = "treated_hypertensive"
-    elif probability is not None:
-        status = {0.0: "declared_normotensive", 1.0: "declared_hypertensive"}.get(
-            probability, "declared_probability"
-        )
+    elif known is not None:
+        status = "declared_hypertensive" if known else "declared_normotensive"
+    elif chance is not None:
+        status = "declared_probability"
     elif measured:
         status = "measured_hypertensive"
+        known = True
     elif measured is False and taking_bp_medication is False:
         status = "measured_normotensive"
+        known = False
     else:
         status = "unknown"
-        probability = prior["probability"]
-    settled = status in BP_STATUSES_KNOWN
+        chance = prior["probability"]
     return {
         **result,
         "status": status,
-        "has_hypertension": status in BP_STATUSES_HYPERTENSIVE if settled else None,
-        "probability": None if settled else probability,
-        "needs_input": not settled,
+        "has_hypertension": known,
+        "probability": chance,
+        "needs_input": known is None,
     }
 
 
@@ -2860,13 +2840,12 @@ def declared_profile(context: ProtocolContext) -> Profile:
     """``context.profile`` without what ``apply_profile_inputs`` wrote to it."""
     if context.profile_resolution is None:
         return context.profile
-    declared, resolved = context.profile_resolution
-    if context.profile != resolved:
+    if context.profile is not context.profile_resolution.person.profile:
         raise ValueError(
             "this profile was edited after its inputs were resolved, so an answer "
             "that repeats a resolved value would be lost; use update_profile()"
         )
-    return declared
+    return context.profile_resolution.declared
 
 
 def update_profile(context: ProtocolContext, **answers: Any) -> ProtocolContext:
@@ -2876,7 +2855,7 @@ def update_profile(context: ProtocolContext, **answers: Any) -> ProtocolContext:
     either takes back the other. The result is as declared: run
     ``apply_profile_inputs`` on it to resolve it.
     """
-    status = {"has_hypertension": False, "hypertension_probability": None}
+    status = {"has_hypertension": None, "hypertension_probability": None}
     if status.keys() & answers.keys():
         answers = {**status, **answers}
     return replace(
@@ -2920,42 +2899,17 @@ def hypertension_input_for(
     ground-up path, so a new declaration is never overwritten by an older
     baseline.
 
-    An open answer is not a "no": ``has_hypertension=False`` alone says nothing,
-    and ``hypertension_probability=0`` says "no". To take an answer back, load
-    the baseline again.
+    To take an answer back, load the baseline again.
     """
     profile = declared_profile(context)
-    routine = context.self_reported_routine
     stored = (baseline.get("profile_inputs") or {}).get("hypertension") or {}
-    answers = stored.get("answers") or {}
-    # A baseline that records the routine but resolved nothing from it.
-    recorded = self_report_for(baseline, None)
-    medication, source = resolve_bp_medication(profile, routine)
-    if medication is None:
-        medication = stored.get("taking_bp_medication")
-        source = stored.get("taking_bp_medication_source")
-    if medication is None:
-        medication, source = resolve_bp_medication(profile, recorded)
-    diagnosed, probability = _first_status_answer(
-        (profile.has_hypertension, profile.hypertension_probability),
-        (None, _routine_probability(routine)),
-        (answers.get("diagnosed"), answers.get("probability")),
-        (None, _routine_probability(recorded)),
-    )
-    resolved = resolve_hypertension_input(
-        replace(
-            profile,
-            has_hypertension=diagnosed,
-            hypertension_probability=probability,
-            taking_bp_medication=medication,
-        ),
+    return resolve_hypertension_input(
+        profile,
         {},
-        measured=answers.get("measured"),
+        routine=context.self_reported_routine,
+        stored=stored,
+        recorded=self_report_for(baseline, None),
     )
-    resolved["taking_bp_medication_source"] = source
-    if "readings" in stored:
-        resolved["readings"] = stored["readings"]
-    return resolved
 
 
 def alcohol_input_for(
@@ -2984,41 +2938,138 @@ def alcohol_input_for(
     )
 
 
+def _risk_levels(baseline, declared, hypertension, ldl, effects):
+    """Undo the effects already in measurements before valuing the items once."""
+    labs = baseline.get("labs") or {}
+    total = _float_or_none(
+        labs.get("Total Cholesterol", baseline.get("_total_cholesterol"))
+    )
+    hdl = _float_or_none(labs.get("HDL"))
+    tg = _float_or_none(labs.get("Triglycerides"))
+    measured = _float_or_none(labs.get("LDL"))
+    kidney = _float_or_none(labs.get("eGFR"))
+    if kidney is not None:
+        kidney = limits.bounded(kidney, limits.EGFR)
+    sbp = baseline.get("_systolic")
+    # A declared level is already without the items. Restore only measured levels.
+    if declared.systolic_bp is not None:
+        sbp = None
+    non_hdl = None
+    if declared.non_hdl is None:
+        if (total is None or hdl is None) and measured is not None and tg is not None:
+            inferred = measured + tg / 5
+            if hdl is None:
+                # The widest difference between any two permitted measurements.
+                non_hdl = limits.bounded(inferred, limits.NON_HDL)
+            else:
+                total = inferred + hdl
+        if total is not None and hdl is not None:
+            non_hdl = limits.bounded(total, limits.TOTAL_CHOLESTEROL) - limits.bounded(
+                hdl, limits.HDL
+            )
+    medication = hypertension["taking_bp_medication"]
+    known = hypertension["has_hypertension"]
+    normal_readings = hypertension["answers"]["measured"] is False
+    if medication is None and normal_readings and known is not None:
+        medication = known
+    if sbp is not None or non_hdl is not None:
+        ldl_fall, normal_fall = central_falls(ldl, 0.0, effects)
+        if non_hdl is not None:
+            non_hdl += ldl - measured if measured is not None else ldl_fall
+        if sbp is not None:
+            _, high_fall = central_falls(ldl, 1.0, effects)
+            measured_bp = limits.bounded(sbp, limits.SYSTOLIC)
+            # With normal readings only medication can explain hypertension.
+            treated = medication is True or (medication is None and normal_readings)
+            normal = measured_bp + normal_fall
+            high = measured_bp + high_fall + limits.BP_DRUG_FALL * treated
+            if known is None:
+                sbp = PressureByStatus(normal, high, treated)
+            else:
+                sbp = high if known else normal
+    if declared.systolic_bp is not None:
+        sbp = declared.systolic_bp
+        if (
+            known is None
+            and medication is None
+            and normal_readings
+            and not isinstance(sbp, PressureByStatus)
+        ):
+            sbp = PressureByStatus(sbp, sbp, True)
+    return dict(
+        systolic_bp=sbp,
+        taking_bp_medication=medication,
+        egfr=kidney if declared.egfr is None else declared.egfr,
+        non_hdl=declared.non_hdl if non_hdl is None else non_hdl,
+    )
+
+
 def apply_profile_inputs(
     context: ProtocolContext,
     baseline: dict[str, Any],
 ) -> ProtocolContext:
-    """``context`` with the resolved profile inputs written into its profile.
-
-    The declared profile is kept beside it (``context.profile_resolution``), so
-    resolving again never reads a resolved value as a declaration. A baseline may
-    have no ``profile_inputs`` block. What the context leaves open then comes from the
-    self-report the baseline recorded, if any, and is unknown otherwise.
-    """
+    """Resolve the declarations, measurements and items in use together."""
+    declared = declared_profile(context)
     hypertension = hypertension_input_for(baseline, context)
     alcohol = alcohol_input_for(baseline, context)
-    declared = declared_profile(context)
-    profile = replace(
-        declared,
-        has_hypertension=bool(hypertension["has_hypertension"]),
-        hypertension_probability=hypertension["probability"],
-        # The resolved medication answer (profile, else self-report), so the
-        # profile payload and later readers carry the value the status used.
-        taking_bp_medication=hypertension["taking_bp_medication"],
-        alcohol_drinks_per_week=alcohol["drinks_per_week"],
+    labs = baseline.get("labs") or {}
+    measured = _float_or_none(labs.get("LDL"))
+    in_use = tuple(active_state_item_ids(load_protocol_items(context)))
+    effects = [RISK_FACTOR_EFFECTS[i] for i in in_use if i in RISK_FACTOR_EFFECTS]
+    # Only this person's measured LDL reflects the items they take.
+    ldl = (
+        REFERENCE_LABS["LDL"]
+        if measured is None
+        else ldl_without_items(measured, effects)
     )
-    if profile == context.profile:
+    levels = _risk_levels(baseline, declared, hypertension, ldl, effects)
+    profile = ProtocolProfile(
+        **{
+            **vars(declared),
+            **levels,
+            "has_hypertension": hypertension["has_hypertension"],
+            "hypertension_probability": hypertension["probability"],
+            "alcohol_drinks_per_week": alcohol["drinks_per_week"],
+        }
+    )
+    person = RiskFactorPerson(
+        ldl,
+        profile,
+        measured,
+        in_use,
+        hba1c=_float_or_none(labs.get("HbA1c")),
+        glucose=_float_or_none(labs.get("Glucose")),
+        triglycerides=_float_or_none(labs.get("Triglycerides")),
+        creatinine=_float_or_none(labs.get("Creatinine")),
+        vitamin_d=_float_or_none(labs.get("Vitamin D")),
+    )
+    resolution = ProfileResolution(declared, person, hypertension["status"])
+    if resolution == context.profile_resolution:
         return context
-    return replace(context, profile=profile, profile_resolution=(declared, profile))
+    return replace(context, profile=profile, profile_resolution=resolution)
 
 
-def needs_input_flags(baseline: dict[str, Any]) -> list[str]:
+def resolved_context(
+    context: ProtocolContext | None, baseline: dict[str, Any]
+) -> ProtocolContext:
+    """Recheck the measurements and current items even when the profile looks unchanged."""
+    return apply_profile_inputs(resolve_protocol_context(context), baseline)
+
+
+def needs_input_flags(
+    baseline: dict[str, Any], profile: Profile | None = None
+) -> list[str]:
     """Profile inputs the model had to assume: not on record, or not read."""
     inputs = baseline.get("profile_inputs") or {}
     flags = []
-    if (inputs.get("hypertension") or {}).get("needs_input"):
+    # A later declaration can settle an answer missing when the logs were read.
+    if (inputs.get("hypertension") or {}).get("needs_input") and (
+        profile is None or profile.has_hypertension is None
+    ):
         flags.append("blood_pressure")
-    if (inputs.get("alcohol") or {}).get("needs_input"):
+    if (inputs.get("alcohol") or {}).get("needs_input") and (
+        profile is None or profile.alcohol_drinks_per_week is None
+    ):
         flags.append("alcohol_intake")
     habits = (baseline.get("exercise_doses") or {}).get("needs_input") or []
     flags.extend(f"{habit}_routine" for habit in habits)
@@ -3026,14 +3077,10 @@ def needs_input_flags(baseline: dict[str, Any]) -> list[str]:
         flags.append("workout_log")
     if missing_lipid_labs(baseline["labs"]):
         flags.append("lipid_labs")
+    # Unknown stands for the share of his peers who have it, at a much higher risk.
+    if profile is not None and profile.has_vascular_disease is None:
+        flags.append("heart_disease_history")
     return flags
-
-
-def query_one(conn: sqlite3.Connection, sql: str) -> sqlite3.Row:
-    row = conn.execute(sql).fetchone()
-    if row is None:
-        raise RuntimeError(f"Query returned no rows: {sql}")
-    return row
 
 
 def _round_or_none(value: float | None, digits: int = 4) -> float | None:
@@ -3132,10 +3179,14 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
         "Creatinine",
     ]
     labs = {}
+    lab_days = []
+    listed = set(target_markers)
+    if context.read_private_logs:
+        target_markers.append("Total Cholesterol")
     for marker in target_markers:
         row = conn.execute(
             """
-            SELECT value
+            SELECT value, date
             FROM bloodwork
             WHERE marker = ? AND value IS NOT NULL
             ORDER BY date DESC
@@ -3144,13 +3195,9 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             (marker,),
         ).fetchone()
         labs[marker] = lab_number(marker, row["value"]) if row else None
-    latest_lab_date = lab_date(
-        query_one(
-            conn,
-            "SELECT MAX(date) AS latest_lab_date FROM bloodwork "
-            "WHERE value IS NOT NULL",
-        )["latest_lab_date"]
-    )
+        if marker in listed and row and row["date"] is not None:
+            lab_days.append(lab_date(row["date"]))
+    latest_lab_date = max(lab_days, default=None)
     # Which physical product supplies each tracked item. Several catalog items
     # share one capsule or powder, so they cannot be dropped independently —
     # see co_packaged_item_ids(). Optional: CI fixtures carry only the tables
@@ -3260,7 +3307,6 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     sleep_quality_gap = sleep_estimate.component_burdens["quality"]
     waso_gap = sleep_estimate.component_burdens["continuity"]
     sleep_burden_annual_qaly = sleep_estimate.annual_qaly_loss
-    cardio_need = lipid_need(labs)
     high_strain_share = float(training["high_strain_share"] or 0.0)
     very_high_strain_share = float(training["very_high_strain_share"] or 0.0)
     avg_rhr, avg_hrv = training["avg_rhr"], training["avg_hrv"]
@@ -3288,19 +3334,14 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     interval_dose = ex.resolve_interval_dose(
         context.self_reported_routine, exercise_baseline
     )
-    kidney_caution = clamp(
-        max(
-            (80.0 - lab_or_reference(labs, "eGFR")) / 30.0,
-            (lab_or_reference(labs, "Creatinine") - 1.1) / 0.4,
-        ),
-        0.0,
-        1.0,
-    )
-
-    return {
+    baseline = {
         "window_end_date": window_end,
         "sleep_3_months": sleep,
         "training_6_months": training,
+        "_systolic": blood_pressure.get("mean_systolic")
+        if blood_pressure.get("n_systolic_days", 0) >= BP_MIN_READING_DAYS
+        else None,
+        "_total_cholesterol": labs.get("Total Cholesterol"),
         "exercise_90d": exercise_baseline.payload(),
         "self_reported_routine": None
         if context.self_reported_routine is None
@@ -3388,14 +3429,18 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
                     3,
                 ),
             },
-            "cardio_need": round(cardio_need, 3),
             "structured_intensity_headroom": round(structured_intensity_headroom, 3),
             "fitness_signal": round(fitness_signal, 3),
             "hiit_headroom": round(hiit_headroom, 3),
-            "vitamin_d_need": _round_or_none(vitamin_d_need(labs), 3),
-            "kidney_caution": round(kidney_caution, 3),
         },
     }
+    person = apply_profile_inputs(context, baseline).person
+    baseline["derived"].update(
+        vitamin_d_need=_round_or_none(vitamin_d_need(person.vitamin_d), 3),
+        cardio_need=lipid_need(person),
+        kidney_caution=kidney_caution(person),
+    )
+    return baseline
 
 
 BP_STATUS_TEXT = {
@@ -3411,48 +3456,16 @@ BP_STATUS_TEXT = {
 }
 
 
-def risk_factor_person(
-    baseline: Mapping[str, Any], context: ProtocolContext
-) -> RiskFactorPerson:
-    """What the cholesterol and blood-pressure items need to know about the person.
-
-    An item in use (``CURRENT_STACK_STATUSES``) already lowered a measured LDL, so its
-    effect is divided out. The US average that stands in for a missing LDL belongs to
-    nobody's items, so it stays as it is.
-    """
-    labs = baseline["labs"]
-    measured = _float_or_none(labs.get("LDL"))
-    in_use = tuple(
-        item["id"]
-        for item in load_protocol_items(context)
-        if item["id"] in RISK_FACTOR_EFFECTS
-        and item["status"] in CURRENT_STACK_STATUSES
-    )
-    hypertension = hypertension_input_for(dict(baseline), context)
-    known = hypertension["has_hypertension"]
-    return RiskFactorPerson(
-        ldl=(
-            REFERENCE_LABS["LDL"]
-            if measured is None
-            else ldl_without_items(measured, [RISK_FACTOR_EFFECTS[i] for i in in_use])
-        ),
-        hypertension=float(hypertension["probability"] if known is None else known),
-        ldl_measured=measured,
-        items_in_use=in_use,
-        hba1c=_float_or_none(labs.get("HbA1c")),
-        has_diabetes=context.profile.has_diabetes,
-    )
-
-
 def risk_factor_spec(
     item_id: str, person: RiskFactorPerson, **fields: Any
 ) -> StackSpec:
     """The spec of an item that is valued by its LDL and blood-pressure effects alone."""
-    return make_spec(
+    return StackSpec(
         item_id,
         observed_hr=1.0,
         log_sd=0.0,
         apply_profile_effect_rules=False,
+        person=person,
         risk_factors=RiskFactorPlan(RISK_FACTOR_EFFECTS[item_id], person),
         **fields,
     )
@@ -3468,7 +3481,7 @@ def ldl_text(person: RiskFactorPerson) -> str:
     text = f"Your LDL cholesterol was measured as {person.ldl_measured:g} mg/dL"
     changed_by = [
         CATALOG[item_id].name
-        for item_id in person.items_in_use
+        for item_id in person.risk_items
         if RISK_FACTOR_EFFECTS[item_id].changes_ldl
     ]
     if not changed_by:
@@ -3524,7 +3537,7 @@ def risk_factor_fall_text(item_id: str, person: RiskFactorPerson) -> str:
 
 def new_diabetes_text(person: RiskFactorPerson) -> str:
     """How the statin's added diabetes depends on the person."""
-    if person.has_diabetes:
+    if person.profile.has_diabetes:
         return "You have diabetes on record, so no new diabetes is charged."
     if person.hba1c is None:
         return (
@@ -3555,7 +3568,9 @@ RISK_SLOPE_SOURCES = (
 )
 SURROGATE_NOTE = (
     "The estimate turns such a fall into fewer vascular deaths and heart attacks at the "
-    "rate that statin and blood-pressure trials found. It leaves out non-fatal strokes "
+    "rate that statin and blood-pressure trials found. The starting chance depends "
+    "on pressure, diabetes, kidney function and earlier disease, and only weakly on "
+    "non-HDL cholesterol. It leaves out non-fatal strokes "
     "and stent or bypass operations, which by itself makes it too low. It counts a fall "
     "in full from the first day, which by itself makes it too high."
 )
@@ -3565,10 +3580,11 @@ def build_specs(
     baseline: dict[str, Any],
     context: ProtocolContext | None = None,
 ) -> dict[str, StackSpec]:
-    context = resolve_protocol_context(context)
+    context = resolved_context(context, baseline)
     sleep_need = baseline["derived"]["sleep_need"]
-    cardio_need = baseline["derived"]["cardio_need"]
-    kidney_caution = baseline["derived"]["kidney_caution"]
+    person = context.person
+    make_spec = partial(StackSpec, person=person)
+    cardio_need = lipid_need(person)
 
     sleep_multiplier = 0.75 + 0.5 * sleep_need
     cardio_multiplier = 0.20 + 0.80 * cardio_need
@@ -3576,17 +3592,14 @@ def build_specs(
     joint_multiplier = 0.30
     fatigue_multiplier = 0.45
     exercise_multiplier = 0.55
-    kidney_safe_multiplier = 1.0 - 0.25 * kidney_caution
+    kidney_safe_multiplier = 1.0 - 0.25 * kidney_caution(person)
     age = context.profile.age
     activity_level = context.profile.activity_level
-    person = risk_factor_person(baseline, context)
-    pressure = pressure_text(
-        person, hypertension_input_for(baseline, context)["status"]
-    )
+    pressure = pressure_text(person, context.profile_resolution.pressure_status)
 
     return _apply_protocol_confounding_priors(
         {
-            "tadalafil_2.5mg": StackSpec(
+            "tadalafil_2.5mg": make_spec(
                 item_id="tadalafil_2.5mg",
                 observed_hr=math.exp(math.log(0.90) * cardio_multiplier),
                 log_sd=0.10,
@@ -3614,7 +3627,7 @@ def build_specs(
                 ),
             ),
             # What the hair is worth, the years and the ratio of deaths are the catalog's.
-            "finasteride_1.25mg": StackSpec(
+            "finasteride_1.25mg": make_spec(
                 item_id="finasteride_1.25mg",
                 general_qol_utility_weight_ids=HAIR_QOL,
                 general_qol_lineage_note=(
@@ -3677,7 +3690,7 @@ def build_specs(
                     *RISK_SLOPE_SOURCES,
                 ),
             ),
-            "trazodone_50mg": StackSpec(
+            "trazodone_50mg": make_spec(
                 item_id="trazodone_50mg",
                 log_sd=0.06,
                 qol_annual=0.0030 * sleep_multiplier,
@@ -3702,7 +3715,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/41209816/",
                 ),
             ),
-            "melatonin_300mcg": StackSpec(
+            "melatonin_300mcg": make_spec(
                 item_id="melatonin_300mcg",
                 observed_hr=1.0,
                 log_sd=0.05,
@@ -3727,7 +3740,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/22208861/",
                 ),
             ),
-            "nasacort_nightly": StackSpec(
+            "nasacort_nightly": make_spec(
                 item_id="nasacort_nightly",
                 qol_annual=0.0002,
                 qol_years=10,
@@ -3754,7 +3767,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/12635578/",
                 ),
             ),
-            "nasal_strips_nightly": StackSpec(
+            "nasal_strips_nightly": make_spec(
                 item_id="nasal_strips_nightly",
                 qol_annual=0.0001,
                 qol_years=10,
@@ -3774,7 +3787,7 @@ def build_specs(
                 ),
                 sources=("https://pubmed.ncbi.nlm.nih.gov/30154874/",),
             ),
-            "humidifier_nightly": StackSpec(
+            "humidifier_nightly": make_spec(
                 item_id="humidifier_nightly",
                 qol_annual=0.00005,
                 qol_years=10,
@@ -3799,7 +3812,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/3348500/",
                 ),
             ),
-            "mouth_tape_nightly": StackSpec(
+            "mouth_tape_nightly": make_spec(
                 item_id="mouth_tape_nightly",
                 qol_annual=0.00008,
                 qol_years=10,
@@ -3825,7 +3838,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/25766699/",
                 ),
             ),
-            "head_elevation_nightly": StackSpec(
+            "head_elevation_nightly": make_spec(
                 item_id="head_elevation_nightly",
                 qol_annual=0.0001,
                 qol_years=10,
@@ -3874,7 +3887,7 @@ def build_specs(
                     *RISK_SLOPE_SOURCES,
                 ),
             ),
-            "creatine_5g": StackSpec(
+            "creatine_5g": make_spec(
                 item_id="creatine_5g",
                 observed_hr=1.0,
                 log_sd=0.04,
@@ -3900,7 +3913,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/24576864/",
                 ),
             ),
-            "omega3_clo": StackSpec(
+            "omega3_clo": make_spec(
                 item_id="omega3_clo",
                 **scaled_deaths("omega3_clo", omega3_deaths_scale(cardio_need)),
                 qol_annual=0.0,
@@ -3909,7 +3922,7 @@ def build_specs(
                 high_qaly=0.015,
                 personalization=(
                     "The ratio of deaths of 14 pooled trials, 0.98 (0.95 to 1.02), scaled down by "
-                    f"{lipid_need_text(baseline['labs'])}. Another omega-3 product has the same "
+                    f"{lipid_need_text(person)}. Another omega-3 product has the same "
                     "effect, and the two count once together."
                 ),
                 rationale=(
@@ -3959,7 +3972,7 @@ def build_specs(
                     *RISK_SLOPE_SOURCES,
                 ),
             ),
-            "prebiotics": StackSpec(
+            "prebiotics": make_spec(
                 item_id="prebiotics",
                 observed_hr=1.0,
                 log_sd=0.05,
@@ -3982,14 +3995,14 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/41233756/",
                 ),
             ),
-            "vitamin_d_2000": StackSpec(
+            "vitamin_d_2000": make_spec(
                 item_id="vitamin_d_2000",
-                **vitamin_d_deaths(baseline["derived"]["vitamin_d_need"]),
+                **vitamin_d_deaths(_round_or_none(vitamin_d_need(person.vitamin_d), 3)),
                 qol_annual=0.0,
                 qol_years=15,
                 low_qaly=-0.02,
                 high_qaly=0.005,
-                personalization=vitamin_d_personalization(baseline["labs"]),
+                personalization=vitamin_d_personalization(person.vitamin_d),
                 rationale=(
                     "Vitamin D looks more like a deficiency correction tool than an additional-optimization tool."
                 ),
@@ -3998,7 +4011,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/28096125/",
                 ),
             ),
-            "astaxanthin_12": StackSpec(
+            "astaxanthin_12": make_spec(
                 item_id="astaxanthin_12",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4017,7 +4030,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/41710469/",
                 ),
             ),
-            "nac_1200": StackSpec(
+            "nac_1200": make_spec(
                 item_id="nac_1200",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4050,7 +4063,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/28122105/",
                 ),
             ),
-            "curcumin_250": StackSpec(
+            "curcumin_250": make_spec(
                 item_id="curcumin_250",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4075,7 +4088,7 @@ def build_specs(
                 ),
             ),
             "collagen_22g": apply_joint_fall_pathway(
-                StackSpec(
+                make_spec(
                     item_id="collagen_22g",
                     observed_hr=1.0,
                     log_sd=0.05,
@@ -4104,7 +4117,7 @@ def build_specs(
                 activity_level=activity_level,
                 joint_multiplier=joint_multiplier,
             ),
-            "lutein_zeaxanthin": StackSpec(
+            "lutein_zeaxanthin": make_spec(
                 item_id="lutein_zeaxanthin",
                 observed_hr=1.0,
                 log_sd=0.04,
@@ -4128,7 +4141,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/24638908/",
                 ),
             ),
-            "vitamin_k2": StackSpec(
+            "vitamin_k2": make_spec(
                 item_id="vitamin_k2",
                 observed_hr=1.0,
                 log_sd=0.05,
@@ -4147,7 +4160,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/36033779/",
                 ),
             ),
-            "ubiquinol_50": StackSpec(
+            "ubiquinol_50": make_spec(
                 item_id="ubiquinol_50",
                 observed_hr=1.0,
                 log_sd=0.05,
@@ -4166,7 +4179,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/35608922/",
                 ),
             ),
-            "ubiquinol_50_unbundled": StackSpec(
+            "ubiquinol_50_unbundled": make_spec(
                 item_id="ubiquinol_50_unbundled",
                 observed_hr=1.0,
                 log_sd=0.05,
@@ -4186,7 +4199,7 @@ def build_specs(
                     "https://www.lifeextension.com/vitamins-supplements/item01425/super-ubiquinol-coq10-with-ppm-pyrroloquinoline-quinone",
                 ),
             ),
-            "nr_300": StackSpec(
+            "nr_300": make_spec(
                 item_id="nr_300",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4210,7 +4223,7 @@ def build_specs(
                     "https://pubmed.ncbi.nlm.nih.gov/32320006/",
                 ),
             ),
-            "nr_300_unbundled": StackSpec(
+            "nr_300_unbundled": make_spec(
                 item_id="nr_300_unbundled",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4235,7 +4248,7 @@ def build_specs(
                     "https://www.truniagen.com/products/tru-niagen-300mg",
                 ),
             ),
-            "luteolin_100": StackSpec(
+            "luteolin_100": make_spec(
                 item_id="luteolin_100",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4251,7 +4264,7 @@ def build_specs(
                 ),
                 sources=(),
             ),
-            "luteolin_100_unbundled": StackSpec(
+            "luteolin_100_unbundled": make_spec(
                 item_id="luteolin_100_unbundled",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4267,7 +4280,7 @@ def build_specs(
                 ),
                 sources=("https://doublewoodsupplements.com/products/luteolin",),
             ),
-            "lithium_1mg_orotate": StackSpec(
+            "lithium_1mg_orotate": make_spec(
                 item_id="lithium_1mg_orotate",
                 observed_hr=1.0,
                 log_sd=0.05,
@@ -4284,7 +4297,7 @@ def build_specs(
                 sources=(),
             ),
             "hyaluronic_acid_120": apply_joint_fall_pathway(
-                StackSpec(
+                make_spec(
                     item_id="hyaluronic_acid_120",
                     observed_hr=1.0,
                     log_sd=0.05,
@@ -4312,7 +4325,7 @@ def build_specs(
                 activity_level=activity_level,
                 joint_multiplier=joint_multiplier,
             ),
-            "broccoli_seed_200": StackSpec(
+            "broccoli_seed_200": make_spec(
                 item_id="broccoli_seed_200",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4328,7 +4341,7 @@ def build_specs(
                 ),
                 sources=(),
             ),
-            "spermidine_10": StackSpec(
+            "spermidine_10": make_spec(
                 item_id="spermidine_10",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4344,7 +4357,7 @@ def build_specs(
                 ),
                 sources=("https://pubmed.ncbi.nlm.nih.gov/35616942/",),
             ),
-            "fisetin_100_unbundled": StackSpec(
+            "fisetin_100_unbundled": make_spec(
                 item_id="fisetin_100_unbundled",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4356,7 +4369,7 @@ def build_specs(
                 rationale="There is still no strong human basis for a meaningful fisetin QALY claim.",
                 sources=("https://doublewoodsupplements.com/products/fisetin",),
             ),
-            "lycopene_15": StackSpec(
+            "lycopene_15": make_spec(
                 item_id="lycopene_15",
                 observed_hr=1.0,
                 log_sd=0.05,
@@ -4373,7 +4386,7 @@ def build_specs(
                 sources=("https://pubmed.ncbi.nlm.nih.gov/28318092/",),
             ),
             "ginger_400": apply_joint_fall_pathway(
-                StackSpec(
+                make_spec(
                     item_id="ginger_400",
                     observed_hr=1.0,
                     log_sd=0.05,
@@ -4399,7 +4412,7 @@ def build_specs(
                 activity_level=activity_level,
                 joint_multiplier=joint_multiplier,
             ),
-            "boron_3": StackSpec(
+            "boron_3": make_spec(
                 item_id="boron_3",
                 observed_hr=1.0,
                 log_sd=0.05,
@@ -4415,7 +4428,7 @@ def build_specs(
                 ),
                 sources=(),
             ),
-            "fisetin_100": StackSpec(
+            "fisetin_100": make_spec(
                 item_id="fisetin_100",
                 observed_hr=1.0,
                 log_sd=0.06,
@@ -4431,7 +4444,7 @@ def build_specs(
                 ),
                 sources=(),
             ),
-        }
+        },
     )
 
 
@@ -4486,13 +4499,14 @@ def build_exercise_specs(
     from the declared routine, because the workout labels can miss both;
     zone 2 reads aerobic volume from the log.
     """
-    context = resolve_protocol_context(context)
+    context = resolved_context(context, baseline)
     derived = baseline["derived"]
     sleep_need = float(derived["sleep_need"])
     hiit_headroom = float(derived["hiit_headroom"])
     training = baseline.get("training_6_months", {})
     log, strength_dose, interval_dose = exercise_inputs_from_baseline(baseline, context)
-    stack = set(active_state_item_ids(load_protocol_items(context)))
+    make_spec = partial(StackSpec, person=context.person)
+    stack = set(context.person.items_in_use)
     # Only the first interval item prints the strain numbers.
     strain_sentence = (
         "Your Whoop has too few nights to show how often you train hard, so that "
@@ -4643,20 +4657,19 @@ def build_additional_specs(
     baseline: dict[str, Any],
     context: ProtocolContext | None = None,
 ) -> dict[str, StackSpec]:
-    context = resolve_protocol_context(context)
+    context = resolved_context(context, baseline)
     sleep_need = baseline["derived"]["sleep_need"]
-    cardio_need = baseline["derived"]["cardio_need"]
+    person = context.person
+    make_spec = partial(StackSpec, person=person)
+    cardio_need = lipid_need(person)
     sleep_airway = baseline["derived"]["sleep_airway"]
     sleep_study = baseline["derived"].get("sleep_study") or {}
     stress_multiplier = 0.45 + 0.55 * sleep_need
     metabolic_multiplier = 0.10 + 0.35 * cardio_need
     by_weight = {}
     if _can_be_valued("semaglutide", context.profile):
-        by_weight["semaglutide"] = build_semaglutide_spec(baseline, context.profile)
-    person = risk_factor_person(baseline, context)
-    pressure = pressure_text(
-        person, hypertension_input_for(baseline, context)["status"]
-    )
+        by_weight["semaglutide"] = build_semaglutide_spec(baseline, person)
+    pressure = pressure_text(person, context.profile_resolution.pressure_status)
     return _apply_protocol_confounding_priors(
         {
             "statin_5mg": risk_factor_spec(
@@ -4677,7 +4690,9 @@ def build_additional_specs(
                     "people without vascular disease, and fewer heart attacks. The estimate "
                     "takes that rate, and not the result of any one trial. It charges the "
                     "new diabetes that statins cause and, once for a person who starts, "
-                    "their muscle symptoms. It leaves out non-fatal strokes and stent or "
+                    "their muscle symptoms. Non-HDL cholesterol has little weight in the "
+                    "starting risk. The benefit of lowering LDL comes from the trials. "
+                    "The estimate leaves out non-fatal strokes and stent or "
                     "bypass operations, which by itself makes it too low. It counts the "
                     "fall in full from the first day, which by itself makes it too high."
                 ),
@@ -4700,9 +4715,9 @@ def build_additional_specs(
                 low_qaly=-0.01,
                 high_qaly=0.02,
                 personalization=(
-                    "Downweighted heavily. The most compelling outcome data are in people "
-                    "with diabetes or prediabetes. This estimate doesn't count either, so "
-                    "it may be too low for them."
+                    "The strongest outcome data are in people with diabetes or "
+                    "prediabetes. Diabetes raises starting risk. The model gives "
+                    "metformin no extra trial benefit for either diagnosis."
                 ),
                 rationale="Metformin is plausible as a modest metabolic-risk intervention, but not a big generic longevity lever.",
                 sources=("https://pubmed.ncbi.nlm.nih.gov/28802803/",),
@@ -4716,9 +4731,10 @@ def build_additional_specs(
                 low_qaly=-0.01,
                 high_qaly=0.02,
                 personalization=(
-                    "Transport is extremely weak. The flagship benefits are in people with "
-                    "diabetes, heart failure or chronic kidney disease. This estimate "
-                    "doesn't count any of them, so it may be too low for them."
+                    "The main trials found benefits in people with diabetes, heart "
+                    "failure or chronic kidney disease. Diabetes, vascular history "
+                    "and kidney function affect starting risk. The model gives "
+                    "empagliflozin no extra trial benefit for those diagnoses."
                 ),
                 rationale="SGLT2 inhibitors are clinically important in the right phenotype, but they should not look like a major longevity drug for a healthy adult.",
                 sources=("https://pubmed.ncbi.nlm.nih.gov/26378978/",),
@@ -4841,7 +4857,7 @@ def build_additional_specs(
                 personalization=(
                     "The same effect on deaths as cod liver oil, because a higher dose hasn't been "
                     "shown to prevent more: 0.98 (0.95 to 1.02) in 14 pooled trials, scaled down by "
-                    f"{lipid_need_text(baseline['labs'])}. Next to cod liver oil it adds none."
+                    f"{lipid_need_text(person)}. Next to cod liver oil it adds none."
                 ),
                 rationale="Some cardiometabolic plausibility remains, but the incremental value for a healthy adult is modest.",
                 # Trials behind the claim: REDUCE-IT (4 g pure EPA vs mineral
@@ -4965,9 +4981,10 @@ def build_additional_specs(
                 low_qaly=-0.02,
                 high_qaly=0.01,
                 personalization=(
-                    "The upside is from trials in people with diabetes. This estimate "
-                    "doesn't count diabetes, so the GI downside matters more, and it may "
-                    "be too low for them."
+                    "The evidence for benefit comes from trials in people with "
+                    "diabetes. Diabetes raises starting risk. The model gives "
+                    "berberine no extra trial benefit for diabetes and counts "
+                    "digestive side effects separately."
                 ),
                 rationale="Berberine is not an attractive intervention without diabetes or high lipids.",
             ),
@@ -5453,7 +5470,7 @@ def build_additional_specs(
                 low_qaly=EIGHT_SLEEP_POD6_SANITY_RANGE[0],
                 high_qaly=EIGHT_SLEEP_POD6_SANITY_RANGE[1],
             ),
-        }
+        },
     )
 
 
@@ -5595,14 +5612,16 @@ def simulate_structured_qaly(
     spec: StackSpec,
     item_id: str,
     sleep_estimate: SleepBurdenEstimate | None = None,
-    profile: Profile | None = None,
+    person: RiskFactorPerson | None = None,
     active_interaction_tags: tuple[str, ...] = (),
     *,
     include_sleep_relief: bool = True,
 ) -> dict[str, Any]:
     catalog_entry = CATALOG[item_id]
     resolved = resolve_stack_spec(spec, catalog_entry)
-    active_profile = profile or PROFILE
+    if person is not None and resolved.person != person:
+        raise ValueError("The item and its death rates need the same resolved person.")
+    active_profile = resolved.person.profile
     profile_effect_multiplier = (
         expected_profile_effect(catalog_entry, active_profile)
         if resolved.apply_profile_effect_rules
@@ -5879,8 +5898,12 @@ def estimate_item(
     active_interaction_tags: tuple[str, ...] = (),
     include_draws: bool = False,
 ) -> dict[str, Any]:
-    context = resolve_protocol_context(context)
+    context = resolved_context(context, baseline)
     resolved = resolve_stack_spec(spec, CATALOG[item["id"]])
+    if resolved.person != context.person:
+        raise ValueError(
+            "Build the item and its death rates for the same resolved person."
+        )
     effective_residual = apply_sleep_residual_rule(
         item["id"],
         resolved.qol_annual,
@@ -5899,7 +5922,7 @@ def estimate_item(
         spec,
         item["id"],
         sleep_estimate=sleep_estimate,
-        profile=context.profile,
+        person=context.person,
         active_interaction_tags=active_interaction_tags,
     )
     mortality_qaly = simulated["mortality_qaly"]
@@ -5976,7 +5999,7 @@ def estimate_item(
             spec,
             item["id"],
             sleep_estimate=sleep_estimate,
-            profile=context.profile,
+            person=context.person,
             active_interaction_tags=active_interaction_tags,
             include_sleep_relief=False,
         )
@@ -6046,10 +6069,7 @@ def estimate_item(
     if plan is not None:
         setting = RiskSetting(
             ldl=plan.person.ldl,
-            hypertension=plan.person.hypertension,
-            age=context.profile.age,
-            sex=context.profile.sex,
-            mortality_multiplier=get_baseline_mortality_multiplier(context.profile),
+            profile=context.profile,
             hazard_multiplier=sleep_baseline_hazard_multiplier,
             discount_rate=QALY_DISCOUNT_RATE,
             n_draws=N_SIMULATIONS,
@@ -6065,7 +6085,11 @@ def estimate_item(
         member = Member(item["id"], plan.effect, resolved.qol_years)
         qaly_draws = replace(qaly_draws, risk_factor_gain=risk_draws([member], setting))
     if qaly_draws.has_shared_parts:
-        qaly_draws = in_latent_order_beside_shared_parts(item["id"], qaly_draws)
+        qaly_draws = in_latent_order_beside_shared_parts(
+            item["id"],
+            qaly_draws,
+            plan.person.hypertension if plan is not None else None,
+        )
     total_draws = qaly_draws.net()
     total_qaly = float(np.mean(total_draws))
     p_benefit = chance_of_gain(total_draws)
@@ -6233,6 +6257,7 @@ def estimate_item(
         estimate["assumptions"]["model_details"] = resolved.model_details
     if risk_factors is not None:
         estimate["risk_factors"] = risk_factors
+    estimate["_risk_person"] = context.person
     if include_draws:
         # Paired draws are made from them and kept, so nobody can write to them.
         estimate["_total_draws"] = immutable_draws(total_draws)
@@ -6244,7 +6269,7 @@ def estimate_item(
 
 
 def public_estimate_payload(estimate: dict[str, Any]) -> dict[str, Any]:
-    """Drop internal Monte Carlo arrays before JSON serialization."""
+    """Keep the person and simulation draws out of the item payload."""
     return {key: value for key, value in estimate.items() if not key.startswith("_")}
 
 
@@ -6322,13 +6347,19 @@ def _ordered_state_ids(item_ids: list[str]) -> list[str]:
 
 def _state_item_active_years(
     item_ids: list[str],
-    specs: dict[str, StackSpec],
+    specs: Mapping[str, StackSpec],
+    person: RiskFactorPerson,
 ) -> dict[str, float]:
     years: dict[str, float] = {}
     for item_id in item_ids:
         if item_id not in specs or item_id not in CATALOG:
             continue
-        years[item_id] = resolve_stack_spec(specs[item_id], CATALOG[item_id]).qol_years
+        spec = specs[item_id]
+        if spec.person != person:
+            raise ValueError(
+                "Specs for different people or settings cannot share a stack."
+            )
+        years[item_id] = resolve_stack_spec(spec, CATALOG[item_id]).qol_years
     return years
 
 
@@ -6370,8 +6401,8 @@ def evaluate_protocol_state(
     sorted_ids = sorted(state_ids)
     interactions = ProtocolInteractionEvaluator(
         {item_id: estimates_by_id[item_id] for item_id in sorted_ids},
-        _state_item_active_years(sorted_ids, specs),
-        context.profile,
+        _state_item_active_years(sorted_ids, specs, context.person),
+        context.person,
         QALY_DISCOUNT_RATE,
         context.overlap_mode,
     )
@@ -7414,6 +7445,11 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append(render_lab_line(payload["baseline"]))
     lines.extend(render_profile_input_lines(payload["baseline"].get("profile_inputs")))
     lines.extend(render_exercise_input_lines(payload["baseline"]))
+    if "heart_disease_history" in payload["summary"].get("needs_input", ()):
+        lines.append(
+            "- Heart disease or a past stroke: **needs input**; the risk is the average "
+            "over people with the same other answers, some of whom have had one"
+        )
     if payload["summary"].get("private_inputs_note"):
         lines.append(f"- {payload['summary']['private_inputs_note']}")
     lines.append("")
@@ -7627,7 +7663,7 @@ def main(context: ProtocolContext | None = None) -> None:
         for item in protocol_items
     ]
     estimates_by_id = {item["id"]: item for item in internal_estimates}
-    current_ids = active_state_item_ids(protocol_items)
+    current_ids = list(context.person.items_in_use)
     current_state = evaluate_protocol_state(
         current_ids,
         estimates_in_stack(estimates_by_id, current_ids),
@@ -7706,9 +7742,9 @@ def main(context: ProtocolContext | None = None) -> None:
                 "a transparent, reusable benchmark that can later be upgraded to a study-level Bayesian model."
             ),
         },
-        "baseline": baseline,
+        "baseline": {k: v for k, v in baseline.items() if not k.startswith("_")},
         "summary": {
-            "needs_input": needs_input_flags(baseline),
+            "needs_input": needs_input_flags(baseline, context.profile),
             "private_inputs_note": (None if personal else PRIVATE_INPUTS_NOTE),
             "n_items": len(estimates),
             "total_stack_qaly": current_state["total_qaly"],
@@ -7762,7 +7798,9 @@ def main(context: ProtocolContext | None = None) -> None:
     estimates, sleep_stack = payload["items"], payload["sleep_stack"]
     markdown = render_markdown(payload) + "\n"
     if not personal:
-        check_published(everything, markdown, read_public_sources(context))
+        sources = read_public_sources(context)
+        check_profile(context.profile, sources)
+        check_published(everything, markdown, sources)
     context.output_json.write_text(text)
     context.output_md.write_text(markdown)
 
