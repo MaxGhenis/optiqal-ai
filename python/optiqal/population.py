@@ -113,6 +113,7 @@ def share_that_stopped(profile):
 
     Pressure and diabetes stay out of this match. They leave few people at some ages,
     and a share that jumps with such an answer can outweigh the answer's own effect.
+    The death rates and the page's lifestyle factor both take this share.
     """
     mask, w, _ = match(profile, always=("has_vascular_disease",))
     smoking = REFERENCE[profile.sex].smoke[mask]
@@ -270,21 +271,21 @@ def _clinical_groups(profile):
             )
 
 
+def _smoking_groups(profile):
+    """The form's no to smoking means never or former, in one share for every use."""
+    if profile.smoking_status != "not_current":
+        yield 1.0, profile
+        return
+    stopped = share_that_stopped(profile)
+    for share, status in ((stopped, "former"), (1 - stopped, "never")):
+        if share:
+            yield share, replace(profile, smoking_status=status)
+
+
 def _matched(profile, ratios):
-    mask, w, _ = match(profile)
-    p = REFERENCE[profile.sex]
-    if profile.smoking_status == "not_current" and (p.smoke[mask] == 2).any():
-        # Even after dropping smoking, the form's no rules out a current smoker.
-        # Borrow the other answers from everyone, mixing never and former in
-        # their proportions among non-smokers in the wider set.
-        stopped = share_that_stopped(profile)
-        for fraction, status in ((stopped, "former"), (1 - stopped, "never")):
-            yield (
-                fraction * w,
-                scores(p, ratios, replace(profile, smoking_status=status), mask),
-            )
-    else:
-        yield w, scores(p, ratios, profile, mask)
+    for share, answered in _smoking_groups(profile):
+        mask, w, _ = match(answered)
+        yield share * w, scores(REFERENCE[profile.sex], ratios, answered, mask)
 
 
 @lru_cache(maxsize=2048)

@@ -33,28 +33,28 @@
     },
     "point_estimate": {
      "current_quality_weight": 0.922,
-     "expected_death_age": 82.9,
+     "expected_death_age": 82.8,
      "expected_death_age_ci": [
-      66.0,
+      65.0,
       96.0
      ],
-     "remaining_life_expectancy": 47.9,
+     "remaining_life_expectancy": 47.8,
      "remaining_life_expectancy_ci": [
-      31.0,
+      30.0,
       61.0
      ],
      "remaining_qalys": 22.4,
      "remaining_qalys_ci": [
-      18.5,
+      18.1,
       25.1
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.5312,
+     "calibrated_multiplier": 0.5389,
      "calibration_factor": 2.3905,
-     "condition_multiplier": 0.9987,
+     "condition_multiplier": 1.0131,
      "lifestyle_multiplier": 1.2668,
-     "raw_multiplier": 1.2699,
+     "raw_multiplier": 1.2882,
      "sleep_multiplier": 1.0037
     },
     "sleep_estimate": {
@@ -81,103 +81,103 @@
       "age": 40,
       "expected_qaly": 0.7824,
       "quality_weight": 0.913,
-      "survival_probability": 0.9935
+      "survival_probability": 0.9934
      },
      {
       "age": 45,
-      "expected_qaly": 0.6627,
+      "expected_qaly": 0.6625,
       "quality_weight": 0.904,
-      "survival_probability": 0.9852
+      "survival_probability": 0.985
      },
      {
       "age": 50,
-      "expected_qaly": 0.5574,
+      "expected_qaly": 0.5572,
       "quality_weight": 0.891,
-      "survival_probability": 0.9747
+      "survival_probability": 0.9743
      },
      {
       "age": 55,
-      "expected_qaly": 0.4664,
+      "expected_qaly": 0.4661,
       "quality_weight": 0.878,
-      "survival_probability": 0.9594
+      "survival_probability": 0.9588
      },
      {
       "age": 60,
-      "expected_qaly": 0.3898,
+      "expected_qaly": 0.3894,
       "quality_weight": 0.8715,
-      "survival_probability": 0.9364
+      "survival_probability": 0.9355
      },
      {
       "age": 65,
-      "expected_qaly": 0.3209,
+      "expected_qaly": 0.3205,
       "quality_weight": 0.865,
-      "survival_probability": 0.9006
+      "survival_probability": 0.8993
      },
      {
       "age": 70,
-      "expected_qaly": 0.2582,
+      "expected_qaly": 0.2577,
       "quality_weight": 0.856,
-      "survival_probability": 0.8488
+      "survival_probability": 0.847
      },
      {
       "age": 75,
-      "expected_qaly": 0.2015,
+      "expected_qaly": 0.2008,
       "quality_weight": 0.847,
-      "survival_probability": 0.7759
+      "survival_probability": 0.7734
      },
      {
       "age": 80,
-      "expected_qaly": 0.145,
+      "expected_qaly": 0.1443,
       "quality_weight": 0.8195,
-      "survival_probability": 0.6692
+      "survival_probability": 0.6659
      },
      {
       "age": 85,
-      "expected_qaly": 0.0919,
+      "expected_qaly": 0.0911,
       "quality_weight": 0.792,
-      "survival_probability": 0.5086
+      "survival_probability": 0.5045
      },
      {
       "age": 90,
-      "expected_qaly": 0.0455,
+      "expected_qaly": 0.0449,
       "quality_weight": 0.771,
-      "survival_probability": 0.3002
+      "survival_probability": 0.2959
      },
      {
       "age": 95,
-      "expected_qaly": 0.0135,
+      "expected_qaly": 0.0132,
       "quality_weight": 0.75,
-      "survival_probability": 0.1062
+      "survival_probability": 0.1034
      },
      {
       "age": 100,
-      "expected_qaly": 0.0017,
+      "expected_qaly": 0.0016,
       "quality_weight": 0.75,
-      "survival_probability": 0.0156
+      "survival_probability": 0.0148
      },
      {
       "age": 101,
       "expected_qaly": 0.0009,
       "quality_weight": 0.75,
-      "survival_probability": 0.0087
+      "survival_probability": 0.0082
      },
      {
       "age": 102,
       "expected_qaly": 0.0005,
       "quality_weight": 0.75,
-      "survival_probability": 0.0048
+      "survival_probability": 0.0045
      },
      {
       "age": 103,
-      "expected_qaly": 0.0003,
+      "expected_qaly": 0.0002,
       "quality_weight": 0.75,
-      "survival_probability": 0.0026
+      "survival_probability": 0.0024
      },
      {
       "age": 104,
       "expected_qaly": 0.0001,
       "quality_weight": 0.75,
-      "survival_probability": 0.0014
+      "survival_probability": 0.0013
      }
     ]
    }
@@ -232,11 +232,11 @@
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.5207,
-     "calibration_factor": 2.3498,
-     "condition_multiplier": 0.9911,
+     "calibrated_multiplier": 0.5258,
+     "calibration_factor": 2.3488,
+     "condition_multiplier": 1.0004,
      "lifestyle_multiplier": 1.23,
-     "raw_multiplier": 1.2236,
+     "raw_multiplier": 1.235,
      "sleep_multiplier": 1.0037
     },
     "sleep_estimate": {
@@ -263,7 +263,7 @@
       "age": 40,
       "expected_qaly": 0.785,
       "quality_weight": 0.913,
-      "survival_probability": 0.9968
+      "survival_probability": 0.9967
      },
      {
       "age": 45,
@@ -273,105 +273,105 @@
      },
      {
       "age": 50,
-      "expected_qaly": 0.5639,
+      "expected_qaly": 0.5638,
       "quality_weight": 0.891,
-      "survival_probability": 0.986
+      "survival_probability": 0.9859
      },
      {
       "age": 55,
-      "expected_qaly": 0.4749,
+      "expected_qaly": 0.4748,
       "quality_weight": 0.878,
-      "survival_probability": 0.9768
+      "survival_probability": 0.9766
      },
      {
       "age": 60,
-      "expected_qaly": 0.4006,
+      "expected_qaly": 0.4005,
       "quality_weight": 0.8715,
-      "survival_probability": 0.9625
+      "survival_probability": 0.9622
      },
      {
       "age": 65,
-      "expected_qaly": 0.335,
+      "expected_qaly": 0.3348,
       "quality_weight": 0.865,
-      "survival_probability": 0.94
+      "survival_probability": 0.9396
      },
      {
       "age": 70,
-      "expected_qaly": 0.2757,
+      "expected_qaly": 0.2755,
       "quality_weight": 0.856,
-      "survival_probability": 0.9063
+      "survival_probability": 0.9056
      },
      {
       "age": 75,
-      "expected_qaly": 0.2222,
+      "expected_qaly": 0.222,
       "quality_weight": 0.847,
-      "survival_probability": 0.8558
+      "survival_probability": 0.8548
      },
      {
       "age": 80,
-      "expected_qaly": 0.1674,
+      "expected_qaly": 0.1671,
       "quality_weight": 0.8195,
-      "survival_probability": 0.7726
+      "survival_probability": 0.7712
      },
      {
       "age": 85,
-      "expected_qaly": 0.1147,
+      "expected_qaly": 0.1143,
       "quality_weight": 0.792,
-      "survival_probability": 0.6347
+      "survival_probability": 0.6327
      },
      {
       "age": 90,
-      "expected_qaly": 0.0649,
+      "expected_qaly": 0.0645,
       "quality_weight": 0.771,
-      "survival_probability": 0.4278
+      "survival_probability": 0.4254
      },
      {
       "age": 95,
-      "expected_qaly": 0.0246,
+      "expected_qaly": 0.0243,
       "quality_weight": 0.75,
-      "survival_probability": 0.193
+      "survival_probability": 0.1911
      },
      {
       "age": 100,
-      "expected_qaly": 0.0046,
+      "expected_qaly": 0.0045,
       "quality_weight": 0.75,
-      "survival_probability": 0.0422
+      "survival_probability": 0.0414
      },
      {
       "age": 102,
       "expected_qaly": 0.0016,
       "quality_weight": 0.75,
-      "survival_probability": 0.0156
+      "survival_probability": 0.0152
      },
      {
       "age": 103,
       "expected_qaly": 0.0009,
       "quality_weight": 0.75,
-      "survival_probability": 0.0093
+      "survival_probability": 0.0091
      },
      {
       "age": 104,
       "expected_qaly": 0.0005,
       "quality_weight": 0.75,
-      "survival_probability": 0.0055
+      "survival_probability": 0.0053
      },
      {
       "age": 105,
       "expected_qaly": 0.0003,
       "quality_weight": 0.75,
-      "survival_probability": 0.0032
+      "survival_probability": 0.0031
      },
      {
       "age": 106,
       "expected_qaly": 0.0002,
       "quality_weight": 0.75,
-      "survival_probability": 0.0019
+      "survival_probability": 0.0018
      },
      {
       "age": 107,
       "expected_qaly": 0.0001,
       "quality_weight": 0.75,
-      "survival_probability": 0.0011
+      "survival_probability": 0.001
      }
     ]
    }
@@ -409,12 +409,12 @@
     },
     "point_estimate": {
      "current_quality_weight": 0.922,
-     "expected_death_age": 84.7,
+     "expected_death_age": 84.6,
      "expected_death_age_ci": [
       68.0,
       97.0
      ],
-     "remaining_life_expectancy": 49.7,
+     "remaining_life_expectancy": 49.6,
      "remaining_life_expectancy_ci": [
       33.0,
       62.0
@@ -426,11 +426,11 @@
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.5278,
-     "calibration_factor": 2.3623,
-     "condition_multiplier": 0.995,
+     "calibrated_multiplier": 0.5346,
+     "calibration_factor": 2.3599,
+     "condition_multiplier": 1.0068,
      "lifestyle_multiplier": 1.2484,
-     "raw_multiplier": 1.2467,
+     "raw_multiplier": 1.2616,
      "sleep_multiplier": 1.0037
     },
     "sleep_estimate": {
@@ -461,105 +461,105 @@
      },
      {
       "age": 45,
-      "expected_qaly": 0.6651,
+      "expected_qaly": 0.665,
       "quality_weight": 0.904,
-      "survival_probability": 0.9887
+      "survival_probability": 0.9886
      },
      {
       "age": 50,
-      "expected_qaly": 0.5607,
+      "expected_qaly": 0.5605,
       "quality_weight": 0.891,
-      "survival_probability": 0.9803
+      "survival_probability": 0.9801
      },
      {
       "age": 55,
-      "expected_qaly": 0.4706,
+      "expected_qaly": 0.4704,
       "quality_weight": 0.878,
-      "survival_probability": 0.9681
+      "survival_probability": 0.9677
      },
      {
       "age": 60,
-      "expected_qaly": 0.3952,
+      "expected_qaly": 0.395,
       "quality_weight": 0.8715,
-      "survival_probability": 0.9495
+      "survival_probability": 0.9489
      },
      {
       "age": 65,
-      "expected_qaly": 0.328,
+      "expected_qaly": 0.3277,
       "quality_weight": 0.865,
-      "survival_probability": 0.9203
+      "survival_probability": 0.9194
      },
      {
       "age": 70,
-      "expected_qaly": 0.267,
+      "expected_qaly": 0.2666,
       "quality_weight": 0.856,
-      "survival_probability": 0.8776
+      "survival_probability": 0.8763
      },
      {
       "age": 75,
-      "expected_qaly": 0.2118,
+      "expected_qaly": 0.2114,
       "quality_weight": 0.847,
-      "survival_probability": 0.8159
+      "survival_probability": 0.8141
      },
      {
       "age": 80,
-      "expected_qaly": 0.1562,
+      "expected_qaly": 0.1557,
       "quality_weight": 0.8195,
-      "survival_probability": 0.7209
+      "survival_probability": 0.7185
      },
      {
       "age": 85,
-      "expected_qaly": 0.1033,
+      "expected_qaly": 0.1027,
       "quality_weight": 0.792,
-      "survival_probability": 0.5716
+      "survival_probability": 0.5686
      },
      {
       "age": 90,
-      "expected_qaly": 0.0552,
+      "expected_qaly": 0.0547,
       "quality_weight": 0.771,
-      "survival_probability": 0.364
+      "survival_probability": 0.3607
      },
      {
       "age": 95,
-      "expected_qaly": 0.019,
+      "expected_qaly": 0.0187,
       "quality_weight": 0.75,
-      "survival_probability": 0.1496
+      "survival_probability": 0.1472
      },
      {
       "age": 100,
-      "expected_qaly": 0.0032,
+      "expected_qaly": 0.0031,
       "quality_weight": 0.75,
-      "survival_probability": 0.0289
+      "survival_probability": 0.0281
      },
      {
       "age": 101,
       "expected_qaly": 0.0018,
       "quality_weight": 0.75,
-      "survival_probability": 0.0173
+      "survival_probability": 0.0167
      },
      {
       "age": 102,
-      "expected_qaly": 0.0011,
+      "expected_qaly": 0.001,
       "quality_weight": 0.75,
-      "survival_probability": 0.0102
+      "survival_probability": 0.0098
      },
      {
       "age": 103,
       "expected_qaly": 0.0006,
       "quality_weight": 0.75,
-      "survival_probability": 0.0059
+      "survival_probability": 0.0057
      },
      {
       "age": 104,
       "expected_qaly": 0.0003,
       "quality_weight": 0.75,
-      "survival_probability": 0.0034
+      "survival_probability": 0.0033
      },
      {
       "age": 105,
       "expected_qaly": 0.0002,
       "quality_weight": 0.75,
-      "survival_probability": 0.002
+      "survival_probability": 0.0019
      },
      {
       "age": 106,
@@ -620,11 +620,11 @@
      ]
     },
     "risk": {
-     "calibrated_multiplier": 0.6318,
-     "calibration_factor": 1.9076,
-     "condition_multiplier": 1.0034,
+     "calibrated_multiplier": 0.632,
+     "calibration_factor": 1.9075,
+     "condition_multiplier": 1.0038,
      "lifestyle_multiplier": 1.1965,
-     "raw_multiplier": 1.2052,
+     "raw_multiplier": 1.2056,
      "sleep_multiplier": 1.0037
     },
     "sleep_estimate": {
@@ -649,7 +649,7 @@
      },
      {
       "age": 20,
-      "expected_qaly": 0.8807,
+      "expected_qaly": 0.8806,
       "quality_weight": 0.935,
       "survival_probability": 0.9992
      },
@@ -699,13 +699,13 @@
       "age": 60,
       "expected_qaly": 0.2341,
       "quality_weight": 0.8715,
-      "survival_probability": 0.9297
+      "survival_probability": 0.9296
      },
      {
       "age": 65,
       "expected_qaly": 0.1933,
       "quality_weight": 0.865,
-      "survival_probability": 0.8967
+      "survival_probability": 0.8966
      },
      {
       "age": 70,
@@ -729,13 +729,13 @@
       "age": 85,
       "expected_qaly": 0.0578,
       "quality_weight": 0.792,
-      "survival_probability": 0.5287
+      "survival_probability": 0.5286
      },
      {
       "age": 90,
       "expected_qaly": 0.0298,
       "quality_weight": 0.771,
-      "survival_probability": 0.3243
+      "survival_probability": 0.3242
      },
      {
       "age": 95,
@@ -1123,17 +1123,17 @@
       "interaction_penalty_qaly": 0.0,
       "marginal_cost_per_qaly": 0.0,
       "marginal_cost_value": 0.0,
-      "marginal_days": 14.3,
+      "marginal_days": 14.4,
       "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.0391,
+      "marginal_qaly": 0.0393,
       "selected_interventions": [
        "strength_maintenance"
       ],
       "step": 1,
       "total_annual_cost": 0.0,
       "total_cost_value": 0.0,
-      "total_days": 14.3,
-      "total_qaly": 0.0391
+      "total_days": 14.4,
+      "total_qaly": 0.0393
      },
      {
       "added_intervention": "hiit_2x_week",
@@ -1142,9 +1142,9 @@
       "interaction_penalty_qaly": 0.0,
       "marginal_cost_per_qaly": 0.0,
       "marginal_cost_value": 0.0,
-      "marginal_days": 10.2,
+      "marginal_days": 10.3,
       "marginal_interaction_qaly": 0.0,
-      "marginal_qaly": 0.028,
+      "marginal_qaly": 0.0281,
       "selected_interventions": [
        "strength_maintenance",
        "hiit_2x_week"
@@ -1152,8 +1152,8 @@
       "step": 2,
       "total_annual_cost": 0.0,
       "total_cost_value": 0.0,
-      "total_days": 24.5,
-      "total_qaly": 0.0672
+      "total_days": 24.6,
+      "total_qaly": 0.0674
      }
     ],
     "items": [
@@ -1169,21 +1169,21 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 14.3,
+      "days": 14.4,
       "display_category": "exercise",
       "exclusive_group": "strength_mode",
       "harm_qaly": 0.0,
       "id": "strength_maintenance",
       "interaction_tags": [],
-      "mort_qaly": 0.037,
+      "mort_qaly": 0.0372,
       "name": "Strength maintenance",
       "net_days_ci": [
        1.5,
-       33.4
+       33.6
       ],
       "net_qaly_ci": [
        0.004,
-       0.0914
+       0.0919
       ],
       "notes": "Structured resistance training intended to preserve strength. Its gain in quality of life is kept small, because it depends heavily on the training already in your routine. Its effect on mortality comes from cohort studies of any resistance training against none, cut for confounding.",
       "p_benefit": 1.0,
@@ -1201,7 +1201,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/35599175/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0391
+      "total_qaly": 0.0393
      },
      {
       "access": {
@@ -1224,12 +1224,12 @@
       "mort_qaly": 0.0123,
       "name": "HIIT 2x/week",
       "net_days_ci": [
-       -2.3,
-       26.6
+       -2.4,
+       26.7
       ],
       "net_qaly_ci": [
-       -0.0063,
-       0.0728
+       -0.0065,
+       0.0731
       ],
       "notes": "Structured interval training twice weekly, assumed to replace easier cardio. The second session adds less quality of life than the first. The gain in fitness counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
       "p_benefit": 0.81,
@@ -1249,7 +1249,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/40976973/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0281
+      "total_qaly": 0.0282
      },
      {
       "access": {
@@ -1263,21 +1263,21 @@
       "benefit_tags": [],
       "category": "supplement_candidate",
       "cost_per_qaly": null,
-      "days": 9.3,
+      "days": 9.4,
       "display_category": "exercise",
       "exclusive_group": "cardio_mode",
       "harm_qaly": 0.0,
       "id": "hiit_3x_week",
       "interaction_tags": [],
-      "mort_qaly": 0.0128,
+      "mort_qaly": 0.0129,
       "name": "HIIT 3x/week",
       "net_days_ci": [
-       -4.8,
-       26.1
+       -4.9,
+       26.2
       ],
       "net_qaly_ci": [
-       -0.0132,
-       0.0715
+       -0.0134,
+       0.0718
       ],
       "notes": "Three structured interval sessions weekly, assumed to replace easier cardio. Modeled with extra recovery uncertainty and a small recurring downside because current frequency evidence suggests no clear added benefit over 2x/week in recreational runners. It raises fitness no more than two sessions do, so it has the same observed mortality ratio, with more uncertainty around it.",
       "p_benefit": 0.78,
@@ -1297,7 +1297,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/40976973/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0256
+      "total_qaly": 0.0257
      },
      {
       "access": {
@@ -1320,12 +1320,12 @@
       "mort_qaly": 0.0071,
       "name": "HIIT 1x/week",
       "net_days_ci": [
-       -4.0,
-       18.0
+       -4.1,
+       18.1
       ],
       "net_qaly_ci": [
-       -0.0109,
-       0.0494
+       -0.0111,
+       0.0496
       ],
       "notes": "Structured interval training once weekly, assumed to replace an easier cardio session rather than add volume. It raises fitness (VO2max) more than easy work does. That gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
       "p_benefit": 0.72,
@@ -1344,7 +1344,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/38599681/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0166
+      "total_qaly": 0.0167
      },
      {
       "access": {
@@ -1371,8 +1371,8 @@
        16.8
       ],
       "net_qaly_ci": [
-       -0.0112,
-       0.0459
+       -0.0113,
+       0.0461
       ],
       "notes": "One threshold/tempo-style run weekly, assumed to replace easier cardio. It raises fitness more than easy cardio and less than an interval session does. The gain counts toward quality of life, and toward mortality by way of cohort studies of fitness, cut for confounding.",
       "p_benefit": 0.72,
@@ -1391,7 +1391,7 @@
        "https://pubmed.ncbi.nlm.nih.gov/38599681/"
       ],
       "total_cost": 0.0,
-      "total_qaly": 0.0161
+      "total_qaly": 0.0162
      },
      {
       "access": {
