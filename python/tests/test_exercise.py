@@ -11,7 +11,6 @@ import functools
 import itertools
 import json
 import math
-import os
 import shutil
 import sqlite3
 import tempfile
@@ -99,7 +98,7 @@ def _workouts_db(path, rows, *, with_table: bool = True) -> sqlite3.Connection:
 
 def _db_without_workouts(tmp_path) -> str:
     target = tmp_path / "no-workouts.sqlite"
-    shutil.copyfile(os.environ["OPTIQAL_HEALTH_DB"], target)
+    shutil.copyfile(pg.resolve_protocol_context().health_db, target)
     conn = sqlite3.connect(target)
     conn.execute("DROP TABLE workouts")
     conn.commit()
@@ -185,23 +184,19 @@ routine_strategy = st.none() | st.builds(
 # ---------------------------------------------------------------------------
 # Declared routine input
 # ---------------------------------------------------------------------------
-def test_self_report_parses_inline_json_and_files(tmp_path):
+def test_self_report_reads_routine_from_person_file(person_file):
     data = {
         "strength": {"share_of_workouts": 1.0},
         "intervals": {"sessions_per_week": 2, "minutes_per_session": 15},
         "alcohol_drinks_per_week": 0,
     }
-    inline = sr.parse_self_report(json.dumps(data))
-    path = tmp_path / "routine.json"
-    path.write_text(json.dumps(data))
-    from_file = sr.parse_self_report(str(path))
-    assert inline == from_file
-    assert inline.source == "self_report"
-    assert inline.strength == sr.DeclaredDose(share_of_workouts=1.0)
-    assert inline.intervals.sessions_per_week == 2.0
-    assert inline.alcohol_drinks_per_week == 0.0
-    assert sr.parse_self_report(None) is None
-    assert sr.parse_self_report("  ") is None
+    routine = sr.load_person(
+        person_file(self_reported_routine=data)
+    ).self_reported_routine
+    assert routine.source == "self_report"
+    assert routine.strength == sr.DeclaredDose(share_of_workouts=1.0)
+    assert routine.intervals.sessions_per_week == 2.0
+    assert routine.alcohol_drinks_per_week == 0.0
 
 
 @pytest.mark.parametrize(
@@ -217,21 +212,11 @@ def test_self_report_parses_inline_json_and_files(tmp_path):
         '{"source": "wearable"}',
         '{"alcohol_drinks_per_week": "none"}',
         "[1, 2]",
-        "/nonexistent/routine.json",
     ],
 )
-def test_malformed_self_report_raises(raw):
+def test_malformed_self_report_raises(raw, person_file):
     with pytest.raises(ValueError):
-        sr.parse_self_report(raw)
-
-
-def test_default_context_reads_the_env_var_and_tests_clear_it(monkeypatch):
-    # conftest clears OPTIQAL_SELF_REPORT, so the default declares nothing.
-    assert pg.DEFAULT_PROTOCOL_CONTEXT.self_reported_routine is None
-    monkeypatch.setenv(sr.SELF_REPORT_ENV, '{"strength": {"sessions_per_week": 3}}')
-    routine = sr.self_reported_routine_from_env()
-    assert routine.strength.sessions_per_week == 3.0
-    assert routine.intervals is None
+        sr.load_person(person_file(self_reported_routine=json.loads(raw)))
 
 
 @PROPERTY
@@ -240,7 +225,10 @@ def test_self_report_payload_roundtrips(routine):
     payload = None if routine is None else routine.payload()
     assert sr.self_reported_routine_from_payload(payload) == routine
     if routine is not None:
-        assert sr.parse_self_report(json.dumps(payload)) == routine
+        assert (
+            sr.SelfReportedRoutine.from_mapping(json.loads(json.dumps(payload)))
+            == routine
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +236,7 @@ def test_self_report_payload_roundtrips(routine):
 # ---------------------------------------------------------------------------
 def test_label_table_covers_every_fixture_label():
     """Every label in the synthetic log is mapped explicitly, none by fallback."""
-    conn = sqlite3.connect(os.environ["OPTIQAL_HEALTH_DB"])
+    conn = sqlite3.connect(pg.resolve_protocol_context().health_db)
     labels = {row[0] for row in conn.execute("SELECT DISTINCT activity FROM workouts")}
     conn.close()
     assert labels
@@ -340,7 +328,7 @@ def test_fixture_baseline_reads_the_window_ending_at_the_sleep_anchor():
     baseline = _fixture_baseline()
     payload = baseline["exercise_90d"]
     assert payload["known"] is True
-    conn = sqlite3.connect(os.environ["OPTIQAL_HEALTH_DB"])
+    conn = sqlite3.connect(pg.resolve_protocol_context().health_db)
     latest = conn.execute("SELECT MAX(date) FROM sleep_nights").fetchone()[0]
     assert payload["anchor_date"] == latest
     dates = [
@@ -634,7 +622,7 @@ def test_workout_labels_never_move_the_strength_or_interval_leg(rows, relabel, r
 def test_relabelled_fixture_log_leaves_the_strength_spec_unchanged(tmp_path):
     """Spec level: every lifting label in the DB turned into "running"."""
     target = tmp_path / "relabelled.sqlite"
-    shutil.copyfile(os.environ["OPTIQAL_HEALTH_DB"], target)
+    shutil.copyfile(pg.resolve_protocol_context().health_db, target)
     conn = sqlite3.connect(target)
     conn.execute(
         "UPDATE workouts SET activity = 'running' WHERE activity = 'weightlifting'"
@@ -1764,7 +1752,7 @@ def test_apply_spec_flag_overrides_only_when_set_and_non_null():
     assert not base.has_direct_mortality_effect
     claim = pg.StackSpec(
         base.id,
-        person=pg.RiskFactorPerson(100, pg.PROFILE),
+        person=pg.RiskFactorPerson(100, pg.resolve_protocol_context().profile),
         observed_hr=0.95,
         log_sd=0.05,
         low_qaly=0.0,
@@ -2132,7 +2120,7 @@ def test_a_log_with_no_lengths_uses_the_population_prior(missing):
 
 def test_a_log_with_no_lengths_is_listed_as_a_missing_input(tmp_path):
     path = tmp_path / "no-lengths.sqlite"
-    shutil.copyfile(os.environ["OPTIQAL_HEALTH_DB"], path)
+    shutil.copyfile(pg.resolve_protocol_context().health_db, path)
     assert "workout_log" not in pg.needs_input_flags(_fixture_baseline())
     conn = sqlite3.connect(path)
     conn.execute("UPDATE workouts SET duration_min = NULL")

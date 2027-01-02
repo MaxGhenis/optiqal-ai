@@ -6,8 +6,7 @@
 Optiqal becomes one open Python engine fed by a fail-closed evidence table, emitting one
 content-hashed results file that every surface reads, with a scoreboard whose first rows count
 what is still unsourced. Everything that does not serve that object is deleted. This file is
-the charter for the `rebuild/*` branches; the review memo it comes from is in
-`~/Downloads/optiqal-whatnut-from-scratch.html` (v4, 2026-09-03).
+the charter for the `rebuild/*` branches, based on the review memo (v4, 2026-09-03).
 
 ## The object
 
@@ -22,8 +21,7 @@ sensitivity row. A card is admissible only when its chain terminates in ground t
          <- inputs loaded from committed snapshots (CDC life table, MEPS weights), never typed
 
 Cards are materialized per commit into `results/cards.json` with a committed sha256. The
-site, the methods note and maxghenis.com/protocol read that file and nothing else; a drift
-test loads all three and fails on disagreement.
+site, the methods note and the protocol page read that file. A test checks that all three agree.
 
 ## Facts the design rests on (verified 2026-09-03, see the memo)
 
@@ -43,8 +41,8 @@ test loads all three and fails on disagreement.
   unsourced; 7 carry a PMID or DOI anywhere. No intervention YAML has the `lineage:` block
   the canonical-model note says exists.
 - The prior is inert for 31 of 92 catalog items and for all six items the public frontier
-  ranks (hazard ratio 1.0, valued by an authored `qol_annual`). QoL overlays are 84% of the
-  gross positive value of Max's current stack. So the ledger shows two legs, never summed.
+  ranks (hazard ratio 1.0, valued by an authored `qol_annual`). The ledger therefore shows mortality and
+  quality of life separately.
 - `lifecycle.py` hand-transcribes the CDC 2021 life table and the MEPS quality weights;
   `docs/DATA_PROVENANCE.md` records that they drift from the calibration artifacts, that 50 MB
   of raw MEPS parquet is committed without LFS and read only by the orphaned
@@ -59,7 +57,7 @@ test loads all three and fails on disagreement.
 Base: `rebuild/one-engine`, stacked on `qol-evidence-stack` (which stacks on
 `insurance-aware-costing`), both local-only on 2026-09-04. Each PR below is a branch
 `rebuild/<letter>-<slug>` off `rebuild/one-engine`, built in its own worktree, reviewed, then
-merged into `rebuild/one-engine`. Nothing is pushed until Max says so.
+merged into `rebuild/one-engine`. Pushing requires approval.
 
 | PR | Branch | Scope | Depends on |
 |----|--------|-------|------------|
@@ -70,8 +68,8 @@ merged into `rebuild/one-engine`. Nothing is pushed until Max says so.
 | C | `rebuild/c-results-file` | rewrite `precompute.py` over `profile.generate_all_profiles` into `results/cards.json` with sha256; frontier route reads the file; baseline route stays dynamic; cross-artifact drift test | B, D, E |
 | G | `rebuild/g-global-prior` | one global skeptical prior for observational rows, none for trial rows, per-item overrides only where a paired row exists; 45 hand-set priors become one plus overrides; cards regenerated | C |
 | F | `rebuild/f-scoreboard` | scoreboard page (ratchet counts, drift status, reproduce-versus-published rows); methods note filled from cards.json with no kernel at render; retraction banner on the deployed paper; LICENSE; pyproject URL | C |
-| H | site repo | maxghenis.com/protocol shows the mortality leg and the QoL leg separately with commit hash; retire the +1.2-year portfolio stat; read cards.json | C |
-| P | private package | `optiqal-protocol` consumes the engine and reads a redacted profile; the personal catalog moves with it | Max's call on where it lives |
+| H | site repo | The protocol page shows mortality and quality of life separately with the commit hash from cards.json | C |
+| P | private package | The protocol reads a person file and an item list | Choose a location |
 
 ## Rules for every lane
 
@@ -85,7 +83,7 @@ merged into `rebuild/one-engine`. Nothing is pushed until Max says so.
   1e-9). Behavior changes state the shift in the commit message with the numbers.
 - `uv run pytest` and `uv run ruff check` green before the final commit. `bun run typecheck`
   and `bun run lint` green when TypeScript is touched.
-- Never touch `~/clawd/data/health.db`, other worktrees, or `origin`. Never push.
+- Never touch private databases, other worktrees, or `origin`. Never push.
 - Commit messages: imperative subject, a body with what moved and why, and the trailer
   `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
 - Sentence case in headings. No emoji. `uv`, `bun`.

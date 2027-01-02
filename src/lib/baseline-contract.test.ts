@@ -14,10 +14,10 @@ describe("baseline contract", () => {
   it("accepts valid request bodies", () => {
     const parsed = parseBaselineRequest({
       profile: {
-        age: 39,
+        age: 37,
         sex: "male",
-        weight_kg: 74.8,
-        height_cm: 178,
+        weight_kg: 72,
+        height_cm: 175,
         smoker: false,
         has_diabetes: false,
         has_hypertension: false,
@@ -38,7 +38,7 @@ describe("baseline contract", () => {
     expect(
       parseBaselineRequest({
         profile: {
-          age: "39",
+          age: "37",
         },
       })
     ).toBeNull();
@@ -51,7 +51,7 @@ describe("baseline contract", () => {
         qaly_discount_rate: 0.03,
         explicit_inputs_only: true,
         profile: {
-          age: 39,
+          age: 37,
           sex: "male",
           bmi_category: "normal",
           smoking_status: "never",
@@ -62,7 +62,7 @@ describe("baseline contract", () => {
       },
       point_estimate: {
         remaining_life_expectancy: 41.2,
-        expected_death_age: 80.2,
+        expected_death_age: 78.2,
         remaining_qalys: 35.1,
         current_quality_weight: 0.96,
       },
@@ -76,7 +76,7 @@ describe("baseline contract", () => {
       },
       survival_curve: [
         {
-          age: 39,
+          age: 37,
           survival_probability: 1,
           quality_weight: 0.96,
           expected_qaly: 0.96,
@@ -98,7 +98,7 @@ describe("baseline contract", () => {
 
   const validPointEstimate = {
     remaining_life_expectancy: 41.2,
-    expected_death_age: 80.2,
+    expected_death_age: 78.2,
     remaining_qalys: 35.1,
     current_quality_weight: 0.96,
   };
@@ -109,7 +109,7 @@ describe("baseline contract", () => {
       qaly_discount_rate: 0,
       explicit_inputs_only: true,
       profile: {
-        age: 39,
+        age: 37,
         sex: "male",
         bmi_category: "normal",
         smoking_status: "never",
@@ -184,7 +184,7 @@ describe("baseline contract", () => {
           qaly_discount_rate: 0.03,
           explicit_inputs_only: true,
           profile: {
-            age: 39,
+            age: 37,
             sex: "male",
             bmi_category: "normal",
             smoking_status: "never",
@@ -195,7 +195,7 @@ describe("baseline contract", () => {
         },
         point_estimate: {
           remaining_life_expectancy: 41.2,
-          expected_death_age: 80.2,
+          expected_death_age: 78.2,
           remaining_qalys: 35.1,
           current_quality_weight: 0.96,
         },

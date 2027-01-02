@@ -162,7 +162,9 @@ def test_mortality_signal_focuses_on_duration_regularity_and_breathing():
     assert airway_estimate.mortality_signal > quality_estimate.mortality_signal
 
 
-def test_positive_home_sleep_study_raises_breathing_burden_and_airway_probability():
+def test_positive_home_sleep_study_raises_breathing_burden_and_airway_probability(
+    made_up_person,
+):
     wearable_estimate = estimate_sleep_burden(
         SleepMetrics(
             duration_hours=6.6,
@@ -181,21 +183,7 @@ def test_positive_home_sleep_study_raises_breathing_burden_and_airway_probabilit
 
     updated = apply_sleep_study(
         wearable_estimate,
-        SleepStudyResult(
-            study_type="home",
-            rei=7.7,
-            mean_spo2=97.0,
-            nadir_spo2=94.0,
-            total_sleep_hours=7.1,
-            obstructive_apneas=35,
-            hypopneas=19,
-            central_apneas=0,
-            mixed_apneas=0,
-            supine_fraction=0.52,
-            supine_rei=5.2,
-            used_nasal_steroid=True,
-            used_nasal_strips=True,
-        ),
+        made_up_person.home_sleep_study,
     )
 
     assert (
@@ -493,7 +481,7 @@ def test_missing_airway_measurements_cannot_create_response(missing_before):
 @pytest.mark.parametrize("strips", [None, False, True])
 def test_nasal_use_flags_are_descriptive_only(steroid, strips):
     wearable = estimate_sleep_burden(SleepMetrics(spo2=95.0))
-    unknown = SleepStudyResult(study_type="home", rei=8.0)
+    unknown = SleepStudyResult(study_type="home", rei=11.0)
     assert apply_sleep_study(
         wearable,
         replace(unknown, used_nasal_steroid=steroid, used_nasal_strips=strips),
@@ -502,8 +490,8 @@ def test_nasal_use_flags_are_descriptive_only(steroid, strips):
 
 def test_home_study_still_keeps_its_type_based_underestimation_term():
     wearable = estimate_sleep_burden(SleepMetrics())
-    home = apply_sleep_study(wearable, SleepStudyResult(study_type="home", rei=8.0))
-    lab = apply_sleep_study(wearable, SleepStudyResult(study_type="psg", rei=8.0))
+    home = apply_sleep_study(wearable, SleepStudyResult(study_type="home", rei=11.0))
+    lab = apply_sleep_study(wearable, SleepStudyResult(study_type="psg", rei=11.0))
     assert home.component_burdens["breathing"] == pytest.approx(
         1.08 * lab.component_burdens["breathing"]
     )
@@ -549,7 +537,7 @@ def test_breathing_mortality_gate_override_reaches_every_mortality_path(override
     expected_signal = 0.35 * override * wearable.component_burdens["breathing"]
     assert wearable.breathing_mortality_gate == override
     assert wearable.mortality_signal == pytest.approx(expected_signal)
-    for study in (None, SleepStudyResult(study_type="home", rei=8.0)):
+    for study in (None, SleepStudyResult(study_type="home", rei=11.0)):
         estimate = apply_sleep_study(
             estimate_sleep_burden(metrics),
             study,

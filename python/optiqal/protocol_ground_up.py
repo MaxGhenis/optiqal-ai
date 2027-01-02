@@ -6,9 +6,9 @@ should call into this module rather than owning parallel model logic.
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
-import os
 import sqlite3
 import time
 from collections.abc import Collection, Iterable, Mapping
@@ -105,9 +105,9 @@ from .reference_case import (
 )
 from .self_report import (
     NOT_READ,
-    SELF_REPORT_ENV,
+    PERSON_ENV,
     SelfReportedRoutine,
-    self_reported_routine_from_env,
+    load_person,
     self_reported_routine_from_payload,
 )
 from .simulate import (
@@ -130,7 +130,6 @@ from .sleep import (
     estimate_sleep_burden,
     estimate_sleep_mortality_relief_fraction,
     estimate_sleep_relief_annual_qaly,
-    pool_sleep_studies,
     sleep_baseline_mortality_multiplier,
     sleep_intervention_mortality_hr_multiplier,
     sleep_utility_lineage,
@@ -273,13 +272,12 @@ class ProfileResolution:
 class ProtocolContext:
     """Container for personalized protocol inputs and filesystem locations."""
 
-    root: Path
     protocol_json: Path
-    health_db: Path
+    health_db: Path | None
     output_json: Path
     output_md: Path
     profile: Profile
-    home_sleep_study: SleepStudyResult | None
+    home_sleep_study: SleepStudyResult | None = None
     duration_construct: DurationConstruct = "calibrated_self_report"
     breathing_mortality_gate_override: float | None = None
     overlap_mode: OverlapMode = "component"
@@ -293,6 +291,8 @@ class ProtocolContext:
     # A run that uses the private inputs writes the blood-pressure status and
     # day counts. This adds the mean readings and their dates.
     publish_bp_readings: bool = False
+    # Study results can change scores and text even when no measurements are shown.
+    publish_sleep_studies: bool = False
     # The declared routine, alcohol intake, blood pressure, workout log, insurance
     # plan and genetic profile are private. Unless this is set, ``main`` values its
     # output without them, so the output cannot depend on them. See
@@ -304,7 +304,7 @@ class ProtocolContext:
     read_private_logs: bool = True
     # The person's declared routine and inputs (strength, intervals, alcohol,
     # BP medication, chance of hypertension; source "self_report"). One precedence
-    # for every answer: a value set on ``profile`` in code wins, then this
+    # for every answer: a value set on ``profile`` wins, then this
     # self-report, then health.db's log. None = nothing declared, so every habit is
     # unknown.
     self_reported_routine: SelfReportedRoutine | None = None
@@ -317,146 +317,6 @@ class ProtocolContext:
             raise ValueError("Resolve the context before combining estimates.")
         declared_profile(self)
         return self.profile_resolution.person
-
-
-BIRTH_DATE_ENV = "OPTIQAL_BIRTH_DATE"
-PROFILE_AGE_FALLBACK = 39
-
-
-def resolve_profile_age(
-    fallback_age: int = PROFILE_AGE_FALLBACK,
-    *,
-    today: date | None = None,
-) -> int:
-    """Age for the personalized profile, derived from a private birth date.
-
-    This repository is public, so no birth date is committed here. Set
-    ``OPTIQAL_BIRTH_DATE=YYYY-MM-DD`` in the environment and the profile age
-    tracks the calendar; otherwise the declared fallback is used. Age feeds the
-    CDC life-table lookup, so a hardcoded literal goes silently wrong on the
-    next birthday rather than failing.
-    """
-    raw = os.environ.get(BIRTH_DATE_ENV, "").strip()
-    if not raw:
-        return fallback_age
-    try:
-        birth = date.fromisoformat(raw)
-    except ValueError:
-        return fallback_age
-    today = today or date.today()
-    if birth >= today:
-        return fallback_age
-    return (
-        today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
-    )
-
-
-# GW Center for Sleep Disorders portable home sleep studies (diagnostic, read
-# by the same physician). Values are as the reports state them; total sleep
-# time is entered from the reported minutes, not the rounded hours.
-HOME_SLEEP_STUDY_2026_03_25 = SleepStudyResult(
-    study_type="home",
-    rei=7.7,
-    mean_spo2=97.0,
-    nadir_spo2=94.0,
-    total_sleep_hours=423 / 60,
-    obstructive_apneas=35,
-    hypopneas=19,
-    central_apneas=0,
-    mixed_apneas=0,
-    supine_fraction=0.52,
-    supine_rei=5.2,
-    used_nasal_steroid=None,
-    used_nasal_strips=None,
-    study_date="2026-03-25",
-)
-# Every field the 2026-06-01 report states (it also notes intermittent snoring,
-# which SleepStudyResult has no field for). The report does not say whether a
-# nasal steroid or nasal strips were used that night. The descriptive flags
-# therefore default to None (unknown).
-HOME_SLEEP_STUDY_2026_06_01_REPORTED: dict[str, Any] = {
-    "study_type": "home",
-    "rei": 8.3,
-    "mean_spo2": 98.0,
-    "nadir_spo2": 95.0,
-    "total_sleep_hours": 453.5 / 60,
-    "obstructive_apneas": 55,
-    "hypopneas": 8,
-    "central_apneas": 0,
-    "mixed_apneas": 0,
-    "supine_fraction": 0.47,
-    "supine_rei": 13.4,
-    "study_date": "2026-06-01",
-}
-
-
-def home_sleep_study_2026_06_01(
-    *,
-    used_nasal_steroid: bool | None = None,
-    used_nasal_strips: bool | None = None,
-) -> SleepStudyResult:
-    """The 2026-06-01 home study, with the nasal-treatment flags the report omits."""
-    return SleepStudyResult(
-        **HOME_SLEEP_STUDY_2026_06_01_REPORTED,
-        used_nasal_steroid=used_nasal_steroid,
-        used_nasal_strips=used_nasal_strips,
-    )
-
-
-def pooled_home_sleep_study(
-    *,
-    june_used_nasal_steroid: bool | None = None,
-    june_used_nasal_strips: bool | None = None,
-    used_nasal_steroid: bool | None = None,
-    used_nasal_strips: bool | None = None,
-) -> SleepStudyResult:
-    """Both home studies pooled by ``pool_sleep_studies``.
-
-    Both reports leave nasal-product use unrecorded, so the descriptive flags
-    default to unknown. Explicit values remain available for sensitivity inputs.
-    """
-    return pool_sleep_studies(
-        [
-            HOME_SLEEP_STUDY_2026_03_25,
-            home_sleep_study_2026_06_01(
-                used_nasal_steroid=june_used_nasal_steroid,
-                used_nasal_strips=june_used_nasal_strips,
-            ),
-        ],
-        used_nasal_steroid=used_nasal_steroid,
-        used_nasal_strips=used_nasal_strips,
-    )
-
-
-DEFAULT_PROTOCOL_CONTEXT = ProtocolContext(
-    root=Path.home() / "maxghenis.com",
-    protocol_json=Path.home() / "maxghenis.com" / "src" / "data" / "protocol-data.json",
-    health_db=Path.home() / "clawd" / "data" / "health.db",
-    output_json=Path.home()
-    / "maxghenis.com"
-    / "src"
-    / "data"
-    / "protocol-ground-up.json",
-    output_md=Path.home() / "maxghenis.com" / "src" / "data" / "protocol-ground-up.md",
-    profile=Profile(
-        age=resolve_profile_age(),
-        sex="male",
-        bmi_category="normal",
-        smoking_status="never",
-        has_diabetes=False,
-        activity_level="active",
-    ),
-    home_sleep_study=pooled_home_sleep_study(),
-)
-
-# Backward-compatible aliases while callers migrate to ProtocolContext.
-ROOT = DEFAULT_PROTOCOL_CONTEXT.root
-PROTOCOL_JSON = DEFAULT_PROTOCOL_CONTEXT.protocol_json
-HEALTH_DB = DEFAULT_PROTOCOL_CONTEXT.health_db
-OUTPUT_JSON = DEFAULT_PROTOCOL_CONTEXT.output_json
-OUTPUT_MD = DEFAULT_PROTOCOL_CONTEXT.output_md
-HOME_SLEEP_STUDY = DEFAULT_PROTOCOL_CONTEXT.home_sleep_study
-PROFILE = DEFAULT_PROTOCOL_CONTEXT.profile
 
 
 @dataclass(frozen=True)
@@ -560,43 +420,8 @@ def _apply_protocol_confounding_priors(
     return resolved
 
 
-def resolve_protocol_context(
-    context: ProtocolContext | None = None, *, private_answers: bool = True
-) -> ProtocolContext:
-    """Return the provided protocol context or the default personalized context.
-
-    The default points at the owner's personal files under ``~``. Environment
-    overrides let CI and other machines (which lack those files) redirect the
-    health DB and protocol JSON to fixtures without code changes:
-    ``OPTIQAL_HEALTH_DB`` and ``OPTIQAL_PROTOCOL_JSON``.
-
-    The repository is public, so the declared routine of the default context
-    comes from ``OPTIQAL_SELF_REPORT`` (a private JSON file path or inline
-    JSON); unset means nothing is declared. It is read here, on each call, and
-    not at all with ``private_answers=False``: a published run must not depend
-    on it, not even on whether it can be read.
-    """
-    if context is not None:
-        return context
-
-    health_db_override = os.environ.get("OPTIQAL_HEALTH_DB")
-    protocol_json_override = os.environ.get("OPTIQAL_PROTOCOL_JSON")
-    return replace(
-        DEFAULT_PROTOCOL_CONTEXT,
-        health_db=(
-            Path(health_db_override)
-            if health_db_override
-            else DEFAULT_PROTOCOL_CONTEXT.health_db
-        ),
-        protocol_json=(
-            Path(protocol_json_override)
-            if protocol_json_override
-            else DEFAULT_PROTOCOL_CONTEXT.protocol_json
-        ),
-        self_reported_routine=(
-            self_reported_routine_from_env() if private_answers else None
-        ),
-    )
+def resolve_protocol_context(context: ProtocolContext | None = None) -> ProtocolContext:
+    return context if context is not None else load_person()
 
 
 def _resolve_required_float(
@@ -1738,18 +1563,6 @@ def qaly_lineage_payload(
     }
 
 
-def status_for_category(category: str) -> str:
-    return {
-        "rx_current": "taking",
-        "rx_candidate": "considering",
-        "supplement_current": "taking",
-        "supplement_bought": "testing",
-        "supplement_candidate": "watching",
-        "sleep_current": "taking",
-        "sleep_candidate": "watching",
-    }.get(category, "watching")
-
-
 def is_actionable_item(item: dict[str, Any]) -> bool:
     return str(item.get("status", "")) in ACTIONABLE_STATUSES
 
@@ -2036,14 +1849,27 @@ def _listed_protocol_entries(path: Path) -> dict[str, dict[str, Any]]:
     """
     try:
         data = json.loads(path.read_text())
-    except ValueError:
+    except (OSError, ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):
         raise ValueError("the protocol file must be one JSON object")
-    return {
-        item["id"]: {k: item[k] for k in ("status", "time_of_day") if k in item}
-        for item in data.get("supplements", [])
-    }
+    items = data.get("supplements", [])
+    if not isinstance(items, list):
+        raise ValueError("protocol_json.supplements must be an array")
+    entries = {}
+    for index, item in enumerate(items):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("id"), str)
+            or not item["id"].strip()
+        ):
+            raise ValueError(
+                f"protocol_json.supplements[{index}].id must be a nonempty string"
+            )
+        entries[item["id"]] = {
+            k: item[k] for k in ("status", "time_of_day") if k in item
+        }
+    return entries
 
 
 # What these do hangs on the person's weight. They are left out if it isn't known.
@@ -2080,8 +1906,8 @@ def _listed_times_of_day(item_id: str, value: Any) -> str | None:
 def load_protocol_items(context: ProtocolContext | None = None) -> list[dict[str, Any]]:
     """Every catalog item, with the status and times of day the protocol file gives.
 
-    Both are published, so each must be on a fixed list. An item without a status
-    takes its category's, and an entry for an item not in the catalog is ignored.
+    Both are published, so each must be on a fixed list. Only an explicit status
+    can put an item in the stack. Entries outside the catalog are ignored.
     Nothing else in the file is kept, so no other text in it can reach the output.
     An error about a status or a time names the item but does not repeat the value,
     because errors get logged. An item that needs a weight that isn't known is left out.
@@ -2095,7 +1921,7 @@ def load_protocol_items(context: ProtocolContext | None = None) -> list[dict[str
         if not _can_be_valued(entry.id, context.profile):
             continue
         prior = listed.get(entry.id, {})
-        status = prior.get("status", status_for_category(entry.category))
+        status = prior.get("status", "watching")
         if status not in PROTOCOL_STATUSES:
             raise ValueError(
                 f"{entry.id}: the protocol file's status must be one of "
@@ -2106,7 +1932,7 @@ def load_protocol_items(context: ProtocolContext | None = None) -> list[dict[str
                 "id": entry.id,
                 "name": entry.name,
                 "status": status,
-                "category": entry.category,
+                "category": entry.category.partition("_")[0],
                 "display_category": public_display_category(entry),
                 "annual_cost": entry.annual_cost,
                 "time_of_day": _listed_times_of_day(entry.id, prior.get("time_of_day")),
@@ -2219,7 +2045,7 @@ def _payload_number(value: Any) -> Any:
 
 
 def sleep_study_payload(study: SleepStudyResult | None) -> dict[str, Any]:
-    """JSON view of the home sleep study the baseline was updated with, if any.
+    """JSON view of the sleep study used in the baseline, if any.
 
     A pooled record also lists its dates, its per-night records and its total
     sleep hours, so the per-night values stay visible next to the pooled ones.
@@ -2265,20 +2091,19 @@ def _format_study_date(value: str) -> str:
 
 
 def sleep_study_subject(sleep_study: dict[str, Any], *, dated: bool) -> str:
-    """Subject phrase such as "Your March 25, 2026 home study" (or pooled)."""
-    dates = [value for value in sleep_study.get("dates") or [] if value]
-    if len(dates) > 1:
-        if not dated:
-            return "Your pooled home studies"
-        return (
-            "Your pooled home studies ("
-            + ", ".join(_format_study_date(value) for value in dates[:-1])
-            + f" and {_format_study_date(dates[-1])})"
-        )
+    """Name only the nights and the kind of test in the supplied study."""
+    kind = "lab" if sleep_study.get("type") == "other" else "home"
+    if sleep_study.get("pooled"):
+        dates = [value for value in sleep_study["dates"] if value]
+        subject = f"Your pooled {kind} studies"
+        if not dated or len(dates) != len(sleep_study["dates"]):
+            return subject
+        first = ", ".join(_format_study_date(value) for value in dates[:-1])
+        return f"{subject} ({first} and {_format_study_date(dates[-1])})"
     single = sleep_study.get("date")
     if dated and single:
-        return f"Your {_format_study_date(single)} home study"
-    return "Your home study"
+        return f"Your {_format_study_date(single)} {kind} study"
+    return f"Your {kind} study"
 
 
 def _shown_rei(sleep_study: dict[str, Any]) -> float:
@@ -2311,7 +2136,7 @@ def _sleep_value_basis(airway_probability: float) -> str:
 def pap_personalization(sleep_study: dict[str, Any], airway_probability: float) -> str:
     if sleep_study.get("rei") is None:
         return (
-            "No home sleep study is on record, and the modeled upper-airway "
+            "No sleep study is used here, and the modeled upper-airway "
             f"probability is {airway_probability}."
         )
     return (
@@ -2324,7 +2149,7 @@ def oral_appliance_personalization(
     sleep_study: dict[str, Any], airway_probability: float
 ) -> str:
     if sleep_study.get("rei") is None:
-        return "No home sleep study is on record, so this is a backup to PAP."
+        return "No sleep study is used here, so this is a backup to PAP."
     found = (
         f"{sleep_study_subject(sleep_study, dated=False)} showed "
         f"{_format_rei(sleep_study)}"
@@ -2832,7 +2657,7 @@ def resolve_alcohol_input(
         "source": intake.get("source"),
         "drinks_per_week": None,
         "needs_input": True,
-        "declared_input_env": SELF_REPORT_ENV,
+        "declared_input_env": PERSON_ENV,
     }
 
 
@@ -3077,7 +2902,7 @@ def needs_input_flags(
         flags.append("workout_log")
     if missing_lipid_labs(baseline["labs"]):
         flags.append("lipid_labs")
-    # Unknown stands for the share of his peers who have it, at a much higher risk.
+    # Unknown stands for the share of peers who have it, at a much higher risk.
     if profile is not None and profile.has_vascular_disease is None:
         flags.append("heart_disease_history")
     return flags
@@ -3156,90 +2981,106 @@ def lab_date(value: Any) -> str | None:
 
 def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
     context = resolve_protocol_context(context)
-    conn = sqlite3.connect(f"file:{context.health_db}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    # SQLite's own error for text that isn't UTF-8 repeats the text.
-    conn.text_factory = lambda raw: raw.decode(errors="replace")
-
-    anchor_date = conn.execute("SELECT MAX(date) FROM sleep_nights").fetchone()[0]
-    sleep, sleep_months = month_averages(
-        conn, anchor_date, SLEEP_MONTHS, SLEEP_READINGS
-    )
-    training, _ = month_averages(conn, anchor_date, TRAINING_MONTHS, TRAINING_READINGS)
-    window_end = last_full_month_end(conn, anchor_date)
-    target_markers = [
-        "LDL",
-        "HDL",
-        "Triglycerides",
-        "HbA1c",
-        "Glucose",
-        "Vitamin D",
-        "TSH",
-        "eGFR",
-        "Creatinine",
-    ]
-    labs = {}
-    lab_days = []
-    listed = set(target_markers)
-    if context.read_private_logs:
-        target_markers.append("Total Cholesterol")
-    for marker in target_markers:
-        row = conn.execute(
-            """
-            SELECT value, date
-            FROM bloodwork
-            WHERE marker = ? AND value IS NOT NULL
-            ORDER BY date DESC
-            LIMIT 1
-            """,
-            (marker,),
-        ).fetchone()
-        labs[marker] = lab_number(marker, row["value"]) if row else None
-        if marker in listed and row and row["date"] is not None:
-            lab_days.append(lab_date(row["date"]))
-    latest_lab_date = max(lab_days, default=None)
-    # Which physical product supplies each tracked item. Several catalog items
-    # share one capsule or powder, so they cannot be dropped independently —
-    # see co_packaged_item_ids(). Optional: CI fixtures carry only the tables
-    # the model needs to simulate, and the catalog's own bundle ids cover most
-    # of this mapping anyway.
-    has_product_mappings = bool(
-        conn.execute(
-            "SELECT name FROM sqlite_master "
-            "WHERE type = 'table' AND name = 'catalog_product_mappings'"
-        ).fetchone()
-    )
-    # A row for an item outside the catalog changes nothing, so it isn't kept: the
-    # baseline goes into the output file.
-    supplying_products = (
-        {
-            str(row["catalog_id"]): str(row["product_name"])
-            for row in conn.execute(
-                "SELECT catalog_id, product_name FROM catalog_product_mappings "
-                "WHERE product_name IS NOT NULL ORDER BY catalog_id, product_name"
-            )
-            if str(row["catalog_id"]) in CATALOG
-        }
-        if has_product_mappings
-        else {}
-    )
-    if not context.read_private_logs:
-        # A published run keeps to the items of the public file.
-        listed = listed_item_ids(context)
-        supplying_products = public_product_names(
-            {key: name for key, name in supplying_products.items() if key in listed}
-        )
-    if context.read_private_logs:
-        exercise_baseline = ex.load_exercise_baseline(
-            conn, anchor_date, context.self_reported_routine
-        )
-        blood_pressure = read_blood_pressure(conn, anchor_date)
-        alcohol_intake = read_alcohol_intake(conn, anchor_date)
+    if context.health_db is None:
+        window_end = latest_lab_date = None
+        sleep = dict.fromkeys(SLEEP_READINGS)
+        sleep_months = dict.fromkeys(SLEEP_READINGS, 0)
+        training = dict.fromkeys(TRAINING_READINGS)
+        labs = {}
+        supplying_products = {}
+        reason = "no health database" if context.read_private_logs else NOT_READ
+        exercise_baseline = ex.unknown_exercise_baseline(reason)
+        blood_pressure = alcohol_intake = {"n_days": 0, "source": reason}
     else:
-        exercise_baseline = ex.unknown_exercise_baseline(NOT_READ)
-        blood_pressure = {"n_days": 0, "source": NOT_READ}
-        alcohol_intake = {"n_days": 0, "source": NOT_READ}
-    conn.close()
+        conn = sqlite3.connect(
+            f"{context.health_db.absolute().as_uri()}?mode=ro", uri=True
+        )
+        conn.row_factory = sqlite3.Row
+        # SQLite's own error for text that isn't UTF-8 repeats the text.
+        conn.text_factory = lambda raw: raw.decode(errors="replace")
+
+        anchor_date = conn.execute("SELECT MAX(date) FROM sleep_nights").fetchone()[0]
+        sleep, sleep_months = month_averages(
+            conn, anchor_date, SLEEP_MONTHS, SLEEP_READINGS
+        )
+        training, _ = month_averages(
+            conn, anchor_date, TRAINING_MONTHS, TRAINING_READINGS
+        )
+        window_end = last_full_month_end(conn, anchor_date)
+        target_markers = [
+            "LDL",
+            "HDL",
+            "Triglycerides",
+            "HbA1c",
+            "Glucose",
+            "Vitamin D",
+            "TSH",
+            "eGFR",
+            "Creatinine",
+        ]
+        labs = {}
+        lab_days = []
+        shown = set(target_markers)
+        # Total cholesterol isn't among the lab results cleared for publication.
+        if context.read_private_logs:
+            target_markers.append("Total Cholesterol")
+        for marker in target_markers:
+            row = conn.execute(
+                """
+                SELECT value, date
+                FROM bloodwork
+                WHERE marker = ? AND value IS NOT NULL
+                ORDER BY date DESC
+                LIMIT 1
+                """,
+                (marker,),
+            ).fetchone()
+            labs[marker] = lab_number(marker, row["value"]) if row else None
+            if marker in shown and row and row["date"] is not None:
+                lab_days.append(lab_date(row["date"]))
+        latest_lab_date = max(lab_days, default=None)
+        # Which physical product supplies each tracked item. Several catalog items
+        # share one capsule or powder, so they cannot be dropped independently —
+        # see co_packaged_item_ids(). Optional: CI fixtures carry only the tables
+        # the model needs to simulate, and the catalog's own bundle ids cover most
+        # of this mapping anyway.
+        has_product_mappings = bool(
+            conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'catalog_product_mappings'"
+            ).fetchone()
+        )
+        # A row for an item outside the catalog changes nothing, so it isn't kept: the
+        # baseline goes into the output file.
+        supplying_products = (
+            {
+                str(row["catalog_id"]): str(row["product_name"])
+                for row in conn.execute(
+                    "SELECT catalog_id, product_name FROM catalog_product_mappings "
+                    "WHERE product_name IS NOT NULL ORDER BY catalog_id, product_name"
+                )
+                if str(row["catalog_id"]) in CATALOG
+            }
+            if has_product_mappings
+            else {}
+        )
+        if not context.read_private_logs:
+            # A published run keeps to the items of the public file.
+            listed = listed_item_ids(context)
+            supplying_products = public_product_names(
+                {key: name for key, name in supplying_products.items() if key in listed}
+            )
+        if context.read_private_logs:
+            exercise_baseline = ex.load_exercise_baseline(
+                conn, anchor_date, context.self_reported_routine
+            )
+            blood_pressure = read_blood_pressure(conn, anchor_date)
+            alcohol_intake = read_alcohol_intake(conn, anchor_date)
+        else:
+            exercise_baseline = ex.unknown_exercise_baseline(NOT_READ)
+            blood_pressure = {"n_days": 0, "source": NOT_READ}
+            alcohol_intake = {"n_days": 0, "source": NOT_READ}
+        conn.close()
     profile_inputs = {
         "hypertension": resolve_hypertension_input(
             declared_profile(context),
@@ -3352,7 +3193,7 @@ def load_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
             "needs_input": [
                 dose.habit for dose in (strength_dose, interval_dose) if not dose.known
             ],
-            "declared_input_env": SELF_REPORT_ENV,
+            "declared_input_env": PERSON_ENV,
         },
         "latest_lab_date": latest_lab_date,
         "labs": {
@@ -7389,8 +7230,8 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("# Protocol Ground-Up Estimates")
     lines.append("")
     lines.append(
-        "Fresh, personalized ground-up estimates using the live protocol inventory from `protocol-data.json` "
-        "and personalization from `health.db`, rather than the existing protocol-page QALY outputs."
+        "Estimates use the profile and item list from the person file, "
+        "with the measurements available for this run."
     )
     lines.append("")
     lines.append("## Reference Case")
@@ -7634,11 +7475,12 @@ def render_markdown(payload: dict[str, Any]) -> str:
 
 
 def main(context: ProtocolContext | None = None) -> None:
-    # The default context is for publishing, so its private answers stay unread.
-    context = resolve_protocol_context(context, private_answers=False)
+    context = resolve_protocol_context(context)
     personal = context.publish_personal_inputs
     if not personal:
         context = without_private_inputs(context)
+    elif not context.publish_sleep_studies:
+        context = replace(context, home_sleep_study=None)
     baseline = load_baseline(context)
     # Blood-pressure and alcohol inputs come from health.db; an unknown status
     # becomes a prior expectation (or needs-input flag), never a silent "no".
@@ -7801,8 +7643,11 @@ def main(context: ProtocolContext | None = None) -> None:
         sources = read_public_sources(context)
         check_profile(context.profile, sources)
         check_published(everything, markdown, sources)
-    context.output_json.write_text(text)
-    context.output_md.write_text(markdown)
+    for name, contents in (("output_json", text), ("output_md", markdown)):
+        try:
+            getattr(context, name).write_text(contents, encoding="utf-8")
+        except OSError:
+            raise ValueError(f"cannot write {name}") from None
 
     top = estimates[:8]
     print("Wrote:")
@@ -7871,5 +7716,17 @@ def main(context: ProtocolContext | None = None) -> None:
             )
 
 
+def cli(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Value a person's protocol.")
+    parser.add_argument("--person", help="Person JSON file (or set OPTIQAL_PERSON)")
+    args = parser.parse_args(argv)
+    try:
+        main(load_person(args.person))
+    except ValueError as error:
+        parser.exit(2, f"{error}\n")
+    except sqlite3.Error:
+        parser.exit(2, "Cannot read health_db for this protocol.\n")
+
+
 if __name__ == "__main__":
-    main()
+    cli()

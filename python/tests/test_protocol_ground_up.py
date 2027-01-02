@@ -3,7 +3,6 @@
 import json
 import math
 from dataclasses import replace
-from datetime import date
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,9 +13,6 @@ from optiqal.catalog import CATALOG
 from optiqal.genetics import GeneticProfile
 from optiqal.profile import Profile
 from optiqal.protocol_ground_up import (
-    BIRTH_DATE_ENV,
-    PROFILE,
-    PROFILE_AGE_FALLBACK,
     StackSpec,
     apply_joint_fall_pathway,
     build_additional_specs,
@@ -43,7 +39,6 @@ from optiqal.protocol_ground_up import (
     profile_payload,
     qaly_lineage_payload,
     reference_case_payload,
-    resolve_profile_age,
     resolve_stack_spec,
     simulate_structured_qaly,
 )
@@ -56,28 +51,8 @@ from optiqal.protocol_personalization import (
 from optiqal.simulate import QalyDraws
 
 
-def test_protocol_profile_has_single_active_source_of_truth():
-    assert PROFILE.activity_level == "active"
-    assert load_protocol_profile() == PROFILE
-
-
-def test_profile_age_falls_back_without_a_birth_date(monkeypatch):
-    monkeypatch.delenv(BIRTH_DATE_ENV, raising=False)
-    assert resolve_profile_age() == PROFILE_AGE_FALLBACK
-
-
-def test_profile_age_tracks_the_calendar_when_a_birth_date_is_set(monkeypatch):
-    monkeypatch.setenv(BIRTH_DATE_ENV, "1990-03-15")  # synthetic
-
-    assert resolve_profile_age(today=date(2026, 3, 14)) == 35
-    assert resolve_profile_age(today=date(2026, 3, 15)) == 36
-    assert resolve_profile_age(today=date(2027, 1, 1)) == 36
-
-
-@pytest.mark.parametrize("raw", ["", "   ", "not-a-date", "1986-13-45", "2999-01-01"])
-def test_profile_age_ignores_unusable_birth_dates(monkeypatch, raw):
-    monkeypatch.setenv(BIRTH_DATE_ENV, raw)
-    assert resolve_profile_age(today=date(2026, 7, 25)) == PROFILE_AGE_FALLBACK
+def test_protocol_profile_comes_from_the_person_file():
+    assert load_protocol_profile() == load_protocol_context().profile
 
 
 def test_co_packaged_items_are_not_reported_as_separably_droppable():
@@ -165,7 +140,7 @@ def test_hiit_three_times_weekly_recovery_penalty_grows_with_sleep_need():
 
 def test_joint_fall_pathway_is_age_gated():
     spec = StackSpec(
-        person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
+        person=protocol_ground_up.RiskFactorPerson(100, load_protocol_profile()),
         item_id="joint_test",
         observed_hr=1.0,
         log_sd=0.05,
@@ -231,7 +206,7 @@ def test_reference_case_payload_uses_current_reference_discounting():
 def test_qaly_lineage_flags_hand_estimated_qol_overlay():
     resolved = resolve_stack_spec(
         StackSpec(
-            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
+            person=protocol_ground_up.RiskFactorPerson(100, load_protocol_profile()),
             item_id="test",
             observed_hr=1.0,
             log_sd=0.05,
@@ -262,7 +237,7 @@ def test_qaly_lineage_flags_hand_estimated_qol_overlay():
 def test_qaly_lineage_accepts_general_qol_reference_case_source():
     resolved = resolve_stack_spec(
         StackSpec(
-            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
+            person=protocol_ground_up.RiskFactorPerson(100, load_protocol_profile()),
             item_id="test",
             observed_hr=1.0,
             log_sd=0.05,
@@ -308,7 +283,7 @@ def test_qaly_lineage_accepts_general_qol_reference_case_source():
 def test_qaly_lineage_marks_general_qol_disability_weight_as_fallback():
     resolved = resolve_stack_spec(
         StackSpec(
-            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
+            person=protocol_ground_up.RiskFactorPerson(100, load_protocol_profile()),
             item_id="test",
             observed_hr=1.0,
             log_sd=0.05,
@@ -343,7 +318,7 @@ def test_qaly_lineage_marks_general_qol_disability_weight_as_fallback():
 def test_qaly_lineage_marks_direct_harm_disability_weight_as_fallback():
     resolved = resolve_stack_spec(
         StackSpec(
-            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
+            person=protocol_ground_up.RiskFactorPerson(100, load_protocol_profile()),
             item_id="test",
             observed_hr=1.0,
             log_sd=0.05,
@@ -389,7 +364,7 @@ def test_qaly_lineage_marks_direct_harm_disability_weight_as_fallback():
 def test_qaly_lineage_accepts_sleep_disability_weight_fallback():
     resolved = resolve_stack_spec(
         StackSpec(
-            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
+            person=protocol_ground_up.RiskFactorPerson(100, load_protocol_profile()),
             item_id="test",
             observed_hr=1.0,
             log_sd=0.05,
@@ -455,7 +430,7 @@ def test_structured_simulation_uses_mean_centered_hr_lognormal(monkeypatch):
 
     simulate_structured_qaly(
         StackSpec(
-            person=protocol_ground_up.RiskFactorPerson(100, PROFILE),
+            person=protocol_ground_up.RiskFactorPerson(100, load_protocol_profile()),
             item_id="omega3_epa_2g",
             observed_hr=0.98,
             log_sd=0.09,
@@ -477,7 +452,7 @@ def test_structured_simulation_uses_mean_centered_hr_lognormal(monkeypatch):
 
 def test_profile_payload_redacts_genetic_profile_details():
     profile = replace(
-        PROFILE,
+        load_protocol_profile(),
         genetic_profile=GeneticProfile(
             phenotypes={"CYP2D6": "ultrarapid_metabolizer"},
             chip_version="23andMe v3",
@@ -497,7 +472,7 @@ def test_profile_payload_redacts_genetic_profile_details():
 
 def test_matching_genetic_rule_rationales_reports_fired_rules():
     profile = replace(
-        PROFILE,
+        load_protocol_profile(),
         genetic_profile=GeneticProfile(
             phenotypes={"CYP2D6": "ultrarapid_metabolizer"},
         ),
@@ -540,11 +515,11 @@ def test_estimate_item_applies_catalog_profile_effect_rules_to_hr():
     }
 
     estimate = estimate_item(item, spec, baseline)
-    entry = CATALOG["statin_5mg"]
+    entry, profile = CATALOG["statin_5mg"], load_protocol_profile()
     p = baseline["profile_inputs"]["hypertension"]["probability"]
     multiplier = (1 - p) * entry.profile_effect_multiplier(
-        replace(PROFILE, has_hypertension=False)
-    ) + p * entry.profile_effect_multiplier(replace(PROFILE, has_hypertension=True))
+        replace(profile, has_hypertension=False)
+    ) + p * entry.profile_effect_multiplier(replace(profile, has_hypertension=True))
 
     assert multiplier < 1.0
     assert estimate["assumptions"]["profile_effect_multiplier"] == pytest.approx(
@@ -1265,8 +1240,9 @@ def test_decision_rankings_split_actionable_items():
 
 
 def test_joint_support_specs_gain_small_indirect_fall_pathway():
-    baseline = load_baseline()
-    specs = build_specs(baseline)
+    # Between the onset of the quality-of-life and mortality effects.
+    context = protocol_ground_up.update_profile(load_protocol_context(), age=47)
+    specs = build_specs(load_baseline(context), context)
 
     assert specs["collagen_22g"].qol_annual > 0.0008 * 0.30
     assert specs["collagen_22g"].observed_hr == 1.0
@@ -1502,7 +1478,6 @@ def _assert_main_writes_valid_outputs(tmp_path) -> dict:
         load_protocol_context(),
         output_json=out_json,
         output_md=out_md,
-        # Nothing declared, whatever the developer's OPTIQAL_SELF_REPORT holds.
         self_reported_routine=None,
     )
 

@@ -1,17 +1,11 @@
 """A published output is valued without the person's private inputs.
 
-The protocol run writes its output to a public site's data folder by default.
-Some of what it can use is not for that page: the declared routine (strength,
-intervals), alcohol intake, blood-pressure status, medication and readings, the
-workout log, the health insurance plan and any genetic profile.
-
-Hiding those answers in a finished payload does not work, because the modeled
-values, which items appear, their evidence labels and their texts all depend on
-them. So unless ``ProtocolContext.publish_personal_inputs`` is set, the run never
-has them: :func:`without_private_inputs` clears the answers and closes the logs
-before anything is loaded. Every question is then unknown, and every price is the
-cash retail price. The output is the
-same whatever the answers are, and whether or not there are any.
+The declared routine, alcohol intake, blood pressure, medication, workout log,
+sleep studies, insurance and genetic profile can all affect the model's results
+and explanations. Clearing them from a finished report would leave those effects
+in place. After the person file is checked, :func:`without_private_inputs` gives
+the model only the public fields and leaves private logs closed. Prices then
+come from the cash price list.
 
 The protocol file is not private. It is the public list of what the person
 takes, and its items, statuses and times of day are published. The reader takes
@@ -32,8 +26,8 @@ Right before the files are written, :func:`check_published` compares what goes i
 them with public sources that a new process has read afresh, and refuses if anything
 there differs.
 
-For a run that uses the private inputs, set ``publish_personal_inputs`` and write
-the output to a private path.
+For a private report, set ``publish_personal_inputs`` and choose private output
+paths. Sleep studies and blood pressure readings each need a further opt-in.
 """
 
 from __future__ import annotations
@@ -55,7 +49,7 @@ if TYPE_CHECKING:
 
 PRIVATE_INPUTS_NOTE = (
     "This output does not use private inputs: the declared routine, alcohol "
-    "intake, blood pressure, history of heart disease, workout log, insurance plan "
+    "intake, blood pressure, history of heart disease, workout log, sleep studies, insurance plan "
     "and genetic profile. It "
     "values every item as if those were unknown, whether or not they are on record, "
     "so an input listed as missing may be missing only here. "
@@ -88,12 +82,10 @@ PUBLIC_PROFILE_FIELDS = (
 
 # What a published run takes from the caller's context, beside those.
 PUBLIC_CONTEXT_FIELDS = (
-    "root",
     "protocol_json",
     "health_db",
     "output_json",
     "output_md",
-    "home_sleep_study",
     "duration_construct",
     "breathing_mortality_gate_override",
     "overlap_mode",
@@ -312,6 +304,7 @@ def check_published(text: str, markdown: str, sources: Mapping[str, Any]) -> Non
             and payload["profile"][name] == sources["profile"][name],
         )
     baseline = payload["baseline"]
+    check("baseline.derived.sleep_study", baseline["derived"].get("sleep_study") == {})
     check(
         "the list of items with a product",
         baseline["supplying_products"].keys() <= set(sources["listed_items"]),

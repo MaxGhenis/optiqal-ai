@@ -63,7 +63,7 @@ def test_catalog_notes_are_generic():
 @pytest.mark.parametrize(
     "rei, finding, appliance",
     [
-        (None, "No home sleep study", "a backup to PAP"),
+        (None, "No sleep study is used here", "a backup to PAP"),
         (1.0, "showed no OSA (REI 1.0/hr)", "little for an oral appliance to treat"),
         # The words fit the number that is printed.
         (4.96, "showed mild OSA (REI 5.0/hr)", "a concrete option"),
@@ -147,7 +147,7 @@ def test_a_level_of_vitamin_d_that_nobody_measured_is_not_a_replete_one(tmp_path
 
 
 def _on_a_copy(tmp_path, statement, *values):
-    """The default context on a copy of the made-up health database, changed."""
+    """The test context on a copy of the made-up health database, changed."""
     context = replace(
         pg.resolve_protocol_context(None),
         health_db=tmp_path / "health.db",
@@ -238,10 +238,10 @@ def test_a_person_without_a_sleep_study_gets_a_report(tmp_path, monkeypatch):
     )
     pg.main(context)
     payload = json.loads(context.output_json.read_text())
-    assert payload["baseline"]["derived"]["sleep_study"] == {}
+    assert "sleep_study" not in payload["baseline"]["derived"]
     texts = {item["id"]: item["personalization"] for item in payload["items"]}
     for item_id in ("apap_nightly", "oral_appliance_custom"):
-        assert "No home sleep study is on record" in texts[item_id]
+        assert "No sleep study is used here" in texts[item_id]
 
 
 @pytest.mark.parametrize("kept", [None, "LDL"])

@@ -14,10 +14,10 @@ describe("frontier contract", () => {
   it("accepts valid request bodies with optional sleep metrics", () => {
     const parsed = parseFrontierRequest({
       profile: {
-        age: 39,
+        age: 37,
         sex: "male",
-        weight_kg: 74.8,
-        height_cm: 178,
+        weight_kg: 72,
+        height_cm: 175,
         smoker: false,
         has_diabetes: false,
         has_hypertension: false,
@@ -33,10 +33,10 @@ describe("frontier contract", () => {
 
     expect(parsed).toEqual({
       profile: {
-        age: 39,
+        age: 37,
         sex: "male",
-        weight_kg: 74.8,
-        height_cm: 178,
+        weight_kg: 72,
+        height_cm: 175,
         smoker: false,
         has_diabetes: false,
         has_hypertension: false,
@@ -55,10 +55,10 @@ describe("frontier contract", () => {
     expect(
       parseFrontierRequest({
         profile: {
-          age: 39,
+          age: 37,
           sex: "male",
-          weight_kg: 74.8,
-          height_cm: 178,
+          weight_kg: 72,
+          height_cm: 175,
           smoker: false,
           has_diabetes: false,
           has_hypertension: false,
@@ -73,10 +73,10 @@ describe("frontier contract", () => {
     expect(
       parseFrontierRequest({
         profile: {
-          age: 39,
+          age: 37,
           sex: "male",
-          weight_kg: 74.8,
-          height_cm: 178,
+          weight_kg: 72,
+          height_cm: 175,
           smoker: false,
           has_diabetes: false,
           has_hypertension: false,
@@ -88,10 +88,10 @@ describe("frontier contract", () => {
   });
 
   const validProfile = {
-    age: 39,
+    age: 37,
     sex: "male" as const,
-    weight_kg: 74.8,
-    height_cm: 178,
+    weight_kg: 72,
+    height_cm: 175,
     smoker: false,
     has_diabetes: false,
     has_hypertension: false,
@@ -159,7 +159,7 @@ describe("frontier contract", () => {
         n_simulations: 5000,
         rankable_count: 1,
         profile: {
-          age: 39,
+          age: 37,
           sex: "male",
           bmi_category: "normal",
           smoking_status: "never",
@@ -357,7 +357,7 @@ describe("frontier contract", () => {
         n_simulations: 5000,
         rankable_count: 1,
         profile: {
-          age: 39,
+          age: 37,
           sex: "male",
           bmi_category: "normal",
           smoking_status: "never",
@@ -427,7 +427,7 @@ describe("frontier contract", () => {
         n_simulations: 5000,
         rankable_count: 1,
         profile: {
-          age: 39,
+          age: 37,
           sex: "male",
           bmi_category: "normal",
           smoking_status: "never",
@@ -496,7 +496,7 @@ describe("frontier contract", () => {
         n_simulations: 5000,
         rankable_count: 1,
         profile: {
-          age: 39,
+          age: 37,
           sex: "male",
           bmi_category: "normal",
           smoking_status: "never",
@@ -573,7 +573,7 @@ describe("frontier contract", () => {
           n_simulations: 5000,
           rankable_count: 1,
           profile: {
-            age: 39,
+            age: 37,
             sex: "male",
             bmi_category: "normal",
             smoking_status: "never",
@@ -612,7 +612,7 @@ describe("frontier contract", () => {
         n_simulations: 5000,
         rankable_count: 0,
         profile: {
-          age: 39,
+          age: 37,
           sex: "male",
           bmi_category: "normal",
           smoking_status: "never",

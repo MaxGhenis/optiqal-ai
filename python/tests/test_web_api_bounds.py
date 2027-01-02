@@ -13,10 +13,10 @@ import pytest
 from optiqal import web_api
 
 VALID_PROFILE = {
-    "age": 39,
+    "age": 37,
     "sex": "male",
-    "weight_kg": 74.8,
-    "height_cm": 178.0,
+    "weight_kg": 72,
+    "height_cm": 175.0,
     "smoker": False,
     "has_diabetes": False,
     "has_hypertension": False,
@@ -74,7 +74,8 @@ def test_an_unknown_hypertension_status_is_not_read_as_a_no(builder, answer):
         builder({"profile": left_out | answer, "n_simulations": 16})
 
 
-def test_a_hypertension_field_left_out_is_a_no():
+def test_a_hypertension_field_left_out_is_a_no(monkeypatch):
+    monkeypatch.delenv("OPTIQAL_PERSON")
     left_out = {k: v for k, v in VALID_PROFILE.items() if k != "has_hypertension"}
     answered, not_answered, yes = (
         web_api.build_baseline_response({"profile": profile})

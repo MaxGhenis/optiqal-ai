@@ -333,7 +333,7 @@ def test_the_sign_of_a_personal_effect_beside_a_covered_harm(
     """The smallest effect counts in full, but isn't a chance of benefit.
 
     How sums round depends on the person. Charging the harm and giving it back shows
-    in the default person's draws, and in the averages of a 40-year-old. The two
+    in the test profile's draws, and in the averages of a 40-year-old. The two
     sedatives set off a rule that the item has no part in. Its loss is too large for
     the smallest effect to show next to it. At 84, giving the harm back inside that
     loss and taking it off again shows too.

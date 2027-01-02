@@ -14,7 +14,6 @@ import json
 import os
 import subprocess
 import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,22 +25,21 @@ from .publishing import (
     public_profile_answers,
     without_private_inputs,
 )
-from .self_report import SELF_REPORT_ENV
+from .self_report import PERSON_ENV
 
 
 def read_public_sources(context: pgu.ProtocolContext) -> dict[str, Any]:
     """``public_sources`` for this context's files and public profile, from a new process."""
     request = {
         "protocol_json": str(context.protocol_json),
-        "health_db": str(context.health_db),
+        "health_db": str(context.health_db) if context.health_db else None,
         "profile": public_profile_answers(context.profile),
     }
     package = str(Path(__file__).resolve().parents[1])
     path = os.pathsep.join(filter(None, [package, os.environ.get("PYTHONPATH")]))
     # Without the current folder, where any file could pass for a module.
     environment = {**os.environ, "PYTHONPATH": path, "PYTHONSAFEPATH": "1"}
-    for private in (SELF_REPORT_ENV, pgu.BIRTH_DATE_ENV):
-        environment.pop(private, None)
+    environment.pop(PERSON_ENV, None)
     done = subprocess.run(
         [sys.executable, "-c", "from optiqal.public_sources import main; main()"],
         input=json.dumps(request),
@@ -60,10 +58,11 @@ def read_public_sources(context: pgu.ProtocolContext) -> dict[str, Any]:
 def public_sources(request: dict[str, Any]) -> dict[str, Any]:
     """The words about insurance, the prices, an unanswered profile and its baseline."""
     context = without_private_inputs(
-        replace(
-            pgu.DEFAULT_PROTOCOL_CONTEXT,
+        pgu.ProtocolContext(
+            output_json=Path(os.devnull),
+            output_md=Path(os.devnull),
             protocol_json=Path(request["protocol_json"]),
-            health_db=Path(request["health_db"]),
+            health_db=Path(request["health_db"]) if request["health_db"] else None,
             profile=Profile(**request["profile"]),
         )
     )

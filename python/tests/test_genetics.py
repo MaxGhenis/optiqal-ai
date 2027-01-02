@@ -715,7 +715,7 @@ class TestGeneticEffectRule:
         from optiqal.profile import Profile
 
         base_profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -728,7 +728,7 @@ class TestGeneticEffectRule:
         base_mult = trazodone.profile_effect_multiplier(base_profile)
 
         um_profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -751,7 +751,7 @@ class TestGeneticEffectRule:
         # finasteride has no genetic rules
         fin = CATALOG["finasteride_1.25mg"]
         p_no = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -760,7 +760,7 @@ class TestGeneticEffectRule:
             activity_level="light",
         )
         p_with_pgx = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",

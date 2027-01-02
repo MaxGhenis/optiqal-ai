@@ -421,7 +421,7 @@ def test_non_sleep_retention_only_penalizes_non_sleep_and_only_largest_tag(
     value, details = ProtocolInteractionEvaluator(
         estimates,
         dict.fromkeys(ids, years),
-        pgu.RiskFactorPerson(100, pgu.PROFILE),
+        pgu.RiskFactorPerson(100, pgu.resolve_protocol_context().profile),
         pgu.QALY_DISCOUNT_RATE,
         "component",
     ).evaluate(ids)

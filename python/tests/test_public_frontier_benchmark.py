@@ -629,7 +629,7 @@ def test_default_policy_supports_nasal_sleep_cases_without_full_osa_escalation(
 ):
     by_id = {case.scenario_id: case for case in default_report.case_results}
 
-    nasal_case = by_id["nasal_support_only_sleep_39m"]
+    nasal_case = by_id["nasal_support_only_sleep_37m"]
     assert nasal_case.passed
     assert {"head_elevation_nightly", "nasacort_nightly"}.issubset(
         nasal_case.top_ids[:5]
@@ -652,6 +652,6 @@ def test_default_policy_supports_nasal_sleep_cases_without_full_osa_escalation(
         }
     ]
 
-    airway_case = by_id["airway_sleep_39m"]
+    airway_case = by_id["airway_sleep_37m"]
     assert airway_case.passed
     assert "mouth_tape_nightly" not in airway_case.frontier_ids

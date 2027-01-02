@@ -30,10 +30,10 @@ def run_web_frontier(payload: dict) -> dict:
 
 SLEEP_REQUEST = {
     "profile": {
-        "age": 39,
+        "age": 37,
         "sex": "male",
-        "weight_kg": 74.8,
-        "height_cm": 178.0,
+        "weight_kg": 72,
+        "height_cm": 175.0,
         "smoker": False,
         "has_diabetes": False,
         "has_hypertension": False,
@@ -178,10 +178,10 @@ def test_a_choice_pays_for_a_kit_once_and_not_if_the_stack_has_it(held, monkeypa
 def test_web_frontier_can_emit_support_only_sleep_pathway():
     payload = {
         "profile": {
-            "age": 39,
+            "age": 37,
             "sex": "male",
-            "weight_kg": 74.8,
-            "height_cm": 178.0,
+            "weight_kg": 72,
+            "height_cm": 175.0,
             "smoker": False,
             "has_diabetes": False,
             "has_hypertension": False,
@@ -219,10 +219,10 @@ def test_web_frontier_can_emit_support_only_sleep_pathway():
 def test_web_frontier_can_offer_humidifier_when_nasal_dryness_signal_is_strong():
     payload = {
         "profile": {
-            "age": 39,
+            "age": 37,
             "sex": "male",
-            "weight_kg": 74.8,
-            "height_cm": 178.0,
+            "weight_kg": 72,
+            "height_cm": 175.0,
             "smoker": False,
             "has_diabetes": False,
             "has_hypertension": False,
@@ -253,10 +253,10 @@ def test_web_frontier_can_offer_humidifier_when_nasal_dryness_signal_is_strong()
 def test_current_conservative_sleep_action_preserves_primary_osa_branch():
     payload = {
         "profile": {
-            "age": 39,
+            "age": 37,
             "sex": "male",
-            "weight_kg": 74.8,
-            "height_cm": 178.0,
+            "weight_kg": 72,
+            "height_cm": 175.0,
             "smoker": False,
             "has_diabetes": False,
             "has_hypertension": False,

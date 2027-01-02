@@ -8,7 +8,6 @@ from pathlib import Path
 from optiqal import (
     CATALOG,
     AnalysisConfig,
-    Profile,
     analyze,
     build_public_sleep_decision_specs,
     build_stack_interaction_penalty_fn,
@@ -17,7 +16,6 @@ from optiqal import (
 )
 from optiqal.sleep import (
     SleepMetrics,
-    SleepStudyResult,
     apply_sleep_study,
     estimate_sleep_burden,
 )
@@ -42,18 +40,6 @@ SUBSET_IDS = [
 ]
 
 
-def canonical_profile() -> Profile:
-    return Profile(
-        age=39,
-        sex="male",
-        bmi_category="normal",
-        smoking_status="never",
-        has_diabetes=False,
-        has_hypertension=False,
-        activity_level="active",
-    )
-
-
 def canonical_wearable_sleep_estimate():
     return estimate_sleep_burden(
         SleepMetrics(
@@ -72,24 +58,9 @@ def canonical_wearable_sleep_estimate():
     )
 
 
-def canonical_confirmed_mild_osa_estimate():
+def canonical_confirmed_mild_osa_estimate(person):
     return apply_sleep_study(
-        canonical_wearable_sleep_estimate(),
-        SleepStudyResult(
-            study_type="home",
-            rei=7.7,
-            mean_spo2=97.0,
-            nadir_spo2=94.0,
-            total_sleep_hours=7.1,
-            obstructive_apneas=35,
-            hypopneas=19,
-            central_apneas=0,
-            mixed_apneas=0,
-            supine_fraction=0.52,
-            supine_rei=5.2,
-            used_nasal_steroid=True,
-            used_nasal_strips=True,
-        ),
+        canonical_wearable_sleep_estimate(), person.home_sleep_study
     )
 
 
@@ -97,10 +68,10 @@ def subset_entries():
     return {item_id: CATALOG[item_id] for item_id in SUBSET_IDS}
 
 
-def run_subset_analysis(sleep_estimate):
+def run_subset_analysis(person, sleep_estimate):
     return analyze(
         AnalysisConfig(
-            profile=canonical_profile(),
+            profile=person.profile,
             sleep_estimate=sleep_estimate,
             n_simulations=2000,
             random_state=42,
@@ -114,9 +85,11 @@ def assert_between(actual: float, bounds: list[float], label: str) -> None:
     assert low <= actual <= high, f"{label} expected in [{low}, {high}], got {actual}"
 
 
-def test_confirmed_mild_osa_reweights_airway_choices_directionally():
-    wearable = run_subset_analysis(canonical_wearable_sleep_estimate())
-    confirmed = run_subset_analysis(canonical_confirmed_mild_osa_estimate())
+def test_confirmed_mild_osa_reweights_airway_choices_directionally(made_up_person):
+    wearable = run_subset_analysis(made_up_person, canonical_wearable_sleep_estimate())
+    confirmed = run_subset_analysis(
+        made_up_person, canonical_confirmed_mild_osa_estimate(made_up_person)
+    )
 
     wearable_by_id = wearable.item_results_by_id
     confirmed_by_id = confirmed.item_results_by_id
@@ -149,15 +122,17 @@ def test_confirmed_mild_osa_reweights_airway_choices_directionally():
     )
 
 
-def test_canonical_sleep_subset_matches_golden_ranges():
+def test_canonical_sleep_subset_matches_golden_ranges(made_up_person):
     scenarios = {
         "wearable_only_subset": canonical_wearable_sleep_estimate(),
-        "confirmed_mild_osa_subset": canonical_confirmed_mild_osa_estimate(),
+        "confirmed_mild_osa_subset": canonical_confirmed_mild_osa_estimate(
+            made_up_person
+        ),
     }
 
     for scenario_name, sleep_estimate in scenarios.items():
         fixture = FIXTURES[scenario_name]
-        result = run_subset_analysis(sleep_estimate)
+        result = run_subset_analysis(made_up_person, sleep_estimate)
         ordered_ids = [
             row["id"]
             for row in sorted(
@@ -175,9 +150,11 @@ def test_canonical_sleep_subset_matches_golden_ranges():
                 assert_between(row[field], bounds, f"{scenario_name}.{item_id}.{field}")
 
 
-def test_public_sleep_decision_states_match_golden_ranges():
+def test_public_sleep_decision_states_match_golden_ranges(made_up_person):
     fixture = FIXTURES["public_sleep_decision_states_confirmed_mild_osa"]
-    analysis = run_subset_analysis(canonical_confirmed_mild_osa_estimate())
+    analysis = run_subset_analysis(
+        made_up_person, canonical_confirmed_mild_osa_estimate(made_up_person)
+    )
     single_qalys = {
         item_id: row["total_qaly"]
         for item_id, row in analysis.item_results_by_id.items()

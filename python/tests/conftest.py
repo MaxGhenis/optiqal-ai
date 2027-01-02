@@ -1,21 +1,13 @@
-"""Shared pytest fixtures.
-
-The protocol-ground-up code defaults to reading a personal health database at
-``~/clawd/data/health.db`` (the owner's machine). That file does not exist in CI or
-on other contributors' machines, so the protocol tests used to fail there with
-``sqlite3.OperationalError: unable to open database file``.
-
-This builds a small synthetic health DB with the schema/columns the protocol
-loader queries, populated with neutral (non-personal) values, and points the
-default protocol context at it via ``OPTIQAL_HEALTH_DB`` for the whole session.
-It contains no real personal data — only deterministic synthetic rows.
-"""
+"""Protocol tests always use a made-up person and a synthetic database."""
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
+import tempfile
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -262,30 +254,63 @@ def synthetic_snapshot(tmp_path):
     conn.close()
 
 
+EXAMPLE = Path(__file__).parents[1] / "examples" / "made-up-person.json"
+
+
 def pytest_configure(config):
-    """Point protocol-context loaders at a synthetic DB unless one is set.
+    """Set the test file before collection, even in workers and with a local environment."""
+    directory = Path(tempfile.mkdtemp(prefix="optiqal-test-"))
+    _build_synthetic_health_db(str(directory / "synthetic.sqlite"))
+    # Include a therapy with alternatives and a shared product so reports have
+    # both swaps and prices that apply to several items together.
+    (directory / "items.json").write_text(
+        json.dumps(
+            {
+                "supplements": [
+                    {"id": "apap_nightly", "status": "testing"},
+                    {"id": "nr_300", "status": "taking"},
+                    {"id": "vitamin_d_2000", "status": "taking"},
+                    {"id": "hyaluronic_acid_120", "status": "taking"},
+                ]
+            }
+        )
+    )
+    data = {
+        "profile": {
+            "age": 34,
+            "sex": "female",
+            "bmi_category": "normal",
+            "smoking_status": "never",
+            "has_diabetes": False,
+            "activity_level": "moderate",
+        },
+        "sleep_studies": json.loads(EXAMPLE.read_text())["sleep_studies"],
+        "health_db": "synthetic.sqlite",
+        "protocol_json": "items.json",
+        "output_json": "results.json",
+        "output_md": "results.md",
+    }
+    path = directory / "person.json"
+    path.write_text(json.dumps(data))
+    os.environ["OPTIQAL_PERSON"] = str(path)
 
-    Done in ``pytest_configure`` (not a session fixture) so it runs once per
-    process *before* any test — including in each pytest-xdist worker, which a
-    session-scoped autouse fixture races with. Respects an existing
-    OPTIQAL_HEALTH_DB (e.g. a developer pointing at real data).
 
-    A developer's declared routine (OPTIQAL_SELF_REPORT) is always cleared, so
-    the default context declares nothing and tests that need a routine build
-    a synthetic one.
-    """
-    os.environ.pop("OPTIQAL_SELF_REPORT", None)
-    if os.environ.get("OPTIQAL_HEALTH_DB"):
-        return
+@pytest.fixture
+def made_up_person():
+    from optiqal.self_report import load_person
 
-    # Per-process file under pytest's basetemp so xdist workers don't collide
-    # and the path is stable for the life of the process.
-    import tempfile
+    return load_person(EXAMPLE)
 
-    db_dir = tempfile.mkdtemp(prefix="optiqal-health-")
-    # Resolving a baseline also reads the current items. Keep the owner's
-    # routine out of tests even on a machine with the protocol file.
-    os.environ["OPTIQAL_PROTOCOL_JSON"] = os.path.join(db_dir, "protocol.json")
-    db_path = os.path.join(db_dir, "synthetic.sqlite")
-    _build_synthetic_health_db(db_path)
-    os.environ["OPTIQAL_HEALTH_DB"] = db_path
+
+@pytest.fixture
+def person_file(tmp_path):
+    """Write a separate copy so tests can set any answer."""
+
+    def write(**changes):
+        data = json.loads(EXAMPLE.read_text())
+        data["protocol_json"] = str(EXAMPLE.parent / data["protocol_json"])
+        path = tmp_path / "person.json"
+        path.write_text(json.dumps(data | changes))
+        return path
+
+    return write

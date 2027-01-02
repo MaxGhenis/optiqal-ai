@@ -4,6 +4,8 @@
 
 Optiqal is a personalized health decision tool. It compares interventions on a common QALY-informed scale, then shows modeled expected benefit, uncertainty, and likely marginal value given your current profile and routine.
 
+[Run Optiqal on yourself](docs/run-on-yourself.md) or try the made-up example.
+
 ## What it does
 
 Enter a health intervention you're considering, and Optiqal will:

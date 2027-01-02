@@ -1,10 +1,6 @@
 """A published output is the same whatever the private inputs are.
 
-``main`` writes to a public site's data folder by default. Unless
-``publish_personal_inputs`` is set it runs without the declared routine, alcohol intake,
-blood pressure, workout log and insurance plan, so nothing it writes can depend on them:
-not a value, a text, a label, or which items are listed. All answers and protocol entries
-here are made up.
+All answers and protocol entries here are made up.
 """
 
 import contextlib
@@ -34,7 +30,7 @@ from optiqal.profile import Profile
 from optiqal.public_sources import public_sources, read_public_sources
 from optiqal.self_report import (
     NOT_READ,
-    SELF_REPORT_ENV,
+    PERSON_ENV,
     DeclaredDose,
     SelfReportedRoutine,
 )
@@ -45,12 +41,6 @@ def _answers(profile=None, **routine):
     """One set of private answers: profile fields and a declared routine."""
     return profile or {}, SelfReportedRoutine(**routine) if routine else None
 
-
-VALID_REPORT = (
-    '{"alcohol_drinks_per_week": 17, "hypertension_probability": 1, '
-    '"taking_bp_medication": true, "intervals": {"share_of_workouts": 0.4}, '
-    '"strength": {"sessions_per_week": 5, "minutes_per_session": 50}}'
-)
 
 MADE_UP_GENES = GeneticProfile(phenotypes={"CYP2D6": "ultrarapid_metabolizer"})
 
@@ -168,7 +158,7 @@ def _watched(context):
     module has imported by name. For those there is the comparison of what a run writes.
     """
     looks = []
-    answers = [context.self_reported_routine]
+    answers = [context.self_reported_routine, context.home_sleep_study]
     if context.insurance is not UNINSURED:  # the default says nothing
         answers.append(context.insurance)
     profiles = [context.profile]
@@ -324,6 +314,7 @@ def test_a_published_run_clears_every_answer_without_a_look(name, monkeypatch, c
     [cleared] = loaded.value.args
     assert vars(cleared.profile).items() >= pub.UNANSWERED.items()
     assert cleared.self_reported_routine is cleared.profile_resolution is None
+    assert cleared.home_sleep_study is None
     assert cleared.insurance == UNINSURED
     assert capfd.readouterr() == ("", "")
 
@@ -417,6 +408,9 @@ def _shared(payload):
 
 
 LEAKS = {
+    "a sleep study": lambda p: p["baseline"]["derived"].update(
+        sleep_study={"rei": 0.321}
+    ),
     "the plan": lambda p: p.update(
         cost_perspective=pgu.cost_perspective_payload(INVENTED)
     ),
@@ -529,13 +523,11 @@ def test_the_check_reads_the_price_list_afresh(tmp_path, monkeypatch):
 
 def test_the_fresh_reading_gets_no_private_answer(monkeypatch):
     """Not in what it is sent, nor in its environment."""
-    monkeypatch.setenv(SELF_REPORT_ENV, VALID_REPORT)
-    monkeypatch.setenv(pgu.BIRTH_DATE_ENV, "1950-01-01")
     sent = []
 
     def run(command, *, input, env, **options):
         sent.append(json.loads(input))
-        assert not {SELF_REPORT_ENV, pgu.BIRTH_DATE_ENV} & env.keys()
+        assert PERSON_ENV not in env
         return subprocess.CompletedProcess(command, 0, stdout="{}", stderr="")
 
     monkeypatch.setattr(subprocess, "run", run)
@@ -589,6 +581,7 @@ NEVER_LISTED = {
     "minutes_per_session",
     "minutes_per_week",
     "self_reported_routine",
+    "sleep_study",
     "sessions_per_week",
     "taking_bp_medication",
     "total_sessions",
@@ -705,7 +698,7 @@ def _changed_run(kind, tmp_path):
         statuses |= {"creatine_5g": "stopped", "nr_300": "testing"}
         entries = [{"id": i, "status": s} for i, s in statuses.items()]
         path.write_text(json.dumps({"supplements": entries}))
-        study = pgu.HOME_SLEEP_STUDY_2026_03_25
+        study = pgu.resolve_protocol_context().home_sleep_study.nights[0]
         return replace(context, home_sleep_study=study, protocol_json=path)
     profile = replace(context.profile, age=70, has_diabetes=True, bmi_category="obese")
     return replace(context, profile=profile)
@@ -895,7 +888,7 @@ def test_a_published_run_keeps_to_the_items_of_the_public_file(
 
 
 def test_the_type_of_a_sleep_study_is_one_of_two_words():
-    study = pgu.HOME_SLEEP_STUDY_2026_03_25
+    study = pgu.resolve_protocol_context().home_sleep_study.nights[0]
     for given, shown in (("Home", "home"), ("home, Dr Invented", "other")):
         payload = pgu.sleep_study_payload(replace(study, study_type=given))
         assert payload["type"] == shown
@@ -985,6 +978,8 @@ def test_a_private_run_uses_the_answers_and_logs(tmp_path, other_logs):
         ("medication_yes", False),
         ("diagnosis", False),
         ("probability_0", False),
+        ("no studies", False),
+        ("one study", False),
         ("nothing", True),
         ("everything", True),
     ],
@@ -994,6 +989,13 @@ def test_the_published_files_do_not_change_with_an_answer(
 ):
     """End to end, byte for byte."""
     changes = {}
+    if name == "no studies":
+        changes["home_sleep_study"] = None
+    if name == "one study":
+        changes["home_sleep_study"] = pgu.SleepStudyResult(
+            "psg", 42, study_date="2020-11-11"
+        )
+        changes["publish_sleep_studies"] = True
     if logs:
         changes = {
             "health_db": other_logs,
@@ -1005,7 +1007,7 @@ def test_the_published_files_do_not_change_with_an_answer(
         # The answers may also be in the profile already, and in the environment.
         context = _resolved(context)
         assert context.profile_resolution is not None
-        monkeypatch.setenv(SELF_REPORT_ENV, VALID_REPORT)
+        monkeypatch.setenv(PERSON_ENV, "unused.json")
     for wrote, reference in zip(_written(context, tmp_path / "out"), nothing):
         assert wrote.splitlines(keepends=True) == reference.splitlines(keepends=True)
 
@@ -1013,25 +1015,25 @@ def test_the_published_files_do_not_change_with_an_answer(
 def test_a_new_context_field_is_sorted_into_private_or_not():
     """A field added later has to be looked at before it can be published."""
     private = {"profile", "profile_resolution", "self_reported_routine"}
-    private |= {"insurance", "read_private_logs"}
+    private |= {"insurance", "read_private_logs", "home_sleep_study"}
     not_private = {
-        "root",
         "protocol_json",
         "health_db",
         "output_json",
         "output_md",
-        "home_sleep_study",
         "duration_construct",
         "breathing_mortality_gate_override",
         "overlap_mode",
         "residual_mode",
         "publish_bp_readings",
+        "publish_sleep_studies",
         "publish_personal_inputs",
     }
     assert {f.name for f in fields(pgu.ProtocolContext)} == private | not_private
     assert not_private == {
         *pub.PUBLIC_CONTEXT_FIELDS,
         "publish_bp_readings",
+        "publish_sleep_studies",
         "publish_personal_inputs",
     }
 
@@ -1083,17 +1085,21 @@ def test_other_text_in_the_protocol_file_is_never_published(
         for time in pgu.PROTOCOL_TIMES_OF_DAY
         if time not in SLEEP_DOMAIN_TIMES_OF_DAY
     )
+    statuses = {
+        ITEM: "stopped",
+        "vitamin_d_2000": "taking",
+        "apap_nightly": "testing",
+        "nasal_strips_nightly": "considering",
+    }
     entries = [
         {
             "id": item_id,
-            "status": "stopped"
-            if item_id == ITEM
-            else pgu.status_for_category(item.category),
+            "status": statuses.get(item_id, "watching"),
             "time_of_day": next(
                 bedtime if sleep_domain_reasons({"id": item_id}) else daytime
             ),
         }
-        for item_id, item in CATALOG.items()
+        for item_id in CATALOG
     ]
     assert {entry["status"] for entry in entries} == set(pgu.PROTOCOL_STATUSES)
     assert {entry["time_of_day"] for entry in entries} == set(pgu.PROTOCOL_TIMES_OF_DAY)
@@ -1194,13 +1200,30 @@ def test_a_file_that_cannot_be_read_stops_the_run_without_its_text(
 
 
 @pytest.mark.parametrize(
-    "entry", [{"notes": NOTE}, {"id": [NOTE]}, {"id": {NOTE: NOTE}}, NOTE, [NOTE]]
+    "entry",
+    [
+        {"notes": NOTE},
+        {"id": [NOTE]},
+        {"id": {NOTE: NOTE}},
+        {"id": 1},
+        {"id": ""},
+        NOTE,
+        [NOTE],
+    ],
 )
 def test_an_entry_with_no_usable_id_stops_the_run_without_its_text(
     entry, protocol_file
 ):
-    with pytest.raises((KeyError, TypeError)) as error:
+    with pytest.raises(ValueError, match="id") as error:
         pgu.load_protocol_items(protocol_file(entry))
+    assert NOTE not in str(error.value)
+
+
+def test_supplements_must_be_a_list(protocol_file):
+    context = protocol_file()
+    context.protocol_json.write_text(json.dumps({"supplements": NOTE}))
+    with pytest.raises(ValueError, match="supplements") as error:
+        pgu.load_protocol_items(context)
     assert NOTE not in str(error.value)
 
 
@@ -1251,31 +1274,56 @@ def test_a_listed_status_and_time_of_day_are_used(protocol_file):
     assert items[ITEM]["time_of_day"] == "meal_1, meal_2"
     for item_id in ("vitamin_d_2000", "nr_300"):
         assert items[item_id]["time_of_day"] is None
-        category = CATALOG[item_id].category
-        assert items[item_id]["status"] == pgu.status_for_category(category)
+        assert items[item_id]["status"] == "watching"
+    assert not pgu.active_state_item_ids(list(items.values()))
+    assert {item["category"] for item in items.values()} <= {
+        "rx",
+        "supplement",
+        "sleep",
+    }
 
 
-@pytest.mark.parametrize(
-    "report", ["{", '{"alcohol_drinks_per_week": -5}', "/no/file", VALID_REPORT]
-)
-def test_a_published_run_does_not_read_the_answers_in_the_environment(
-    report, monkeypatch
+@pytest.mark.parametrize("personal", [False, True])
+@pytest.mark.parametrize("studies", [False, True])
+def test_only_authorized_studies_reach_the_model(
+    person_file, monkeypatch, personal, studies
 ):
-    """So one that can't be read doesn't stop it."""
-    monkeypatch.setenv(SELF_REPORT_ENV, report)
+    path = person_file(publish_personal_inputs=personal, publish_sleep_studies=studies)
+    monkeypatch.setenv(PERSON_ENV, str(path))
 
     class BaselineReachedError(Exception):
         pass
 
     def load_baseline(context):
-        assert context.self_reported_routine is None
+        assert (context.self_reported_routine is not None) is personal
+        assert (context.home_sleep_study is not None) is (personal and studies)
         raise BaselineReachedError
 
     monkeypatch.setattr(pgu, "load_baseline", load_baseline)
     with pytest.raises(BaselineReachedError):
         pgu.main()
-    if report == VALID_REPORT:
-        assert pgu.resolve_protocol_context(None).self_reported_routine is not None
-    else:
-        with pytest.raises(ValueError):
-            pgu.resolve_protocol_context(None)
+
+
+def test_a_published_baseline_is_independent_of_every_study_field():
+    context = _context(_answers())
+    assert context.home_sleep_study.nights
+    nothing = _loaded(replace(context, home_sleep_study=None))
+    assert _loaded(context) == nothing
+    assert _loaded(replace(context, publish_sleep_studies=True)) == nothing
+    other = pgu.SleepStudyResult(
+        "psg", 44, study_date="2021-01-04", used_nasal_strips=True
+    )
+    assert _loaded(replace(context, home_sleep_study=other)) == nothing
+    assert "baseline.derived.sleep_study" not in pub.published_fields()
+    assert not pub.unknown_fields(["baseline.derived.sleep_study"])
+
+
+def test_a_published_lab_date_covers_only_listed_labs(synthetic_snapshot):
+    conn, context = synthetic_snapshot
+    public = pub.without_private_inputs(context)
+    before = pgu.load_baseline(public)
+    conn.execute(
+        "INSERT INTO bloodwork VALUES ('2099-04-30', 'Total Cholesterol', 206)"
+    )
+    conn.commit()
+    assert pgu.load_baseline(public) == before

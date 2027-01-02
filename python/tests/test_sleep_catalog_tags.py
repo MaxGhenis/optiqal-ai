@@ -45,7 +45,7 @@ def test_sedation_rule_cannot_fire_in_feasible_sleep_stack(hypnotic):
         item_ids,
         catalog_entries=CATALOG,
         profile=Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
