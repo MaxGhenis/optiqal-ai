@@ -70,16 +70,18 @@ def weights(age, sex):
     return p.weight * near, p.squared * near**2
 
 
-def match(profile):
-    """Keep the three clinical answers even if their effective count stays small."""
+def match(profile, always=("has_hypertension", "has_diabetes", "has_vascular_disease")):
+    """Keep the answers in ``always`` even if their effective count stays small."""
     p = REFERENCE[profile.sex]
     w, squared = weights(profile.age, profile.sex)
     keep = np.ones(len(w), dtype=bool)
-    for column, value in (
-        (p.high, profile.has_hypertension),
-        (p.diabetes, profile.has_diabetes),
-        (p.known, profile.has_vascular_disease),
-    ):
+    columns = {
+        "has_hypertension": p.high,
+        "has_diabetes": p.diabetes,
+        "has_vascular_disease": p.known,
+    }
+    for answer in always:
+        column, value = columns[answer], getattr(profile, answer)
         if value is not None:
             keep &= column == value
     smoking = profile.smoking_status
@@ -107,7 +109,12 @@ def match(profile):
 
 
 def share_that_stopped(profile):
-    mask, w, _ = match(profile)
+    """Former smokers among those who don't smoke now.
+
+    Pressure and diabetes stay out of this match. They leave few people at some ages,
+    and a share that jumps with such an answer can outweigh the answer's own effect.
+    """
+    mask, w, _ = match(profile, always=("has_vascular_disease",))
     smoking = REFERENCE[profile.sex].smoke[mask]
     return float(w[smoking == 1].sum() / w[smoking != 2].sum())
 

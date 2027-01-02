@@ -38,7 +38,7 @@ def entry(age, sex):
     return rows, rows[:, 13] * k, rows[:, 14] * k**2
 
 
-def donors(person):
+def donors(person, clinical=(5, 6, 7)):
     rows, w, squared = entry(person.age, person.sex)
     # Start with the clinical group and try the narrowest eligible subset.
     masks = [np.ones(len(w), dtype=bool)]
@@ -47,7 +47,7 @@ def donors(person):
         (6, person.has_hypertension),
         (7, person.has_vascular_disease),
     ]:
-        if value is not None:
+        if value is not None and col in clinical:
             masks[0] &= rows[:, col] == value
     for col, value, options in [
         (3, person.smoking_status, SMOKING),
@@ -155,8 +155,10 @@ def _groups(profile):
         )
         group, w = donors(person)
         if person.smoking_status == "not_current" and 2 in group[:, 3]:
+            # How many stopped doesn't depend on the answers about pressure and diabetes.
+            others, v = donors(person, clinical=(7,))
             for i, status in enumerate(("never", "former")):
-                fraction = w[group[:, 3] == i].sum() / w[group[:, 3] < 2].sum()
+                fraction = v[others[:, 3] == i].sum() / v[others[:, 3] < 2].sum()
                 yield (
                     w * share * fraction,
                     _terms(group, replace(person, smoking_status=status)),

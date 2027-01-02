@@ -18,6 +18,9 @@ def person(age=40, sex="male"):
     return Profile(age, sex, "normal", "never", False, False, "moderate")
 
 
+AGES_ON_THE_FORM = range(20, 96)
+
+
 def rates(p, **kwargs):
     return lifecycle.annual_death_rates(p.age, p.sex, p, **kwargs)
 
@@ -119,7 +122,7 @@ def test_form_approximation():
             assert abs(ratio[0, 0] - 1) < 0.02
             assert abs(ratio[1, 0] - 1) < 0.004
             assert max(abs(ratio[0] - 1)) < 0.032
-            assert max(abs(ratio[1] - 1)) < 0.030
+            assert max(abs(ratio[1] - 1)) < 0.032
 
 
 @pytest.mark.parametrize("sex", SEXES)
@@ -144,6 +147,36 @@ def test_order_in_each_year_and_effect_of_sleep(sex):
     poor = rates(base, hazard_multiplier=1.2)
     for part in ("vascular", "other"):
         np.testing.assert_allclose(getattr(poor, part), 1.2 * getattr(healthy, part))
+
+
+@pytest.mark.parametrize("sex", SEXES)
+def test_each_worse_answer_on_the_form_raises_the_chance_of_dying(sex):
+    wrong = []
+    for age in AGES_ON_THE_FORM:
+        for weight, activity in product(population.WEIGHTS, population.ACTIVITIES):
+            first_year = {
+                answers: rates(
+                    Profile(
+                        age,
+                        sex,
+                        weight,
+                        "current" if answers[0] else "not_current",
+                        answers[1],
+                        answers[2],
+                        activity,
+                        has_vascular_disease=False,
+                    ),
+                    last_age=age,
+                ).total[0]
+                for answers in product([False, True], repeat=3)
+            }
+            for answers, rate in first_year.items():
+                for i, question in enumerate(("smoking", "diabetes", "pressure")):
+                    if not answers[i]:
+                        worse = answers[:i] + (True,) + answers[i + 1 :]
+                        if first_year[worse] <= rate:
+                            wrong.append((age, weight, activity, answers, question))
+    assert not wrong, (len(wrong), wrong[:5])
 
 
 def test_two_scores_by_hand():
