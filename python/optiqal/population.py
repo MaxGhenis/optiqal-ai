@@ -70,16 +70,18 @@ def weights(age, sex):
     return p.weight * near, p.squared * near**2
 
 
-def match(profile):
-    """Keep the three clinical answers even if their effective count stays small."""
+def match(profile, always=("has_hypertension", "has_diabetes", "has_vascular_disease")):
+    """Keep the answers in ``always`` even if their effective count stays small."""
     p = REFERENCE[profile.sex]
     w, squared = weights(profile.age, profile.sex)
     keep = np.ones(len(w), dtype=bool)
-    for column, value in (
-        (p.high, profile.has_hypertension),
-        (p.diabetes, profile.has_diabetes),
-        (p.known, profile.has_vascular_disease),
-    ):
+    columns = {
+        "has_hypertension": p.high,
+        "has_diabetes": p.diabetes,
+        "has_vascular_disease": p.known,
+    }
+    for answer in always:
+        column, value = columns[answer], getattr(profile, answer)
         if value is not None:
             keep &= column == value
     smoking = profile.smoking_status
@@ -107,7 +109,13 @@ def match(profile):
 
 
 def share_that_stopped(profile):
-    mask, w, _ = match(profile)
+    """Former smokers among those who don't smoke now.
+
+    Pressure and diabetes stay out of this match. They leave few people at some ages,
+    and a share that jumps with such an answer can outweigh the answer's own effect.
+    The death rates and the page's lifestyle factor both take this share.
+    """
+    mask, w, _ = match(profile, always=("has_vascular_disease",))
     smoking = REFERENCE[profile.sex].smoke[mask]
     return float(w[smoking == 1].sum() / w[smoking != 2].sum())
 
@@ -263,21 +271,21 @@ def _clinical_groups(profile):
             )
 
 
+def _smoking_groups(profile):
+    """The form's no to smoking means never or former, in one share for every use."""
+    if profile.smoking_status != "not_current":
+        yield 1.0, profile
+        return
+    stopped = share_that_stopped(profile)
+    for share, status in ((stopped, "former"), (1 - stopped, "never")):
+        if share:
+            yield share, replace(profile, smoking_status=status)
+
+
 def _matched(profile, ratios):
-    mask, w, _ = match(profile)
-    p = REFERENCE[profile.sex]
-    if profile.smoking_status == "not_current" and (p.smoke[mask] == 2).any():
-        # Even after dropping smoking, the form's no rules out a current smoker.
-        # Borrow the other answers from everyone, mixing never and former in
-        # their proportions among non-smokers in the wider set.
-        stopped = share_that_stopped(profile)
-        for fraction, status in ((stopped, "former"), (1 - stopped, "never")):
-            yield (
-                fraction * w,
-                scores(p, ratios, replace(profile, smoking_status=status), mask),
-            )
-    else:
-        yield w, scores(p, ratios, profile, mask)
+    for share, answered in _smoking_groups(profile):
+        mask, w, _ = match(answered)
+        yield share * w, scores(REFERENCE[profile.sex], ratios, answered, mask)
 
 
 @lru_cache(maxsize=2048)

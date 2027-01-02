@@ -504,8 +504,17 @@ We need an effective count of 100, the square of the sum of weights divided
 by the sum of their squares. Below that we drop weight class from the match,
 then activity, then smoking, stopping as soon as possible. We keep pressure
 status, diabetes and history even if the count stays below 100. The person's
-own answers always set the ratios. If we drop smoking for a non-smoker, we
-mix never and former in the proportions among non-smokers in the wider set.
+own answers always set the ratios.
+
+Someone who doesn't smoke now never smoked or stopped. We count both, in the
+proportions among the non-smokers who match, and match each part on all its
+answers. That one match leaves out pressure status and diabetes. With them it
+can rest on very few people, and the share of former smokers would jump between
+a yes and a no. Without a sleep adjustment each worse answer on the form
+(smoking, diabetes or high blood pressure) raises the chance of dying in the
+first year, at every age from 20 to 95 and for every weight and activity. The
+99% limit can turn that order around for the oldest people with several risks
+and poor sleep. Later years can differ too, because those at higher risk die first.
 
 We take the shares of missing clinical answers from one match on the
 available answers. For several missing answers we count their combinations
@@ -527,16 +536,16 @@ This separates the error from excluding people with known disease.
 
 | Age | Men widened | Women widened | Vascular ratio, men / women | Other ratio, men / women |
 | --- | ---: | ---: | --- | --- |
-| 25 | 73.9% | 76.0% | 1.0126 / 0.9955 | 0.9978 / 0.9986 |
-| 40 | 90.5% | 89.6% | 0.9975 / 0.9973 | 1.0007 / 0.9998 |
-| 60 | 100% | 100% | 1.0183 / 1.0011 | 1.0007 / 0.9982 |
-| 80 | 100% | 100% | 0.9979 / 0.9971 | 0.9965 / 1.0007 |
+| 25 | 78.8% | 78.9% | 1.0092 / 0.9940 | 0.9965 / 0.9983 |
+| 40 | 100% | 100% | 0.9886 / 0.9981 | 0.9992 / 0.9995 |
+| 60 | 100% | 100% | 1.0098 / 1.0017 | 0.9991 / 1.0011 |
+| 80 | 100% | 100% | 0.9983 / 0.9975 | 0.9977 / 0.9996 |
 
 At 80 the effective count still fell short of 100 for 43.5% of men and
 32.4% of women after dropping all three answers. Following each of these
 eight cohorts through age 110, the largest relative gap for vascular deaths
-was 3.12% below the full survey rate (women starting at 80, at 110). For
-other deaths it was 2.96% above (men starting at 80, at 108). These are
+was 3.00% below the full survey rate (women starting at 80, at 110). For
+other deaths it was 2.05% above (men starting at 80, at 109). These are
 gaps for averages. They give no bound on the error for one person.
 
 With a probability of hypertension we start with both groups in that proportion.
@@ -614,7 +623,15 @@ about lowering LDL. The trials give 0.85 per mmol/L lower LDL.
   after age 99, so a person starting at 100 can have years left on the page and
   no modeled survival gain from an item.
 
-For other deaths, multiplying the three lifestyle ratios may give too high a rate to someone with several risks at once.
+Multiplying the risks may give too high a rate to someone with several at once. For
+other deaths that concerns the three lifestyle ratios. For vascular deaths several severe
+conditions together give rates nobody should believe, above all under 60. An example
+is a moderately active man of 45 of normal weight who smokes and has diabetes and known
+vascular disease. He takes a pressure drug and has 175 mm Hg before treatment, 130 mg/dL
+non-HDL cholesterol and an eGFR of 15. He gets a 43% chance of a vascular death in the
+first year and 1.6 years left, counting half of the year of death. If he never smoked and
+his eGFR is 30, it is 5% and about 10 years. Only
+the personal path can reach such values.
 
 ### BMI Relative Risks
 
@@ -842,8 +859,9 @@ not adjusted for age or other illness, so it isn't a measured effect of a heart 
 
 **The statin's harms.** The personal path charges two. New diabetes: 1.10 times (1.04
 to 1.16) the US rate of 6.0 per 1,000 adults a year. That rate is multiplied by 0.51
-when HbA1c is below 5.7% and by 2.48 from 5.7% up. The model counts an HbA1c from 6.5%
-up as diabetes, and leaves the harm out then. Its yearly loss is drawn from 0 up to
+when HbA1c is below 5.7% and by 2.48 from 5.7% up. Here the model counts an HbA1c from
+6.5% up as diabetes, and leaves the harm out then. The death rate goes by a reported
+diagnosis alone, as in the fit. Its yearly loss is drawn from 0 up to
 the average loss with diabetes. Muscle symptoms: 1.8% of users once, in the first
 year, for a loss of 0 to 0.01 QALYs. A stack that holds the statin already isn't charged
 for them again. How often each happens comes from a source. The size of each loss is a

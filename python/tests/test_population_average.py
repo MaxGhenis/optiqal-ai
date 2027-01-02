@@ -5,17 +5,20 @@ from itertools import product
 
 import numpy as np
 import pytest
-from population_reference import donors, reference
+from population_reference import donors, reference, smoking_shares
 
 from optiqal import lifecycle, population, profile, simulate, stack_interactions
 from optiqal import protocol_ground_up as pgu
-from optiqal.profile import Profile
+from optiqal.profile import Profile, ProtocolProfile
 
 SEXES = ("male", "female")
 
 
 def person(age=40, sex="male"):
     return Profile(age, sex, "normal", "never", False, False, "moderate")
+
+
+AGES_ON_THE_FORM = range(20, 96)
 
 
 def rates(p, **kwargs):
@@ -102,11 +105,12 @@ def test_form_approximation():
                     population.ACTIVITIES[j],
                     has_vascular_disease=False,
                 )
-                mask, _, dropped = population.match(form)
-                widened[dropped] += mass
-                if initial[mask].sum() ** 2 < 100 * squared[mask].sum():
-                    small += mass
-                    assert dropped == 3
+                for share, answered in population._smoking_groups(form):
+                    mask, _, dropped = population.match(answered)
+                    widened[dropped] += share * mass
+                    if initial[mask].sum() ** 2 < 100 * squared[mask].sum():
+                        small += share * mass
+                        assert dropped == 3
                 own = rates(form, last_age=110)
                 left = mass * np.r_[1.0, np.cumprod(1 - own.total[:-1])]
                 deaths += left * np.array([own.vascular, own.other])
@@ -144,6 +148,112 @@ def test_order_in_each_year_and_effect_of_sleep(sex):
     poor = rates(base, hazard_multiplier=1.2)
     for part in ("vascular", "other"):
         np.testing.assert_allclose(getattr(poor, part), 1.2 * getattr(healthy, part))
+
+
+@pytest.mark.parametrize("sex", SEXES)
+def test_each_worse_answer_on_the_form_raises_the_chance_of_dying(sex):
+    wrong = []
+    for age in AGES_ON_THE_FORM:
+        for weight, activity in product(population.WEIGHTS, population.ACTIVITIES):
+            first_year = {
+                answers: rates(
+                    Profile(
+                        age,
+                        sex,
+                        weight,
+                        "current" if answers[0] else "not_current",
+                        answers[1],
+                        answers[2],
+                        activity,
+                        has_vascular_disease=False,
+                    ),
+                    last_age=age,
+                ).total[0]
+                for answers in product([False, True], repeat=3)
+            }
+            for answers, rate in first_year.items():
+                for i, question in enumerate(("smoking", "diabetes", "pressure")):
+                    if not answers[i]:
+                        worse = answers[:i] + (True,) + answers[i + 1 :]
+                        if not first_year[worse] > rate:
+                            wrong.append((age, weight, activity, answers, question))
+    assert not wrong, (len(wrong), wrong[:5])
+
+
+@pytest.mark.parametrize(
+    "person",
+    [
+        # Each was in the wrong order under an earlier rule for former smokers. The
+        # first is measured just below and just above the limit for high pressure.
+        ProtocolProfile(
+            58,
+            "male",
+            "normal",
+            "not_current",
+            True,
+            activity_level="sedentary",
+            has_vascular_disease=False,
+            taking_bp_medication=False,
+            non_hdl=130,
+            egfr=75,
+        ),
+        Profile(
+            27,
+            "male",
+            "severely_obese",
+            "not_current",
+            True,
+            has_vascular_disease=False,
+        ),
+        Profile(
+            90,
+            "female",
+            "severely_obese",
+            "not_current",
+            True,
+            activity_level="moderate",
+            has_vascular_disease=False,
+        ),
+    ],
+)
+def test_high_pressure_raises_the_rate_of_a_possible_former_smoker(person):
+    measured = isinstance(person, ProtocolProfile)
+    low, high = (
+        rates(
+            replace(
+                person, has_hypertension=status, systolic_bp=sbp if measured else None
+            )
+        ).total[0]
+        for status, sbp in ((False, 129), (True, 130))
+    )
+    assert high > low
+
+
+@pytest.mark.parametrize(
+    "answers, dropped",
+    [
+        ((40, "female", "normal", "active"), 0),
+        ((50, "female", "severely_obese", "light"), 1),
+        ((80, "female", "severely_obese", "moderate"), 2),
+    ],
+)
+def test_share_of_former_smokers(answers, dropped):
+    """Also where few people match and weight, then activity, leave the match."""
+    age, sex, weight, activity = answers
+    for diabetes, pressure in product([False, True], repeat=2):
+        who = Profile(
+            age,
+            sex,
+            weight,
+            "not_current",
+            diabetes,
+            pressure,
+            activity,
+            has_vascular_disease=False,
+        )
+        assert population.match(who, always=("has_vascular_disease",))[2] == dropped
+        expected = {status: share for share, status in smoking_shares(who)}
+        assert population.share_that_stopped(who) == pytest.approx(expected["former"])
 
 
 def test_two_scores_by_hand():

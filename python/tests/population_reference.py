@@ -38,7 +38,7 @@ def entry(age, sex):
     return rows, rows[:, 13] * k, rows[:, 14] * k**2
 
 
-def donors(person):
+def donors(person, clinical=(5, 6, 7)):
     rows, w, squared = entry(person.age, person.sex)
     # Start with the clinical group and try the narrowest eligible subset.
     masks = [np.ones(len(w), dtype=bool)]
@@ -47,7 +47,7 @@ def donors(person):
         (6, person.has_hypertension),
         (7, person.has_vascular_disease),
     ]:
-        if value is not None:
+        if value is not None and col in clinical:
             masks[0] &= rows[:, col] == value
     for col, value, options in [
         (3, person.smoking_status, SMOKING),
@@ -144,6 +144,26 @@ def _factors(start, sex, last):
     return np.array(out).T
 
 
+def smoking_shares(person):
+    """A no to smoking: never and former, whatever the answers on pressure and diabetes."""
+    if person.smoking_status != "not_current":
+        return [(1.0, person.smoking_status)]
+    others, v = donors(person, clinical=(7,))
+    amounts = [v[others[:, 3] == i].sum() for i in (0, 1)]
+    return [(a / sum(amounts), s) for a, s in zip(amounts, SMOKING) if a]
+
+
+def lifestyle_factor(person):
+    smoking = sum(
+        share * (1, 1.34, 2.8)[SMOKING.index(s)] for share, s in smoking_shares(person)
+    )
+    return (
+        (1, 1.11, 1.44, 2.06)[BMI.index(person.bmi_category)]
+        * (1.4, 1.15, 1, 0.9)[ACTIVITY.index(person.activity_level)]
+        * smoking
+    )
+
+
 def _groups(profile):
     rows, weights = donors(profile)
     for d, h, c in product((False, True), repeat=3):
@@ -153,16 +173,10 @@ def _groups(profile):
         person = replace(
             profile, has_diabetes=d, has_hypertension=h, has_vascular_disease=c
         )
-        group, w = donors(person)
-        if person.smoking_status == "not_current" and 2 in group[:, 3]:
-            for i, status in enumerate(("never", "former")):
-                fraction = w[group[:, 3] == i].sum() / w[group[:, 3] < 2].sum()
-                yield (
-                    w * share * fraction,
-                    _terms(group, replace(person, smoking_status=status)),
-                )
-        else:
-            yield w * share, _terms(group, person)
+        for fraction, status in smoking_shares(person):
+            settled = replace(person, smoking_status=status)
+            group, w = donors(settled)
+            yield w * share * fraction, _terms(group, settled)
 
 
 @lru_cache(maxsize=256)
