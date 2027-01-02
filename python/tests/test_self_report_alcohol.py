@@ -31,11 +31,10 @@ from optiqal.protocol_ground_up import (
     resolve_protocol_context,
 )
 from optiqal.self_report import (
-    SELF_REPORT_ENV,
+    PERSON_ENV,
     DeclaredDose,
     SelfReportedRoutine,
-    parse_self_report,
-    self_reported_routine_from_env,
+    load_person,
     self_reported_routine_from_payload,
 )
 
@@ -134,7 +133,7 @@ def test_logged_rows_beat_unknown_and_unknown_is_flagged(db_with):
     alcohol = unknown["profile_inputs"]["alcohol"]
     assert alcohol["status"] == "needs_input"
     assert alcohol["drinks_per_week"] is None
-    assert alcohol["declared_input_env"] == SELF_REPORT_ENV
+    assert alcohol["declared_input_env"] == PERSON_ENV
     assert "alcohol_intake" in needs_input_flags(unknown)
 
 
@@ -223,18 +222,14 @@ def test_the_first_answer_in_the_precedence_wins_and_is_never_flagged(
 # --- the declared structure ---------------------------------------------------
 
 
-def test_parse_self_report_reads_inline_json_and_files(tmp_path):
-    assert parse_self_report(None) is None
-    assert parse_self_report("  ") is None
-    inline = parse_self_report('{"alcohol_drinks_per_week": 0}')
-    assert inline == SelfReportedRoutine(alcohol_drinks_per_week=0.0)
-    assert inline.source == "self_report"
-
-    path = tmp_path / "self-report.json"
-    path.write_text(
-        json.dumps({"alcohol_drinks_per_week": 2, "strength": {"sessions_per_week": 3}})
+def test_routine_in_the_person_file(person_file):
+    path = person_file(
+        self_reported_routine={
+            "alcohol_drinks_per_week": 2,
+            "strength": {"sessions_per_week": 3},
+        }
     )
-    from_file = parse_self_report(f" {path}\n")
+    from_file = load_person(path).self_reported_routine
     assert from_file.alcohol_drinks_per_week == 2.0
     # The exercise model reads the routine keys; here they only have to parse.
     assert from_file.strength == DeclaredDose(sessions_per_week=3)
@@ -267,37 +262,32 @@ def test_parse_self_report_reads_inline_json_and_files(tmp_path):
         "/nonexistent/made-up.json",
     ],
 )
-def test_a_malformed_answer_stops_the_run_and_is_not_repeated(raw, tmp_path):
-    path = tmp_path / "self-report.json"
-    path.write_text(raw)
-    for source in (raw, str(path)):
-        with pytest.raises(ValueError) as error:
-            parse_self_report(source)
-        assert "made-up" not in str(error.value)
-        assert error.value.__context__ is None
-
-
-def test_a_file_that_is_not_text_stops_the_run_and_is_not_repeated(tmp_path):
-    path = tmp_path / "self-report.json"
-    path.write_bytes(b"\xffmade-up")
+def test_a_malformed_answer_stops_the_run_and_is_not_repeated(raw, person_file):
+    path = person_file(self_reported_routine=None)
+    contents = json.loads(path.read_text())
+    del contents["self_reported_routine"]
+    path.write_text(json.dumps(contents)[:-1] + ',"self_reported_routine":' + raw + "}")
     with pytest.raises(ValueError) as error:
-        parse_self_report(str(path))
-    assert error.value.args == (f"{SELF_REPORT_ENV} must hold one JSON object",)
+        load_person(path)
+    assert "made-up" not in str(error.value)
     assert error.value.__context__ is None
 
 
-def test_default_context_reads_the_environment(monkeypatch):
-    monkeypatch.setenv(SELF_REPORT_ENV, '{"alcohol_drinks_per_week": 1.5}')
-    assert self_reported_routine_from_env() == SelfReportedRoutine(
+def test_a_file_that_is_not_text_stops_the_run_and_is_not_repeated(tmp_path):
+    path = tmp_path / "person.json"
+    path.write_bytes(b"\xffmade-up")
+    with pytest.raises(ValueError, match="person must be an object") as error:
+        load_person(path)
+    assert error.value.__context__ is None
+
+
+def test_context_reads_the_environment_on_each_call(monkeypatch, person_file):
+    assert pgu.resolve_protocol_context().self_reported_routine is None
+    path = person_file(self_reported_routine={"alcohol_drinks_per_week": 1.5})
+    monkeypatch.setenv(PERSON_ENV, str(path))
+    assert pgu.resolve_protocol_context().self_reported_routine == SelfReportedRoutine(
         alcohol_drinks_per_week=1.5
     )
-    # Read on each call, so it does not matter when the module was imported.
-    context = pgu.resolve_protocol_context(None)
-    assert context.self_reported_routine == self_reported_routine_from_env()
-    assert pgu.DEFAULT_PROTOCOL_CONTEXT.self_reported_routine is None
-    monkeypatch.delenv(SELF_REPORT_ENV)
-    assert self_reported_routine_from_env() is None
-    assert pgu.resolve_protocol_context(None).self_reported_routine is None
 
 
 def test_routine_is_hashable_and_frozen():

@@ -31,7 +31,7 @@ from optiqal.stack_interactions import expected_stack_interaction_qaly
 def config():
     return AnalysisConfig(
         profile=Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -54,7 +54,7 @@ class TestAnalyze:
     def test_qaly_discount_sensitivity_rate_allowed(self):
         config = AnalysisConfig(
             profile=Profile(
-                age=39,
+                age=37,
                 sex="male",
                 bmi_category="normal",
                 smoking_status="never",
@@ -71,7 +71,7 @@ class TestAnalyze:
         with pytest.raises(ValueError, match="nonnegative"):
             AnalysisConfig(
                 profile=Profile(
-                    age=39,
+                    age=37,
                     sex="male",
                     bmi_category="normal",
                     smoking_status="never",
@@ -85,7 +85,7 @@ class TestAnalyze:
     def test_analysis_config_derives_sleep_estimate_from_metrics(self):
         config = AnalysisConfig(
             profile=Profile(
-                age=39,
+                age=37,
                 sex="male",
                 bmi_category="normal",
                 smoking_status="never",

@@ -86,7 +86,6 @@ def _estimates(pipeline, context, item_ids):
 
 
 def test_default_protocol_context_is_uninsured():
-    assert pgu.DEFAULT_PROTOCOL_CONTEXT.insurance is UNINSURED
     assert resolve_protocol_context(None).insurance is UNINSURED
 
 

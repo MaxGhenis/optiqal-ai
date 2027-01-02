@@ -170,10 +170,10 @@ function main() {
       "--data",
       JSON.stringify({
         profile: {
-          age: 39,
+          age: 37,
           sex: "male",
-          weight_kg: 74.8,
-          height_cm: 178,
+          weight_kg: 72,
+          height_cm: 175,
           smoker: false,
           has_diabetes: false,
           has_hypertension: false,

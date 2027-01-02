@@ -381,9 +381,9 @@ def _lean_diabetes_older_payload(rng: random.Random) -> dict[str, Any]:
 def _airway_payload(rng: random.Random) -> dict[str, Any]:
     return {
         "profile": {
-            "age": rng.choice([37, 39, 42]),
+            "age": rng.choice([33, 37, 42]),
             "sex": rng.choice(["male", "female"]),
-            "weight_kg": rng.choice([70, 74.8, 82]),
+            "weight_kg": rng.choice([70, 76, 82]),
             "height_cm": rng.choice([168, 175, 178]),
             "smoker": False,
             "has_diabetes": False,
@@ -405,9 +405,9 @@ def _airway_payload(rng: random.Random) -> dict[str, Any]:
 def _duration_only_payload(rng: random.Random) -> dict[str, Any]:
     return {
         "profile": {
-            "age": rng.choice([37, 39, 42]),
+            "age": rng.choice([33, 37, 42]),
             "sex": rng.choice(["male", "female"]),
-            "weight_kg": rng.choice([70, 74.8, 82]),
+            "weight_kg": rng.choice([70, 76, 82]),
             "height_cm": rng.choice([168, 175, 178]),
             "smoker": False,
             "has_diabetes": False,
@@ -428,9 +428,9 @@ def _nasal_support_only_payload(rng: random.Random) -> dict[str, Any]:
     for _ in range(64):
         payload = {
             "profile": {
-                "age": rng.choice([37, 39, 42]),
+                "age": rng.choice([33, 37, 42]),
                 "sex": rng.choice(["male", "female"]),
-                "weight_kg": rng.choice([70, 74.8, 82]),
+                "weight_kg": rng.choice([70, 76, 82]),
                 "height_cm": rng.choice([168, 175, 178]),
                 "smoker": False,
                 "has_diabetes": False,

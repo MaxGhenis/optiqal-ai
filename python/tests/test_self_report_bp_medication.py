@@ -40,7 +40,7 @@ from optiqal.protocol_ground_up import (
 from optiqal.self_report import (
     DeclaredDose,
     SelfReportedRoutine,
-    parse_self_report,
+    load_person,
     self_reported_routine_from_payload,
 )
 
@@ -90,7 +90,7 @@ def _bp(sbp: float, dbp: float, days: int = 3) -> dict:
     ],
 )
 def test_parse_accepts_true_false_null_and_absent(raw, expected):
-    routine = parse_self_report(raw)
+    routine = SelfReportedRoutine.from_mapping(json.loads(raw))
     assert routine.taking_bp_medication is expected
     assert routine.source == "self_report"
 
@@ -102,23 +102,20 @@ def test_parse_accepts_true_false_null_and_absent(raw, expected):
 def test_parse_rejects_other_types_and_names_the_key(value):
     raw = json.dumps({"taking_bp_medication": value})
     with pytest.raises(ValueError, match="taking_bp_medication"):
-        parse_self_report(raw)
+        SelfReportedRoutine.from_mapping(json.loads(raw))
     with pytest.raises(ValueError, match="taking_bp_medication"):
         SelfReportedRoutine(taking_bp_medication=value)
 
 
-def test_parse_reads_the_key_from_a_file(tmp_path):
-    path = tmp_path / "self-report.json"
-    path.write_text(
-        json.dumps(
-            {
-                "strength": {"sessions_per_week": 2},
-                "alcohol_drinks_per_week": 1,
-                "taking_bp_medication": False,
-            }
-        )
+def test_parse_reads_the_key_from_a_file(person_file):
+    path = person_file(
+        self_reported_routine={
+            "strength": {"sessions_per_week": 2},
+            "alcohol_drinks_per_week": 1,
+            "taking_bp_medication": False,
+        }
     )
-    routine = parse_self_report(str(path))
+    routine = load_person(path).self_reported_routine
     assert routine.taking_bp_medication is False
     assert routine.strength == DeclaredDose(sessions_per_week=2)
     assert routine.alcohol_drinks_per_week == 1.0
@@ -143,7 +140,7 @@ def test_payload_round_trips(taking):
     assert payload["taking_bp_medication"] is taking
     assert payload["hypertension_probability"] == 0.25
     assert self_reported_routine_from_payload(payload) == routine
-    assert parse_self_report(json.dumps(payload)) == routine
+    assert SelfReportedRoutine.from_mapping(json.loads(json.dumps(payload))) == routine
 
 
 # --- precedence ---------------------------------------------------------------

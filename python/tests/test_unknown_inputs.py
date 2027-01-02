@@ -145,7 +145,7 @@ def db_with(tmp_path):
                     alcohol_rows,
                 )
         # Nothing declared unless a test says so, whatever the developer's
-        # OPTIQAL_SELF_REPORT holds.
+        # person file contains.
         return replace(
             resolve_protocol_context(None), health_db=path, self_reported_routine=None
         )
@@ -943,7 +943,7 @@ def test_rounding_a_display_does_not_change_a_decision(db_with, monkeypatch):
     monkeypatch.setattr(pgu, "N_SIMULATIONS", 200)
     rows = _bp_rows([(130, 75)] * 24 + [(129, 75)])
     context = db_with(bp_rows=[row for row in rows if row[2] == "bp_systolic"])
-    context = pgu.update_profile(context, age=55)
+    context = pgu.update_profile(context, age=55, sex="male")
     draws = []
     for show in (False, True):
         run = replace(context, publish_bp_readings=show)

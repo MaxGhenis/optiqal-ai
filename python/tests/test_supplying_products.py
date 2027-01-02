@@ -1,6 +1,5 @@
 """Product mappings must not make standalone sleep items disappear by row order."""
 
-import os
 import shutil
 import sqlite3
 from dataclasses import replace
@@ -75,7 +74,7 @@ def test_catalog_mapping_row_order_preserves_sleep_stack_universe():
 def test_a_product_on_record_for_an_item_outside_the_catalog_is_not_kept(tmp_path):
     """The baseline goes into the output file, and nothing prices by such a row."""
     database = tmp_path / "health.db"
-    shutil.copy(os.environ["OPTIQAL_HEALTH_DB"], database)
+    shutil.copy(resolve_protocol_context().health_db, database)
     context = replace(resolve_protocol_context(None), health_db=database)
     before = load_baseline(context)["supplying_products"]
     with sqlite3.connect(database) as conn:

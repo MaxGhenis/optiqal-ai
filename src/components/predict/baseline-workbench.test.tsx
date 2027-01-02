@@ -16,7 +16,7 @@ function makeResponse(
       qaly_discount_rate: qalyDiscountRate,
       explicit_inputs_only: true,
       profile: {
-        age: 39,
+        age: 37,
         sex: "male",
         bmi_category: "normal",
         smoking_status: "never",
@@ -27,7 +27,7 @@ function makeResponse(
     },
     point_estimate: {
       remaining_life_expectancy: 41.2,
-      expected_death_age: 80.2,
+      expected_death_age: 78.2,
       remaining_qalys: 35.1,
       current_quality_weight: 0.96,
       ...pointEstimate,
@@ -41,7 +41,7 @@ function makeResponse(
       calibrated_multiplier: 0.96,
     },
     survival_curve: [
-      { age: 39, survival_probability: 1, quality_weight: 0.96, expected_qaly: 0.96 },
+      { age: 37, survival_probability: 1, quality_weight: 0.96, expected_qaly: 0.96 },
     ],
     sleep_estimate: null,
   };

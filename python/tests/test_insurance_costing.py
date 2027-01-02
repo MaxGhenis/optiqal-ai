@@ -34,7 +34,7 @@ from optiqal.profile import Profile
 
 def _profile() -> Profile:
     return Profile(
-        age=39,
+        age=37,
         sex="male",
         bmi_category="normal",
         smoking_status="never",

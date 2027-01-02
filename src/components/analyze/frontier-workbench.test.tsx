@@ -70,7 +70,7 @@ function makeResponse(
       n_simulations: 5000,
       rankable_count: items.length,
       profile: {
-        age: 39,
+        age: 37,
         sex: "male",
         bmi_category: "normal",
         smoking_status: "never",
@@ -224,7 +224,7 @@ describe("FrontierWorkbench", () => {
       "Not estimated at this age",
       100,
     ],
-  ])("says what an option costs that %s", async (_, fields, shown, age = 39) => {
+  ])("says what an option costs that %s", async (_, fields, shown, age = 37) => {
     const response = makeResponse([makeItem({ name: "Capsule", ...fields })]);
     response.meta.profile.age = age;
     await runAndAwaitResults(response, age);

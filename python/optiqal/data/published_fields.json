@@ -5,7 +5,7 @@
     "price": "A shop's price, or what the model makes of it. Each item's own prices and each stack's total are compared with the price list right before the file is written.",
     "person": "One of the few profile fields that may be published (publishing.PUBLIC_PROFILE_FIELDS).",
     "unanswered": "Says that a question has no answer here, and what the model assumes instead. It is compared with a run without answers right before the file is written.",
-    "measurement": "A measurement of the person that the page shows (averages, latest labs or the home sleep test), or a text that repeats some of them.",
+    "measurement": "A measurement of the person that the page shows (averages or latest labs), or a text that repeats some of them.",
     "choice": "The person's list of items, which is what the page is about, with products by their public names, or the model's changes to it.",
     "setting": "A setting of the run, its date or its running time.",
     "group": "Only holds the fields that are listed under its own name."
@@ -117,8 +117,7 @@
         "sleep_component_losses",
         "sleep_component_utility_lineage",
         "sleep_component_utility_weight_ids",
-        "sleep_duration_uncertainty",
-        "sleep_study"
+        "sleep_duration_uncertainty"
       ]
     },
     "baseline.derived.sleep_airway": {
@@ -177,42 +176,6 @@
       ],
       "measurement": [
         "devices"
-      ]
-    },
-    "baseline.derived.sleep_study": {
-      "measurement": [
-        "central_apneas",
-        "date",
-        "dates",
-        "hypopneas",
-        "mean_spo2",
-        "mixed_apneas",
-        "n_nights",
-        "nadir_spo2",
-        "obstructive_apneas",
-        "pooled",
-        "rei",
-        "supine_fraction",
-        "supine_rei",
-        "total_sleep_hours",
-        "type"
-      ],
-      "group": [
-        "nights"
-      ]
-    },
-    "baseline.derived.sleep_study.nights[]": {
-      "measurement": [
-        "date",
-        "hypopneas",
-        "mean_spo2",
-        "nadir_spo2",
-        "obstructive_apneas",
-        "rei",
-        "supine_fraction",
-        "supine_rei",
-        "total_sleep_hours",
-        "type"
       ]
     },
     "baseline.exercise_90d": {
@@ -1471,10 +1434,7 @@
   },
   "never_published": {
     "answer": [
-      "baseline.derived.sleep_study.nights[].used_nasal_steroid",
-      "baseline.derived.sleep_study.nights[].used_nasal_strips",
-      "baseline.derived.sleep_study.used_nasal_steroid",
-      "baseline.derived.sleep_study.used_nasal_strips",
+      "baseline.derived.sleep_study",
       "baseline.exercise_doses.intervals.declared",
       "baseline.exercise_doses.intervals.minutes_per_session",
       "baseline.exercise_doses.intervals.minutes_per_session_is_default",

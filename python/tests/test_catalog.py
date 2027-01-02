@@ -176,7 +176,7 @@ class TestPosteriorHrExposure:
 
     def test_posterior_hr_in_item_results(self):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -359,7 +359,7 @@ class TestPosteriorHrExposure:
 
     def test_creatine_total_probability_includes_qol_draws(self):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -649,7 +649,7 @@ class TestPosteriorHrExposure:
     def test_semaglutide_transport_shrinks_for_lean_profile(self):
         entry = CATALOG["semaglutide"]
         lean = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -682,7 +682,7 @@ class TestPosteriorHrExposure:
 
     def test_simulate_catalog_default_discount_matches_canonical_rate(self):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -722,7 +722,7 @@ class TestPosteriorHrExposure:
 
     def test_simulate_catalog_rejects_negative_qaly_discount(self):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -742,7 +742,7 @@ class TestPosteriorHrExposure:
 
     def test_simulate_catalog_can_apply_personalized_sleep_relief(self):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -790,7 +790,7 @@ class TestPosteriorHrExposure:
 
     def test_simulate_catalog_exposes_component_breakdown_and_evidence_discount(self):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -840,7 +840,7 @@ class TestPosteriorHrExposure:
 
     def test_simulate_catalog_respects_item_specific_qol_years(self):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -887,7 +887,7 @@ class TestPosteriorHrExposure:
 
     def test_simulate_catalog_respects_item_specific_sleep_qol_years(self):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -956,7 +956,7 @@ class TestPosteriorHrExposure:
 
     def test_airway_targeting_prefers_upper_airway_treatments_over_nac(self):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -1024,7 +1024,7 @@ class TestPosteriorHrExposure:
 
     def test_pap_and_oral_appliance_outperform_weaker_airway_aids(self):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -1079,7 +1079,7 @@ class TestPosteriorHrExposure:
         self,
     ):
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -1323,7 +1323,7 @@ class TestCostAwarePortfolio:
             ),
         }
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",

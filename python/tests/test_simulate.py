@@ -596,7 +596,7 @@ class TestJensenBiasResidual:
         not silently widen it.
         """
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -618,7 +618,7 @@ class TestJensenBiasResidual:
     def test_null_bias_monotone_in_variance(self):
         """Magnitude of the null-HR bias grows ~monotonically in log_sd**2."""
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -641,7 +641,7 @@ class TestJensenBiasResidual:
     def test_null_bias_vanishes_at_zero_variance(self):
         """log_sd=0 means no Monte Carlo noise → exact zero QALY."""
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -667,7 +667,7 @@ class TestJensenBiasResidual:
         therefore slightly positive and of comparable magnitude.
         """
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",
@@ -701,7 +701,7 @@ class TestJensenBiasResidual:
         won't amplify beyond the linear rate.
         """
         profile = Profile(
-            age=39,
+            age=37,
             sex="male",
             bmi_category="normal",
             smoking_status="never",

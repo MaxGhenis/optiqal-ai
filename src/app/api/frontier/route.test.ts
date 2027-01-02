@@ -18,7 +18,7 @@ import { PythonBridgeClientError } from "@/lib/python-bridge";
 
 const validRequest = {
   profile: {
-    age: 39,
+    age: 37,
     sex: "male",
     weight_kg: 75,
     height_cm: 175,
@@ -76,7 +76,7 @@ describe("POST /api/frontier", () => {
   });
 
   it("rejects malformed request bodies before invoking the model", async () => {
-    const response = await POST(requestFor({ profile: { age: 39 } }));
+    const response = await POST(requestFor({ profile: { age: 37 } }));
 
     expect(response.status).toBe(400);
     expect(runPythonJsonMock).not.toHaveBeenCalled();

@@ -434,16 +434,16 @@
     }
   },
   {
-    "id": "airway_sleep_39m",
+    "id": "airway_sleep_37m",
     "label": "Airway-weighted sleep canary",
     "description": "Airway-heavy sleep inputs should unlock sleep pathway decisions and airway interventions.",
     "tags": ["sleep_airway", "public_canary", "male"],
     "payload": {
       "profile": {
-        "age": 39,
+        "age": 37,
         "sex": "male",
-        "weight_kg": 74.8,
-        "height_cm": 178,
+        "weight_kg": 72,
+        "height_cm": 175,
         "smoker": false,
         "has_diabetes": false,
         "has_hypertension": false,
@@ -474,16 +474,16 @@
     }
   },
   {
-    "id": "nasal_support_only_sleep_39m",
+    "id": "nasal_support_only_sleep_37m",
     "label": "Nasal-weighted support-only sleep canary",
     "description": "Mild nasal-heavy sleep inputs should surface conservative airway support without jumping straight to PAP or oral-appliance escalation.",
     "tags": ["sleep_airway", "sleep_support_only", "public_canary", "male"],
     "payload": {
       "profile": {
-        "age": 39,
+        "age": 37,
         "sex": "male",
-        "weight_kg": 74.8,
-        "height_cm": 178,
+        "weight_kg": 72,
+        "height_cm": 175,
         "smoker": false,
         "has_diabetes": false,
         "has_hypertension": false,
@@ -535,16 +535,16 @@
     }
   },
   {
-    "id": "duration_only_sleep_39m",
+    "id": "duration_only_sleep_37m",
     "label": "Duration-only sleep canary",
     "description": "Short sleep without airway-heavy metrics should not unlock airway treatment pathways.",
     "tags": ["sleep_duration_only", "public_canary", "male"],
     "payload": {
       "profile": {
-        "age": 39,
+        "age": 37,
         "sex": "male",
-        "weight_kg": 74.8,
-        "height_cm": 178,
+        "weight_kg": 72,
+        "height_cm": 175,
         "smoker": false,
         "has_diabetes": false,
         "has_hypertension": false,

@@ -1,0 +1,7 @@
+{
+  "supplements": [
+    {"id": "vitamin_d_2000", "status": "taking", "time_of_day": "meal_1"},
+    {"id": "creatine_5g", "status": "considering"},
+    {"id": "nasal_strips_nightly", "status": "testing", "time_of_day": "bedtime"}
+  ]
+}

@@ -38,7 +38,7 @@ def get_entry(item_id):
 def _canonical_profile() -> Profile:
     """A healthy reference profile for simulate_catalog smoke tests."""
     return Profile(
-        age=39,
+        age=37,
         sex="male",
         bmi_category="normal",
         smoking_status="never",

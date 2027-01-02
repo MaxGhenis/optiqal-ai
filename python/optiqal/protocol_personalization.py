@@ -24,17 +24,12 @@ from .sleep_residual import ResidualMode, apply_sleep_residual_rule
 
 
 def load_protocol_baseline(context: ProtocolContext | None = None) -> dict[str, Any]:
-    """Load the current personalized protocol baseline from health.db."""
+    """Load the baseline using the measurements available for this run."""
     return load_baseline(resolve_protocol_context(context))
 
 
 def load_protocol_context() -> ProtocolContext:
-    """Load the canonical personalized protocol context.
-
-    Routes through resolve_protocol_context so OPTIQAL_HEALTH_DB /
-    OPTIQAL_PROTOCOL_JSON overrides apply here too (e.g. CI fixtures), instead
-    of always returning the personal default.
-    """
+    """Read the person named by OPTIQAL_PERSON."""
     return resolve_protocol_context()
 
 
@@ -64,9 +59,9 @@ def build_protocol_specs(
 
 
 def load_protocol_profile() -> Profile:
-    """The profile set in code, before any private input is applied to it.
+    """The profile from the person file, before any private input is applied to it.
 
-    Neither the self-report nor health.db is in its blood-pressure and alcohol
+    Neither the routine nor the database is in its blood-pressure and alcohol
     fields. ``resolve_protocol_profile`` applies both.
     """
     return load_protocol_context().profile
@@ -78,8 +73,8 @@ def resolve_protocol_profile(
 ) -> Profile:
     """The profile a private run of the protocol pipeline models.
 
-    The profile set in code with the hypertension status (or prior) and alcohol
-    intake that ``load_baseline`` resolved from health.db and the self-report. A
+    The profile from the person file with the hypertension status (or prior) and alcohol
+    intake that ``load_baseline`` resolved from the database and routine. A
     probability still needs separate catalog runs for each status.
     """
     context = resolve_protocol_context(context)

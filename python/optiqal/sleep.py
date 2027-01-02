@@ -146,11 +146,14 @@ def pool_sleep_studies(
     studies = list(studies)
     if not studies:
         raise ValueError("pool_sleep_studies needs at least one study")
-    if len(studies) == 1 and used_nasal_steroid is None and used_nasal_strips is None:
+    single = (
+        len(studies) == 1 and used_nasal_steroid is None and used_nasal_strips is None
+    )
+    if single and studies[0].total_sleep_hours is None:
         return studies[0]
     study_types = {study.study_type.lower() for study in studies}
     if len(study_types) != 1:
-        raise ValueError(f"cannot pool different study types: {sorted(study_types)}")
+        raise ValueError("sleep_studies.study_type must match across nights")
     hours: list[float] = []
     events: list[float] = []
     for study in studies:
@@ -167,13 +170,13 @@ def pool_sleep_studies(
             )
             if abs(implied_rei - float(study.rei)) > tolerance:
                 raise ValueError(
-                    f"{study.study_date or 'a night'}: {counted} events over "
-                    f"{night_hours:.3f} h imply REI {implied_rei:.2f}, not the "
-                    f"reported {study.rei}"
+                    "sleep_studies.rei disagrees with event counts and total_sleep_hours"
                 )
             night_events = float(counted)
         hours.append(night_hours)
         events.append(night_events)
+    if single:
+        return studies[0]
     total_hours = sum(hours)
 
     supine_known = all(

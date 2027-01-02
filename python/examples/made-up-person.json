@@ -1,0 +1,55 @@
+{
+  "profile": {
+    "age": 46,
+    "sex": "female",
+    "bmi_category": "overweight",
+    "smoking_status": "former",
+    "has_diabetes": true,
+    "has_hypertension": true,
+    "activity_level": "moderate"
+  },
+  "self_reported_routine": {
+    "strength": {"sessions_per_week": 2, "minutes_per_session": 25},
+    "intervals": {"sessions_per_week": 1},
+    "alcohol_drinks_per_week": 4,
+    "taking_bp_medication": true
+  },
+  "insurance": "cash_price",
+  "sleep_studies": [
+    {
+      "study_type": "home",
+      "study_date": "2022-02-10",
+      "rei": 6,
+      "total_sleep_hours": 6,
+      "mean_spo2": 96,
+      "nadir_spo2": 89,
+      "obstructive_apneas": 21,
+      "hypopneas": 12,
+      "central_apneas": 2,
+      "mixed_apneas": 1,
+      "supine_fraction": 0.25,
+      "supine_rei": 10
+    },
+    {
+      "study_type": "home",
+      "study_date": "2022-02-12",
+      "rei": 12,
+      "total_sleep_hours": 8,
+      "mean_spo2": 93,
+      "nadir_spo2": 87,
+      "obstructive_apneas": 62,
+      "hypopneas": 28,
+      "central_apneas": 4,
+      "mixed_apneas": 2,
+      "supine_fraction": 0.625,
+      "supine_rei": 15.5
+    }
+  ],
+  "publish_personal_inputs": false,
+  "publish_bp_readings": false,
+  "publish_sleep_studies": false,
+  "health_db": null,
+  "protocol_json": "made-up-items.json",
+  "output_json": "made-up-results.json",
+  "output_md": "made-up-results.md"
+}

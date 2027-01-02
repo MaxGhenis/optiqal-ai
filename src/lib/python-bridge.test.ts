@@ -60,13 +60,13 @@ describe("python bridge", () => {
     spawnMock.mockReturnValue(child);
 
     const options = {
-      payload: { profile: { age: 39 } },
+      payload: { profile: { age: 37 } },
       scriptPath: "scripts/web_frontier.py",
       label: "frontier",
       parseResponse: (value: unknown) =>
         typeof value === "object" && value !== null ? (value as { ok: boolean }) : null,
       cacheTtlMs: 1_000,
-      cacheKey: "frontier-age-39",
+      cacheKey: "frontier-age-37",
       timeoutMs: 1_000,
     };
 
@@ -139,7 +139,7 @@ describe("python bridge", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const options = {
-      payload: { profile: { age: 39, has_diabetes: true } },
+      payload: { profile: { age: 37, has_diabetes: true } },
       scriptPath: "scripts/web_frontier.py",
       remotePath: "/frontier",
       label: "frontier",
@@ -160,7 +160,7 @@ describe("python bridge", () => {
     spawnMock.mockReturnValue(child);
 
     const request = runPythonJson({
-      payload: { profile: { age: 39 }, current_stack_ids: ["removed-item"] },
+      payload: { profile: { age: 37 }, current_stack_ids: ["removed-item"] },
       scriptPath: "scripts/web_frontier.py",
       label: "frontier",
       parseResponse: (value: unknown) =>
@@ -184,7 +184,7 @@ describe("python bridge", () => {
     spawnMock.mockReturnValue(child);
 
     const request = runPythonJson({
-      payload: { profile: { age: 39 } },
+      payload: { profile: { age: 37 } },
       scriptPath: "scripts/web_frontier.py",
       label: "frontier",
       parseResponse: (value: unknown) =>
@@ -215,7 +215,7 @@ describe("python bridge", () => {
     );
 
     const request = runPythonJson({
-      payload: { profile: { age: 39 } },
+      payload: { profile: { age: 37 } },
       scriptPath: "scripts/web_frontier.py",
       remotePath: "/frontier",
       label: "frontier",
@@ -234,7 +234,7 @@ describe("python bridge", () => {
     spawnMock.mockReturnValue(child);
 
     const request = runPythonJson({
-      payload: { profile: { age: 39 } },
+      payload: { profile: { age: 37 } },
       scriptPath: "scripts/web_frontier.py",
       label: "frontier",
       parseResponse: (value: unknown) =>
@@ -261,7 +261,7 @@ describe("python bridge", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await runPythonJson({
-      payload: { profile: { age: 39 } },
+      payload: { profile: { age: 37 } },
       scriptPath: "scripts/web_frontier.py",
       remotePath: "/frontier",
       label: "frontier",
@@ -297,7 +297,7 @@ describe("python bridge", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await runPythonJson({
-      payload: { profile: { age: 39 } },
+      payload: { profile: { age: 37 } },
       scriptPath: "scripts/web_frontier.py",
       remotePath: "/frontier",
       label: "frontier",
@@ -319,7 +319,7 @@ describe("python bridge", () => {
     process.env.VERCEL = "1";
 
     const request = runPythonJson({
-      payload: { profile: { age: 39 } },
+      payload: { profile: { age: 37 } },
       scriptPath: "scripts/web_frontier.py",
       label: "frontier",
       parseResponse: (value: unknown) =>
@@ -345,7 +345,7 @@ describe("python bridge", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const request = runPythonJson({
-      payload: { profile: { age: 39 } },
+      payload: { profile: { age: 37 } },
       scriptPath: "scripts/web_frontier.py",
       remotePath: "/frontier",
       label: "frontier",
